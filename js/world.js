@@ -50,6 +50,26 @@ export function box(parent, mat, sx, sy, sz, x, y, z) {
 // 把很多個方塊合併成一個幾何體（顏色寫在頂點上），一台車、一座候車亭只要畫一次，手機負擔小很多
 // parts：[sx, sy, sz, x, y, z, 顏色]
 export const vcMat = lambert(0xffffff, { vertexColors: true });
+// 車窗：貼了隔熱紙的感覺（深藍灰、不會全透明）加上斜斜的反光，從外面還是看得到裡面的人
+const winCv = document.createElement('canvas'); winCv.width = winCv.height = 64;
+{ const g = winCv.getContext('2d'); g.fillStyle = 'rgba(24,38,52,0.5)'; g.fillRect(0, 0, 64, 64); const gr = g.createLinearGradient(0, 64, 64, 0); gr.addColorStop(0.15, 'rgba(255,255,255,0)'); gr.addColorStop(0.3, 'rgba(210,230,245,0.35)'); gr.addColorStop(0.42, 'rgba(255,255,255,0)'); gr.addColorStop(0.62, 'rgba(210,230,245,0.2)'); gr.addColorStop(0.7, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); }
+// 沒有即時畫面的後照鏡（場地裡停著的車）：天空與路面的簡單反射
+const mirCv = document.createElement('canvas'); mirCv.width = 32; mirCv.height = 64;
+{ const g = mirCv.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 64); gr.addColorStop(0, '#a9cbe6'); gr.addColorStop(0.45, '#cfe0ea'); gr.addColorStop(0.5, '#6c7078'); gr.addColorStop(1, '#3a3d44'); g.fillStyle = gr; g.fillRect(0, 0, 32, 64); g.fillStyle = 'rgba(255,255,255,0.7)'; g.fillRect(14, 36, 2, 28); }
+export const mirrorStatic = basic(0xffffff, { map: new THREE.CanvasTexture(mirCv) });
+// 第一視角（從駕駛座往外看）的玻璃：很淡的一層色加上斜斜的反光，有玻璃的感覺但不擋視線
+const winCv2 = document.createElement('canvas'); winCv2.width = winCv2.height = 64;
+{ const g = winCv2.getContext('2d'); g.fillStyle = 'rgba(40,70,90,0.12)'; g.fillRect(0, 0, 64, 64); const gr = g.createLinearGradient(0, 64, 64, 0); gr.addColorStop(0.2, 'rgba(255,255,255,0)'); gr.addColorStop(0.32, 'rgba(220,235,245,0.22)'); gr.addColorStop(0.44, 'rgba(255,255,255,0)'); gr.addColorStop(0.7, 'rgba(220,235,245,0.12)'); gr.addColorStop(0.78, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); }
+export const winMatIn = basic(0xffffff, { map: new THREE.CanvasTexture(winCv2), transparent: true, depthWrite: false, side: THREE.DoubleSide });
+export const winMat = basic(0xffffff, { map: new THREE.CanvasTexture(winCv), transparent: true, depthWrite: false });   // 擋風玻璃：透明，看得到裡面的司機與乘客（使用者）
+// 司機與乘客（方塊小人，貼在座位上）：座椅、身體、頭。x,z：座位中心；y0：座位面的高度；shirt：衣服顏色
+// 沒有人的座椅（駕訓班別台大客車的司機座、乘客座）
+export const seatOnly = (x, y0, z, dir = 1) => [[0.5, 0.1, 0.5, x, y0 + 0.05, z, 0x1c2128], [0.5, 0.6, 0.1, x, y0 + 0.4, z - 0.28 * dir, 0x1c2128]];
+// 方向盤（簡化成一個方圈加轉向柱，面向前後）：s 是大小倍率
+export const wheelBoxes = (x, y, z, s = 1, dir = 1) => [[0.34 * s, 0.03, 0.03, x, y + 0.17 * s, z, 0x3a4049], [0.34 * s, 0.03, 0.03, x, y - 0.17 * s, z, 0x3a4049], [0.03, 0.34 * s, 0.03, x - 0.17 * s, y, z, 0x3a4049], [0.03, 0.34 * s, 0.03, x + 0.17 * s, y, z, 0x3a4049], [0.07, 0.07, 0.45 * s, x, y - 0.12 * s, z + 0.22 * s * dir, 0x14171c]];
+// 坐著的人（沒有座椅）：身體、頭、頭髮
+export const person = (x, y0, z, shirt, skin = 0xe0b48f) => [[0.4, 0.55, 0.24, x, y0 + 0.4, z, shirt], [0.22, 0.24, 0.22, x, y0 + 0.86, z, skin], [0.25, 0.09, 0.25, x, y0 + 1.02, z, 0x2a2018]];
+export const sitter = (x, y0, z, shirt, skin = 0xe0b48f, dir = 1) => [[0.5, 0.1, 0.5, x, y0 + 0.05, z, 0x1c2128], [0.5, 0.6, 0.1, x, y0 + 0.4, z - 0.28 * dir, 0x1c2128], [0.44, 0.6, 0.26, x, y0 + 0.4, z, shirt], [0.24, 0.26, 0.24, x, y0 + 0.88, z, skin], [0.27, 0.1, 0.27, x, y0 + 1.04, z - 0.01 * dir, 0x2a2018]];   // dir：面向 +z 是 1、面向 -z 是 -1
 const boxTpl = UNIT.toNonIndexed();
 export function boxGeo(parts) {
   const P = boxTpl.attributes.position.array, Nm = boxTpl.attributes.normal.array, n = P.length;
@@ -66,6 +86,27 @@ export function boxGeo(parts) {
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+// 圓形輪子（軸朝左右）：每個 [半徑, 厚度, x, y, z, 顏色]，全部合成一個幾何體
+export function wheelGeo(list, seg = 16) {
+  const parts = list.map(([r, w, x, y, z, c]) => {
+    const g = new THREE.CylinderGeometry(r, r, w, seg).toNonIndexed();
+    g.rotateZ(Math.PI / 2); g.translate(x, y, z);
+    const n = g.attributes.position.count, col = new Float32Array(n * 3);
+    tmpColor.set(c);
+    for (let i = 0; i < n; i++) { col[i * 3] = tmpColor.r; col[i * 3 + 1] = tmpColor.g; col[i * 3 + 2] = tmpColor.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return g;
+  });
+  const cnt = parts.reduce((a, g) => a + g.attributes.position.count, 0), out = {};
+  for (const k of ['position', 'normal', 'color']) {
+    const arr = new Float32Array(cnt * 3); let o = 0;
+    for (const g of parts) { arr.set(g.attributes[k].array, o); o += g.attributes[k].array.length; }
+    out[k] = arr;
+  }
+  const g = new THREE.BufferGeometry();
+  for (const k of ['position', 'normal', 'color']) g.setAttribute(k, new THREE.BufferAttribute(out[k], 3));
   return g;
 }
 export function roundRect(g, x, y, w, h, r) {
@@ -139,7 +180,7 @@ function slab(shape) {
   // 城市外圍的草地：一大片挖掉城市範圍
   const outer = new THREE.Shape([new THREE.Vector2(-1200, -1200), new THREE.Vector2(WORLD + 1200, -1200), new THREE.Vector2(WORLD + 1200, WORLD + 1200), new THREE.Vector2(-1200, WORLD + 1200)]);
   outer.holes.push(new THREE.Path(outline(-ROAD_V[0].half, WORLD + ROAD_V[N].half, -ROAD_H[0].half, WORLD + ROAD_H[N].half, [0, 0, 0, 0])));
-  scene.add(new THREE.Mesh(slab(outer), lambert(0x6f9d5b)));
+  scene.add(new THREE.Mesh(slab(outer), lambert(0x8a857a)));
 
   const tex = canvasTex(128, 256, (g) => {
     g.fillStyle = '#e9e6df'; g.fillRect(0, 0, 128, 256);
@@ -254,6 +295,9 @@ function slab(shape) {
   });
   instanced(FLAT, markMat(0xffffff, { map: moto, transparent: true, depthWrite: false }), icons);
 }
+// 到這裡為止加進場景的都是城市的東西（地面、街廓、標線）；駕訓班關卡會把它們全部藏起來
+const cityObjs = scene.children.filter((o) => o.isMesh);
+export function setCityVisible(on) { for (const o of cityObjs) o.visible = on; beam.visible = on; }
 // 機車待轉區的中心（格子座標）：朝 d 開進路口 (i, j) 時的右前角
 export function turnBox(d, i, j) {
   const r = rightOf(d), ho = ownRoad(d, i, j).half, hc = crossRoad(d, i, j).half;
@@ -356,6 +400,7 @@ const MAN_RED = manTex('#ff3b30', false), MAN_GREEN = manTex('#2cff70', true);
     instanced(face, pedManMats[key], pedMen[key]);
   }
 }
+cityObjs.push(...scene.children.filter((o) => o.isMesh && !cityObjs.includes(o)));   // 紅綠燈與行人號誌
 const shown = {};   // 各號誌目前顯示的內容，有變才重畫貼圖
 export function updateLights() {
   for (let g = 0; g < 2; g++) for (let a = 0; a < 2; a++) {
@@ -422,7 +467,7 @@ export function buildRoute(level) {
     const road = ownRoad(d, a[0], a[1]), lat = road.half - EDGE - 1.75;   // 停靠位置：車身右側離路緣約半公尺
     const px = (a[0] + d.x * (block + 0.5)) * CELL, pz = (a[1] + d.z * (block + 0.5)) * CELL;
     const s = {
-      idx, name: level.names[idx], d, r, heading: Math.atan2(d.x, d.z),
+      idx, leg, name: level.names[idx], d, r, heading: Math.atan2(d.x, d.z),
       x: px + r.x * lat, z: pz + r.z * lat,   // 停靠區中心（格子座標）
       crowd: level.crowd, max: Math.round(12 * level.crowd),   // 這一站最多有幾個人在等
       waiting: Math.floor(rand(3, 10) * level.crowd), regen: rand(5, 11) / level.crowd, figs: [],

@@ -1,9 +1,11 @@
 // 行人：在有紅綠燈的路口走斑馬線過馬路。行人號誌是綠燈、而且剩下的時間夠走完才會起步
 import { N, CELL, XWALK, ownRoad, crossRoad, cornerR, curbBack, warp, rand, pick } from './config.js';
 import { THREE, scene, lambert, walkLeft } from './world.js';
+import { bg } from './state.js';
 
 export const peds = [];   // { x, z, walking, ... }（格子座標）；walking = 正在馬路上
-const MAX = 64;
+const MAX = 300;
+let range = 220;   // 離公車超過這麼遠的行人原地不動（跟車流一樣只算周圍一圈）
 const COLORS = [0xe57373, 0x64b5f6, 0xffd54f, 0x81c784, 0xba68c8, 0xff8a65, 0x4dd0e1, 0xf06292, 0xeeeeee, 0x455a64];
 const bodies = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.26, 1.15, 8), lambert(0xffffff), MAX);
 const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.2, 10, 8), lambert(0xf1c9a5), MAX);
@@ -22,8 +24,9 @@ export function finishCrossing(p) {
   place(p);
 }
 
-export function resetPeds(count) {
+export function resetPeds(count, rng = 220) {
   peds.length = 0;
+  range = rng;
   const n = Math.min(count, MAX);
   for (let k = 0; k < n; k++) {
     const i = 1 + Math.floor(rand(0, N - 1)), j = 1 + Math.floor(rand(0, N - 1));
@@ -48,6 +51,7 @@ export function resetPeds(count) {
 
 export function updatePeds(dt) {
   peds.forEach((p, k) => {
+    if (dt > 0 && Math.abs(p.x - bg.x) + Math.abs(p.z - bg.z) > range * 1.3) return;
     const was = p.walking;
     if (p.walking) {
       p.s += p.dir * p.speed * dt;

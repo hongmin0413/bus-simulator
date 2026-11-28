@@ -1,11 +1,12 @@
 // 到站服務：開關門、乘客上下車、車資與下一站
-import { CAP, rand, warp } from './config.js';
+import { CAP, rand, warp, fmt } from './config.js';
 import { stops, updateFigs, beam } from './world.js';
 import { resetRules, checkArrive, startDepart } from './rules.js';
-import { bus, bg, game, zone, app, placeBusAt } from './state.js';
+import { bus, bg, eng, game, zone, app, placeBusAt } from './state.js';
 import { setGear } from './engine.js';
 import { toast, addMoney } from './ui.js';
 import { sfx } from './audio.js';
+import { schoolResetPose } from './school.js';
 
 export function setNextStop(i) {
   game.next = i;
@@ -18,12 +19,19 @@ export function setNextStop(i) {
 
 export function resetBus() {
   if (bus.doors) return;
+  if (app.school) {   // 駕訓班：回到目前這一項的起點
+    const p = schoolResetPose();
+    Object.assign(bus, { x: p.x, z: p.z, h: p.h, v: 0, steer: 0, hand: true });
+    setGear('N');
+    toast('回到這一項的起點');
+    return;
+  }
   const s = stops[(game.next + stops.length - 1) % stops.length];
   placeBusAt(s.x, s.z, s.heading);
   setGear('N');
   bus.hand = true;
   resetRules();
-  toast('已回到 ' + s.name);
+  toast('回到 ' + s.name);
 }
 
 export function toggleDoors() {
@@ -44,7 +52,7 @@ export function toggleDoors() {
       };
     }
   } else {
-    if (game.service && !game.service.done) { toast('乘客上下車中…'); return; }
+    if (game.service && !game.service.done) { return; }
     bus.doors = false;
     sfx.doorClose();
     if (game.service) {
@@ -58,7 +66,9 @@ export function toggleDoors() {
 }
 
 export function updateService(dt) {
-  if (!game.service) game.timeLeft -= dt;
+  if (app.school) return;
+  if (!game.started && eng.on && !bus.hand) game.started = true;   // 第一次發動並放開手煞車才開始計時
+  if (game.started && !game.service) game.timeLeft -= dt;
   // 下車鈴：快到站時（150 公尺內），車上有人要在這一站下車就會按鈴
   if (!game.bell && !bus.doors && zone.dist > 20 && zone.dist < 150 && game.onboard.includes(game.next)) { game.bell = true; sfx.bell(); }
   // 各站陸續有新乘客來候車
@@ -83,7 +93,7 @@ export function updateService(dt) {
     sv.board--; sv.fare += 15; game.money += 15;
   } else {
     sv.done = true;
-    if (sv.fare) toast(`車資收入 +$${sv.fare}`, 'good');
+    if (sv.fare) toast(`車資 +$${fmt(sv.fare)}`, 'good');
     if (sv.perfect) addMoney(20, '完美停靠');
     if (sv.onTime) addMoney(30, '準點到站');
   }

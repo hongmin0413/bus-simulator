@@ -1,11 +1,15 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在格子座標上移動，畫的時候才轉成世界座標
 import { N, CELL, EDGE, ownRoad, crossRoad, stopDist, warp, warpH, clamp, rand, pick, angDiff, rightOf, leftOf, inGrid, hasLight } from './config.js';
-import { THREE, scene, boxGeo, vcMat, basic, lightState, stops, turnBox } from './world.js';
-import { app, bg } from './state.js';
+import { THREE, scene, boxGeo, vcMat, winMat, mirrorStatic, wheelBoxes, wheelGeo, basic, lightState, stops, turnBox } from './world.js';
+import { app, bg, wiperAng } from './state.js';
 import { peds } from './peds.js';
 
 export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長），公車碰撞判定會用到；parked = true 是違停車
 const parked = [];        // cars 裡違停的那幾台
+// 分區啟用：只有離公車 range 公尺內的車才會移動與繪製，更遠的車原地凍結並隱藏（離開範圍一小段才會凍結，避免邊界閃爍）。
+// 車再多也只有周圍這一圈在耗效能；範圍由關卡的 range 決定（見 levels.js）
+const act = [];           // 這一格有啟用的車
+let range = 220;
 
 // w / len：車寬、車長；vmax：最高速範圍 (m/s)；acc：一般起步的加速度（市區開車不會全油門）
 const KINDS = {
@@ -28,6 +32,8 @@ const CAR_COLORS = [0xc62828, 0x1565c0, 0xeeeeee, 0x424242, 0x2e7d32, 0x6a1b9a, 
 const SCOOTER_COLORS = [0xd32f2f, 0x1976d2, 0xfafafa, 0x212121, 0xf57c00, 0x00897b, 0xec407a];
 const JACKET_COLORS = [0x37474f, 0x5d4037, 0x1a237e, 0xfdd835, 0x558b2f, 0xad1457, 0xe0e0e0];
 const GLASS = 0x22303c, DARK = 0x17181a, TAIL = 0x5a1010;
+// 小客車／小貨車裡面坐的人（擋風玻璃是透明的，看得到司機與乘客）：座椅、椅背、身體、頭
+const seatAt = (x, y0, z, shirt) => [[0.42, 0.1, 0.42, x, y0, z, 0x1c2128], [0.42, 0.5, 0.08, x, y0 + 0.26, z - 0.22, 0x1c2128], [0.36, 0.36, 0.2, x, y0 + 0.22, z, shirt], [0.18, 0.18, 0.18, x, y0 + 0.5, z, 0xe0b48f]];
 const flasher = basic(0x6a4a00);      // 違停車的雙黃燈，全部共用一個材質一起閃
 const brakeLit = basic(0xff2a1a);     // 亮起的煞車燈
 const blinkLit = basic(0xffb000);     // 亮起的方向燈
@@ -43,27 +49,51 @@ function buildMesh(kind, flashing) {
   const geo = cached(kind + paint + extra, () => {
     if (kind === 'scooter') return boxGeo([
       [0.5, 0.55, 1.5, 0, 0.6, 0, paint],                               // 車身
-      [0.16, 0.5, 1.85, 0, 0.26, 0, DARK],                              // 前後輪
+      [0.16, 0.3, 1.4, 0, 0.5, 0, DARK],                               // 前後輪之間的踏板與底盤
       [0.5, 0.75, 0.42, 0, 1.25, -0.15, JACKET_COLORS[(extra * 3 + paint) % 7]],   // 騎士
       [0.3, 0.3, 0.32, 0, 1.78, -0.12, SCOOTER_COLORS[(extra + paint) % 7]],       // 安全帽
       [0.2, 0.1, 0.04, 0, 0.8, -0.76, TAIL],                            // 尾燈
-    ]);
+      ...[1, -1].flatMap((sx) => [[0.03, 0.3, 0.03, sx * 0.27, 1.2, 0.6, DARK], [0.13, 0.1, 0.03, sx * 0.3, 1.38, 0.58, DARK]]),   // 後照鏡的支架與鏡殼
+          ]);
     if (kind === 'truck') return boxGeo([
-      [1.9, 1.35, 1.5, 0, 1.15, 1.75, paint], [1.75, 0.55, 0.1, 0, 1.45, 2.5, GLASS],   // 車頭
+      [1.9, 0.75, 1.5, 0, 0.85, 1.75, paint], [1.9, 0.15, 1.5, 0, 1.95, 1.75, paint], [1.9, 0.65, 0.1, 0, 1.55, 1.05, paint], [0.08, 0.65, 0.08, 0.9, 1.55, 2.48, paint], [0.08, 0.65, 0.08, -0.9, 1.55, 2.48, paint],   // 車頭（駕駛艙是空的，擋風玻璃另外用透明的）
+      ...[1, -1].flatMap((sx) => [[0.02, 0.75, 0.03, sx * 0.955, 0.85, 1.05, 0x0c0d0f], [0.02, 0.75, 0.03, sx * 0.955, 0.85, 2.3, 0x0c0d0f], [0.03, 0.04, 0.2, sx * 0.96, 1.0, 1.7, 0x9aa0a6], [0.14, 0.1, 0.08, sx * 1.02, 1.5, 2.4, 0x14171c]]),   // 車門縫、門把、後照鏡
+      ...seatAt(0.45, 1.3, 1.75, 0x3b5b8c), [1.7, 0.2, 0.3, 0, 1.3, 2.3, DARK], ...wheelBoxes(0.45, 1.6, 2.1, 0.9),
       [2.0, 0.55, 3.5, 0, 0.85, -0.8, 0x2f6fbf], [1.9, 0.3, 4.6, 0, 0.45, 0, DARK],    // 貨斗、底盤
-      ...[[0.88, 1.6], [-0.88, 1.6], [0.88, -1.5], [-0.88, -1.5]].map(([wx, wz]) => [0.26, 0.68, 0.68, wx, 0.34, wz, 0x0c0d0f]),   // 四個輪子
       [0.3, 0.14, 0.04, 0.8, 0.5, -hl, TAIL], [0.3, 0.14, 0.04, -0.8, 0.5, -hl, TAIL],
     ]);
     return boxGeo([
-      [1.9, 0.6, K.len, 0, 0.72, 0, paint], [1.66, 0.58, 2.2, 0, 1.3, -0.25, GLASS], [1.7, 0.06, 1.9, 0, 1.6, -0.25, paint],   // 車身、車窗、車頂
+      // 轎車：引擎蓋與行李廂是實心的，中間乘客艙是空的（地板低、窗下是薄門板），玻璃另外用透明的，看得到裡面的人（使用者：都是轎車，地板不用太高）
+      [1.9, 0.6, hl - 0.85, 0, 0.72, (hl + 0.85) / 2], [1.9, 0.6, hl - 1.35, 0, 0.72, -(hl + 1.35) / 2], [1.9, 0.1, 2.2, 0, 0.5, -0.25], [0.05, 0.5, 2.2, 0.925, 0.77, -0.25, paint], [0.05, 0.5, 2.2, -0.925, 0.77, -0.25, paint], [1.7, 0.06, 1.9, 0, 1.6, -0.25, paint],
+      ...[[0.8, 0.8], [-0.8, 0.8], [0.8, -1.3], [-0.8, -1.3]].map(([px, pz]) => [0.07, 0.58, 0.07, px, 1.3, pz, paint]), [1.5, 0.5, 0.08, 0, 1.3, -1.0, 0x1c2128], [1.6, 0.2, 0.3, 0, 1.1, 0.7, DARK],
+      // 車門縫、門把、後照鏡（一般汽車的樣子）
+      ...[1, -1].flatMap((sx) => [[0.02, 0.52, 0.03, sx * 0.955, 0.78, 0.85, 0x0c0d0f], [0.02, 0.52, 0.03, sx * 0.955, 0.78, -0.25, 0x0c0d0f], [0.02, 0.52, 0.03, sx * 0.955, 0.78, -1.15, 0x0c0d0f], [0.03, 0.04, 0.2, sx * 0.96, 0.92, 0.5, 0x9aa0a6], [0.03, 0.04, 0.2, sx * 0.96, 0.92, -0.6, 0x9aa0a6], [0.14, 0.1, 0.08, sx * 1.02, 1.07, 0.8, paint]]),
+      ...seatAt(0.45, 0.76, 0.0, 0x3b5b8c), ...wheelBoxes(0.45, 1.2, 0.4, 0.85), ...(paint % 2 ? seatAt(-0.45, 0.76, 0.0, 0xc45b3a) : []),
       [1.94, 0.2, K.len + 0.06, 0, 0.38, 0, DARK],                                                                             // 保險桿與底盤
-      ...[[0.86, 1.35], [-0.86, 1.35], [0.86, -1.35], [-0.86, -1.35]].map(([wx, wz]) => [0.24, 0.62, 0.62, wx, 0.31, wz, 0x0c0d0f]),   // 四個輪子
       [0.4, 0.16, 0.04, 0.7, 0.85, -hl, TAIL], [0.4, 0.16, 0.04, -0.7, 0.85, -hl, TAIL],   // 尾燈（沒亮的時候是暗紅色）
       [0.4, 0.12, 0.04, 0.7, 0.8, hl, 0xf3f0dc], [0.4, 0.12, 0.04, -0.7, 0.8, hl, 0xf3f0dc],   // 頭燈
       ...(kind === 'taxi' ? [[0.5, 0.18, 0.25, 0, 1.74, 0, 0xf5f5f5]] : []),   // 車頂燈
     ]);
   });
   const m = new THREE.Mesh(geo, vcMat);
+  {   // 圓形輪子（外側加淺色輪圈）
+    const wh = cached('wh' + kind, () => kind === 'scooter' ? wheelGeo([[0.26, 0.14, 0, 0.26, 0.9, 0x0c0d0f], [0.26, 0.14, 0, 0.26, -0.9, 0x0c0d0f], [0.15, 0.17, 0, 0.26, 0.9, 0xc9ced6], [0.15, 0.17, 0, 0.26, -0.9, 0xc9ced6]]) : kind === 'truck' ? wheelGeo([[0.8, 0.26, 0.88, 0.34, 1.6], [0.8, 0.26, -0.88, 0.34, 1.6], [0.8, 0.26, 0.88, 0.34, -1.5], [0.8, 0.26, -0.88, 0.34, -1.5]].map(([r, w, x, y, z]) => [0.34, w, x, y, z, 0x0c0d0f]).concat([[0.88, 1.6], [-0.88, 1.6], [0.88, -1.5], [-0.88, -1.5]].map(([x, z]) => [0.21, 0.28, x + Math.sign(x) * 0.01, 0.34, z, 0xc9ced6]))) : wheelGeo([[0.86, 1.35], [-0.86, 1.35], [0.86, -1.35], [-0.86, -1.35]].flatMap(([x, z]) => [[0.31, 0.24, x, 0.31, z, 0x0c0d0f], [0.19, 0.26, x + Math.sign(x) * 0.005, 0.31, z, 0xc9ced6]])));
+    m.add(new THREE.Mesh(wh, vcMat));
+  }
+  if (kind !== 'scooter') {   // 透明的車窗玻璃（全車共用同一個材質）
+    const gl = new THREE.Mesh(cached('glass' + kind, () => kind === 'truck' ? new THREE.BoxGeometry(1.8, 0.65, 1.45) : new THREE.BoxGeometry(1.66, 0.58, 2.2)), winMat);
+    gl.position.set(0, kind === 'truck' ? 1.55 : 1.3, kind === 'truck' ? 1.78 : -0.25); gl.renderOrder = 2; m.add(gl);
+  }
+  {   // 後照鏡的鏡面（朝車尾、有天空與路面的反射）：轎車、小貨車、機車都有
+    const mgeo = cached('mirg', () => new THREE.PlaneGeometry(0.12, 0.08)), pos = kind === 'scooter' ? [[0.3, 1.38, 0.565], [-0.3, 1.38, 0.565]] : kind === 'truck' ? [[1.02, 1.5, 2.355], [-1.02, 1.5, 2.355]] : [[1.02, 1.07, 0.76], [-1.02, 1.07, 0.76]];
+    for (const [x, y, z] of pos) { const mg = new THREE.Mesh(mgeo, mirrorStatic); mg.position.set(x, y, z); mg.rotation.y = Math.PI; mg.scale.x = -1; m.add(mg); }
+  }
+  if (kind !== 'scooter') {   // 雨刷（所有有擋風玻璃的車都有，雨刷開著的時候一起擺）：貼在擋風玻璃前面下緣，平常橫躺
+    // 轎車的雨刷跟大客車不一樣：兩支細細的、前後兩支長短不同（駕駛側比較長），支點在擋風玻璃下緣偏中間，平常斜斜躺著、尖端朝副駕駛側（不是大客車那種朝左），不會動（按鈕只控制開的那台）
+    const wz = kind === 'truck' ? 2.52 : 0.87, wy = kind === 'truck' ? 1.22 : 1.05, big = kind === 'truck' ? 1.3 : 1.0;
+    const g1 = cached('wiperA' + kind, () => boxGeo([[0.02, 0.62 * big, 0.015, 0, 0.31 * big, 0, 0x08090b], [0.05, 0.05, 0.03, 0, 0.02, 0, 0x2a2e35]])), g2 = cached('wiperB' + kind, () => boxGeo([[0.02, 0.5 * big, 0.015, 0, 0.25 * big, 0, 0x08090b], [0.05, 0.05, 0.03, 0, 0.02, 0, 0x2a2e35]]));
+    m.userData.wipers = [[0.5, g1, 1.38], [-0.12, g2, 1.32]].map(([x, g, rz]) => { const wp = new THREE.Mesh(g, vcMat); wp.position.set(x, wy, wz); wp.rotation.z = rz; m.add(wp); return wp; });
+  }
   if (flashing) {
     m.add(new THREE.Mesh(cached('f' + kind, () => boxGeo([[1.96, 0.16, 0.1, 0, 0.82, -hl, 0], [1.96, 0.16, 0.1, 0, 0.82, hl, 0]])), flasher));
     return m;
@@ -128,7 +158,7 @@ function enterRoad(c, nd, lane) {
 }
 // 左轉前看對向有沒有直行或右轉的車正要通過路口；有就先等（最多等 6 秒，避免卡死）
 function oncoming(c) {
-  for (const o of cars) {
+  for (const o of act) {
     if (o.parked || o === c) continue;
     if (o.phase === 0 && o.ni === c.ni && o.nj === c.nj && o.d.x === -c.d.x && o.d.z === -c.d.z) {
       // 對向還沒進路口的車：正在開過來、離停止線 30 公尺內、而且不是也要左轉
@@ -203,16 +233,28 @@ function spawnParked() {
   }
 }
 
+// 依離公車的距離切換各車的啟用狀態，並整理出 act
+function refreshActive() {
+  act.length = 0;
+  for (const c of cars) {
+    const on = Math.hypot(c.x - bg.x, c.z - bg.z) < (c.active ? range + 30 : range);
+    if (on !== c.active) { c.active = on; c.mesh.visible = on; }
+    if (on) act.push(c);
+  }
+}
+
 // 清掉所有車輛，依關卡設定重新產生
 export function resetTraffic(level) {
   for (const c of cars) scene.remove(c.mesh);
   cars.length = 0; parked.length = 0;
+  range = level.range ?? 220;
   for (let k = 0; k < level.parked; k++) spawnParked();
   for (let k = 0; k < level.cars; k++) {
     const r = Math.random();
     spawnCar(r < 0.16 ? 'taxi' : r < 0.3 ? 'truck' : 'car');
   }
   for (let k = 0; k < level.scooters; k++) spawnCar('scooter');
+  refreshActive();
 }
 
 // 從 (x, z) 沿著 (fx, fz) 直直開下去，還要多遠會碰到公車的車身（已經在車身範圍內回傳 0，碰不到回傳 -1）
@@ -235,7 +277,7 @@ function busAhead(x, z, fx, fz, margin) {
 // 目標車道旁邊有沒有空位可以切過去（前後 7 公尺內沒有同向的車）
 function laneClear(c, off) {
   const rX = -c.d.z, rZ = c.d.x;
-  for (const o of cars) {
+  for (const o of act) {
     if (o === c || o.d.x !== c.d.x || o.d.z !== c.d.z) continue;
     const px = o.x - c.x, pz = o.z - c.z;
     if (Math.abs(px * c.d.x + pz * c.d.z) < (o.len + c.len) / 2 + 3 && Math.abs(px * rX + pz * rZ - (off - c.off)) < (o.w + c.w) / 2 + 0.3) return false;
@@ -244,10 +286,12 @@ function laneClear(c, off) {
 }
 
 export function updateCars(dt) {
+  refreshActive();
   const blink = app.time % 0.8 < 0.4;
   flasher.color.setHex(app.time % 0.9 < 0.45 ? 0xffb000 : 0x6a4a00);
-  for (const c of cars) { c.fx = Math.sin(c.h); c.fz = Math.cos(c.h); }   // 先算好朝向，下面兩兩比對時不用重算
-  for (const c of cars) {
+  const wa = wiperAng();
+  for (const c of act) { c.fx = Math.sin(c.h); c.fz = Math.cos(c.h); const w = c.mesh.userData.wipers;  }   // 先算好朝向，下面兩兩比對時不用重算
+  for (const c of act) {
     if (c.parked) continue;
     const ud = c.mesh.userData;
     if (c.phase === 3) {   // 在待轉區等橫向綠燈
@@ -281,7 +325,7 @@ export function updateCars(dt) {
 
     // 前方有同向車輛就減速。只看橫向真的會重疊的車，所以機車能從汽車旁邊鑽到前面（紅燈時一路鑽進機車停等區）
     const look = 8 + c.v * 2;
-    for (const o of cars) {
+    for (const o of act) {
       const rx = o.x - c.x, rz = o.z - c.z;
       if (o === c || rx > 45 || rx < -45 || rz > 45 || rz < -45 || o.fx * fx + o.fz * fz < 0.3) continue;
       const fwd = rx * fx + rz * fz, gap = (o.len + c.len) / 2 + 2.6;

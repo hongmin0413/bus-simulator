@@ -7,6 +7,8 @@ export const WHEELBASE = 6, CAP = 65, LIMIT_KMH = 50;
 // 公車：長 12 公尺、軸距 6、前懸 2.7、後懸 3.3。BODY_MID 是車身中心在後軸前方多遠；
 // BODY_Z 是車身模型（照 z = -3 ~ 9 寫的）要往後移多少，後懸才會是 3.3
 export const BODY_MID = 2.7, BODY_Z = -0.3;
+// 目前這台車的尺寸（城市是 12 公尺公車，駕訓班是教練車；換關卡時 bus.js 的 setBusModel 會改）：軸距、車尾與車頭的 z、車身中心離後軸多遠
+export const dims = { wb: 6, zr: -3.3, zf: 8.7, mid: 2.7 };
 // 載重：空車 12 噸，每位乘客 65 公斤（載滿約 16 噸）。乘客越多，同樣的油門加速越慢、同樣的煞車力道減速也越慢
 export const BUS_MASS = 12000, PAX_MASS = 65;
 
@@ -81,6 +83,8 @@ export const rpmPerMs = (g) => REDLINE / (GEAR_TOP[g] / 3.6);
 export const CLUTCH_BITE = 0.75;   // 踏板深度低於此值開始接合
 export const CLUTCH_RANGE = 0.5;   // 從開始接合到完全接合的踏板行程
 
+// 金額與分數：三位一撇
+export const fmt = (n) => Math.round(n).toLocaleString('en-US');
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];

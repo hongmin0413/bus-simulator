@@ -12,7 +12,7 @@ import { setHorn } from './audio.js';
 // 用重力在螢幕平面上的方向算出手機被轉了幾度，不受手機前後仰角影響
 const tiltAngle = () => -Math.atan2(tilt.ux * tilt.sign, tilt.uy * tilt.sign);
 export function calibrate(silent) {
-  if (!tilt.active) { if (!silent) toast('偵測不到手機傾斜感應器'); return; }
+  if (!tilt.active) { if (!silent) toast('沒有傾斜感應器'); return; }
   tilt.sign = tilt.uy < 0 ? -1 : 1;   // iOS 與 Android 的重力正負號相反
   tilt.zero = tiltAngle();
   if (!silent) toast('方向盤已校正');
@@ -60,7 +60,7 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyC') cycleCam();
   else if (e.code === 'Backspace') resetBus();
   else if (e.code === 'KeyX') toggleWiper();
-  else if (e.code === 'KeyM') { app.muted = !app.muted; toast(app.muted ? '已靜音' : '已開啟聲音'); }
+  else if (e.code === 'KeyM') { app.muted = !app.muted; toast(app.muted ? '靜音' : '開聲音'); }
 });
 addEventListener('keyup', (e) => {
   if (PEDAL[e.code]) held[PEDAL[e.code]] = false;
@@ -145,8 +145,9 @@ bindPedal('clutch', 'clutch', 0);
   // x / y：畫面上排檔桿的位置；tx / ty：手指想帶它去的位置；col：目前對準哪一排
   const knob = { x: 2, y: 0, tx: 2, ty: 0, col: 2, id: null, px: 0, py: 0, warned: false, push: 0, rOpen: false, warnedR: false };
   const draw = () => {
+    app.knob.x = knob.x; app.knob.y = knob.y; app.knob.drag = knob.id !== null;   // 給 3D 的排檔桿與司機的右手用：手指在拖的時候桿子就跟著動、手就在桿子上（使用者）
     knobEl.style.left = (knob.x + 0.5) * 25 + '%';
-    knobEl.style.top = 50 + knob.y * 34 + '%';
+    knobEl.style.top = 50 + knob.y * 33 + '%';
   };
   // 放手後排檔桿不會停在半路：在檔位上就卡進定位；空檔則像真車一樣被彈簧拉回正中（3、4 檔那一排）
   const settle = () => {
@@ -174,12 +175,12 @@ bindPedal('clutch', 'clutch', 0);
       if (eng.gear === 'N' && Math.abs(knob.ty) < OUT) {
         knob.push += R_STOP - nx;
         if (knob.push > R_PUSH) knob.rOpen = true;
-      } else if (!knob.warnedR && nx < R_STOP - 0.2) { toast('要先回空檔，再往左多推一點進 R 檔', 'bad'); knob.warnedR = true; }
+      } else if (!knob.warnedR && nx < R_STOP - 0.2) { toast('先回空檔，再往左多推', 'bad'); knob.warnedR = true; }
       if (!knob.rOpen) nx = R_STOP;
     }
     if (nx > R_STOP + 0.1) { knob.push = 0; knob.rOpen = false; }   // 離開擋塊就復位
     knob.tx = clamp(nx, 0, 3);
-    knob.ty = clamp(knob.ty + (e.clientY - knob.py) / (r.height * 0.34), -1, 1);
+    knob.ty = clamp(knob.ty + (e.clientY - knob.py) / (r.height * 0.33), -1, 1);
     knob.px = e.clientX; knob.py = e.clientY;
     // 空檔時可以左右移動，離哪一排近就對準哪一排；在檔位上時鎖在那一排
     if (eng.gear === 'N') knob.col = Math.round(knob.tx);

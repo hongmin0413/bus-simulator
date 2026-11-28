@@ -182,7 +182,7 @@ export function updateAudio(dt) {
   // 倒車警示音
   if (eng.gear === 'R' && eng.on) {
     beepT -= dt;
-    if (beepT <= 0) { beepT = 0.8; tone('square', 1050, 1050, 0.3, 0.035); }
+    if (beepT <= 0) { beepT = 0.9; tone('square', 2600, 2600, 0.32, 0.2); tone('square', 3300, 3300, 0.32, 0.1); }   // 大客車的倒車警示：又尖又大聲
   } else beepT = 0;
 }
 
@@ -236,7 +236,8 @@ export const sfx = {
   wiper() { burst('lowpass', 500, 0.09, 0.07); },   // 雨刷擺到底換向的悶響
   purge() { burst('highpass', 3200, 0.5, 0.12); },   // 空氣乾燥器排氣
   // 方向燈繼電器的喀、噠聲：要比引擎聲明顯
-  tick(hi) { burst('bandpass', hi ? 2600 : 1900, 0.04, 0.6); tone('square', hi ? 1500 : 1150, hi ? 1300 : 1000, 0.03, 0.22); },
+  // 大客車的方向燈／警示燈繼電器：又尖又大聲（使用者：不要像小客車）
+  tick(hi) { burst('bandpass', hi ? 4200 : 3000, 0.05, 1.0); tone('square', hi ? 2400 : 1900, hi ? 2100 : 1700, 0.05, 0.4); tone('sawtooth', hi ? 3400 : 2700, hi ? 3000 : 2400, 0.035, 0.18); },
   thump(vol = 0.3) { burst('lowpass', 180, 0.22, vol); tone('sine', 70, 38, 0.18, vol * 0.8); },
   doorOpen() { this.air(0.6); tone('sine', 880, 880, 0.35, 0.1, 0.1); tone('sine', 660, 660, 0.4, 0.1, 0.3); },
   doorClose() { tone('sine', 660, 660, 0.35, 0.1); tone('sine', 880, 880, 0.4, 0.1, 0.2); this.air(0.5); },

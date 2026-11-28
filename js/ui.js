@@ -1,5 +1,5 @@
 // 提示訊息與金額
-import { $ } from './config.js';
+import { $, fmt } from './config.js';
 import { game } from './state.js';
 
 export function toast(text, type = '') {
@@ -12,5 +12,5 @@ export function toast(text, type = '') {
 }
 export function addMoney(n, text) {
   game.money += n;
-  toast(`${text} ${n >= 0 ? '+' : '−'}$${Math.abs(n)}`, n >= 0 ? 'good' : 'bad');
+  toast(`${text} ${n >= 0 ? '+' : '−'}$${fmt(Math.abs(n))}`, n >= 0 ? 'good' : 'bad');
 }

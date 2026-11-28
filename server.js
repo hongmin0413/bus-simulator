@@ -28,7 +28,7 @@ function handler(req, res) {
   if (!inside) { res.writeHead(403); res.end('403'); return; }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('404 找不到檔案'); return; }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': rel.startsWith('/lib/') ? 'public, max-age=86400' : 'no-store' });   // Three.js 一百多萬位元組、不會改，讓瀏覽器快取；其餘檔案每次重抓，改了程式重整就生效
     res.end(data);
   });
 }
