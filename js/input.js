@@ -215,18 +215,20 @@ bindPedal('clutch', 'clutch', 0);
 function toggleWiper() { if (app.running) bus.wiper = !bus.wiper; }
 
 // 方向燈（左手）、雙黃燈（儀表上方）、手煞車與發動鈕（儀表兩側）
-const tap = (el, fn) => el.addEventListener('pointerdown', (e) => { e.preventDefault(); fn(); });
-document.querySelectorAll('#signals [data-sig]').forEach((b) => tap(b, () => setSignal(b.dataset.sig)));
+const tap = (el, fn, hand, key) => el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (hand) reach(hand, key); fn(); });
+// 按底下的按鈕時，司機要伸手去按（使用者）：方向燈與手煞車用左手，其他（喇叭、雙黃燈、車門、雨刷、發動）用右手
+const reach = (hand, key, t = 0.7) => { Object.assign(app.reach, { hand, key, t }); };
+document.querySelectorAll('#signals [data-sig]').forEach((b) => tap(b, () => setSignal(b.dataset.sig), 'L', 'sig'));
 // 喇叭：按住才響，手指放開就停（跟發動鈕一樣，不把滑出按鈕當成放開）
 {
   const b = $('horn');
-  b.addEventListener('pointerdown', (e) => { e.preventDefault(); if (app.running && !app.paused) { setHorn(true); b.classList.add('on'); } });
-  for (const ev of ['pointerup', 'pointercancel']) b.addEventListener(ev, () => { setHorn(false); b.classList.remove('on'); });
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); if (app.running && !app.paused) { reach('R', 'horn', 0.6); app.reach.hold = true; setHorn(true); b.classList.add('on'); } });
+  for (const ev of ['pointerup', 'pointercancel']) b.addEventListener(ev, () => { app.reach.hold = false; app.reach.t = Math.min(app.reach.t, 0.2); setHorn(false); b.classList.remove('on'); });
 }
-tap($('hazard'), toggleHazard);
-tap($('hand'), toggleHand);
-tap($('doorBtn'), toggleDoors);
-tap($('wiperBtn'), toggleWiper);
+tap($('hazard'), toggleHazard, 'R', 'hazard');
+tap($('hand'), toggleHand, 'L', 'hand');
+tap($('doorBtn'), toggleDoors, 'R', 'door');
+tap($('wiperBtn'), toggleWiper, 'R', 'wiper');
 tap($('camBtn'), cycleCam);
 tap($('calBtn'), () => calibrate(false));
 // 發動鈕：按住到引擎點著才放；手指放開或滑出去就算放開
@@ -238,10 +240,11 @@ tap($('calBtn'), () => calibrate(false));
   b.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     id = e.pointerId;
+    reach('R', 'ign', 1.0); app.reach.hold = true; app.reach.dir = eng.on ? -1 : 1;   // 引擎是開著的就是往回轉熄火，熄火的就往前轉發動
     try { b.setPointerCapture(id); } catch { /* 非必要 */ }
     ignition(true);
   });
-  b.addEventListener('pointerup', (e) => { if (e.pointerId === id) { id = null; ignition(false); } });
+  b.addEventListener('pointerup', (e) => { if (e.pointerId === id) { id = null; app.reach.hold = false; app.reach.t = Math.min(app.reach.t, 0.3); ignition(false); } });
 }
 
 // 在畫面上拖曳：車外視角時是繞著公車轉動鏡頭（兩指捏合或滑鼠滾輪可拉近拉遠）；駕駛座視角且沒有傾斜感應器時是轉方向盤

@@ -1,18 +1,21 @@
 // 行人：在有紅綠燈的路口走斑馬線過馬路。行人號誌是綠燈、而且剩下的時間夠走完才會起步
-import { N, CELL, XWALK, ownRoad, crossRoad, cornerR, curbBack, warp, rand, pick } from './config.js';
-import { THREE, scene, lambert, walkLeft } from './world.js';
+import { N, CELL, XWALK, ownRoad, crossRoad, cornerR, curbBack, warp, warpH, rand, pick } from './config.js';
+import { THREE, scene, lambert, walkLeft, boxGeo } from './world.js';
 import { bg } from './state.js';
 
 export const peds = [];   // { x, z, walking, ... }（格子座標）；walking = 正在馬路上
 const MAX = 300;
 let range = 220;   // 離公車超過這麼遠的行人原地不動（跟車流一樣只算周圍一圈）
 const COLORS = [0xe57373, 0x64b5f6, 0xffd54f, 0x81c784, 0xba68c8, 0xff8a65, 0x4dd0e1, 0xf06292, 0xeeeeee, 0x455a64];
-const bodies = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.26, 1.15, 8), lambert(0xffffff), MAX);
-const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.2, 10, 8), lambert(0xf1c9a5), MAX);
-bodies.frustumCulled = heads.frustumCulled = false;   // 行人散在整個城市，不能用單一包圍球裁切
-bodies.count = heads.count = 0;
-scene.add(bodies, heads);
+const SKINS = [0xf1c9a5, 0xe0b48f, 0xc98f6a, 0x9d6b47], HAIRS = [0x1b1612, 0x2a2018, 0x4a3524, 0x8a8a8a, 0x111111], PANTS = [0x2b3a55, 0x3a3a3f, 0x4a4338, 0x23282f];
+// 行人（不用太精致、該有的有）：軀幹、頭、頭髮、兩隻眼睛、兩條腿、兩隻手；走路時手腳前後擺（四肢是以髖、肩為軸的長方塊）。每個零件一個 InstancedMesh，顏色各自隨機
+const part = (geo, n, col = 0xffffff) => { const m = new THREE.InstancedMesh(geo, lambert(col), n); m.frustumCulled = false; m.count = 0; scene.add(m); return m; };
+const limbGeo = (w, h, d) => boxGeo([[w, h, d, 0, -h / 2, 0, 0xffffff, w * 0.45]]);   // 軸在頂端；圓角方塊（使用者：行人要有點圓弧）
+const torsoM = part(boxGeo([[0.44, 0.6, 0.25, 0, 0, 0, 0xffffff, 0.09]]), MAX), headM = part(new THREE.SphereGeometry(0.15, 10, 8), MAX), hairM = part(new THREE.SphereGeometry(0.162, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.42), MAX),
+  eyeM = part(new THREE.SphereGeometry(0.02, 8, 6), MAX * 2, 0x14100c), legM = part(limbGeo(0.17, 0.66, 0.17), MAX * 2), armM = part(limbGeo(0.11, 0.54, 0.11), MAX * 2);
+const bodies = torsoM, heads = headM;
 const dummy = new THREE.Object3D(), tmpColor = new THREE.Color(), tmp = {};
+const set = (m, idx, x, y, z, rx, ry) => { dummy.position.set(x, y, z); dummy.rotation.set(rx, ry, 0, 'YXZ'); dummy.updateMatrix(); m.setMatrixAt(idx, dummy.matrix); };
 
 function place(p) {
   p.x = p.cx + p.px * p.s;
@@ -41,11 +44,14 @@ export function resetPeds(count, rng = 220) {
       s: side * edge, dir: -side, walking: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
     };
     place(p);
-    bodies.setColorAt(k, tmpColor.set(pick(COLORS)));
+    const shirt = pick(COLORS), skin = pick(SKINS), pants = pick(PANTS);
+    torsoM.setColorAt(k, tmpColor.set(shirt)); headM.setColorAt(k, tmpColor.set(skin)); hairM.setColorAt(k, tmpColor.set(pick(HAIRS)));
+    for (const q of [0, 1]) { legM.setColorAt(k * 2 + q, tmpColor.set(pants)); armM.setColorAt(k * 2 + q, tmpColor.set(shirt)); }
+    p.ph = rand(0, 6.28);
     peds.push(p);
   }
-  bodies.count = heads.count = n;
-  if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
+  torsoM.count = headM.count = hairM.count = n; legM.count = armM.count = eyeM.count = n * 2;
+  for (const m of [torsoM, headM, hairM, legM, armM]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
   updatePeds(0);
 }
 
@@ -61,15 +67,23 @@ export function updatePeds(dt) {
       if (p.wait <= 0 && walkLeft(p.i, p.j, p.axis) > (2 * p.edge) / p.speed + 0.4) p.walking = true;
     }
     if (!was && !p.walking && dt > 0) return;   // 站著等的人不用重算位置
+    if (p.walking) p.ph += dt * p.speed * 4.6;   // 步伐：走得越快擺得越快
     place(p);
     const y = Math.abs(p.s) > p.half ? 0.2 : 0;   // 站在人行道上時高一階
     warp(p.x, p.z, tmp);
-    dummy.position.set(tmp.x, y + 0.58, tmp.z);
-    dummy.updateMatrix();
-    bodies.setMatrixAt(k, dummy.matrix);
-    dummy.position.y = y + 1.36;
-    dummy.updateMatrix();
-    heads.setMatrixAt(k, dummy.matrix);
-    bodies.instanceMatrix.needsUpdate = heads.instanceMatrix.needsUpdate = true;
+    // 面向：往前走的方向（站著等的人面向要走去的那一側）；轉成世界座標的朝向
+    const ry = warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), sn = Math.sin(ry), cs = Math.cos(ry);
+    const at = (ox, oy, oz) => [tmp.x + ox * cs + oz * sn, y + oy, tmp.z - ox * sn + oz * cs];   // 本地 (ox 右、oz 前) 轉成世界位置
+    const sw = p.walking ? 0.65 * Math.sin(p.ph) : 0;
+    let q = at(0, 0.98, 0); set(torsoM, k, q[0], q[1], q[2], 0, ry);
+    q = at(0, 1.43, 0.01); set(headM, k, q[0], q[1], q[2], 0, ry);
+    q = at(0, 1.45, 0); set(hairM, k, q[0], q[1], q[2], 0, ry);
+    for (const e of [-1, 1]) { q = at(e * 0.055, 1.44, 0.147); set(eyeM, k * 2 + (e > 0 ? 1 : 0), q[0], q[1], q[2], 0, ry); }
+    for (const e of [-1, 1]) {
+      const idx = k * 2 + (e > 0 ? 1 : 0);
+      q = at(e * 0.11, 0.66, 0); set(legM, idx, q[0], q[1], q[2], e * sw, ry);       // 兩條腿反向擺
+      q = at(e * 0.3, 1.27, 0); set(armM, idx, q[0], q[1], q[2], -e * sw * 0.9, ry);   // 手跟對側的腳一起擺
+    }
+    for (const m of [torsoM, headM, hairM, eyeM, legM, armM]) m.instanceMatrix.needsUpdate = true;
   });
 }

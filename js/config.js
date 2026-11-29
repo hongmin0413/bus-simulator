@@ -47,7 +47,7 @@ export const stopDist = (d, i, j, scooter) =>
 // ───────── 彎曲的城市 ─────────
 // 所有邏輯（車流、行人、路線、違規判定）都在「格子座標」上算，道路是直的棋盤；
 // 畫面與公車的物理則在「世界座標」，由格子座標經過 warp 平滑地推歪，所以路會彎、路口也不是正的直角。
-const WA = 11, WKA = (2 * Math.PI) / 260, WPA = 0.6, WB = 9, WKB = (2 * Math.PI) / 220, WPB = 1.9;
+const WA = 4.5, WKA = (2 * Math.PI) / 260, WPA = 0.6, WB = 3.5, WKB = (2 * Math.PI) / 220, WPB = 1.9;
 const fx = (z) => WA * Math.sin(z * WKA + WPA), fz = (x) => WB * Math.sin(x * WKB + WPB);
 const dfx = (z) => WA * WKA * Math.cos(z * WKA + WPA), dfz = (x) => WB * WKB * Math.cos(x * WKB + WPB);
 // 格子座標 → 世界座標（out 可省略）

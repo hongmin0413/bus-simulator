@@ -1,14 +1,14 @@
 // 駕訓班關卡：封閉的考驗場地（模型、坡道高度）、各考驗項目的判定與扣分
 // 規則比照大客車場考的評分表（100 分滿分、70 分及格），只算駕駛技巧與方向燈，不算指差確認與口訣。
 // 配置照使用者描述的大新店駕訓班路線與衛星圖：整圈是一條環形車道——
-//   東邊往北（起點／終點線 → 右轉進曲線進退、倒車退出來 → 左偏 → 路邊停車、曲巷、車庫，項目都在右邊，入口跟車道的邊線接在一起）→
-//   北端「直行、右彎、半圓左彎直接接到直線」→ 西邊往南（直線換檔、狹橋、紅綠燈、左偏、上坡起步）→
-//   南端同樣的右彎加半圓 → 回到東邊（平交道、行人穿越道、終點線）。
+//   東邊往南（起點／終點線 → 右轉進曲線進退、倒車退出來 → 左偏 → 路邊停車、曲巷、車庫，項目都在右邊，入口跟車道的邊線接在一起）→
+//   南端「直行、右彎、半圓左彎直接接到直線」→ 西邊往北（直線換檔、狹橋、紅綠燈、左偏、上坡起步）→
+//   北端同樣的右彎加半圓 → 回到東邊（平交道、行人穿越道、終點線）。
 // 尺寸：曲線進退用官方大客車規格放大 1.15 倍；其餘是參照衛星圖與比例自訂的。
-// 場地用自己的一套座標（公尺；x 往東、z 往南；朝向 h = 0 朝南、π 朝北、π/2 朝東），整塊擺在離城市很遠的地方：
+// 場地用自己的一套座標（公尺；x 往東、z 往北；朝向 h = 0 朝北、π 朝南、π/2 朝東），整塊擺在離城市很遠的地方：
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
-import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat } from './world.js';
+import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, drawLed, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING } from './world.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
 import { toast } from './ui.js';
@@ -23,8 +23,8 @@ const LANE = 5.5, H = LANE / 2;          // 車道寬
 // 項目那一段（路邊停車、曲巷、車庫）車道加寬到 7.75 公尺（往左加寬；右邊線接著項目的入口不動）：
 // 5.5 公尺的話，12 公尺的車倒車入庫、路邊停車、出曲巷時車頭一定會甩過左邊的白線；倒車入庫時內側後輪也會切過車庫旁的邊線。寬度是自訂的
 const HL2 = 2.75;   // 項目那一段車道左邊線離中線的距離（使用者：外面的道路太寬，原本 5；輪子不碰到白線就好）
-const XA1 = 38, XA2 = 26;                // 東邊往北的車道：起點那一段、其餘項目那一段（中間一個左偏，曲線進退的入口在左偏的中段）
-const XB1 = 19.0, XB2 = 23.0;                // 西邊往南的車道：換檔那一段、坡道那一段（紅綠燈後一個左偏）。換檔那一段跟項目那一段幾乎貼在一起，中間只有一點點白色槽化線（使用者說的，衛星圖也是）
+const XA1 = 38, XA2 = 26;                // 東邊往南的車道：起點那一段、其餘項目那一段（中間一個左偏，曲線進退的入口在左偏的中段）
+const XB1 = 19.0, XB2 = 23.0;                // 西邊往北的車道：換檔那一段、坡道那一段（紅綠燈後一個左偏）。換檔那一段跟項目那一段幾乎貼在一起，中間只有一點點白色槽化線（使用者說的，衛星圖也是）
 // 從 (x, z) 朝 h 出發，依序接直線 ['S', 長度] 與圓弧 ['L' 或 'R', 半徑, 角度]，每 0.5 公尺一點：[x, z, h]
 function path(x, z, h, ops) {
   const out = [[x, z, h]];
@@ -49,38 +49,38 @@ const FIL = 4.5, FIL_S = 6;                // 入口轉角的圓角半徑（曲�
 // 起點出去的左偏：一條斜 15 度的直線，兩頭用半徑 15 的小弧接到直線車道，橫移 10 公尺。曲線進退的入口接在這條斜線的右邊（偏後段，
 // 前面留一段讓車子先左偏再右轉進去），倒車退出來後順著同一條斜線往前
 const JA2 = 25 * PI / 180, RJ2 = 15, LD = (XA1 - XA2 - 2 * RJ2 * (1 - Math.cos(JA2))) / Math.sin(JA2);
-// 紅綠燈後的左偏從 z = 20 開始（紅綠燈停止線在它前面 6 公尺）。東邊那一側整個往北平移，讓曲線進退的開頭（入口的白線）
-// 跟這個左偏的結束並排（使用者說的）：Z0 是起點左偏開始的地方，D 是比原本（Z0 = 100）往北移了多少
+// 紅綠燈後的左偏從 z = 20 開始（紅綠燈停止線在它前面 6 公尺）。東邊那一側整個往南平移，讓曲線進退的開頭（入口的白線）
+// 跟這個左偏的結束並排（使用者說的）：Z0 是起點左偏開始的地方，D 是比原本（Z0 = 100）往南移了多少
 const JB0 = 10;   // 紅綠燈後的左偏從這裡開始（比停止線早 13 公尺先彎，兩條線的弧都放大，使用者手畫的紅線：早點先彎、再滑順一些）
 const Z0 = (() => {
   const l = path(XA1, 0, PI, [['L', RJ2, JA2]]), d = path(...l.at(-1), [['S', LD]]);
   const se = d[Math.round(d.length * 0.5)][1] - (H + FIL_S) * Math.sin(JA2);   // 起點左偏從 z = 0 開始時，曲線進退入口白線的 z
-  return JB0 + JOG_LEN - se - 9;   // 再往北 9 公尺：不然東邊車道左邊線（加寬後）跟西邊車道的左偏會交錯
+  return JB0 + JOG_LEN - se - 9;   // 再往南 9 公尺：不然東邊車道左邊線（加寬後）跟西邊車道的左偏會交錯
 })();
 const D = 100 - Z0;
 const FINISH = Z0 + 3;                   // 終點線（也是起點：車頭停在線前）
-// 南端的位置：行人穿越道、平交道都縮短到跟衛星圖差不多（終點到穿越道約 17 公尺、到平交道約 31 公尺）
-const ZS = FINISH + 60;
+// 北端的位置：行人穿越道、平交道都縮短到跟衛星圖差不多（終點到穿越道約 17 公尺、到平交道約 31 公尺）
+const ZN = FINISH + 60;
 const LIGHT_Z = 23;                 // 紅綠燈的停止線：在左偏的開頭（使用者：紅綠燈在左偏的地方、不是直行的地方）
-// 北端：右彎 60 度（半徑 25，使用者要彎得圓順一點），再接一個左彎的半圓（240 度）直接接到對面的直線，中間不再回正，整個往左移 22 公尺。
-// 南端：下坡後直接一個半徑 11 的半圓接到平交道那條直線，前後都沒有彎。
+// 南端：右彎 60 度（半徑 25，使用者要彎得圓順一點），再接一個左彎的半圓（240 度）直接接到對面的直線，中間不再回正，整個往左移 22 公尺。
+// 北端：下坡後直接一個半徑 11 的半圓接到平交道那條直線，前後都沒有彎。
 // 左彎的半徑算出來剛好接得上（約 23 公尺）；終點比起點往前約 42 公尺。
-const TH = 60 * PI / 180, RL = 11.5;   // 北端半圓半徑 11.5（影片 倒車入庫/10：半圓很大，內側一大片空地；衛星圖外緣半徑約 14 公尺，所以車道外緣約 14.3），右彎的半徑反過來算
+const TH = 60 * PI / 180, RL = 11.5;   // 南端半圓半徑 11.5（影片 倒車入庫/10：半圓很大，內側一大片空地；衛星圖外緣半徑約 14 公尺，所以車道外緣約 14.3），右彎的半徑反過來算
 const bulbOps = (B) => [['R', B, TH], ['L', RL, PI + TH]];
 const RB = (() => {
   let lo = 3, hi = 60;
   for (let k = 0; k < 50; k++) { const m = (lo + hi) / 2, e = path(0, 0, PI, bulbOps(m)).at(-1); if (-e[0] < XA2 - XB1) hi = m; else lo = m; }
   return (lo + hi) / 2;
 })();
-// 換檔 30 公尺（起點在半圓出口後 10 公尺）、狹橋 10 公尺，中間與紅綠燈前各留 10 公尺：從紅綠燈往回推出北端半圓的位置
-const GEAR_LEN = 39, BRIDGE_LEN = 11;   // 換檔 39、狹橋 11 公尺（衛星圖／示意圖按 5.6 像素／公尺量的）
+// 換檔 30 公尺（起點在半圓出口後 10 公尺）、狹橋 10 公尺，中間與紅綠燈前各留 10 公尺：從紅綠燈往回推出南端半圓的位置
+const GEAR_LEN = 45, BRIDGE_LEN = 11;   // 換檔 39、狹橋 11 公尺（衛星圖／示意圖按 5.6 像素／公尺量的）
 
-// 南端：兩段半徑不同的圓弧（蛋形、不是正半圓，教練說的）。第一段半徑 11、轉 75 度，第二段半徑算出來剛好接到對面的車道
-const SA = 70 * PI / 180, SR2 = 6.4, SR1 = (XA1 - XB2 - SR2 * (1 + Math.cos(SA))) / (1 - Math.cos(SA));   // 南端半圓比原本再小一些（第二段半徑 6.2→5.9），內側白線往內讓出 0.9 公尺（SW），所以還是不太容易壓線（使用者：看影片，那邊相對不容易壓線但比目前再小一些）
-const SOUTH_OPS = [['L', SR1, SA], ['L', SR2, PI - SA]];
-const SZ = path(XB2, ZS, 0, SOUTH_OPS).at(-1)[1];   // 出彎的位置（比 ZS 往南一點）
+// 北端：兩段半徑不同的圓弧（蛋形、不是正半圓，教練說的）。第一段半徑 11、轉 75 度，第二段半徑算出來剛好接到對面的車道
+const NA = 70 * PI / 180, NR2 = 6.4, NR1 = (XA1 - XB2 - NR2 * (1 + Math.cos(NA))) / (1 - Math.cos(NA));   // 北端半圓比原本再小一些（第二段半徑 6.2→5.9），內側白線往內讓出 0.9 公尺（NW），所以還是不太容易壓線（使用者：看影片，那邊相對不容易壓線但比目前再小一些）
+const NORTH_OPS = [['L', NR1, NA], ['L', NR2, PI - NA]];
+const NZ = path(XB2, ZN, 0, NORTH_OPS).at(-1)[1];   // 出彎的位置（比 ZN 往北一點）
 const PIECES = {
-  a1: path(XA1, SZ, PI, [['S', SZ - Z0]]),                 // 平交道、行人穿越道、終點線那一段
+  a1: path(XA1, NZ, PI, [['S', NZ - Z0]]),                 // 平交道、行人穿越道、終點線那一段
 };
 PIECES.jogL = path(...PIECES.a1.at(-1), [['L', RJ2, JA2]]);
 PIECES.diag = path(...PIECES.jogL.at(-1), [['S', LD]]);   // 曲線進退的入口在這一段
@@ -89,23 +89,23 @@ const SM = PIECES.diag[Math.round(PIECES.diag.length * 0.5)], SC = Math.cos(JA2)
 const W = (lx, lz) => [SM[0] + lx * SC + lz * SS, SM[1] - lx * SS + lz * SC];
 const toS = (x, z) => [(x - SM[0]) * SC - (z - SM[1]) * SS, (x - SM[0]) * SS + (z - SM[1]) * SC];
 const S = (() => {
-  const r1 = 9.6, r2 = 4.2, rc = (r1 + r2) / 2, half = (r1 - r2) / 2, z = 0, x0 = H + FIL_S, x = x0 + 15;   // 進口直線 17.5 公尺（把 S 往外推，讓 S 第二個彎跟路邊停車之間有位置放島）：曲線進退跟著斜線歪 15 度，短了後半段會碰到車道
+  const r1 = 9.6, r2 = 4.2, rc = (r1 + r2) / 2, half = (r1 - r2) / 2, z = 0, x0 = H + FIL_S, x = x0 + 15.6;   // 進口直線 17.5 公尺（把 S 往外推，讓 S 第二個彎跟路邊停車之間有位置放島）：曲線進退跟著斜線歪 15 度，短了後半段會碰到車道
   return { r1, r2, rc, half, x0, x, z, c1: [x, z - rc], c2: [x, z - 3 * rc], endZ: z - 4 * rc, stopX: x + 10 };
 })();
-// 曲線進退的北端（曲線進退在車道的右邊，路邊停車、曲巷、車庫要排在它的北邊）：往北依序留 5 公尺、路邊停車 14、間隔 15、曲巷、車庫、最後 24 公尺給北端的右彎與半圓
+// 曲線進退的南端（曲線進退在車道的右邊，路邊停車、曲巷、車庫要排在它的南邊）：往南依序留 5 公尺、路邊停車 14、間隔 15、曲巷、車庫、最後 24 公尺給南端的右彎與半圓
 const SFARZ = Math.min(...[S.x, S.stopX].map((lx) => W(lx, S.endZ - S.half)[1]));
-const ZN = SFARZ - 51.5;                   // 北端半圓在東邊車道的起點
-PIECES.a2 = path(...PIECES.jogR.at(-1), [['S', PIECES.jogR.at(-1)[1] - ZN]]);
-PIECES.north = path(...PIECES.a2.at(-1), bulbOps(RB));
-PIECES.b1 = path(...PIECES.north.at(-1), [['S', JB0 - PIECES.north.at(-1)[1]]]);
+const ZS = SFARZ - 57.5;                   // 南端半圓在東邊車道的起點
+PIECES.a2 = path(...PIECES.jogR.at(-1), [['S', PIECES.jogR.at(-1)[1] - ZS]]);
+PIECES.south = path(...PIECES.a2.at(-1), bulbOps(RB));
+PIECES.b1 = path(...PIECES.south.at(-1), [['S', JB0 - PIECES.south.at(-1)[1]]]);
 PIECES.jogB = path(...PIECES.b1.at(-1), JOG);
 const LP = PIECES.jogB.find((p) => p[1] >= LIGHT_Z) ?? PIECES.jogB.at(-1);   // 停止線所在的車道中心點與朝向
-const LPt = (u, a) => [LP[0] + u * Math.cos(LP[2]) + a * Math.sin(LP[2]), LP[1] - u * Math.sin(LP[2]) + a * Math.cos(LP[2])];   // u：往右（往南開時是西邊）為負、往左為正；a：往前
-PIECES.b2 = path(...PIECES.jogB.at(-1), [['S', ZS - PIECES.jogB.at(-1)[1]]]);
-PIECES.south = path(...PIECES.b2.at(-1), SOUTH_OPS);
+const LPt = (u, a) => [LP[0] + u * Math.cos(LP[2]) + a * Math.sin(LP[2]), LP[1] - u * Math.sin(LP[2]) + a * Math.cos(LP[2])];   // u：往右（往北開時是西邊）為負、往左為正；a：往前
+PIECES.b2 = path(...PIECES.jogB.at(-1), [['S', ZN - PIECES.jogB.at(-1)[1]]]);
+PIECES.north = path(...PIECES.b2.at(-1), NORTH_OPS);
 export const CENTER = Object.values(PIECES).flat();
-const RB_END = PIECES.north[Math.ceil(TH * RB / 0.5)];   // 北端右彎結束的地方
-const NEND = PIECES.north.at(-1);                         // 北端半圓接到換檔那條直線的地方
+const RB_END = PIECES.south[Math.ceil(TH * RB / 0.5)];   // 南端右彎結束的地方
+const SEND = PIECES.south.at(-1);                         // 南端半圓接到換檔那條直線的地方
 const zExt = CENTER.map((p) => p[1]), xExt = CENTER.map((p) => p[0]);
 export const BOUND = { x0: Math.min(...xExt) - H - 4, x1: 70, z0: Math.min(...zExt) - H - 4, z1: Math.max(...zExt) + H + 4 };
 
@@ -116,20 +116,20 @@ const EA = XA2 + H;                      // 項目那一段車道的右邊線（
 // 曲線進退用自己的座標畫：原點在斜直線六成的地方，lx 往車道右邊、lz 往車道後方（跟車道垂直、平行）；W() 換成場地座標，toS() 反過來
 export const SFRAME = { W, toS, S };
 export const ISSUES = [];   // 場地自我檢查發現的問題（線碰到安全島）
-const GZ0 = ZN + 15;                                                        // 車庫中心：離北端半圓 24 公尺（留給倒車進去前的空間）
+const GZ0 = ZS + 21;                                                        // 車庫中心：離南端半圓 24 公尺（留給倒車進去前的空間）
 const GARAGE = { x0: EA, x1: EA + 10.5, z0: GZ0 - 2.0, z1: GZ0 + 2.0 };   // 車庫：寬 4.0（使用者：後照鏡照片看起來沒那麼寬）、深 10.5（車長 9.2 加 1.3）
-const ALLEY = { z: GZ0 + 20, half: 3.5, cx: EA + FIL + 9, n: GZ0 + 20 - 11, s: GZ0 + 20 + 11 };   // 橫巷北端離車庫至少 3 公尺（項目之間不可以重疊）   // 曲巷：寬 7、直巷長 10、橫巷 19（相對位置圖：曲巷橫條約 17 公尺，倒車退得進去的最短是 19，所以取 19；使用者說項目之間的距離太短）
-const PARK = { x0: EA, x1: EA + 5, dN: 5, z0: ALLEY.z + 19, z1: ALLEY.z + 30.5, slant: 0 };   // 長方形：寬 5、長 11.5（使用者說的「頭窄尾寬」是指安全島離黃線的距離：車頭近、車尾遠，不是格子的形狀）   // 路邊停車區：寬 5、長 11.5（車長 9.2 加 2.3），與曲線進退北端至少隔 5 公尺；照片是一大塊空地、外框是黃線
-// 曲巷（T 字）：右轉進直巷（朝東），盡頭是南北向的橫巷。左轉進北段、倒車退到南段、再左轉從直巷出來、出巷右轉
+const ALLEY = { z: GZ0 + 20, half: 3.5, cx: EA + FIL + 9, n: GZ0 + 20 - 11, s: GZ0 + 20 + 11 };   // 橫巷南端離車庫至少 3 公尺（項目之間不可以重疊）   // 曲巷：寬 7、直巷長 10、橫巷 19（相對位置圖：曲巷橫條約 17 公尺，倒車退得進去的最短是 19，所以取 19；使用者說項目之間的距離太短）
+const PARK = { x0: EA, x1: EA + 5, dN: 5, z0: ALLEY.z + 19, z1: ALLEY.z + 30.5, slant: 0 };   // 長方形：寬 5、長 11.5（使用者說的「頭窄尾寬」是指安全島離黃線的距離：車頭近、車尾遠，不是格子的形狀）   // 路邊停車區：寬 5、長 11.5（車長 9.2 加 2.3），與曲線進退南端至少隔 5 公尺；照片是一大塊空地、外框是黃線
+// 曲巷（T 字）：右轉進直巷（朝東），盡頭是北南向的橫巷。左轉進南段、倒車退到北段、再左轉從直巷出來、出巷右轉
 
    // 車庫：寬 4.5、深 13，開口朝西（車道那一側）
 const GZ = (GARAGE.z0 + GARAGE.z1) / 2;
-const GEAR = { z0: LIGHT_Z - 47 - GEAR_LEN, z1: LIGHT_Z - 47 };   // 換檔、狹橋位置從紅綠燈往回推（北端半圓放大後 NEND 往北移了，不再從 NEND 往南推，不然狹橋離紅綠燈太遠）；   // 往南移：最後一條白線在曲巷中間偏南一點（相對位置圖：最後那條線在曲巷橫條中心南邊約 2 公尺）
+const GEAR = { z0: ALLEY.z - GEAR_LEN, z1: ALLEY.z };   // 直線換檔（使用者 2026-11-29）：終點線在曲巷 T 字的中間，起點往回退，長度照官方 45 公尺；狹橋位置另外從紅綠燈往回推（下一行）   // 換檔、狹橋位置從紅綠燈往回推（南端半圓放大後 SEND 往南移了，不再從 SEND 往北推，不然狹橋離紅綠燈太遠）；   // 往北移：最後一條白線在曲巷中間偏北一點（相對位置圖：最後那條線在曲巷橫條中心北邊約 2 公尺）
 const SLACK = Math.max(0, (LIGHT_Z - 8) - (GEAR.z1 + 10 + BRIDGE_LEN + 10));   // 換檔到紅綠燈之間多出來的距離，平均分給兩個空隙                                 // 換檔穩定測試：45 公尺內依序換到 3 檔（官方）
-const BRIDGE = { z0: GEAR.z1 + 13, z1: GEAR.z1 + 13 + BRIDGE_LEN };                                 // 狹橋
+const BRIDGE = { z0: LIGHT_Z - 34, z1: LIGHT_Z - 34 + BRIDGE_LEN };                                 // 狹橋
 // 狹橋與坡道的黑管：共四條，左右各兩條夾出一條輪道，輪子剛好過得去（輪道寬 1.2 公尺；後軸雙輪一組約 0.6 公尺寬）。數字是離中線的距離
 const TRACK = [0.4, 1.6];
-const RAIL = { stop: FINISH + 47, z0: FINISH + 41, z1: FINISH + 38 };   // 停止線離南端的彎要有 12 公尺以上的直線，車身才來得及打直                      // 鐵路平交道：停止線、鐵軌範圍（往北開，z 越來越小）。鐵軌到行人穿越道停止線約 29 公尺
+const RAIL = { stop: FINISH + 47, z0: FINISH + 41, z1: FINISH + 38 };   // 停止線離北端的彎要有 12 公尺以上的直線，車身才來得及打直                      // 鐵路平交道：停止線、鐵軌範圍（往南開，z 越來越小）。鐵軌到行人穿越道停止線約 29 公尺
 const XWALK = { stop: FINISH + 15, z0: FINISH + 13, z1: FINISH + 10.5 };   // 起點時車尾在終點線後約 9.5 公尺，斑馬線要在車尾之外                     // 行人穿越道
 // 坡道：坡度 15%（使用者指定），坡長照大新店衛星圖上的坡道（約一個車身長）估 12 公尺，所以高 1.8 公尺。
 // 上坡的起點在對面車道行人穿越道停止線與終點線的正中間（使用者說的）
@@ -137,7 +137,7 @@ const RUP = (XWALK.stop + FINISH) / 2;
 // 坡道縮短到約 20 公尺（示意圖上坡道標線只有十幾公尺）：上坡 8、平台 4、下坡 8
 const RAMP = { up0: RUP, up1: RUP + 14, top1: RUP + 18, dn1: RUP + 32, grade: 0.15, half: 3.05 };   // 上坡 14、平台 4、下坡 14 公尺（使用者：看其他照片坡太短）
 RAMP.stop0 = RAMP.up1 - 4; RAMP.stop1 = RAMP.up1 - 2;            // 前輪要停在這兩條白線之間
-export const START = { x: XA1, z: FINISH + 6.9, h: PI };           // 起點（後軸位置與朝向；朝北）：車頭（後軸前 6.6 公尺）剛好在終點線前 0.3 公尺
+export const START = { x: XA1, z: FINISH + 6.9, h: PI };           // 起點（後軸位置與朝向；朝南）：車頭（後軸前 6.6 公尺）剛好在終點線前 0.3 公尺
 
 // 坡道上某一點的地面高度
 export function groundY(x, z) {
@@ -184,10 +184,10 @@ const CUTS = [
   [EA - 1, ALLEY.z - ALLEY.half - FIL, EA + 1, ALLEY.z + ALLEY.half + FIL], [EA - 1, GARAGE.z0 - FIL_G, EA + 1, GARAGE.z1 + FIL_G],
   [XB2 - H - 1, RAMP.up0 - 0.3, XB2 + H + 1, RAMP.dn1 + 0.3],   // 坡道段的邊線由坡道自己畫（要跟著坡度），車道的邊線在這裡切掉，不然會兩條並排
 ];
-// 左邊線離中線多遠：項目那一段（左偏之後到北端半圓）是 HL2；北端在右彎的弧上漸漸收回一般寬度（在直線上收的話，直線跟右彎接起來會多一個折角）
+// 左邊線離中線多遠：項目那一段（左偏之後到南端半圓）是 HL2；南端在右彎的弧上漸漸收回一般寬度（在直線上收的話，直線跟右彎接起來會多一個折角）
 const ZJ = PIECES.a2[0][1];
-// 南端半圓（半徑 11）的內側加寬 1.5 公尺（彎道加寬；12 公尺的車在這麼小的彎內輪差將近 2 公尺），前後 6 公尺漸漸接回
-const SW = 0.3;   // 南端彎的內側（左邊）多讓出 1.6 公尺：影片 17:38，左邊是一大片空地、白線是大弧，右邊線近直線沿圍籬（使用者要照影片改）
+// 北端半圓（半徑 11）的內側加寬 1.5 公尺（彎道加寬；12 公尺的車在這麼小的彎內輪差將近 2 公尺），前後 6 公尺漸漸接回
+const NW = -0.6;   // 北端彎的內側（左邊）多讓出 1.6 公尺：影片 17:38，左邊是一大片空地、白線是大弧，右邊線近直線沿圍籬（使用者要照影片改）
 // 加寬從起點左偏的斜線上就開始，一路慢慢加（斜線的左邊線還是一條直線），接到項目那一段時剛好是 HL2，左邊線只會彎一次
 const LW = new Map();
 const ease = (t) => t * t * (3 - 2 * t);   // 加寬的漸變用平滑曲線（兩端斜率為零），線性漸變在兩端會有折角、白線看起來在抖
@@ -195,15 +195,15 @@ PIECES.diag.forEach((p, k, a) => LW.set(p, H + (HL2 - H) * ease(k / (a.length - 
 // 紅綠燈後到坡道：左邊（東邊）線先往外讓出 1.1 公尺（燈前的路很寬，左邊是一大片空地），再慢慢收回到坡道的寬度（影片 15:50、16:08：兩條線往坡道收攏）
 PIECES.jogB.forEach((p) => LW.set(p, H));   // 曲線進退到路邊停車之間那條斜線：左邊線維持平順（我加寬 1.1 公尺做出 S 形，使用者說怪，已拿掉）
 PIECES.jogR.forEach((p) => LW.set(p, HL2));
-// 南端半圓的外圍往內縮（使用者：外圍縮進去一些，車子只能往左移，輪子就更靠近內側線）：右邊（外側）線離中線 H → H − SRN，前後各 40 點漸變
+// 北端半圓的外圍往內縮（使用者：外圍縮進去一些，車子只能往左移，輪子就更靠近內側線）：右邊（外側）線離中線 H → H − SRN，前後各 40 點漸變
 const SRN = 0.25, RW = new Map();
-PIECES.south.forEach((p, k, a) => RW.set(p, H - SRN * ease(Math.min(1, (k + 1) / 40, (a.length - k) / 40))));
-const NWL = 3.2;   // 北端半圓裡面的左邊（內側）白線離車道中線只有 2 公尺（原本 2.75）：照影片，這裡左後輪很容易壓到線（使用者）
-{ const n = Math.ceil(TH * RB / 0.5); PIECES.north.slice(0, n + 1).forEach((p, k) => LW.set(p, HL2 + (H - HL2) * ease(k / n)));
-  const rest = PIECES.north.slice(n + 1); rest.forEach((p, k) => LW.set(p, H - (H - NWL) * ease(Math.min(1, (k + 1) / 24, (rest.length - k) / 24)))); }
+PIECES.north.forEach((p, k, a) => RW.set(p, H - SRN * ease(Math.min(1, (k + 1) / 40, (a.length - k) / 40))));
+const SWL = 2.05;   // 南端半圓裡面的左邊（內側）白線離車道中線只有 2 公尺（原本 2.75）：照影片，這裡左後輪很容易壓到線（使用者）
+{ const n = Math.ceil(TH * RB / 0.5); PIECES.south.slice(0, n + 1).forEach((p, k) => LW.set(p, HL2 + (H - HL2) * ease(k / n)));
+  const rest = PIECES.south.slice(n + 1); rest.forEach((p, k) => LW.set(p, H - (H - SWL) * ease(Math.min(1, (k + 1) / 24, (rest.length - k) / 24)))); }
 const leftW = (x, z) => {
-  if (Math.abs(x - XA2) < 0.3 && z > ZN - 0.1 && z < ZJ + 0.1) return HL2;
-  if (z > ZS - 2) return H + SW * Math.min(ease(clamp((z - ZS + 2) / 8, 0, 1)), x > 33 ? ease(clamp((z - (SZ - 16)) / 16, 0, 1)) : 1);   // 出彎後（東邊那條直線）再慢慢收回一般寬度   // 南端彎的內側加寬，從坡道尾端之後才開始、慢慢加（8 公尺）
+  if (Math.abs(x - XA2) < 0.3 && z > ZS - 0.1 && z < ZJ + 0.1) return HL2;
+  if (z > ZN - 2) return H + NW * Math.min(ease(clamp((z - ZN + 2) / 8, 0, 1)), x > 33 ? ease(clamp((z - (NZ - 16)) / 16, 0, 1)) : 1);   // 出彎後（東邊那條直線）再慢慢收回一般寬度   // 北端彎的內側加寬，從坡道尾端之後才開始、慢慢加（8 公尺）
   return H;
 };
 // 切掉的地方：項目入口、換檔區
@@ -231,27 +231,28 @@ const earClip = (poly) => {
   if (idx.length === 3) out.push(idx.map((i) => P[i]));
   return out;
 };
+const ISL_END = GARAGE.z0 - FIL_G - 8;   // 倒車入庫出來右邊的安全島（車道右側緣石）只留到車庫口往南 8 公尺，不再一路接到南端的右彎（使用者：照影片縮短）
 const ISL_LZ = -(S.half + FIL_S) + 0.2;   // 車道邊的緣石接到入口圓角緣石，稍微重疊不留縫
 // 曲巷與路邊停車之間的車道邊：沒有安全島，是白線（使用者：這段安全島怎麼還在、不就移除變成白線而已）
-const NOISL = (ez) => ez > PARK.z1 + 0.3 && ez < PARK.z1 + 4;   // 停車格南邊緊鄰的那一小段是白線、不用安全島；北邊（到曲巷）要有安全島（使用者貼圖：紅線要有、打叉不用）
+const NOISL = (ez) => ez > PARK.z1 + 0.3 && ez < PARK.z1 + 4;   // 停車格北邊緊鄰的那一小段是白線、不用安全島；南邊（到曲巷）要有安全島（使用者貼圖：紅線要有、打叉不用）
 const islandEdge = (x, ex, ez) => x >= XA2 - 2 && toS(ex, ez)[1] <= ISL_LZ && !isCut(ex, ez) && !NOISL(ez);
-// 北端（俯視圖右邊）半圓的內側線：中線偏移出來的線在兩段圓弧交接處與尖端有小折角，所以把內側點用 [1 2 1] 反覆平均（往圓心縮），頭尾漸入；
+// 南端（俯視圖右邊）半圓的內側線：中線偏移出來的線在兩段圓弧交接處與尖端有小折角，所以把內側點用 [1 2 1] 反覆平均（往圓心縮），頭尾漸入；
 // 接回東邊車道那一端連同車道前 20 公尺一起平滑，接合處才不會有折角（衛星圖：內側是一條圓順的小弧，跟外側差一個車道寬）
 const NOSE = new Map(), NOSE_PTS = [];
 {
-  const i0 = Math.max(0, CENTER.indexOf(PIECES.south[0]) - 24), n0 = CENTER.length - i0, pts = [...CENTER.slice(i0), ...CENTER.slice(0, 40)], n = pts.length;
-  let q = pts.map(([x, z, h], k) => { const ww = H + SW * ease(Math.min(1, k / 24)) * (k < n0 ? 1 : ease(1 - (k - n0) / 40)); return [x + ww * Math.cos(h), z - ww * Math.sin(h)]; });
+  const i0 = Math.max(0, CENTER.indexOf(PIECES.north[0]) - 24), n0 = CENTER.length - i0, pts = [...CENTER.slice(i0), ...CENTER.slice(0, 40)], n = pts.length;
+  let q = pts.map(([x, z, h], k) => { const ww = H + NW * ease(Math.min(1, k / 24)) * (k < n0 ? 1 : ease(1 - (k - n0) / 40)); return [x + ww * Math.cos(h), z - ww * Math.sin(h)]; });
   const o = q.map((p) => p.slice());
   for (let it = 0; it < 70; it++) q = q.map((p, k) => k === 0 || k === n - 1 ? p : [(q[k - 1][0] + 2 * p[0] + q[k + 1][0]) / 4, (q[k - 1][1] + 2 * p[1] + q[k + 1][1]) / 4]);
   pts.forEach((pt, k) => { const t = ease(Math.min(1, k / 20, (n - 1 - k) / 14)), p = [o[k][0] + (q[k][0] - o[k][0]) * t, o[k][1] + (q[k][1] - o[k][1]) * t]; NOSE.set(pt, p); });
-  pts.forEach(([x, z, h], k) => { if (k >= 24 && k < n0 + 6) { const ww = H + SW * ease(Math.min(1, k / 24)) * (k < n0 ? 1 : ease(1 - (k - n0) / 40)) + 0.3; NOSE_PTS.push([x + ww * Math.cos(h), z - ww * Math.sin(h)]); } });
-  NOSE.set(CENTER[0], NOSE.get(PIECES.south.at(-1)));   // 兩條線在接點共用同一點，不留縫
+  pts.forEach(([x, z, h], k) => { if (k >= 24 && k < n0 + 6) { const ww = H + NW * ease(Math.min(1, k / 24)) * (k < n0 ? 1 : ease(1 - (k - n0) / 40)) + 0.3; NOSE_PTS.push([x + ww * Math.cos(h), z - ww * Math.sin(h)]); } });
+  NOSE.set(CENTER[0], NOSE.get(PIECES.north.at(-1)));   // 兩條線在接點共用同一點，不留縫
 }
 for (const side of [1, -1]) {
   let run = [], prev = null, prevCut = false;
   const flush = () => { if (run.length > 1 && run.reduce((l, p, i) => l + (i ? Math.hypot(p[0] - run[i - 1][0], p[1] - run[i - 1][1]) : 0), 0) > 1.2) edge(run); run = []; };   // 太短的線頭（切口附近剩下的小白點）不畫
   for (const pt of CENTER) {
-    const [x, z, h] = pt, w = side > 0 ? LW.get(pt) ?? leftW(x, z) : RW.get(pt) ?? H, p = side > 0 && NOSE.has(pt) ? NOSE.get(pt) : [x + side * w * Math.cos(h), z - side * w * Math.sin(h)], cut = isCut(...p) || (side < 0 && z >= ZN + 2 && islandEdge(x, ...p));
+    const [x, z, h] = pt, w = side > 0 ? LW.get(pt) ?? leftW(x, z) : RW.get(pt) ?? H, p = side > 0 && NOSE.has(pt) ? NOSE.get(pt) : [x + side * w * Math.cos(h), z - side * w * Math.sin(h)], cut = isCut(...p) || (side < 0 && z >= ISL_END && islandEdge(x, ...p));
     if (prev && cut !== prevCut) {
       // 從畫線到切掉（或反過來）的那一段裡，用二分法找出切口的位置，讓線剛好接到入口轉角的起點
       let a = prev, b = p;
@@ -277,7 +278,7 @@ export const ROUTE = [];
 }
 
 // 場地配置的主要數字（測試與除錯用）
-export const LAYOUT = { NOSE, RW, NORTH: PIECES.north, TH, RB, lists: { WHITE, YELLOW, BLACK, GREEN, ASPHALT, GREY, DECK }, pipes, CURBSEGS, SFARZ, Z0, D, FINISH, ZS, SZ, ZN, ZJ: PIECES.a2[0][1], JB0, JOG_LEN, LIGHT_Z, PARK, ALLEY, GARAGE, GEAR, BRIDGE, RAMP, RAIL, XWALK, S, XA1, XA2, XB1, XB2, NEND, RL, SR2 };
+export const LAYOUT = { LW, NOSE, RW, SOUTH: PIECES.south, TH, RB, lists: { WHITE, YELLOW, BLACK, GREEN, ASPHALT, GREY, DECK }, pipes, CURBSEGS, SFARZ, Z0, D, FINISH, ZN, NZ, ZS, ZJ: PIECES.a2[0][1], JB0, JOG_LEN, LIGHT_Z, PARK, ALLEY, GARAGE, GEAR, BRIDGE, RAMP, RAIL, XWALK, S, XA1, XA2, XB1, XB2, SEND, RL, NR2 };
 
 // ───────── 場地模型 ─────────
 const group = new THREE.Group();
@@ -286,7 +287,7 @@ group.visible = false;
 scene.add(group);
 const coachRigs = [];   // 場地裡別台大客車（跟玩家同一個模型）
 const lightCv = document.createElement('canvas'), lightTex = new THREE.CanvasTexture(lightCv); let lightShown = '';   // 紅綠燈旁邊的秒數
-const lampMats = [basic(0x3a0808), basic(0x3a2f05), basic(0x06361a)];
+const lampMats = [basic(0x3a0a0a), basic(0x3a2a05), basic(0x04362b)];
 {
   // 地面：場地內是柏油，外面是草地
   const ground = (x0, z0, x1, z1, color, y) => {
@@ -305,15 +306,20 @@ const lampMats = [basic(0x3a0808), basic(0x3a2f05), basic(0x06361a)];
   // 安全島有高度（緣石高 15 公分）：草地在 IH 高度，緣石頂面與立起來的側面都是黃黑相間
   const IH = 0.2, CW = 0.5;   // 緣石：高 20 公分、寬 50 公分的黃黑相間方塊（照片）；草地島跟緣石一樣高
   const ISLFILL = [], ISLSTRIP = [];   // ISLSTRIP：入口圓角的白邊弧跟緣石之間那一條，也鋪柏油（使用者圈的：草地凸出來）   // 各安全島圍起來的範圍：裡面一律鋪柏油（使用者：安全島內只會有柏油）
+  // 緣石的斷面：兩側立起來、上面兩邊是圓弧倒角（使用者：安全島外觀本身要圓弧狀，不是轉角變圓）；黃黑相間不變
+  const CR = 0.14, profFor = (h) => { const w = CW / 2, p = [[-w, 0]]; for (let i = 0; i <= 4; i++) { const t = Math.PI - (Math.PI / 2) * i / 4; p.push([-w + CR + CR * Math.cos(t), h - CR + CR * Math.sin(t)]); } for (let i = 0; i <= 4; i++) { const t = Math.PI / 2 - (Math.PI / 2) * i / 4; p.push([w - CR + CR * Math.cos(t), h - CR + CR * Math.sin(t)]); } p.push([w, 0]); return p; }, PROF = profFor(IH);
   const curbRaw = (pts) => {
     for (let k = 0; k + 1 < pts.length; k++) {
       const list = k % 2 ? BLACK : YELLOW, [ax, az] = pts[k], [bx, bz] = pts[k + 1], len = Math.hypot(bx - ax, bz - az);
       if (len < 1e-6) continue;
       CURBSEGS.push([ax, az, bx, bz]);
-      const nx = -(bz - az) / len * CW / 2, nz = (bx - ax) / len * CW / 2;
-      ribbon(list, [pts[k], pts[k + 1]], CW, IH + 0.005);
-      for (const sg of [1, -1]) list.push(ax + sg * nx, 0, az + sg * nz, ax + sg * nx, IH, az + sg * nz, bx + sg * nx, IH, bz + sg * nz, ax + sg * nx, 0, az + sg * nz, bx + sg * nx, IH, bz + sg * nz, bx + sg * nx, 0, bz + sg * nz);   // 兩側立起來的面
-      for (const [px, pz] of [[ax, az], [bx, bz]]) list.push(px + nx, 0, pz + nz, px + nx, IH, pz + nz, px - nx, IH, pz - nz, px + nx, 0, pz + nz, px - nx, IH, pz - nz, px - nx, 0, pz - nz);   // 兩端的封口（不然從側面看是空心的）
+      const nx = -(bz - az) / len, nz = (bx - ax) / len;
+      for (let i = 0; i + 1 < PROF.length; i++) {   // 沿著這一段，斷面上相鄰兩點之間一條帶子
+        const [o1, h1] = PROF[i], [o2, h2] = PROF[i + 1];
+        list.push(ax + nx * o1, h1 + (h1 >= IH - 1e-6 ? 0.005 : 0), az + nz * o1, ax + nx * o2, h2 + (h2 >= IH - 1e-6 ? 0.005 : 0), az + nz * o2, bx + nx * o1, h1 + (h1 >= IH - 1e-6 ? 0.005 : 0), bz + nz * o1,
+          ax + nx * o2, h2 + (h2 >= IH - 1e-6 ? 0.005 : 0), az + nz * o2, bx + nx * o2, h2 + (h2 >= IH - 1e-6 ? 0.005 : 0), bz + nz * o2, bx + nx * o1, h1 + (h1 >= IH - 1e-6 ? 0.005 : 0), bz + nz * o1);
+      }
+      for (const [px, pz] of [[ax, az], [bx, bz]]) for (let i = 1; i + 1 < PROF.length; i++) list.push(px + nx * PROF[0][0], 0, pz + nz * PROF[0][0], px + nx * PROF[i][0], PROF[i][1], pz + nz * PROF[i][0], px + nx * PROF[i + 1][0], PROF[i + 1][1], pz + nz * PROF[i + 1][0]);   // 兩端的封口（斷面多邊形）
     }
   };
   const dense = (pts, step = 1) => {
@@ -441,10 +447,10 @@ const lampMats = [basic(0x3a0808), basic(0x3a2f05), basic(0x06361a)];
   curb(dense(sw([[s.stopX, s.endZ + s.half + GAP], [s.stopX + 9, s.endZ + s.half + GAP], [s.stopX + 9, s.endZ - s.half - GAP], [s.stopX, s.endZ - s.half - GAP]]), 1));
   // 2. 路邊停車格：靠車道那一邊是開口，其餘三邊是壓管，兩端接上車道的邊線
   { const xs = PARK.x0; const pts = [[xs, PARK.z0 - PARK.slant], [PARK.x1, PARK.z0], [PARK.x1, PARK.z1], [xs, PARK.z1 + PARK.slant]]; const inn = [[xs, PARK.z0 + 0.25], [PARK.x1 - 0.25, PARK.z0 + 0.25], [PARK.x1 - 0.25, PARK.z1 - 0.25], [xs, PARK.z1 - 0.25]]; addPipe('park', inn, NODRAW, 0.06, TUBE_W); ribbon(YELLOW, pts, 0.34, 0.035); tube(inn); }   // 黑管貼在黃線的內側   // 外框是黃線＋黑管（照片）；口這一端的端點接到口上的白線（xs），又不凸出安全島緣石
-  // 停車格後面（南端）只有一條橫線：黃線加黑管（外框那條）。原本的「白橫線加黑管」就是改成這條黃線加黑管（使用者說的），格子裡不再另外畫白橫線
+  // 停車格後面（北端）只有一條橫線：黃線加黑管（外框那條）。原本的「白橫線加黑管」就是改成這條黃線加黑管（使用者說的），格子裡不再另外畫白橫線
   {
-    // 照片 路邊停車/4、6：停車格後面的緣石是一條比格子長很多的直線（離黃線約 2.5 公尺），前面（北端）離黃線近、後面（南端）離得遠，兩頭斜切後轉回路邊（使用者：前面有點距離、後面很遠）
-    const gb = 1.2, za = PARK.z0 - GAP, zb = PARK.z1 + 4, ex = EA + 0.3;   // 長方形格子；安全島都是直角（使用者）。車頭那一端離黃線跟曲線進退一樣近（GAP），車尾那一端離 4 公尺（跟倒車入庫末端一樣遠）
+    // 照片 路邊停車/4、6：停車格後面的緣石是一條比格子長很多的直線（離黃線約 2.5 公尺），前面（南端）離黃線近、後面（北端）離得遠，兩頭斜切後轉回路邊（使用者：前面有點距離、後面很遠）
+    const gb = 0.85, za = PARK.z0 - GAP, zb = PARK.z1 + 4, ex = EA + 0.3;   // 長方形格子；安全島都是直角（使用者）。車頭那一端離黃線跟曲線進退一樣近（GAP），車尾那一端離 4 公尺（跟倒車入庫末端一樣遠）
     curb(dense([[ex, za], [PARK.x1 + gb, za], [PARK.x1 + gb, zb], [ex, zb]], 1)); ISLFILL.push([[ex, za], [PARK.x1 + gb, za], [PARK.x1 + gb, zb], [ex, zb]]);
   }
   line([[PARK.x0, PARK.z0 - PARK.slant], [PARK.x0, PARK.z1 + PARK.slant]], 0.16);
@@ -488,9 +494,9 @@ const lampMats = [basic(0x3a0808), basic(0x3a2f05), basic(0x06361a)];
     let run = [];
     const flush = () => { if (run.length > 1) curb(dense(run, 1)); run = []; };
     for (const [x, z, h] of CENTER) {
-      if (x < XA2 - 2 || z < ZN + 2) { flush(); continue; }
+      if (x < XA2 - 2 || z < ISL_END) { flush(); continue; }
       const ex = x - H * Math.cos(h), ez = z + H * Math.sin(h);
-      if (isCut(ex, ez) || toS(ex, ez)[1] > lzS || NOISL(ez) || (ez > PARK.z0 - GAP && ez < PARK.z0 + 0.01)) { flush(); continue; }   // 路邊停車北邊的車道邊緣石停在停車格的安全島緣石（離停車格 GAP）那裡，不要多出一塊（使用者打叉）
+      if (isCut(ex, ez) || toS(ex, ez)[1] > lzS || NOISL(ez) || (ez > PARK.z0 - GAP && ez < PARK.z0 + 0.01)) { flush(); continue; }   // 路邊停車南邊的車道邊緣石停在停車格的安全島緣石（離停車格 GAP）那裡，不要多出一塊（使用者打叉）
       run.push([x - dd * Math.cos(h), z + dd * Math.sin(h)]);
     }
     flush();
@@ -510,7 +516,10 @@ const lampMats = [basic(0x3a0808), basic(0x3a2f05), basic(0x06361a)];
     for (const f of fixes) curbRaw(f);
   }
   // 兩條車道貼在一起的那一段：中間只有窄窄的白色槽化線（斜條紋）
-  for (let z = Math.max(ZN, NEND[1]) + 6; z < Math.min(PIECES.a2[0][1], JB0) - 3; z += 2.6) ribbon(WHITE, [[XB1 + H, z + 2.2], [XA2 - HL2, z]], 0.3);
+  for (let z = Math.max(ZS, SEND[1]) + 6; z < Math.min(PIECES.a2[0][1], JB0) - 3; z += 2.6) {   // 斜條的兩頭切齊兩邊的白線（平行四邊形，兩端是跟車道平行的直邊）：不凸出白線外、也不留縫（使用者）
+    const ax = XB1 + H, bx = XA2 - HL2, len = Math.hypot(bx - ax, 2.2), t = 0.3 * len / (bx - ax) / 2, y = 0.04, za = z + 2.2, zb = z;
+    WHITE.push(ax, y, za - t, ax, y, za + t, bx, y, zb + t, ax, y, za - t, bx, y, zb + t, bx, y, zb - t);
+  }
   // 7. 換檔穩定測試：兩側就是一般的白色車道邊線（壓到扣分），起點與終點各一條白線
   for (const z of [GEAR.z0, GEAR.z1]) line([[XB1 - H, z], [XB1 + H, z]], 0.3);
   // 8. 狹橋：淺色橋面，四條黑管夾出左右兩條輪道
@@ -527,14 +536,15 @@ const lampMats = [basic(0x3a0808), basic(0x3a2f05), basic(0x06361a)];
   // 坡道兩側：白色邊線（離牆約 0.9 公尺，照片裡線與緣石牆之間有一小段路面），外面是實心的黃黑緣石牆（高 55 公分，照片裡左邊那面又高又厚、右邊矮一點），碰到算撞到
   for (const sg of [-1, 1]) {
     ribbon(WHITE, [[XB2 + sg * H, r.up0 - 0.3], [XB2 + sg * H, r.up0], [XB2 + sg * H, r.up1], [XB2 + sg * H, r.top1], [XB2 + sg * H, r.dn1], [XB2 + sg * H, r.dn1 + 0.3]], 0.15, (x, z) => groundY(XB2, z) + 0.04);
-    const WH = 0.55, xi = XB2 + sg * r.half, xo = XB2 + sg * (r.half + 0.5);
+    const WH = 0.55, xi = XB2 + sg * r.half, xc = XB2 + sg * (r.half + 0.25), RP = profFor(WH);
     for (let z = r.up0, k = 0; z < r.dn1 - 1e-6; z += 1.2, k++) {
       const z2 = Math.min(z + 1.2, r.dn1), ya = groundY(XB2, z), yb = groundY(XB2, z2), list = k % 2 ? BLACK : YELLOW;
-      list.push(xi, ya, z, xi, ya + WH, z, xi, yb + WH, z2, xi, ya, z, xi, yb + WH, z2, xi, yb, z2);   // 內側面
-      list.push(xi, ya + WH, z, xo, ya + WH, z, xo, yb + WH, z2, xi, ya + WH, z, xo, yb + WH, z2, xi, yb + WH, z2);   // 頂面
-      list.push(xo, ya, z, xo, ya + WH, z, xo, yb + WH, z2, xo, ya, z, xo, yb + WH, z2, xo, yb, z2);   // 外側面
+      for (let i = 0; i + 1 < RP.length; i++) {   // 斷面（兩側立起來、上面兩邊圓弧倒角，使用者：安全島要圓弧）沿著這一小段的帶子
+        const [o1, h1] = RP[i], [o2, h2] = RP[i + 1];
+        list.push(xc + o1, ya + h1, z, xc + o2, ya + h2, z, xc + o2, yb + h2, z2, xc + o1, ya + h1, z, xc + o2, yb + h2, z2, xc + o1, yb + h1, z2);
+      }
     }
-    for (const [zc, list] of [[r.up0, YELLOW], [r.dn1, (Math.ceil((r.dn1 - r.up0) / 1.2) - 1) % 2 ? BLACK : YELLOW]]) { const yc = groundY(XB2, zc); list.push(xi, yc, zc, xo, yc, zc, xo, yc + WH, zc, xi, yc, zc, xo, yc + WH, zc, xi, yc + WH, zc); }   // 兩端的封口（不然從端面看是空心的）
+    for (const [zc, list] of [[r.up0, YELLOW], [r.dn1, (Math.ceil((r.dn1 - r.up0) / 1.2) - 1) % 2 ? BLACK : YELLOW]]) { const yc = groundY(XB2, zc); for (let i = 1; i + 1 < RP.length; i++) list.push(xc + RP[0][0], yc, zc, xc + RP[i][0], yc + RP[i][1], zc, xc + RP[i + 1][0], yc + RP[i + 1][1], zc); }   // 兩端的封口（斷面多邊形）
     CURBSEGS.push([xi, r.up0, xi, r.dn1]);
   }
   for (const z of [r.stop0, r.stop1]) ribbon(WHITE, [[XB2 - H, z], [XB2 + H, z]], 0.3, groundY(XB2, z) + 0.04);   // 前輪要停在這兩條粗線之間
@@ -594,18 +604,18 @@ const lampMats = [basic(0x3a0808), basic(0x3a2f05), basic(0x06361a)];
     }
   }
 
-  // 車道上的白色直行箭頭（路邊停車、曲巷、倒車入庫前面的車道上都有）；朝北（z 變小）
-  // 箭頭（實際約 4.5 公尺長；h 是箭頭朝向，朝北是 PI）
+  // 車道上的白色直行箭頭（路邊停車、曲巷、倒車入庫前面的車道上都有）；朝南（z 變小）
+  // 箭頭（實際約 4.5 公尺長；h 是箭頭朝向，朝南是 PI）
   const arrowH = (x, z, h, AK = 1.5) => {
     const f = [Math.sin(h), Math.cos(h)], rt = [Math.cos(h), -Math.sin(h)], Pt = (a, b) => [x + f[0] * a * AK + rt[0] * b * AK, z + f[1] * a * AK + rt[1] * b * AK];
     ribbon(WHITE, [Pt(-1.3, 0), Pt(0.6, 0)], 0.3 * AK, 0.045);
     WHITE.push(...[Pt(0.6, -0.6), Pt(0.6, 0.6), Pt(2, 0)].flatMap(([px, pz]) => [px, 0.045, pz]));
   };
   const arrow = (x, z) => arrowH(x, z, PI);
-  { const q = PIECES.south[18]; arrowH(q[0], q[1], q[2], 1.2); }   // 平交道前的左彎（下坡後）進彎處的車道上有一個白色箭頭，跟著彎道方向（影片 17:50，截圖 images/鐵路平交道前左彎/3、4）
-  { const q = PIECES.north[Math.ceil(TH * RB / 0.5) + 4]; arrowH(q[0], q[1], q[2], 1.2); }   // 箭頭 2（使用者手畫）：右彎結束、半圓開始的地方，順著彎道往左前   // 倒車入庫出來後的直線上、箭頭前端差不多在快進右彎的地方（使用者 2026-11-29：箭頭再往前一些），偏向左（影片 13:56，截圖 images/倒車入庫/10）
-  // 箭頭位置（重新對過影片）：路邊停車前約 12 公尺、曲巷入口外緣（南邊弧的尖端）、倒車入庫南邊弧外約 2 公尺
-  for (const z of [ALLEY.z + 9.5, ZN + 1.2]) arrow(XA2, z);   // 直行箭頭：路邊停車與曲巷中間一個、倒車入庫之後一個，往前挪到箭頭前端剛好在右彎入口前（使用者 2026-11-29）（路邊停車前、曲巷前沒有；使用者看照片）
+  { const q = PIECES.north[18]; arrowH(q[0], q[1], q[2], 1.2); }   // 平交道前的左彎（下坡後）進彎處的車道上有一個白色箭頭，跟著彎道方向（影片 17:50，截圖 images/鐵路平交道前左彎/3、4）
+  { const q = PIECES.south[Math.ceil(TH * RB / 0.5) + 4]; arrowH(q[0], q[1], q[2], 1.2); }   // 箭頭 2（使用者手畫）：右彎結束、半圓開始的地方，順著彎道往左前   // 倒車入庫出來後的直線上、箭頭前端差不多在快進右彎的地方（使用者 2026-11-29：箭頭再往前一些），偏向左（影片 13:56，截圖 images/倒車入庫/10）
+  // 箭頭位置（重新對過影片）：路邊停車前約 12 公尺、曲巷入口外緣（北邊弧的尖端）、倒車入庫北邊弧外約 2 公尺
+  for (const z of [ALLEY.z + 9.5, ZS + 1.2]) arrow(XA2, z);   // 直行箭頭：路邊停車與曲巷中間一個、倒車入庫之後一個，往前挪到箭頭前端剛好在右彎入口前（使用者 2026-11-29）（路邊停車前、曲巷前沒有；使用者看照片）
   // 曲線進退前面的車道上有兩個直行箭頭、入口裡面一個（照片 曲線進退/1、2）；箭頭沿著行車方向
   {
     // 照片（曲線進退/1、2）：入口前的箭頭是斜向右、指著入口的（不是沿著車道直行），越靠近入口越往右（角度是看照片估的）
@@ -671,17 +681,17 @@ const lampMats = [basic(0x3a0808), basic(0x3a2f05), basic(0x06361a)];
     fan([EA, al.z + al.half], arcPts([EA + FIL, al.z + al.half + FIL], FIL, PI, 1.5 * PI));
     fan([EA, al.z - al.half], arcPts([EA + FIL, al.z - al.half - FIL], FIL, PI / 2, PI));
     // 停車格、車庫、兩車道之間的槽化線區
-    fill(ASPHALT, PARK.x0 - 0.3, PARK.z0, PARK.x1 + GAP + 0.25, PARK.z1, Y);
+    fill(ASPHALT, PARK.x0 - 0.3, PARK.z0, PARK.x1 + 0.85, PARK.z1, Y);
     tri([PARK.x0, PARK.z0 - PARK.slant], [PARK.x1, PARK.z0], [PARK.x0, PARK.z0], 0); tri([PARK.x0, PARK.z1 + PARK.slant], [PARK.x0, PARK.z1], [PARK.x1, PARK.z1]);
     fill(ASPHALT, GARAGE.x0 - 0.3, GARAGE.z0, GARAGE.x1 + GAP + 0.25, GARAGE.z1, Y);
-    // 使用者圈起來要保留柏油的兩塊：北端半圓裡面、坡道那一帶兩條車道之間
-    for (const [p, q, r] of earClip(NOSE_PTS)) tri(p, q, r);   // 北端（俯視圖右邊）內側線圍起來的範圍鋪柏油（線平滑後往內縮，跟路面之間會露一條縫）
-    for (const [p, q, r] of earClip(PIECES.north.map((pt) => { const [x, z, h] = pt, w = (LW.get(pt) ?? H) + 0.05; return [x + w * Math.cos(h), z - w * Math.sin(h)]; }))) tri(p, q, r);   // 北端半圓裡面（內側線圍起來的整塊）全部鋪柏油：用內側線的點直接耳切，不再用圓盤加矩形拼（會有草地缺口與方塊邊）
+    // 使用者圈起來要保留柏油的兩塊：南端半圓裡面、坡道那一帶兩條車道之間
+    for (const [p, q, r] of earClip(NOSE_PTS)) tri(p, q, r);   // 南端（俯視圖右邊）內側線圍起來的範圍鋪柏油（線平滑後往內縮，跟路面之間會露一條縫）
+    for (const [p, q, r] of earClip(PIECES.south.map((pt) => { const [x, z, h] = pt, w = (LW.get(pt) ?? H) + 0.05; return [x + w * Math.cos(h), z - w * Math.sin(h)]; }))) tri(p, q, r);   // 南端半圓裡面（內側線圍起來的整塊）全部鋪柏油：用內側線的點直接耳切，不再用圓盤加矩形拼（會有草地缺口與方塊邊）
     fill(ASPHALT, XB2 + H, FINISH - 2, XA1 - H, RAMP.dn1 - 4, Y);
-    // 南端的彎裡面也是柏油（使用者圈叉）：坡道那一帶往南接到彎的內側
-    fill(ASPHALT, XB2 + H, RAMP.dn1 - 4.5, XA1 - H, SZ + 1, Y);
-    { const pts = PIECES.south.map((p) => { const [x, z, h] = p, w = leftW(x, z) + 0.1; return [x + w * Math.cos(h), z - w * Math.sin(h)]; }), cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cz = pts.reduce((s, p) => s + p[1], 0) / pts.length; fan([cx, cz], [...pts, pts[0]]); }
-    // 使用者打叉的地方都不是草地：曲線進退盡頭圍起來的那一塊、車庫後面到安全島尾端、路邊停車格南邊到安全島（白線那一小段）、北端半圓出口到右彎之間的楔形
+    // 北端的彎裡面也是柏油（使用者圈叉）：坡道那一帶往北接到彎的內側
+    fill(ASPHALT, XB2 + H, RAMP.dn1 - 4.5, XA1 - H, NZ + 1, Y);
+    { const pts = PIECES.north.map((p) => { const [x, z, h] = p, w = leftW(x, z) + 0.1; return [x + w * Math.cos(h), z - w * Math.sin(h)]; }), cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cz = pts.reduce((s, p) => s + p[1], 0) / pts.length; fan([cx, cz], [...pts, pts[0]]); }
+    // 使用者打叉的地方都不是草地：曲線進退盡頭圍起來的那一塊、車庫後面到安全島尾端、路邊停車格北邊到安全島（白線那一小段）、南端半圓出口到右彎之間的楔形
     { const enc = sw([[s.stopX, s.endZ + s.half + GAP], [s.stopX + 9, s.endZ + s.half + GAP], [s.stopX + 9, s.endZ - s.half - GAP], [s.stopX, s.endZ - s.half - GAP]]); quad(enc[0], enc[1], enc[2], enc[3]); }
     // 紅綠燈後左偏那一帶：兩條斜車道（B 車道的左偏、A 車道的斜線）之間的楔形，也補柏油（使用者）
     { const edge = (pts, wf) => pts.map((p) => [p[0] + wf(p) * Math.cos(p[2]), p[1] - wf(p) * Math.sin(p[2])]).sort((a, b) => a[1] - b[1]);
@@ -689,13 +699,13 @@ const lampMats = [basic(0x3a0808), basic(0x3a2f05), basic(0x06361a)];
       const at = (pl, z) => { if (z <= pl[0][1]) return pl[0][0]; for (let k = 0; k + 1 < pl.length; k++) if (z <= pl[k + 1][1]) { const u = (z - pl[k][1]) / ((pl[k + 1][1] - pl[k][1]) || 1); return pl[k][0] + (pl[k + 1][0] - pl[k][0]) * u; } return pl.at(-1)[0]; };
       for (let z = JB0 - 12; z < FINISH - 1; z += 0.5) { const z2 = Math.min(z + 0.5, FINISH - 1), a0 = at(A, z), a1 = at(A, z2), b0 = at(B, z), b1 = at(B, z2); if (a0 > b0 && a1 > b1) quad([b0, z], [b1, z2], [a1, z2], [a0, z]); } }
     fill(ASPHALT, GARAGE.x1, GARAGE.z0 - GAP, GARAGE.x1 + 4, GARAGE.z1 + GAP, Y);
-    fill(ASPHALT, PARK.x0, PARK.z1, PARK.x1 + 1.2, PARK.z1 + 4, Y);
+    fill(ASPHALT, PARK.x0, PARK.z1, PARK.x1 + 0.85, PARK.z1 + 4, Y);
     fill(ASPHALT, EA - 0.2, GARAGE.z0 - FIL_G - 0.3, EA + 0.7, GARAGE.z1 + FIL_G + 0.3, Y);   // 入口與車道邊之間那一條細縫也鋪柏油（車庫、曲巷）
     fill(ASPHALT, EA - 0.2, ALLEY.z - ALLEY.half - FIL - 0.3, EA + 0.7, ALLEY.z + ALLEY.half + FIL + 0.3, Y);
     for (const [A, B] of ISLSTRIP) for (let k = 0; k + 1 < A.length; k++) quad(A[k], A[k + 1], B[k + 1], B[k]);
     for (const pl of ISLFILL) for (const [a, b, c] of earClip(pl)) tri(a, b, c);   // 安全島圍起來的範圍裡面全部柏油
-    fill(ASPHALT, XB1 + H - 0.2, NEND[1], XA2 + H, Math.max(ZN, NEND[1]) + 6, Y);
-    { const za = Math.max(ZN, NEND[1]) + 6, zb = Math.min(PIECES.a2[0][1], JB0) - 3; if (zb > za) fill(ASPHALT, XB1 + H - 0.2, za - 1, XA2 - HL2 + 0.2, zb + 1, Y); }
+    fill(ASPHALT, XB1 + H - 0.2, SEND[1], XA2 + H, Math.max(ZS, SEND[1]) + 6, Y);
+    { const za = Math.max(ZS, SEND[1]) + 6, zb = Math.min(PIECES.a2[0][1], JB0) - 3; if (zb > za) fill(ASPHALT, XB1 + H - 0.2, za - 1, XA2 - HL2 + 0.2, zb + 1, Y); }
   }
   // 自我檢查：草地（安全島）不可以蓋到路面（車道、曲線進退、曲巷、停車格、車庫、坡道、狹橋）。要花一點時間，所以不在載入時跑，測試時在主控台呼叫 LAYOUT.checkGreen()，回傳 green 開頭的問題清單（空陣列才算過）
   LAYOUT.checkGreen = () => {
@@ -721,11 +731,11 @@ const lampMats = [basic(0x3a0808), basic(0x3a2f05), basic(0x06361a)];
   const B = [], WALL = 0x8d9299, POST = 0x59636e;
   const b = BOUND, w = b.x1 - b.x0, d = b.z1 - b.z0, cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
   B.push([w, 1.6, 0.25, cx, 0.8, b.z0, WALL], [w, 1.6, 0.25, cx, 0.8, b.z1, WALL], [0.25, 1.6, d, b.x0, 0.8, cz, WALL], [0.25, 1.6, d, b.x1, 0.8, cz, WALL]);
-  B.push([14, 4, 9, 56, 2, ZS - 40, 0xe6dccb], [14.6, 0.5, 9.6, 56, 4.25, ZS - 40, 0xb5483c]);                     // 辦公室（紅屋頂）
+  B.push([14, 4, 9, 56, 2, ZN - 40, 0xe6dccb], [14.6, 0.5, 9.6, 56, 4.25, ZN - 40, 0xb5483c]);                     // 辦公室（紅屋頂）
   B.push([3.6, 0.3, 30, XB2 + 5.6, 4.6, RAMP.up0 + 15, 0x9aa3ad]);   // 車棚：夾在坡道旁黃黑塊（外緣 XB2+3.55）與大客車（西緣 XA1−5.95）中間   // 坡道旁的車棚（位置跟著坡道車道 XB2 走；車道間距改過之後不能再壓到車道）                                                            // 坡道旁的車棚
-  for (const px of [XB2 + 4.2, XB2 + 7.0]) for (const pz of [RAMP.up0 + 1, RAMP.dn1 - 1]) B.push([0.3, 4.5, 0.3, px, 2.25, pz, POST]);
-  // 開的那台（北上）的左邊（中間空地、東邊車道西側）停一排三台大客車（使用者：停在開的那台的左側；照片能停兩輛以上）；停著的別台大客車：跟玩家開的那台教練車用同一個模型（長一模一樣、有透明車窗、座位、方向盤、踏板、後照鏡、門），只有顏色不同、沒有司機（使用者）
-  for (const [px, pz, c] of [[54, ZN + 8, 0x2a62c9], [58, ZN + 8, 0xc9452f], [54, ZN + 24, 0x2a62c9], [58, ZN + 40, 0xe9e9e4], [XA1 - 4.7, Z0 + 10, 0x3a9b6a], [XA1 - 4.7, Z0 + 21.5, 0x2a62c9], [XA1 - 4.7, Z0 + 33, 0xe9e9e4]]) {
+  for (const px of [XB2 + 4.2, XB2 + 7.0]) for (const pz of [RAMP.up0 + 1, RAMP.up0 + 29]) B.push([0.3, 4.5, 0.3, px, 2.25, pz, POST]);   /* 車棚頂 z 從坡道起點起算 30 公尺，後面的柱子要在頂下面（原本在 dn1 - 1 = 起點 + 31，跑到外面去；使用者） */
+  // 開的那台（南上）的左邊（中間空地、東邊車道西側）停一排三台大客車（使用者：停在開的那台的左側；照片能停兩輛以上）；停著的別台大客車：跟玩家開的那台教練車用同一個模型（長一模一樣、有透明車窗、座位、方向盤、踏板、後照鏡、門），只有顏色不同、沒有司機（使用者）
+  for (const [px, pz, c] of [[54, ZS + 14, 0x2a62c9], [58, ZS + 14, 0xc9452f], [54, ZS + 30, 0x2a62c9], [58, ZS + 46, 0xe9e9e4], [XA1 - 4.7, Z0 + 10, 0x3a9b6a], [XA1 - 4.7, Z0 + 21.5, 0x2a62c9], [XA1 - 4.7, Z0 + 33, 0xe9e9e4]]) {
     const r = buildBus({ ...SCHOOL_BUS, paint: c, band: c }, { parent: group, driver: false, noCabin: true });
     r.mesh.position.set(px, 0, pz + 2.0); r.mesh.rotation.y = PI;   // 車頭朝 -z；模型原點在後軸，車身中心在 +2.0
     coachRigs.push(r);
@@ -733,16 +743,18 @@ const lampMats = [basic(0x3a0808), basic(0x3a2f05), basic(0x06361a)];
   for (const [px, pz] of []) {   // 場地裡不放樹（使用者：這邊沒有樹，進去時右邊那顆也拿掉）
     B.push([0.5, 2.4, 0.5, px, 1.2, pz, 0x6b4a2f], [3.2, 3.2, 3.2, px, 3.8, pz, 0x3f7f3a]);
   }
-  // 紅綠燈：立在停止線前方的右側（往南開，右邊是西邊），面向北邊開過來的車
+  // 紅綠燈：立在停止線前方的右側（往北開，右邊是西邊），面向南邊開過來的車
   // 橫式的燈（照片：紅綠燈掛在路上方的橫桿上，三顆燈左右排，旁邊有秒數）：由駕駛看過去由左到右是紅、黃、綠
-  { const q0 = LPt(0, 17), cc = [...PIECES.jogB, ...PIECES.b2].find((p) => p[1] >= q0[1]) ?? q0, LPs = (u, a2) => { const q = LPt(u, a2); return [q[0] + (cc[0] - q0[0]), q[1]]; };   // 燈桿位置：往前 17 公尺那一點的車道中心（左偏之後車道已經往東移，直接沿停止線方向延伸會落在白線上）
-    const [px, pz] = LPs(-4.6, 17); B.push([0.25, 6, 0.25, px, 3, pz, POST]);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.18, 0.18), lambert(POST)), [ax, az] = LPs(-2.1, 17); arm.position.set(ax, 5.9, az); arm.rotation.y = LP[2]; group.add(arm);
-    const box = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.85, 0.5), lambert(0x1c1f24)), [bx, bz] = LPs(-1.7, 17); box.position.set(bx, 5.4, bz); box.rotation.y = LP[2]; group.add(box);
-    const sphere = new THREE.SphereGeometry(0.3, 12, 8);
-    lampMats.forEach((m, k) => { const l = new THREE.Mesh(sphere, m); const [lx, lz] = LPs(-1.0 - k * 0.7, 16.7); l.position.set(lx, 5.4, lz); group.add(l); });
+  { const LA = 10, q0 = LPt(0, LA), cc = [...PIECES.jogB, ...PIECES.b2].find((p) => p[1] >= q0[1]) ?? q0, LPs = (u, a2) => { const q = LPt(u, a2); return [q[0] + (cc[0] - q0[0]), q[1]]; };   // 燈桿位置：往前 17 公尺那一點的車道中心（左偏之後車道已經往東移，直接沿停止線方向延伸會落在白線上）
+    const [px, pz] = LPs(-4.6, LA); B.push([0.25, 5.4, 0.25, px, 2.7, pz, POST, 0.12]);
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 5.0, 8).rotateZ(PI / 2), lambert(POST)), [ax, az] = LPs(-2.1, LA); arm.position.set(ax, 5.3, az); arm.rotation.y = LP[2]; group.add(arm);
+    const box = new THREE.Mesh(boxGeo([[4.05, 1.35, 0.55, 0, 0, 0, HOUSING, 0.16]]), vcMat), [bx, bz] = LPs(-1.7, LA); box.position.set(bx, 4.8, bz); box.rotation.y = LP[2]; group.add(box);
+    // 燈面是平的圓形貼在燈箱前面，上面一小片遮陽罩（使用者：紅綠燈全部用平面）
+    const disc = new THREE.CircleGeometry(0.48, 28), dark = lambert(HOUSING);
+    lampMats.forEach((m, k) => { const l = new THREE.Mesh(disc, m); const [lx, lz] = LPs(-0.5 - k * 1.2, LA - 0.29); l.position.set(lx, 4.8, lz); l.rotation.y = LP[2] + PI; group.add(l);
+      const v = new THREE.Mesh(boxGeo([[1.05, 0.08, 0.24, 0, 0, 0, HOUSING, 0.035]]), vcMat), [vx, vz] = LPs(-0.5 - k * 1.2, LA - 0.4); v.position.set(vx, 5.4, vz); v.rotation.y = LP[2]; group.add(v); });
     lightCv.width = 64; lightCv.height = 64;
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshBasicMaterial({ map: lightTex, transparent: true })), [sx, sz] = LPs(-1.7, 16.36); sign.position.set(sx, 5.4, sz); sign.rotation.y = LP[2] + PI; group.add(sign); }
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), new THREE.MeshBasicMaterial({ map: lightTex, transparent: true })), [sx, sz] = LPs(-1.7, LA - 0.292); sign.position.set(sx, 4.8, sz); sign.rotation.y = LP[2] + PI; group.add(sign); }   // 秒數蓋在中間黃燈的燈面上（紅燈、綠燈時黃燈不亮，使用者）
   // 平交道：兩側各一支交叉形標誌
   const board = lambert(0xf2f2f2);
   for (const [px, pz] of [[XA1 + 4.2, RAIL.stop - 0.5], [XA1 - 4.2, RAIL.z1 - 1.5]]) {
@@ -762,15 +774,15 @@ const HIDDEN = 4;                       // 右彎：不用打方向燈、不扣�
 const NOSHOW = new Set([4, 5, 10]);      // 不顯示成項目的：右彎、兩個左彎（左彎要打左燈、沒打還是扣分，只是畫面上不算關卡）
 const shown = (k) => { let n = 1; for (let i = 0; i < k; i++) if (!NOSHOW.has(i)) n++; return n; };   // 畫面上的第幾項
 const vis = (k) => { while (k < ITEMS.length - 1 && NOSHOW.has(k)) k++; return Math.min(k, ITEMS.length - 1); };   // 目前或之後第一個要顯示的項目
-// 北端的右彎（索引 4）不算項目（使用者說的）；兩個左彎（索引 5、10）也不算項目，但仍要打左燈，所以判斷照舊，只是畫面上的名稱、編號、總數、目標位置都跳到下一個要顯示的項目
+// 南端的右彎（索引 4）不算項目（使用者說的）；兩個左彎（索引 5、10）也不算項目，但仍要打左燈，所以判斷照舊，只是畫面上的名稱、編號、總數、目標位置都跳到下一個要顯示的項目
 export const ITEMS = ['曲線進退', '路邊停車', '曲巷調頭', '倒車入庫', '右彎', '左彎', '直線換檔', '狹橋', '紅綠燈', '上坡起步', '左彎', '鐵路平交道', '行人穿越道', '終點線'];
-const NTOP = PIECES.north.reduce((m, p) => (p[1] < m[1] ? p : m)), SBOT = PIECES.south.reduce((m, p) => (p[1] > m[1] ? p : m));
+const SPT = PIECES.south.reduce((m, p) => (p[1] < m[1] ? p : m)), NPT = PIECES.north.reduce((m, p) => (p[1] > m[1] ? p : m));
 // 各項目的位置（指示箭頭與小地圖用）
-const TARGET = [W(S.x0, S.z), [PARK.x0 + 2, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx, ALLEY.z], [GARAGE.x0 + 4, GZ], [RB_END[0], RB_END[1]], [NTOP[0], NTOP[1]], [XB1, GEAR.z0], [XB1, BRIDGE.z0], [XB1, LIGHT_Z], [XB2, RAMP.up0 + 9], [SBOT[0], SBOT[1]], [XA1, RAIL.stop], [XA1, XWALK.stop], [XA1, FINISH]];
+const TARGET = [W(S.x0, S.z), [PARK.x0 + 2, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx, ALLEY.z], [GARAGE.x0 + 4, GZ], [RB_END[0], RB_END[1]], [SPT[0], SPT[1]], [XB1, GEAR.z0], [XB1, BRIDGE.z0], [XB1, LIGHT_Z], [XB2, RAMP.up0 + 9], [NPT[0], NPT[1]], [XA1, RAIL.stop], [XA1, XWALK.stop], [XA1, FINISH]];
 // 按 Backspace 回到這一項的起點（後軸位置與朝向）
-const RESET = [[XA1, START.z, PI], [XA2, PARK.z1 + 16, PI], [XA2, PARK.z0 - 2, PI], [XA2, ALLEY.z - 8, PI], [XA2, GZ0 - 10, PI], RB_END, [XB1, NEND[1] + 2, 0], [XB1, BRIDGE.z0 - 8, 0], [XB1, LIGHT_Z - 14, 0], [XB2, RAMP.up0 - 7, 0], [XB2, RAMP.dn1 + 6, 0], [XA1, RAIL.stop + 10, PI], [XA1, XWALK.stop + 10, PI], [XA1, START.z, PI]];
+const RESET = [[XA1, START.z, PI], [XA2, PARK.z1 + 16, PI], [XA2, PARK.z0 - 2, PI], [XA2, ALLEY.z - 8, PI], [XA2, GZ0 - 10, PI], RB_END, [XB1, SEND[1] + 2, 0], [XB1, BRIDGE.z0 - 8, 0], [XB1, LIGHT_Z - 14, 0], [XB2, RAMP.up0 - 7, 0], [XB2, RAMP.dn1 + 6, 0], [XA1, RAIL.stop + 10, PI], [XA1, XWALK.stop + 10, PI], [XA1, START.z, PI]];
 {
-  const LABEL = [W(S.x0 + 3, S.z + 6), [PARK.x1 + 3.5, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx - 7, ALLEY.z + 7], [GARAGE.x0 + 6, GARAGE.z0 - 3.5], [RB_END[0] + 6, RB_END[1]], [NTOP[0], NTOP[1] - 6], [XB1 - 5, GEAR.z0 + 6], [XB1 - 5, BRIDGE.z0], [XB1 - 5, LIGHT_Z - 4], [XB2 - 5, RAMP.up0], [SBOT[0], SBOT[1] + 6], [XA1 + 6, RAIL.stop + 2], [XA1 + 6, XWALK.stop + 2], [XA1 + 6, FINISH + 4]];
+  const LABEL = [W(S.x0 + 3, S.z + 6), [PARK.x1 + 3.5, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx - 7, ALLEY.z + 7], [GARAGE.x0 + 6, GARAGE.z0 - 3.5], [RB_END[0] + 6, RB_END[1]], [SPT[0], SPT[1] - 6], [XB1 - 5, GEAR.z0 + 6], [XB1 - 5, BRIDGE.z0], [XB1 - 5, LIGHT_Z - 4], [XB2 - 5, RAMP.up0], [NPT[0], NPT[1] + 6], [XA1 + 6, RAIL.stop + 2], [XA1 + 6, XWALK.stop + 2], [XA1 + 6, FINISH + 4]];
   ITEMS.forEach((name, k) => {
     if (NOSHOW.has(k)) return;
     const cv = document.createElement('canvas');
@@ -886,7 +898,7 @@ const bodyIn = (r, m = 0.8) => corners.slice(2).every(([x, z]) => x > r.x0 - m &
 
 // 轉彎要打方向燈的路口：圓形範圍 [中心 x, z, 半徑, 名稱]。在範圍裡往前開、轉了 40 度以上，就要打那一邊的燈（進入範圍前 4 秒到離開之間打過就算）
 const TURNS = [[...W(5, 5), 9, '曲線進退入口'], [XA2, ALLEY.z, 8, '曲巷出入口'], [XA2, GZ, 7, '車庫出口']];
-// 停止線（往北開）：停車時車頭不可以超過
+// 停止線（往南開）：停車時車頭不可以超過
 const STOPS = { 11: [RAIL.stop, '平交道'], 12: [XWALK.stop, '行人穿越道'] };
 
 export function updateSchool(dt) {
@@ -919,8 +931,8 @@ export function updateSchool(dt) {
   else if (bus.v > 0.3) st.reversing = false;
 
   // 在哪一段車道上
-  const onA2 = Math.abs(x - XA2) < 4.5 && z < ZJ, onA1 = Math.abs(x - XA1) < 4 && z > FINISH + 4 && z < SZ + 6;
-  const onB1 = Math.abs(x - XB1) < 4 && z > NEND[1] - 6 && z < 40, onB2 = Math.abs(x - XB2) < 4 && z > JB0 + JOG_LEN - 3 && z < ZS;
+  const onA2 = Math.abs(x - XA2) < 4.5 && z < ZJ, onA1 = Math.abs(x - XA1) < 4 && z > FINISH + 4 && z < NZ + 6;
+  const onB1 = Math.abs(x - XB1) < 4 && z > SEND[1] - 6 && z < 40, onB2 = Math.abs(x - XB2) < 4 && z > JB0 + JOG_LEN - 3 && z < ZN;
   const cur = school.cur, onRamp = onB2 && faz > RAMP.up0 && z < RAMP.dn1, onRail = onA1 && faz < RAIL.z0 && z > RAIL.z1;
 
   // 熄火：一般 8 分；坡道上 16 分；換檔測試區與平交道上 32 分
@@ -998,7 +1010,7 @@ export function updateSchool(dt) {
     if (st.parked && x < XA2 + 1.3) { if (st.sig.L < st.parkT) pen(32, '駛出停車格未打方向燈'); advance(); }
     else if (!st.parked && onA2 && z < PARK.z0 - 8.5) { pen(32, `漏考：路邊停車（${st.dbg ?? '沒進格子'}）`, 'skip1'); advance(); }
   } else if (cur === 2) {
-    // 曲巷調頭：右轉進直巷，到底左轉進北段，倒車直直退到南段，再左轉從直巷出來
+    // 曲巷調頭：右轉進直巷，到底左轉進南段，倒車直直退到北段，再左轉從直巷出來
     const a = ALLEY;
     if (x > a.cx - a.half && z < a.z - a.half - 1) st.armN = true;
     if (st.armN && x > a.cx - a.half && z > a.z + a.half + 1) st.armS = true;
@@ -1013,14 +1025,14 @@ export function updateSchool(dt) {
       if (st.rev > 1) pen(16, '倒車入庫倒車超過 1 次');
     }
     if (st.parked && x < XA2 + 2) advance();
-    else if (!st.parked && z < ZN + 1) { pen(32, `漏考：倒車入庫（${st.dbg ?? '沒進車庫'}）`, 'skip3'); advance(); }
+    else if (!st.parked && z < ZS + 1) { pen(32, `漏考：倒車入庫（${st.dbg ?? '沒進車庫'}）`, 'skip3'); advance(); }
   } else if (cur === 4) {
-    // 右彎：北端半圓前面的右彎
-    if (st.bendT === null && z < ZN + 4) st.bendT = t;
+    // 右彎：南端半圓前面的右彎
+    if (st.bendT === null && z < ZS + 4) st.bendT = t;
     if (z < RB_END[1] + 0.5 && x > XA2) { if (!signaled('R', st.bendT ?? t)) pen(32, '右彎未打方向燈'); st.bendT = null; advance(); }
   } else if (cur === 5) {
-    // 左彎：北端的半圓，回正之後才是換檔的起點
-    if (onB1 && z > NEND[1] + 1 && fz > 0.9) { if (!signaled('L', st.itemT) || t - st.sig.L > 1.5) pen(32, '左彎未打方向燈'); advance(); }   // 中途跳掉要補打，沒補打視為沒打
+    // 左彎：南端的半圓，回正之後才是換檔的起點
+    if (onB1 && z > SEND[1] + 1 && fz > 0.9) { if (!signaled('L', st.itemT) || t - st.sig.L > 1.5) pen(32, '左彎未打方向燈'); advance(); }   // 中途跳掉要補打，沒補打視為沒打
   } else if (cur === 6) {
     // 換檔穩定測試：連續換兩個檔位（原本在 1 檔要到 3 檔，原本在 2 檔要到 4 檔），依序換、離合器接上才算
     if (!(onB1 && z >= GEAR.z0) && eng.gear !== 'N' && eng.gear !== 'R') st.lastGear = +eng.gear;   // 進去之前最後掛的檔位（使用者：快過白線時就可以從 1 換 2，進去前是 1 就算 1、是 2 就算 2）
@@ -1052,8 +1064,8 @@ export function updateSchool(dt) {
     if (st.neutT > 0.8) pen(32, '下坡放空檔行駛', 'neutral', 9999);
     if (onB2 && z > RAMP.dn1) advance();
   } else if (cur === 10) {
-    // 左彎：南端的半圓
-    if (onA1 && z < SZ + 4 && fz < -0.8) { if (!signaled('L', st.itemT) || t - st.sig.L > 1.5) pen(32, '左彎未打方向燈'); advance(); }   // 中途跳掉要補打，沒補打視為沒打
+    // 左彎：北端的半圓
+    if (onA1 && z < NZ + 4 && fz < -0.8) { if (!signaled('L', st.itemT) || t - st.sig.L > 1.5) pen(32, '左彎未打方向燈'); advance(); }   // 中途跳掉要補打，沒補打視為沒打
   } else if (cur === 11) {
     // 鐵路平交道：車速降到 15 公里以下，在停止線前停車察看；在平交道上不可以換檔
     if (faz < RAIL.stop + 12 && faz > RAIL.stop && kmh > 15) pen(16, '接近平交道未減速', 'railfast', 9999);
@@ -1084,8 +1096,8 @@ export function updateSchool(dt) {
     school.light = u < 0 ? 'g' : u < 2 ? 'y' : u < 17 ? 'r' : 'g';
     school.lightSec = u < 0 ? 0 : school.light === 'y' ? 0 : Math.ceil((school.light === 'r' ? 17 : 40) - u); }
   { const key = school.light + school.lightSec;
-    if (key !== lightShown) { lightShown = key; const g = lightCv.getContext('2d'); g.clearRect(0, 0, 64, 64); if (school.lightSec > 0) { g.fillStyle = '#0b0d10'; g.beginPath(); g.arc(32, 32, 31, 0, 2 * PI); g.fill(); g.fillStyle = school.light === 'r' ? '#ff3b3b' : '#35ff7a'; g.font = 'bold 36px monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(school.lightSec), 32, 34); } lightTex.needsUpdate = true; } }
-  const on = 'ryg'.indexOf(school.light), ON = [0xff2a2a, 0xffc400, 0x2cff70], OFF = [0x3a0808, 0x3a2f05, 0x06361a];
+    if (key !== lightShown) { lightShown = key; const g = lightCv.getContext('2d'); g.clearRect(0, 0, 64, 64); if (school.lightSec > 0) { g.fillStyle = '#' + LAMP_OFF[1].toString(16).padStart(6, '0'); g.beginPath(); g.arc(32, 32, 31, 0, 7); g.fill(); drawLedRound(g, String(school.lightSec), school.light === 'r' ? '#ff4030' : '#00e8a8'); } lightTex.needsUpdate = true; } }
+  const on = 'ryg'.indexOf(school.light), ON = LAMP_ON, OFF = LAMP_OFF;
   lampMats.forEach((m, k) => m.color.setHex(k === on ? ON[k] : OFF[k]));
 }
 
@@ -1109,7 +1121,7 @@ export function schoolInfo() {
   else if (cur === 5) hint = '打左燈，沿半圓左彎';
   else if (cur === 6) hint = '連續換 2 個檔位（1→3、2→4）';
   else if (cur === 7) hint = '減速，輪子走進黑管中間';
-  else if (cur === 8) hint = school.light === 'r' ? '紅燈停' : school.light === 'y' ? '黃燈，準備停' : school.lightSec > 0 && school.lightSec <= 5 ? '綠燈行，可以停' : '綠燈行';
+  else if (cur === 8) hint = school.light === 'r' ? '紅燈停' : school.light === 'y' ? '黃燈，準備停' : school.lightSec > 0 && school.lightSec <= 5 ? '綠燈剩不到 5 秒，可以停' : '綠燈行';
   else if (cur === 9) hint = st.rampStop === true ? (faz < RAMP.up1 ? '離合器放到車身抖，再放煞車' : '下坡不要放空檔') : '輪子走黑管中間，前輪停在兩條白線間';
   else if (cur === 10) hint = '打左燈，沿半圓左彎';
   else if (cur === 11) hint = '減速到 15 以下，停線前再通過';

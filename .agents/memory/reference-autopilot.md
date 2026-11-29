@@ -1,123 +1,48 @@
-# 自動駕駛（目前只是測試用，之後要做成遊戲功能）
+# 自動駕駛（FSD）：做法、用法、限制（現況：2026-11-30）
 
-2026-11-27 使用者要求把測試用的自動駕駛記下來，之後會做成遊戲裡的功能（例如示範路線）。先存目前用的版本，各關卡之後再細調。
+程式在 `js/autopilot.js`（`installAutopilot`，主控台用 `__sim.ap`）。**只有駕訓班關卡有**；一般關卡沒有（`__sim.hold(lat)` 只是測試用的沿路直走，不會轉彎停站）。
 
-## 現況
-- 遊戲裡還沒有這個功能。目前只在主控台測試時用，程式貼在主控台執行（不在 `js/` 裡）。
-- 城市關卡：用 `js/main.js` 裡的 `__sim.hold(lat)`。每格呼叫一次再 `step(1)`，沿著目前這條路走，保持離中線 lat 公尺（右側為正）。只會沿路直走，不會轉彎、不會停站。
-- 駕訓班：用下面的「路線追蹤」，沿一串場地座標的點走，能前進也能倒車。整條 14 項都跑過，照設計的走法不壓線（2026-11-13 的配置）。
+## 遊戲裡的 FSD 按鈕（駕訓班才顯示，視角與校正中間）
+- 按下去從「目前進行到的項目」接著自動開（`ap.fsdRun`，照真實時間，`pace` 1）；再按一次關掉，車還在動會先踩煞車再交還玩家（油門、煞車、離合器、方向歸零；離合器在轉速估算 <900 時先踩著免得熄火）。結算、離開時自動停。
+- 冷啟動也能開：引擎沒發動時先發動、放手煞車、打左燈等 0.5 秒再起步。
+- 遊戲暫停（左上 II）再繼續：FSD 等著、繼續後接著開，重新開始或離開才結束。FSD 自己的暫停（再按一次）會沿原路線慢慢把車停下來（`app.fsdPause`，期間停下來／熄火不扣分）；繼續時每個動作（`follow`、`wait`、`idle`、`waitGreen`）有編號，前面的略過、停住那個從目前位置接著追（`fsdSave`、`fsdSkip`、`curIdx/curLen`）；項目變了就從該項目開頭。交還時在坡上拉手煞車。
+- 從中途開始只是依項目編號接上各段路線，車子不在該段起點附近可能走歪。
+- 紅綠燈：`waitGreen` 等綠燈剩 8 秒以上才起步；下坡不踩油門。
+- 手機實機沒測。
 
-## 做法與限制（做成正式功能前要處理）
-- **不經過引擎**：每格直接設 `bus.v`（指定車速），只用 `input.drag` 轉向。所以沒有離合器、換檔、油門，熄火與平順度的判定也測不到。換檔測試是直接改 `eng.gear`。做成正式功能時要改成真的踩踏板、換檔。
-- **轉向是純追蹤（pure pursuit）**：在路線上找離追蹤點 Ld 公尺遠的點，算出它在車身左右的偏移 l、距離 d，前輪角 = atan(2 × 軸距 6 × (−l) ÷ d²)，再依 `bus.js` 的轉向公式反推 `input.drag = (|角度| × (1 + 車速 × 0.045) ÷ 0.85) ^ (1 ÷ 1.15)`，加回正負號。倒車用同一條公式。
-- **追蹤點**：`off = 0` 追後軸；沿著車道中線過彎時用 `off = 3`（前後軸中間），只追後軸的話車頭會甩出去。停車前的最後一段要改回追後軸，不然會提早停。
-- **結束條件**：最後一點距離 0.5 公尺內，或最後一點已經在車後（往前時）／車前（倒車時），不然會繞圈。結束後踩煞車停 50 格。
-- **一次跑太長會逾時**：瀏覽器分析工具 45 秒就斷，整條路線要分段跑。
-- **路線都是手寫的座標**：場地一改就要重算。駕訓班的東側項目用「原本的 z − D」寫（D = 100 −（起點後軸 z − 12），約 30），曲線進退用 `SFRAME.W()` 轉成場地座標，車道上的段落用 `CENTER` 取一段（`seg`），所以只要 school.js 的結構沒變，大部分會跟著動。
-- **方向燈**：要自己在轉彎前呼叫 `sig('L')`／`sig('R')`，不然會被扣分。
+## 換關與停止（2026-11-30 修過，別改回去）
+- 換關卡時 `loadLevel` 呼叫 `ap.resetFsd()`：`gen` 加一、把旗標、FSD 與倍速按鈕、油門／煞車／離合器全清掉。舊的那一輪（還在等待中的非同步函式）靠 `ap.chk()` 結束：`chk()` 發現 `runGen !== gen` 就丟 `'fsd-abort'`，`fsdRun` 的 finally 看到是被中止就直接 return、不碰新關卡的狀態。**`chk()` 要放在每個會動遊戲狀態的地方之前**：`steps` 開頭、每一格、睡醒之後、暫停等待迴圈裡與跳出之後、`hud`、`follow` 迴圈、`_wait`、`waitGreen`。漏掉會出現殘留（方向燈、煞停 −10 元）。
+- 還給玩家的輸入：`input.drag` 要設 `null`（不是 0），不然鍵盤左右轉失效。
+- 測換關一定要「開著暫停選單等 2 秒以上」再選關，立刻點測不到暫停等待那條路。
+- `hud()` 每格把引擎轉速墊到至少 600：真實時間下主迴圈偶爾多推一大格（dt 最多 0.05），轉速一格掉兩百多轉會熄火（使用者回報「4 倍跑一陣子切 2 倍，曲線最裡面熄火」，用快速模式整條跑是 0 次熄火，真實時間沒能重現）。
+- 路線微調參數（都在 `autopilot.js`，改完要重跑整條 100 分）：`revDx` 0.6（S 彎倒退出來整條往右挪）、`alleyDx` 0.4（曲巷右轉出口往右挪；0.8 會壓線）、`garageLd` 1.8（倒車入庫追蹤前視距離；2.5 偏 5 度、1.2 偏 1 度、0.8 追不上）。
 
-## 共用程式（先貼這段）
+## 路線（`begin()` 之後依序呼叫，結果看 `ap.out`、`ap.hits`）
+`begin()`（開關卡、發動、打左燈）→ `runS()`（曲線進退）→ `runPark()` → `runAlley()` → `runGarage()`（= `runGarageIn()` 倒車進去停妥 ＋ `runGarageOut()`）→ `runSouthGear()`（右彎、**南端**半圓、換檔、狹橋、紅綠燈）→ `runFinish()`（左偏、坡道、**北端**半圓、平交道、穿越道、終點）。
+- 路線座標都由 `school.js` 的 `LAYOUT`、`SFRAME` 與 `this.seg(xa, za, xb, zb)`（沿 `CENTER` 取一段）算出來，場地改了會跟著動。**凡是寫死的車道座標（`XB1`、`XB2`、`XA1`）都要檢查是不是還在車道中線上，能用 `seg()` 就用**（2026-11-29 紅綠燈後左偏改了之後，寫死 `XB1` 的直線壓白線，FSD 失敗）。
+- 起點進曲線進退前先靠車道左側 1.6 公尺再右轉進入口（右燈在往左靠之前就打）。
+- 方向燈：自動熄滅規則見 reference-driving-model.md；FSD 在路邊停車開頭打的左燈用 `ap.sigOff()` 在回正後關掉；右彎不打燈（提示「直行，右彎不用打方向燈」）；曲線進退倒車退到最後半圓回到入口直線才打右燈、出來打左燈；路邊停車、倒車入庫倒車前打右燈。倒車退出的路線往外挪 `ap.bowD`（−0.75，後輪離黑管最近約 0.35）。
+
+## 驗證整條路線（改場地後一定要跑；不要只用自己寫的追蹤腳本）
 ```js
-const s = __sim, PI = Math.PI;
-const M = await import('./js/school.js');          // 駕訓班才需要：CENTER（車道中線）、SFRAME（曲線進退座標）、START
-window.__ap = {
-  // 圓弧上的點：圓心 c、半徑 r、從角度 a0 到 a1
-  arc(c, r, a0, a1, n = 30) { const p = []; for (let k = 0; k <= n; k++) { const a = a0 + (a1 - a0) * k / n; p.push([c[0] + Math.cos(a) * r, c[1] + Math.sin(a) * r]); } return p; },
-  // 把折線切成每 step 公尺一點
-  dense(pts, step = 0.5) { const o = [pts[0]]; for (let k = 0; k + 1 < pts.length; k++) { const [ax, az] = pts[k], [bx, bz] = pts[k + 1], n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / step)); for (let i = 1; i <= n; i++) o.push([ax + (bx - ax) * i / n, az + (bz - az) * i / n]); } return o; },
-  // 沿 path（場地座標）開到終點。dir = 1 前進、-1 倒車；speed 公尺／秒；Ld 追蹤距離；off 追蹤點在後軸前方幾公尺
-  follow(path, dir, speed = 1.5, Ld = 3, off = 0, maxSteps = 5000) {
-    const P = this.dense(path); let idx = 0, n = 0;
-    while (n++ < maxSteps) {
-      const b = s.bus, fx = Math.sin(b.h), fz = Math.cos(b.h), x = b.x - s.OX + fx * off, z = b.z - s.OZ + fz * off;
-      while (idx < P.length - 1 && Math.hypot(P[idx][0] - x, P[idx][1] - z) < Ld) idx++;
-      const [tx, tz] = P[idx], dx = tx - x, dz = tz - z, d = Math.hypot(dx, dz);
-      if (idx === P.length - 1 && (d < 0.5 || (dx * fx + dz * fz) * dir < 0.3)) break;
-      const l = dx * fz - dz * fx, delta = Math.atan(2 * 6 * (-l) / (d * d));
-      s.input.drag = Math.sign(delta) * Math.min(1, (Math.abs(delta) * (1 + speed * 0.045) / 0.85) ** (1 / 1.15));
-      b.v = dir * speed; const before = s.school.log.length; s.step(1);
-      if (s.school.log.length > before) (window.__hits ||= []).push([s.school.log.at(-1).text, +(b.x - s.OX).toFixed(1), +(b.z - s.OZ).toFixed(1)]);
-    }
-    s.input.brake = 1; s.bus.v = 0; s.input.drag = 0; s.step(50); s.input.brake = 0;
-  },
-  sig(side) { if (s.bus.signal !== side) s.setSignal(side); },
-  pos() { return [+(s.bus.x - s.OX).toFixed(1), +(s.bus.z - s.OZ).toFixed(1), +s.bus.h.toFixed(2)]; },
-};
-// 從車道中線 CENTER 取一段：從離 (xa, za) 最近的點到離 (xb, zb) 最近的點（整圈是環形，會繞過接點）
-window.__seg = (xa, za, xb, zb) => { const C = M.CENTER, near = (x, z) => C.reduce((bi, p, i) => Math.hypot(p[0] - x, p[1] - z) < Math.hypot(C[bi][0] - x, C[bi][1] - z) ? i : bi, 0); const i = near(xa, za), j = near(xb, zb); return (i <= j ? C.slice(i, j + 1) : C.slice(i).concat(C.slice(0, j + 1))).map(p => [p[0], p[1]]); };
-// 每一段結束時記下位置、目前項目、分數、這段的扣分
-window.__out = []; window.__mark = (n) => __out.push([n, __ap.pos(), s.school.cur, s.school.score, (window.__hits || []).splice(0)]);
-window.__wait = (n) => { s.input.brake = 1; s.bus.v = 0; s.step(n); s.input.brake = 0; };
-window.__D = 100 - (M.START.z - 12);
+const ap = __sim.ap; ap.pace = 0; ap.fsdOn = false; await ap.begin();
+for (const st of ['runS','runPark','runAlley','runGarage','runSouthGear','runFinish']) { ap.stage = 0; ap.stepNo = 0; ap.fsdSkip = 0; await ap[st](); }
 ```
+- 放在 async 函式裡**不要 await**（整條約 10 秒、工具單次 45 秒會逾時），再輪詢；之後讀 `__sim.school.score` 與 `__sim.school.log`。要 100 分、沒有扣分、`ISSUES` 為空才算過。
+- 瀏覽器分頁被 45 秒逾時卡住後狀態會怪，開新分頁再測。
 
-## 駕訓班整條路線（分四段貼，2026-11-13 的配置）
-開始前：`await s.startLevel(LEVELS.findIndex((L) => L.school))`（駕訓班現在是第 1 關），再讓引擎直接運轉：`s.eng.on = true; s.eng.rpm = 600; s.bus.hand = false; s.step(5); __ap.sig('L'); s.bus.v = 0.6; s.step(40);`。
+## 示範給使用者看
+- `ap.pace = 16` 是真實時間（每秒 60 格，虛擬時鐘；示範期間主迴圈暫停推模擬 `window.__apOwnT`，不然會兩倍速重複推、路線走歪）；`ap.timeScale` 可加速測試。
+- 不 await 整條，分次輪詢。**先 `await ap.begin(); await ap.runS(); runPark(); runAlley(); runGarageIn()` 停在倒車入庫裡，使用者說 ok 才 `runGarageOut()`、`runSouthGear()`、`runFinish()`**（使用者規矩，見 feedback-user-preferences.md）。
 
-```js
-// 第 1 段：起點 → 左偏 → 曲線進退前進、倒車退出 → 接路邊停車那條路
-const A = (c, r, a0, a1) => __ap.arc(c, r, a0, a1), { W, S } = M.SFRAME;
-const sPath = [[S.x0 + 0.65, 0], [S.x, 0], ...A(S.c1, S.rc, PI / 2, -PI / 2), ...A(S.c2, S.rc, PI / 2, 1.5 * PI), [S.x + 6, S.endZ]].map((p) => W(...p));
-const arc = A([12.4, 12], 12, PI, 1.5 * PI).map((p) => W(...p)), p0 = W(0.4, 12);   // 從斜線右轉進去：後軸靠右 0.4、半徑 12
-__ap.follow([...__seg(36, M.START.z - 2, ...W(0, 18)), W(0.4, 15), p0], 1, 1.5, 3, 0); __ap.sig('R'); s.step(30);
-__ap.follow([p0, ...arc, ...sPath], 1); __mark('s-fwd');
-__ap.follow([...[...sPath].reverse(), ...[...arc].reverse(), W(0.4, 14)], -1); __mark('s-back');
-__ap.follow(__seg(...W(0, 8), 26, 40 - __D), 1, 2, 3, 3); __mark('to-A2');
-```
+## 做法與限制
+- **不經過引擎踩踏板的物理**：每格直接設 `bus.v`（指定車速），只用 `input.drag` 轉向；`ap.hud(dir, speed)` 每格另外設 `input.clutch／gas`、檔位（依轉速 ≤1750 自動選、倒車 R，換檔會踩離合器並同步排檔桿畫面，強制檔位用 `ap.gearOverride`），讓儀表與踏板看起來像真人在開；引擎轉速由引擎自己算。熄火會自動重新發動。
+- **轉向是純追蹤（pure pursuit）**：在路線上找離追蹤點 Ld 公尺遠的點，算出它在車身左右的偏移 l、距離 d，前輪角 = atan(2 × `dims.wb` × (−l) ÷ d²)，再依 `bus.js` 的轉向公式反推 `input.drag = (|角度| × (1 + 車速 × 0.045) ÷ 0.85) ^ (1 ÷ 1.15)`，加回正負號。倒車用同一條公式。
+- **追蹤點**：`off = 0` 追後軸；沿車道中線過彎用 `off = 3`（前後軸中間），只追後軸車頭會甩出去；停車前最後一段改回追後軸，不然會提早停。追蹤點在後軸前 3 公尺時，起始點要先跳過車後面的點，不然車會直走。
+- `follow()` 從「路線前 30% 裡離車子最近的點」開始追（車子停在路線前段再起步才追得到）。結束條件：最後一點 0.5 公尺內，或已在車後（前進）／車前（倒車），不然會繞圈。
+- **連續開**（`ap.cont = true`）：每段走完不煞車，只有前進↔倒車、項目要求停妥才停；`ap.wait(n)` 先慢慢減速到 0（每格 0.025 m/s，煞車踏板 0.04→0.3，停住後才踩到底，不會被判「煞停太頓」）再停 n 格（`still` 要 0.6 秒，至少 45 格）。坡上起步用 1 檔（2 檔轉速太低會熄火，熄火讓車瞬間停住也會被判煞停太頓）。
+- 倒車入庫後的右彎與半圓進彎前先順車道擺正、慢速進彎；穿越道、終點最後一段降到 1 m/s 免得停過線。`CENTER` 在西邊車道的朝向是 2π 不是 0，用 `Math.abs(h) < 0.1` 找不到點。
 
-```js
-// 第 2 段：路邊停車 → 曲巷調頭 → 倒車入庫
-const A = (c, r, a0, a1) => __ap.arc(c, r, a0, a1), z = (v) => v - __D;
-__ap.follow([[26, z(40)], [26.5, z(20)], [27, z(12.5)]], 1, 1.5, 3, 0);
-__ap.follow([[27, z(12.5)], [27.2, z(15)], [28.2, z(17.5)], [29.6, z(19.5)], [30.6, z(21.2)], [30.75, z(23)], [30.75, z(28)]], -1, 1.2, 2.5); __wait(60); __mark('park-in');
-__ap.sig('L'); __ap.follow([[30.75, z(26)], [30.4, z(23)], [28.5, z(18)], [26.3, z(13)], [26, z(8)], [26, z(4)]], 1); __mark('park-out');
-__ap.sig('R'); __ap.follow([...A([34, z(4)], 8, PI, 1.5 * PI), [37.75, z(-4)], ...A([37.75, z(-11)], 7, PI / 2, 0), [44.75, z(-13.5)]], 1); __mark('alley-north');
-__ap.follow([[44.75, z(-13.5)], [44.75, z(3.5)]], -1, 1.2, 2.5); __mark('alley-south');
-__ap.follow([[44.75, z(3)], ...A([37.75, z(3)], 7, 0, -PI / 2), [34, z(-4)]], 1); __ap.sig('R');
-__ap.follow([...A([34, z(-11)], 7, PI / 2, PI), [26.5, z(-18)], [25, z(-30)], [25, z(-36)]], 1); __mark('alley-out');
-__ap.follow([[25, z(-36)], ...A([31, z(-36)], 6, PI, PI / 2), [38, z(-30)]], -1, 1.2, 2.5); __wait(60); __mark('garage-in');
-__ap.sig('R'); __ap.follow([[38, z(-30)], [31, z(-30)], ...A([31, z(-36)], 6, PI / 2, PI), [25.5, z(-44)], [26, z(-56)]], 1); __mark('garage-out');
-```
-
-```js
-// 第 3 段：北端右彎與半圓 → 直線換檔 → 狹橋 → 紅綠燈
-const ZN = -58 - __D;
-__ap.sig('R'); __ap.follow(__seg(26, ZN + 12, 4, ZN - 30), 1, 2.5, 4, 3); __mark('north');   // 右彎後要改打左燈，半圓才不會被扣分
-const run = (zz, v = 2.5) => __ap.follow(__seg(s.bus.x - s.OX, s.bus.z - s.OZ, 4, zz), 1, v, 4, 3);
-s.input.clutch = 0; s.eng.gear = '1'; run(ZN - 8, 2); s.eng.gear = '2'; run(ZN + 3, 3.5); s.eng.gear = '3'; run(ZN + 28, 5); s.eng.gear = 'N'; __mark('gear');
-run(0, 2); __ap.follow([[4, 0], [4, 14 - 9.2]], 1, 1.5, 3); __mark('at-light');   // 車頭停在停止線（z 14）前
-s.input.brake = 1; s.step(650); s.input.brake = 0;                                   // 等綠燈
-```
-
-```js
-// 第 4 段：左偏 → 坡道 → 南端半圓 → 平交道 → 行人穿越道 → 終點
-const F = M.START.z - 9, RUP = (123 + F) / 2;          // 終點線、上坡起點
-__ap.follow([...__seg(4, 16, 11, 50), [11, RUP + 3.5]], 1, 1.5, 4, 0); __wait(80); __mark('ramp-stop');   // 前輪要在上坡起點後 8～11 公尺
-s.eng.gear = '2'; __ap.follow(__seg(11, RUP + 4, 11, RUP + 40), 1, 2, 4, 3); s.eng.gear = 'N'; __mark('ramp-done');
-__ap.sig('L'); __ap.follow([...__seg(11, RUP + 40, 36, 172), [36, 168.7]], 1, 2.5, 4, 3); __ap.follow([[36, 168.7], [36, 168.65]], 1, 1, 3); __mark('rail-stop');
-__ap.follow([[36, 166], [36, 131.8]], 1, 2, 3); __mark('walk-stop');
-__ap.follow([[36, 131], [36, F + 8.8]], 1, 2, 3); __mark('finish');
-JSON.stringify(__out)   // 看結果；測完要刪 localStorage 的 bus-best2
-```
-
-## 已知的小問題
-- 第 3 段北端那裡沒有在右彎後換左燈，會扣「左彎未打方向燈」。正式做時要在右彎結束（`RB_END`）換燈。
-- 第 4 段坡道停車：之前的版本用追蹤點 off = 3 停在 `RUP + 2`，結果前輪沒進白線範圍；上面改成追後軸停在 `RUP + 3.5`，還沒重跑驗證。
-- 第 3 段的換檔是直接改檔位，扣了「急煞」「換檔測試中熄火」，跟路線本身無關。
-
-## 之後做成功能要決定的事
-- 用途：示範路線給玩家看？還是讓玩家暫時交給電腦開？
-- 要不要真的操作踏板與排檔（看起來像真人在開、離合器與坡道起步也示範得到），還是像現在直接給車速。
-- 每個關卡的路線怎麼存：寫在 `js/school.js`／`js/levels.js` 旁邊，跟場地座標一起改。城市關卡要另外做轉彎與停站。
-
-## 2026-11-27 已搬進程式（js/autopilot.js）
-- 駕訓班的自動駕駛現在在 `js/autopilot.js`，主控台用 `__sim.ap`（不用再貼程式）。方法：`begin()`（開關卡並發動）、`runS()`、`runPark()`、`runAlley()`、`runGarage()`、`runNorthGear()`、`runFinish()`，結果看 `ap.out`（每段的位置、項目、分數、扣分）。路線座標都由 `school.js` 的 `LAYOUT` 與 `SFRAME` 算出來，場地改了會跟著動。
-- 車子換成教練車（軸距 5）：轉向公式用 `dims.wb`。
-- 2026-11-27 新場地整條跑過：曲線進退（前進＋倒車）、路邊停車、曲巷、車庫、北端、換檔、狹橋、紅綠燈、坡道、南端、平交道、穿越道、終點都不壓黑管與白線。剩下的扣分只有直接改檔位造成的熄火與急煞（跟路線無關）。
-- 一次跑太長會逾時：begin 到 runGarage 一次、runNorthGear 一次、runFinish 一次。
-
-## 更新（2026-11-28）：連續開與儀表顯示
-- 現在是「連續開」（`ap.cont = true`）：每段走完不煞車，只有前進↔倒車、項目要求停妥才停（`ap.wait(n)` 先慢慢減速到 0 再停 n 格；`still` 要 0.6 秒，所以至少 45 格）。
-- 每格會呼叫 `ap.hud(dir, speed)` 設定 `input.clutch／gas`、檔位（依轉速 ≤1750 自動選，倒車 R，換檔會踩離合器並同步排檔桿畫面），強制檔位用 `ap.gearOverride`。引擎轉速由引擎自己算。
-- 真正跑給使用者看：`ap.pace = 12～16`，用不 await 的方式啟動（`window.__run = (async () => { await ap.begin(); await ap.runS(); ... })()`），再分次輪詢，單次呼叫不能超過 45 秒；分頁要在前景（背景分頁計時器被降速）。實際速度約真實的六成。
-- `follow()` 起點改成「路線前 30% 裡離車子最近的點」開始追（不然車子停在路線前段再起步會永遠追不到）；`ap.wait()` 煞車是慢慢加的（踏板 0.04→0.3，停住後 0.3→1）；坡上起步用 1 檔、換檔測試速度可以低。整條路線現況 100 分。
+## 之後要決定的事
+- 一般關卡要不要做自動駕駛（要另外做轉彎與停站）。
+- 要不要讓 FSD 真的操作踏板的物理（離合器與坡道起步也示範得到），還是維持現在直接給車速。

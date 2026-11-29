@@ -42,7 +42,7 @@ function loadLevel(n) {
   app.level = n;
   app.school = !!L.school;
   setBusModel(app.school);
-  if (!L.school) setBusSign(n + ' ' + L.names[0] + '－' + L.names.at(-1));   // 路線牌：第幾關當路線號碼，起訖站就是這一關第一站與最後一站
+  if (!L.school) setBusSign((n + 1) + ' ' + L.names[0] + '－' + L.names.at(-1));   // 路線牌：第幾關當路線號碼（駕訓班是第 1 關，市區是 2、3、4；使用者），起訖站就是這一關第一站與最後一站
   setCityVisible(!app.school);
   setSchoolVisible(app.school);
   buildRoute(L);
@@ -60,6 +60,9 @@ function loadLevel(n) {
     const [i0, j0] = ROUTE_NODES[0], road = ROAD_H[j0];
     placeBusAt(i0 * CELL + ROAD_V[i0].half + 24, j0 * CELL + road.half - EDGE - 2.3, Math.PI / 2);
   }
+  Object.assign(zone, { inZone: false, along: 0, lat: 0, dist: 0 });   // 上一關停在站牌的停靠區裡結束時，這個旗標會留著；進駕訓班開車門就被扣「進站未打方向燈」（使用者）
+  app.fsdPause = false; app.fsdRunning = false; Object.assign(app.reach, { hand: null, key: null, t: 0, hold: false });
+  window.__sim?.ap?.resetFsd?.();   // 自動駕駛的暫停存檔與狀態也要清掉，不然上一次留下來的存檔會讓 FSD 從錯的階段開始
   resetRules();
   resetTraffic(L);
   resetPeds(L.peds, L.range);
@@ -113,12 +116,12 @@ async function startLevel(n) {
   $('menu').hidden = true;
   $('hud').hidden = false;
   $('fsdBtn').hidden = !app.school;   // FSD（自動駕駛）按鈕只有駕訓班關卡有
-  $('fsdBtn').classList.remove('on');
+  $('fsdBtn').classList.remove('on'); $('fsdSpd').hidden = true;
   layout();   // 後照鏡的位置要在 HUD 顯示之後重算（HUD 隱藏時量到的大小是 0，鏡子會被關掉）
   if (wantFull) await goFull();
   tilt.needCal = true;   // 以現在拿手機的角度當作方向盤正中（一開始車是停著、方向盤本來就是正的）
   const id = ++startId;
-  setTimeout(() => { if (id === startId && bus.v === 0) tilt.needCal = true; }, 700);   // 全螢幕與轉向鎖定要一點時間才穩定，穩定後再校正一次
+  for (const ms of [250, 700, 1300, 2200]) setTimeout(() => { if (id === startId && bus.v === 0) tilt.needCal = true; }, ms);   // 進關卡、重新開始都要自動校正：按按鈕的當下手機還在動、全螢幕與轉向鎖定也要時間才穩定，所以車還沒動之前在 0.25～2.2 秒內重複校正幾次（使用者：重新開始好像沒校正）   // 全螢幕與轉向鎖定要一點時間才穩定，穩定後再校正一次
   app.paused = false;
   app.running = true;
   setAudioPaused(false);
@@ -270,7 +273,7 @@ performance.mark('app-ready');
 if (window.__pendingStart != null) { const n = window.__pendingStart; window.__pendingStart = null; startLevel(n); }   // boot.js 的選單在主程式好之前按了關卡：現在開始   // 量測用：載入中…消失的時間點（performance.getEntriesByName('app-ready')）
 requestAnimationFrame(frame);
 
-import('./autopilot.js').then((m) => { m.installAutopilot(window.__sim); $('fsdBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); window.__sim.ap.fsdToggle(); }); });   // 測試用的自動駕駛（__sim.ap）
+import('./autopilot.js').then((m) => { m.installAutopilot(window.__sim); $('fsdBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); window.__sim.ap.fsdToggle(); }); $('fsdSpd').addEventListener('pointerdown', (e) => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); const ap = window.__sim.ap; ap.timeScale = +b.dataset.s; ap.clk = 0; $('fsdSpd').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); }); });   // FSD 倍速鈕：三個小圓鈕 1×／2×／4×，只有 FSD 開著才顯示、每次開啟回到 1×   // 測試用的自動駕駛（__sim.ap）
 
 // 除錯用：在主控台以 __sim.step(n) 同步推進 n 格（每格 1/60 秒）
 window.__sim = {

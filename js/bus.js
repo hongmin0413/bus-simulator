@@ -150,11 +150,11 @@ export function updateBus(dt) {
 function updateModel(dt, braking) {
   const { doorMeshes, frontWheels, steeringWheel, wipers, brakeMat, reverseMat, sigMat } = rig;
   rig.pax.forEach((m, i) => { m.visible = i < game.onboard.length; });
-  rig.animDriver(bus, input, eng.gear, dt, app.knob);
+  rig.animDriver(bus, input, eng.gear, dt, app.knob, app.reach);
   rig.pedals[0].rotation.x = -0.7 + input.clutch * 0.45; rig.pedals[1].rotation.x = -0.7 + input.brake * 0.45; rig.pedals[2].rotation.x = -0.7 + input.gas * 0.45;
   bus.doorT = clamp(bus.doorT + (bus.doors ? 1 : -1) * dt * 2, 0, 1);
   doorMeshes.forEach((d) => (d.rotation.y = d.userData.sign * bus.doorT * 1.45));   // 往車內摺
-  frontWheels.forEach((w) => (w.rotation.y = -bus.steer));
+  frontWheels.forEach((w) => (w.rotation.y = -Math.max(-0.55, Math.min(0.55, bus.steer))));   // 視覺上的轉角最多約 31 度（輪洞夠大，轉到底也不會卡住），輪子才不會鑽進車身
   steeringWheel.rotation.z = rig.extWheel.rotation.z = bus.steerFrac * Math.PI * 6;   // 方向盤左右各三圈
   // 雨刷：開著就一直來回擺；關掉後擺完這一趟回到原位才停
   if (bus.wiper || bus.wiperT > 0) {
@@ -162,8 +162,12 @@ function updateModel(dt, braking) {
     bus.wiperT += dt / 1.3;
     if (before < 0.5 && bus.wiperT >= 0.5) sfx.wiper();
     if (bus.wiperT >= 1) { bus.wiperT = bus.wiper ? bus.wiperT - 1 : 0; sfx.wiper(); }
-    const ang = WIPER_REST + (1 - Math.cos(bus.wiperT * 2 * Math.PI)) / 2 * WIPER_SWEEP;
-    for (const wp of wipers) wp.rotation.z = ang;
+    const s = (1 - Math.cos(bus.wiperT * 2 * Math.PI)) / 2;   // 0 = 站著（停放），1 = 擺到最外側
+    for (const wp of wipers) {
+      const u = wp.userData;
+      if (u.blade) { wp.rotation.z = u.rest * (1 - s); u.blade.rotation.z = u.fold * (1 - Math.min(1, s * 1.6)); }   // 折疊式：臂往上擺的同時折角打開，擺到上面伸直
+      else wp.rotation.z = u.rest + u.dir * s * (u.sweep ?? WIPER_SWEEP);
+    }
   }
   brakeMat.color.setHex(braking ? 0xff2020 : 0x661111);
   reverseMat.color.setHex(eng.gear === 'R' && eng.on ? 0xffffff : 0x8a8f96);

@@ -37,10 +37,10 @@ function updateCamera(dt) {
 // pos / look 為車身座標 [左(+)右(-), 高度, 前(+)後(-)]（車身從 z = -3 到 9；實際位置還要加 BODY_Z）
 const MIRRORS = [
   // 鏡子架在車頭外側前方，往後、往下、略往外看：內側約四分之一是車身，下緣照得到前輪，後輪在中段
-  { id: 'mirL', res: [320, 180], fov: 48, pos: [2.1, 2.5, 9.3], look: [9.6, -3.9, -18.3] },
-  { id: 'mirR', res: [320, 180], fov: 48, pos: [-2.1, 2.5, 9.3], look: [-9.6, -3.9, -18.3] },
-  // 車頭右前角的廣角圓鏡（大客車的前方下視鏡）：照車頭正前方與右前角的死角，看得到保險桿、前門和緊貼車頭的人車
-  { id: 'mirC', res: [200, 200], fov: 105, pos: [-1.75, 3.0, 9.9], look: [0.2, 0, 9.0], round: true },
+  { id: 'mirL', res: [320, 180], fov: 48, pos: [1.58, 2.08, 8.99], look: [9.6, -7.0, -18.3] },
+  { id: 'mirR', res: [320, 180], fov: 48, pos: [-1.58, 2.15, 9.4], look: [-9.6, -3.9, -18.3] },
+  // 車頭右前角的廣角圓鏡（大客車的前方下視鏡）：拍攝位置就是模型上圓鏡的位置（前門柱旁、車身外側），往左前下方看；真的鏡子不可能從車頭前面拍到自己，只拍得到車頭的右前角、保險桿一小段和正前方、右前方的死角
+  { id: 'mirC', res: [200, 200], fov: 105, pos: [-1.46, 1.8, 9.34], look: [0.2, 0.4, 8.7], round: true },
 ];
 // 行車視野輔助畫面（真車的倒車顯影）：只在倒車時顯示車後，其他時候不顯示、也不拍。
 // 以前打方向燈時也會顯示那一側的畫面，但畫面在正中間，左轉時會擋住對向來車，所以拿掉了
@@ -62,6 +62,8 @@ for (const m of MIRRORS) {
 
 // 公車模型外面的左右後照鏡：玩家這台貼上跟 HUD 後照鏡一樣的即時畫面（視角在外時看得到，使用者）
 for (const r of Object.values(rigs)) for (const [k, id] of [['L', 'mirL'], ['R', 'mirR']]) { const mm = MIRRORS.find((q) => q.id === id); r.mirrors[k].material = new THREE.MeshBasicMaterial({ map: mm.rt.texture }); }
+
+for (const r of Object.values(rigs)) { const mm = MIRRORS.find((q) => q.id === 'mirC'); if (r.mirrors.C) r.mirrors.C.material = new THREE.MeshBasicMaterial({ map: mm.rt.texture, side: THREE.DoubleSide }); }   // 車頭右前的圓鏡也貼 HUD 圓鏡的即時畫面
 
 export function layout() {
   const w = innerWidth, h = innerHeight;
@@ -120,9 +122,6 @@ export function render(dt) {
     }
     renderer.setRenderTarget(null);
   }
-  // 從車門那一側（右側）斜著往裡看，不該看到駕駛側的方向盤、踏板、司機（使用者）：相機在右側時把這一組藏起來，從前面、後面、左側（駕駛側）看照樣看得到
-  { const fx = Math.sin(bus.h), fz = Math.cos(bus.h), dx = camera.position.x - bus.x, dz = camera.position.z - bus.z, lx = dx * fz - dz * fx, lf = dx * fx + dz * fz;
-    rig.cabGrp.visible = !(app.camMode !== 0 && lx < -1.5 && Math.abs(lx) > Math.abs(lf) * 0.7); }
   rig.ext.visible = app.camMode !== 0;
   rig.cabin.visible = app.camMode === 0;
   renderer.autoClear = true;

@@ -68,19 +68,56 @@ export const seatOnly = (x, y0, z, dir = 1) => [[0.5, 0.1, 0.5, x, y0 + 0.05, z,
 // 方向盤（簡化成一個方圈加轉向柱，面向前後）：s 是大小倍率
 export const wheelBoxes = (x, y, z, s = 1, dir = 1) => [[0.34 * s, 0.03, 0.03, x, y + 0.17 * s, z, 0x3a4049], [0.34 * s, 0.03, 0.03, x, y - 0.17 * s, z, 0x3a4049], [0.03, 0.34 * s, 0.03, x - 0.17 * s, y, z, 0x3a4049], [0.03, 0.34 * s, 0.03, x + 0.17 * s, y, z, 0x3a4049], [0.07, 0.07, 0.45 * s, x, y - 0.12 * s, z + 0.22 * s * dir, 0x14171c]];
 // 坐著的人（沒有座椅）：身體、頭、頭髮
-export const person = (x, y0, z, shirt, skin = 0xe0b48f) => [[0.4, 0.55, 0.24, x, y0 + 0.4, z, shirt], [0.22, 0.24, 0.22, x, y0 + 0.86, z, skin], [0.25, 0.09, 0.25, x, y0 + 1.02, z, 0x2a2018]];
-export const sitter = (x, y0, z, shirt, skin = 0xe0b48f, dir = 1) => [[0.5, 0.1, 0.5, x, y0 + 0.05, z, 0x1c2128], [0.5, 0.6, 0.1, x, y0 + 0.4, z - 0.28 * dir, 0x1c2128], [0.44, 0.6, 0.26, x, y0 + 0.4, z, shirt], [0.24, 0.26, 0.24, x, y0 + 0.88, z, skin], [0.27, 0.1, 0.27, x, y0 + 1.04, z - 0.01 * dir, 0x2a2018]];   // dir：面向 +z 是 1、面向 -z 是 -1
+const EYE = 0x14100c;
+const eyes = (x, y, z, dir = 1) => [[0.04, 0.04, 0.03, x - 0.06, y, z + 0.12 * dir, EYE, 0.0145], [0.04, 0.04, 0.03, x + 0.06, y, z + 0.12 * dir, EYE, 0.0145]];   // 眼睛：臉前面兩個圓圓的小黑點
+// 坐著的人（乘客）：身體、頭、頭髮、眼睛、手臂放腿上、大腿往前、小腿垂下（使用者：人要有手腳眼睛，不用太精緻）
+export const person = (x, y0, z, shirt, skin = 0xe0b48f) => [[0.4, 0.55, 0.24, x, y0 + 0.4, z, shirt, 0.04], [0.24, 0.26, 0.24, x, y0 + 0.86, z, skin, 0.12], [0.26, 0.1, 0.26, x, y0 + 1.0, z, 0x2a2018, 0.05], ...eyes(x, y0 + 0.88, z),
+  [0.09, 0.4, 0.09, x - 0.25, y0 + 0.4, z + 0.04, shirt, 0.03], [0.09, 0.4, 0.09, x + 0.25, y0 + 0.4, z + 0.04, shirt, 0.03],
+  [0.15, 0.13, 0.42, x - 0.1, y0 + 0.14, z + 0.22, 0x2b3a55, 0.05], [0.15, 0.13, 0.42, x + 0.1, y0 + 0.14, z + 0.22, 0x2b3a55, 0.05], [0.14, 0.4, 0.14, x - 0.1, y0 - 0.06, z + 0.42, 0x2b3a55, 0.04], [0.14, 0.4, 0.14, x + 0.1, y0 - 0.06, z + 0.42, 0x2b3a55, 0.04]];
+export const sitter = (x, y0, z, shirt, skin = 0xe0b48f, dir = 1) => [[0.5, 0.1, 0.5, x, y0 + 0.05, z, 0x1c2128], [0.5, 0.6, 0.1, x, y0 + 0.4, z - 0.28 * dir, 0x1c2128], [0.44, 0.6, 0.26, x, y0 + 0.4, z, shirt, 0.04], [0.24, 0.26, 0.24, x, y0 + 0.88, z, skin, 0.12], [0.27, 0.1, 0.27, x, y0 + 1.02, z - 0.01 * dir, 0x2a2018, 0.05], ...eyes(x, y0 + 0.9, z, dir),
+  [0.09, 0.4, 0.09, x - 0.26, y0 + 0.4, z + 0.04 * dir, shirt, 0.03], [0.09, 0.4, 0.09, x + 0.26, y0 + 0.4, z + 0.04 * dir, shirt, 0.03]];   // dir：面向 +z 是 1、面向 -z 是 -1
 const boxTpl = UNIT.toNonIndexed();
+// 圓角方塊：零件第 8 個欄位給圓角半徑 r（公尺）。把方塊表面的點夾進「縮小 r 的內盒」再沿外推 r，邊與角就是圓的（半徑 = 半邊長時是球／膠囊）
+const rbCache = new Map();
+function roundedPart(sx, sy, sz, r, sq = '') {   // sq：要保持方形的那幾面（例如 'z-,y+' = 後端與上面不倒圓角），跟別的零件接在一起的面倒圓角會在接縫留下凹槽，車身看起來斷掉
+  const key = sx + ',' + sy + ',' + sz + ',' + r + ',' + sq;
+  let out = rbCache.get(key); if (out) return out;
+  const H = [sx / 2, sy / 2, sz / 2], R = Math.min(r, H[0], H[1], H[2]), pos = [], nor = [];
+  const ticks = H.map((h) => [...new Set([-h, -h + 0.29 * R, -h + R, h - R, h - 0.29 * R, h].map((v) => +v.toFixed(5)))].sort((p, q) => p - q));
+  const lo = H.map((h, i) => (sq.includes('xyz'[i] + '-') ? -h : -(h - R))), hi = H.map((h, i) => (sq.includes('xyz'[i] + '+') ? h : h - R));
+  const map = (p) => {
+    const c = p.map((v, i) => Math.max(lo[i], Math.min(hi[i], v))), d = p.map((v, i) => v - c[i]), l = Math.hypot(...d);
+    return l < 1e-9 ? [p, [0, 0, 0]] : [c.map((v, i) => v + d[i] / l * R), d.map((v) => v / l)];
+  };
+  for (let a = 0; a < 3; a++) for (const sg of [1, -1]) {
+    const u = (a + 1) % 3, v = (a + 2) % 3, fn = [0, 0, 0]; fn[a] = sg;
+    const P = (i, j) => { const p = [0, 0, 0]; p[a] = sg * H[a]; p[u] = ticks[u][i]; p[v] = ticks[v][j]; const [q, nn] = map(p); return [q, l0(nn) ? fn : nn]; };
+    const l0 = (nn) => nn[0] === 0 && nn[1] === 0 && nn[2] === 0;
+    for (let i = 0; i + 1 < ticks[u].length; i++) for (let j = 0; j + 1 < ticks[v].length; j++) {
+      const q = [P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)], order = sg > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+      for (const k of order) { pos.push(...q[k][0]); nor.push(...q[k][1]); }
+    }
+  }
+  out = { pos: Float32Array.from(pos), nor: Float32Array.from(nor) }; rbCache.set(key, out); return out;
+}
 export function boxGeo(parts) {
   const P = boxTpl.attributes.position.array, Nm = boxTpl.attributes.normal.array, n = P.length;
-  const pos = new Float32Array(n * parts.length), nor = new Float32Array(n * parts.length), col = new Float32Array(n * parts.length);
+  const rp = parts.map((p) => (p[7] > 0 ? roundedPart(p[0], p[1], p[2], p[7], p[8] || '') : null));
+  const total = parts.reduce((t, p, k) => t + (rp[k] ? rp[k].pos.length : n), 0);
+  const pos = new Float32Array(total), nor = new Float32Array(total), col = new Float32Array(total);
+  let o = 0;
   parts.forEach(([sx, sy, sz, x, y, z, c], k) => {
     tmpColor.set(c);
-    for (let i = 0, o = k * n; i < n; i += 3, o += 3) {
+    if (rp[k]) {
+      const { pos: rpos, nor: rnor } = rp[k];
+      for (let i = 0; i < rpos.length; i += 3, o += 3) { pos[o] = rpos[i] + x; pos[o + 1] = rpos[i + 1] + y; pos[o + 2] = rpos[i + 2] + z; nor[o] = rnor[i]; nor[o + 1] = rnor[i + 1]; nor[o + 2] = rnor[i + 2]; col[o] = tmpColor.r; col[o + 1] = tmpColor.g; col[o + 2] = tmpColor.b; }
+      return;
+    }
+    for (let i = 0; i < n; i += 3, o += 3) {
       pos[o] = P[i] * sx + x; pos[o + 1] = P[i + 1] * sy + y; pos[o + 2] = P[i + 2] * sz + z;
+      nor[o] = Nm[i]; nor[o + 1] = Nm[i + 1]; nor[o + 2] = Nm[i + 2];
       col[o] = tmpColor.r; col[o + 1] = tmpColor.g; col[o + 2] = tmpColor.b;
     }
-    nor.set(Nm, k * n);
   });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -107,6 +144,50 @@ export function wheelGeo(list, seg = 16) {
   }
   const g = new THREE.BufferGeometry();
   for (const k of ['position', 'normal', 'color']) g.setAttribute(k, new THREE.BufferAttribute(out[k], 3));
+  return g;
+}
+// 側板與輪洞用的多邊形柱：pts 是 [z, y] 的多邊形（側面看過去的樣子），沿 x 從 xa 擠到 xb，單一顏色；tunnel 是輪洞內壁（沿弧線的帶狀面，雙面）
+export function prismGeo(items) {
+  const pos = [], col = [];
+  const tri = (A, B, C, c) => { pos.push(...A, ...B, ...C); for (let i = 0; i < 3; i++) col.push(c.r, c.g, c.b); };
+  const oriented = (A, B, C, dir, c) => { const u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], v = [C[0] - A[0], C[1] - A[1], C[2] - A[2]], n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; if (n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2] < 0) tri(A, C, B, c); else tri(A, B, C, c); };
+  for (const it of items) {
+    const c = new THREE.Color(it.color);
+    if (it.type === 'tunnel') {   // pts：弧線上的 [z, y]，從 xa（牆面）到 xb（裡面）
+      for (let i = 0; i + 1 < it.pts.length; i++) { const p = it.pts[i], q = it.pts[i + 1]; const A = [it.xa, p[1], p[0]], B = [it.xb, p[1], p[0]], C = [it.xb, q[1], q[0]], D = [it.xa, q[1], q[0]]; tri(A, B, C, c); tri(A, C, D, c); tri(A, C, B, c); tri(A, D, C, c); }
+      continue;
+    }
+    if (it.type === 'plate') {   // 一整片雙面的背板（凸多邊形，從中心扇形切）：xa 是它所在的 x
+      const P = it.pts, cz = P.reduce((s, p) => s + p[0], 0) / P.length, cy = P.reduce((s, p) => s + p[1], 0) / P.length;
+      for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length], A = [it.xa, cy, cz], B = [it.xa, p[1], p[0]], C = [it.xa, q[1], q[0]]; tri(A, B, C, c); tri(A, C, B, c); }
+      continue;
+    }
+    const P = it.pts, T = THREE.ShapeUtils.triangulateShape(P.map((p) => new THREE.Vector2(p[0], p[1])), []);
+    const lo = Math.min(it.xa, it.xb), hi = Math.max(it.xa, it.xb);
+    for (const [i, j, k] of T) { const a = P[i], b = P[j], d = P[k]; oriented([hi, a[1], a[0]], [hi, b[1], b[0]], [hi, d[1], d[0]], [1, 0, 0], c); oriented([lo, a[1], a[0]], [lo, b[1], b[0]], [lo, d[1], d[0]], [-1, 0, 0], c); }
+    const cz = P.reduce((s, p) => s + p[0], 0) / P.length, cy = P.reduce((s, p) => s + p[1], 0) / P.length;
+    for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length], mz = (p[0] + q[0]) / 2 - cz, my = (p[1] + q[1]) / 2 - cy; const A = [lo, p[1], p[0]], B = [hi, p[1], p[0]], C = [hi, q[1], q[0]], D = [lo, q[1], q[0]]; oriented(A, B, C, [0, my, mz], c); oriented(A, C, D, [0, my, mz], c); }
+  }
+  const g = new THREE.BufferGeometry(), n = pos.length / 3;
+  g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(pos), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(Float32Array.from(col), 3));
+  g.computeVertexNormals();
+  return g;
+}
+// 後照鏡的鏡面（使用者：鏡子都是微微凸出的弧面，不是平面）：朝 +z 凸出 bulge 公尺；round 是圓鏡（球面的一小塊）。貼圖座標重算成平面對應，鏡中影像不會變形
+export function mirrorGeo(w, h, bulge = 0.03, round = false) {
+  let g;
+  if (round) {
+    const r = w / 2, R = (r * r + bulge * bulge) / (2 * bulge);
+    g = new THREE.SphereGeometry(R, 28, 8, 0, Math.PI * 2, 0, Math.asin(r / R)); g.rotateX(Math.PI / 2); g.translate(0, 0, -(R - bulge));
+  } else {
+    g = new THREE.PlaneGeometry(w, h, 8, 8);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) { const nx = 2 * p.getX(i) / w, ny = 2 * p.getY(i) / h; p.setZ(i, bulge * (1 - 0.5 * (nx * nx + ny * ny))); }
+  }
+  const p = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / w + 0.5, p.getY(i) / h + 0.5);
+  g.computeVertexNormals();
   return g;
 }
 export function roundRect(g, x, y, w, h, r) {
@@ -323,76 +404,112 @@ export const redLeft = (i, j, axis) => redLeftOf((i + j) % 2, axis);
 // 行人能不能開始過「axis 方向的那條路」：那條路的車是紅燈，而且至少還有 1 秒
 export const walkLeft = (i, j, axis) => Math.max(0, redLeft(i, j, axis) - 1);
 
-const LAMP_ON = [0xff2a2a, 0xffc400, 0x2cff70], LAMP_OFF = [0x3a0808, 0x3a2f05, 0x06361a];
+export const LAMP_ON = [0xff2020, 0xffb400, 0x00e8a8], LAMP_OFF = [0x3a0a0a, 0x3a2a05, 0x04362b];   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）
+export const HOUSING = 0x1e4a3a;   // 號誌外殼是深綠色
 const lampMats = {}, countMats = {}, pedNumMats = {}, pedManMats = {};
 const KEYS = ['00', '01', '10', '11'];   // 群組 + 方向
 const digitTex = () => canvasTex(64, 64);
-function drawDigits(tex, text, color) {
-  const g = tex.userData.g;
-  g.fillStyle = '#060708'; g.fillRect(0, 0, 64, 64);
-  if (text !== '') {
-    g.fillStyle = color; g.font = 'bold 46px "Segoe UI", Arial, sans-serif';
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(text, 32, 35);
+// 7 段式 LED 數字（真實的倒數秒數就是這種）：不亮的段用很淡的同色顯示，像真的 LED 面板。g 是 64×64 的畫布，數字置中
+const SEG7 = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
+export function drawLedRound(g, text, color) { g.save(); g.translate(32, 32); g.scale(0.78, 0.78); g.translate(-32, -32); drawLed(g, text, color); g.restore(); }   // 圓形燈面裡放得下的縮小版
+export function drawLed(g, text, color) {
+  text = text.padStart(2, ' ');   // 一律兩格（個位數時十位數那格不亮、只露出淡淡的底，不補 0）
+  const n = text.length, dw = Math.min(28, (62 - 3 * (n - 1)) / n), dh = 46, t = Math.max(5, dw * 0.3), y0 = 9, x00 = (64 - (n * dw + (n - 1) * 3)) / 2, hh = (dh - t) / 2;
+  for (let i = 0; i < n; i++) {
+    const x = x00 + i * (dw + 3), R = { a: [x + t * 0.5, y0, dw - t, t], g: [x + t * 0.5, y0 + hh, dw - t, t], d: [x + t * 0.5, y0 + dh - t, dw - t, t], f: [x, y0 + t * 0.6, t, hh - t * 0.2], b: [x + dw - t, y0 + t * 0.6, t, hh - t * 0.2], e: [x, y0 + hh + t * 0.8, t, hh - t * 0.2], c: [x + dw - t, y0 + hh + t * 0.8, t, hh - t * 0.2] };
+    const on = SEG7[text[i]] ?? '';
+    g.fillStyle = color;
+    for (const k in R) { g.globalAlpha = on.includes(k) ? 1 : 0.2; g.fillRect(...R[k]); }
+    g.globalAlpha = 1;
   }
+}
+function drawDigits(tex, text, color, round = false) {
+  const g = tex.userData.g;
+  g.clearRect(0, 0, 64, 64);
+  if (text === '') { tex.needsUpdate = true; return; }   // 空的就透明，露出後面的燈
+  if (round) { g.fillStyle = '#' + LAMP_OFF[1].toString(16).padStart(6, '0'); g.beginPath(); g.arc(32, 32, 31, 0, 7); g.fill(); drawLedRound(g, text, color); }   // 秒數寫在黃燈的圓形燈面上，底色就是黃燈沒亮的顏色（使用者：背景色跟其它燈一樣）
+  else { g.fillStyle = '#143528'; g.fillRect(0, 0, 64, 64); drawLed(g, text, color); }
   tex.needsUpdate = true;
 }
-// 行人號誌的小人：紅色站著、綠色走路
-function manTex(color, walking) {
+// 行人號誌的小人（真實的：紅燈是正面站著；綠燈是側面走路，腳與手一圈四格輪流擺，最後幾秒閃爍並走得更快）
+function manTex(color, phase) {
   return canvasTex(64, 64, (g) => {
-    g.fillStyle = '#060708'; g.fillRect(0, 0, 64, 64);
-    g.strokeStyle = g.fillStyle = color; g.lineWidth = 6; g.lineCap = 'round';
-    g.beginPath(); g.arc(32, 12, 6, 0, 7); g.fill();
-    g.beginPath();
-    g.moveTo(32, 21); g.lineTo(32, 40);
-    if (walking) { g.moveTo(32, 40); g.lineTo(21, 57); g.moveTo(32, 40); g.lineTo(44, 55); g.moveTo(32, 25); g.lineTo(20, 35); g.moveTo(32, 25); g.lineTo(45, 32); }
-    else { g.moveTo(32, 40); g.lineTo(27, 58); g.moveTo(32, 40); g.lineTo(37, 58); g.moveTo(32, 25); g.lineTo(24, 39); g.moveTo(32, 25); g.lineTo(40, 39); }
-    g.stroke();
+    g.fillStyle = '#04080a'; g.fillRect(0, 0, 64, 64);
+    g.strokeStyle = g.fillStyle = color; g.lineCap = 'round'; g.lineJoin = 'round';
+    if (phase === null) {   // 站著：正面
+      g.beginPath(); g.arc(32, 10, 6.5, 0, 7); g.fill();
+      g.lineWidth = 8; g.beginPath(); g.moveTo(32, 20); g.lineTo(32, 38); g.stroke();
+      g.lineWidth = 6; g.beginPath(); g.moveTo(32, 38); g.lineTo(27, 58); g.moveTo(32, 38); g.lineTo(37, 58); g.moveTo(32, 23); g.lineTo(25, 38); g.moveTo(32, 23); g.lineTo(39, 38); g.stroke();
+      return;
+    }
+    // 走路：側面。畫面上面向左（使用者：方向相反了，所以整張左右翻過來）。髖 (30, 37)、肩 (32, 22)；兩條腿相位差 180 度，手跟對側的腿反向擺
+    g.translate(64, 0); g.scale(-1, 1);
+    const hip = [30, 37], sh = [32, 22];
+    g.beginPath(); g.arc(34, 11, 6.5, 0, 7); g.fill();
+    g.lineWidth = 8; g.beginPath(); g.moveTo(...sh); g.lineTo(...hip); g.stroke();
+    const limb = (x, y, l1, a1, l2, a2) => { const kx = x + l1 * Math.sin(a1), ky = y + l1 * Math.cos(a1); return [[kx, ky], [kx + l2 * Math.sin(a2), ky + l2 * Math.cos(a2)]]; };
+    g.lineWidth = 6;
+    for (const k of [0, 1]) {
+      const p = phase + k * Math.PI, th = 0.6 * Math.sin(p), sk = th - 0.7 * Math.max(0, Math.cos(p)) - 0.1;   // 大腿前後擺；腿往前跨之後小腿往後收
+      const [knee, foot] = limb(hip[0], hip[1], 11, th, 12, sk);
+      g.beginPath(); g.moveTo(...hip); g.lineTo(...knee); g.lineTo(...foot); g.lineTo(foot[0] + 3, foot[1]); g.stroke();   // 腳尖往前
+      const ar = -0.55 * Math.sin(p), [elb, hand] = limb(sh[0], sh[1] + 2, 8, ar, 8, ar + 0.5);
+      g.beginPath(); g.moveTo(sh[0], sh[1] + 2); g.lineTo(...elb); g.lineTo(...hand); g.stroke();
+    }
   });
 }
-const MAN_RED = manTex('#ff3b30', false), MAN_GREEN = manTex('#2cff70', true);
+const MAN_RED = manTex('#ff2a2a', null), MAN_GREEN = [0, 1, 2, 3].map((i) => manTex('#00e8a8', i * Math.PI / 2));
 {
-  const grey = [], black = [], lamps = {}, counts = {}, pedNums = {}, pedMen = {};
-  const face = new THREE.PlaneGeometry(1, 1);
+  const poles = [], arms = [], pedPoles = [], heads = [], visors = [], pedBox = [], lamps = {}, counts = {}, pedNums = {}, pedMen = {};
+  const face = new THREE.PlaneGeometry(1, 1), disc = new THREE.CircleGeometry(0.5, 28);
   for (let i = 1; i < N; i++) for (let j = 1; j < N; j++) for (const d of DIRS) {
     // 朝 d 開進路口 (i, j) 的車看的燈：在路口對面的右側立一根桿子，橫桿伸到車道上方，掛一組橫式燈頭
     const r = rightOf(d), key = `${(i + j) % 2}${d.x !== 0 ? 0 : 1}`;
     const ho = ownRoad(d, i, j).half, hc = crossRoad(d, i, j).half, hd = Math.atan2(d.x, d.z);
     const R = cornerR(i, j), k0 = R * 0.3 + 1;   // 桿子立在圓角內側的人行道上
-    const gx = i * CELL + d.x * (hc + k0) + r.x * (ho + k0), gz = j * CELL + d.z * (hc + k0) + r.z * (ho + k0);
-    const p = warp(gx, gz), h = warpH(gx, gz, hd), fx = Math.sin(h), fz = Math.cos(h), lx = fz, lz = -fx;   // (lx, lz)：駕駛看過去的左邊
-    const arm = ho * 0.75 + k0, hx = p.x + lx * arm, hz = p.z + lz * arm;                                 // 燈頭中心
-    grey.push({ x: p.x, y: 3.3, z: p.z, sx: 0.28, sy: 6.6, sz: 0.28 });
-    grey.push({ x: p.x + lx * (arm + 2) / 2, y: 6.5, z: p.z + lz * (arm + 2) / 2, sx: arm + 2, sy: 0.18, sz: 0.18, ry: h });
-    black.push({ x: hx, y: 6.5, z: hz, sx: 3.0, sy: 1.0, sz: 0.5, ry: h });
-    for (let k = 0; k < 3; k++) (lamps[key + k] ||= []).push({ x: hx + lx * (0.9 - k * 0.9) - fx * 0.2, y: 6.5, z: hz + lz * (0.9 - k * 0.9) - fz * 0.2 });
-    // 紅燈倒數：掛在燈頭左邊
-    black.push({ x: hx + lx * 2.15, y: 6.5, z: hz + lz * 2.15, sx: 1.1, sy: 1.0, sz: 0.4, ry: h });
-    (counts[key] ||= []).push({ x: hx + lx * 2.15 - fx * 0.22, y: 6.5, z: hz + lz * 2.15 - fz * 0.22, sx: 0.95, sy: 0.85, ry: h + Math.PI });
-    // 桿子上再掛一組直式的輔助燈頭
-    black.push({ x: p.x - fx * 0.3, y: 3.6, z: p.z - fz * 0.3, sx: 0.6, sy: 1.9, sz: 0.4, ry: h });
-    for (let k = 0; k < 3; k++) (lamps[key + k] ||= []).push({ x: p.x - fx * 0.48, y: 4.2 - k * 0.6, z: p.z - fz * 0.48, sx: 0.7, sy: 0.7, sz: 0.7 });
+    // 真實的路口一個方向有兩組燈：遠端（路口對面的桿子與橫桿）和近端（停止線這一側的桿子）；行人那邊的桿子上不放車用燈頭（使用者）
+    for (const near of [false, true]) {
+      const along = near ? -(hc + XWALK + 3.2) : hc + k0, side = near ? ho + 0.9 : ho + k0;
+      const gx = i * CELL + d.x * along + r.x * side, gz = j * CELL + d.z * along + r.z * side;
+      const p = warp(gx, gz), h = warpH(gx, gz, hd), fx = Math.sin(h), fz = Math.cos(h), lx = fz, lz = -fx;   // (lx, lz)：駕駛看過去的左邊
+      const arm = near ? ho * 0.5 + 0.9 : ho * 0.75 + k0, hx = p.x + lx * arm, hz = p.z + lz * arm;      // 燈頭中心
+      poles.push({ x: p.x, y: 3.3, z: p.z });
+      arms.push({ x: p.x + lx * (arm + 2) / 2, y: 6.5, z: p.z + lz * (arm + 2) / 2, sx: arm + 2, ry: h });
+      heads.push({ x: hx, y: 6.5, z: hz, ry: h });   // 燈頭放大（使用者：小螢幕看不清楚）
+      for (let k = 0; k < 3; k++) {   // 平的圓形燈面貼在燈箱前面，上方一小片遮陽罩（使用者：紅綠燈全部用平面）
+        (lamps[key + k] ||= []).push({ x: hx + lx * (1.2 - k * 1.2) - fx * 0.285, y: 6.5, z: hz + lz * (1.2 - k * 1.2) - fz * 0.285, ry: h + Math.PI });
+        visors.push({ x: hx + lx * (1.2 - k * 1.2) - fx * 0.4, y: 7.1, z: hz + lz * (1.2 - k * 1.2) - fz * 0.4, ry: h });
+      }
+      // 紅燈倒數：秒數蓋在中間黃燈的燈面上（紅燈時黃燈不亮；使用者）
+      (counts[key] ||= []).push({ x: hx - fx * 0.292, y: 6.5, z: hz - fz * 0.292, sx: 1.0, sy: 1.0, ry: h + Math.PI });
+    }
 
     // 行人號誌：這一側斑馬線（橫越 d 方向的路）的兩端各一個，面向對面
     const pw = ho + curbBack(R, XWALK + 1.5) + 0.9;   // 行人號誌離路中線多遠：站在退後的路緣內側
     for (const side of [1, -1]) {
       const qx = i * CELL - d.x * (hc + XWALK + 1.5) + r.x * side * pw, qz = j * CELL - d.z * (hc + XWALK + 1.5) + r.z * side * pw;
       const q = warp(qx, qz), a = warpH(qx, qz, Math.atan2(-r.x * side, -r.z * side)), nx = Math.sin(a), nz = Math.cos(a);
-      grey.push({ x: q.x, y: 1.4, z: q.z, sx: 0.14, sy: 2.4, sz: 0.14 });
-      black.push({ x: q.x, y: 2.95, z: q.z, sx: 0.5, sy: 1.0, sz: 0.3, ry: a });
-      (pedNums[key] ||= []).push({ x: q.x + nx * 0.16, y: 3.19, z: q.z + nz * 0.16, sx: 0.42, sy: 0.42, ry: a });
-      (pedMen[key] ||= []).push({ x: q.x + nx * 0.16, y: 2.71, z: q.z + nz * 0.16, sx: 0.42, sy: 0.42, ry: a });
+      pedPoles.push({ x: q.x, y: 1.4, z: q.z });
+      pedBox.push({ x: q.x, y: 2.95, z: q.z, ry: a });
+      (pedNums[key] ||= []).push({ x: q.x + nx * 0.16, y: 3.26, z: q.z + nz * 0.16, sx: 0.54, sy: 0.54, ry: a });
+      (pedMen[key] ||= []).push({ x: q.x + nx * 0.16, y: 2.68, z: q.z + nz * 0.16, sx: 0.54, sy: 0.54, ry: a });
     }
   }
-  instanced(UNIT, lambert(0x4a4f57), grey);
-  instanced(UNIT, lambert(0x1c1f24), black);
-  const sphere = new THREE.SphereGeometry(0.36, 12, 8);
+  // 燈頭、行人號誌外殼、遮陽罩都是圓角的（使用者：紅綠燈要有圓弧）；桿子與橫桿是圓柱
+  const poleMat = lambert(0x4a4f57), rb = (w2, h2, d2, r) => boxGeo([[w2, h2, d2, 0, 0, 0, HOUSING, r]]);
+  instanced(new THREE.CylinderGeometry(0.14, 0.17, 6.6, 10), poleMat, poles);
+  instanced(new THREE.CylinderGeometry(0.1, 0.1, 1, 8).rotateZ(Math.PI / 2), poleMat, arms);
+  instanced(new THREE.CylinderGeometry(0.07, 0.08, 2.4, 8), poleMat, pedPoles);
+  instanced(rb(4.05, 1.35, 0.55, 0.16), vcMat, heads);
+  instanced(rb(1.05, 0.08, 0.24, 0.035), vcMat, visors);
+  instanced(rb(0.62, 1.25, 0.3, 0.14), vcMat, pedBox);
+  const sphere = new THREE.CircleGeometry(0.48, 28);
   for (const key in lamps) {
     lampMats[key] = basic(0x000000);
     instanced(sphere, lampMats[key], lamps[key]);
   }
   for (const key of KEYS) {
-    countMats[key] = basic(0xffffff, { map: digitTex() });
+    countMats[key] = basic(0xffffff, { map: digitTex(), transparent: true });
     pedNumMats[key] = basic(0xffffff, { map: digitTex() });
     pedManMats[key] = basic(0xffffff, { map: MAN_RED });
     instanced(face, countMats[key], counts[key]);
@@ -408,14 +525,14 @@ export function updateLights() {
     for (let k = 0; k < 3; k++) lampMats[key + k].color.setHex(k === on ? LAMP_ON[k] : LAMP_OFF[k]);
     // 車用號誌：紅燈倒數
     const cv = st === 'r' ? String(Math.ceil(left)) : '';
-    if (shown[key + 'v'] !== cv) { shown[key + 'v'] = cv; drawDigits(countMats[key].map, cv, '#ff3b30'); }
+    if (shown[key + 'v'] !== cv) { shown[key + 'v'] = cv; drawDigits(countMats[key].map, cv, '#ff4030', true); }
     // 行人號誌：橫越這條路的行人，在車子紅燈時是綠燈（最後 5 秒閃爍），其餘時間紅燈並倒數還要等多久
     const walk = left > 1, t = phaseT(g, a);
     const num = walk ? Math.ceil(left - 1) : Math.ceil(t < GREEN + YELLOW ? GREEN + YELLOW - t : CYCLE - t + GREEN + YELLOW);
     const pv = (walk ? 'g' : 'r') + num;
-    if (shown[key + 'p'] !== pv) { shown[key + 'p'] = pv; drawDigits(pedNumMats[key].map, String(num), walk ? '#2cff70' : '#ff3b30'); }
+    if (shown[key + 'p'] !== pv) { shown[key + 'p'] = pv; drawDigits(pedNumMats[key].map, String(num), walk ? '#ffc400' : '#ff4030'); }   // 行人綠燈時的秒數是黃色（使用者）
     const man = pedManMats[key], blinkOff = walk && left < 6 && (app.time * 2) % 1 < 0.5;
-    if (man.map !== (walk ? MAN_GREEN : MAN_RED)) { man.map = walk ? MAN_GREEN : MAN_RED; man.needsUpdate = true; }
+    { const want = walk ? MAN_GREEN[Math.floor(app.time * (left < 6 ? 8 : 4)) % 4] : MAN_RED; if (man.map !== want) { man.map = want; man.needsUpdate = true; } }   // 綠燈的小人會走：四格一圈，每秒 4 格，最後 6 秒每秒 8 格（走得更快）
     man.color.setHex(blinkOff ? 0x202020 : 0xffffff);
   }
 }
@@ -425,7 +542,18 @@ export const ROUTE_NODES = [];   // 目前關卡的路線轉折點，內容會�
 export const stops = [];
 const stopGroups = [];
 const FIG_COLORS = [0xe57373, 0x64b5f6, 0xffd54f, 0x81c784, 0xba68c8, 0xff8a65, 0x4dd0e1, 0xf06292];
-const figBody = new THREE.CylinderGeometry(0.2, 0.26, 1.15, 8), figHead = new THREE.SphereGeometry(0.2, 10, 8);
+const SKINS_W = [0xf1c9a5, 0xe0b48f, 0xc98f6a, 0x9d6b47], PANTS_W = [0x2b3a55, 0x3a3a3f, 0x4a4338, 0x23282f], HAIRS_W = [0x1b1612, 0x2a2018, 0x4a3524, 0x8a8a8a, 0x111111];
+const figCache = new Map();
+function standingFig(shirt, skin, pants, hair) {   // 站著的人（腳在 y = 0）：腿、軀幹、手臂與手、頭、頭髮、眼睛，全部圓角
+  const key = [shirt, skin, pants, hair].join();
+  if (!figCache.has(key)) figCache.set(key, boxGeo([
+    [0.17, 0.66, 0.17, -0.1, 0.33, 0, pants, 0.05], [0.17, 0.66, 0.17, 0.1, 0.33, 0, pants, 0.05],
+    [0.44, 0.6, 0.25, 0, 0.97, 0, shirt, 0.07],
+    [0.11, 0.55, 0.11, -0.28, 0.93, 0, shirt, 0.05], [0.11, 0.55, 0.11, 0.28, 0.93, 0, shirt, 0.05], [0.1, 0.1, 0.1, -0.28, 0.62, 0, skin, 0.05], [0.1, 0.1, 0.1, 0.28, 0.62, 0, skin, 0.05],
+    [0.26, 0.28, 0.26, 0, 1.43, 0.01, skin, 0.13], [0.285, 0.13, 0.285, 0, 1.54, 0, hair, 0.06],
+    [0.04, 0.04, 0.03, -0.06, 1.45, 0.135, 0x14100c, 0.0145], [0.04, 0.04, 0.03, 0.06, 1.45, 0.135, 0x14100c, 0.0145]]));
+  return figCache.get(key);
+}
 const skin = lambert(0xf1c9a5), figMats = FIG_COLORS.map((c) => lambert(c));
 const FIGS = 12;          // 每一站最多畫幾個候車的人
 const SHELTER_X = -4.3;   // 候車亭中心在停靠區中心的右邊（區域 -x）多遠
@@ -488,12 +616,9 @@ export function buildRoute(level) {
     grp.userData = { label, zoneMat: s.zoneMat };
     for (let k = 0; k < FIGS; k++) {   // 候車的人排成兩排；人數超過 FIGS 時只畫出 FIGS 個
       const f = new THREE.Group();
-      const body = new THREE.Mesh(figBody, pick(figMats));
-      body.position.y = 0.58;
-      const head = new THREE.Mesh(figHead, skin);
-      head.position.y = 1.36;
-      f.add(body, head);
+      f.add(new THREE.Mesh(standingFig(pick(FIG_COLORS), pick(SKINS_W), pick(PANTS_W), pick(HAIRS_W)), vcMat));   // 站著等車的人：有頭髮、眼睛、手、腳（使用者）
       f.position.set(SHELTER_X + (k % 2 ? -0.35 : 0.3) + rand(-0.1, 0.1), 0.2, -1.7 + Math.floor(k / 2) * 0.62);
+      f.rotation.y = Math.PI / 2 + rand(-0.25, 0.25);   /* 臉朝區域 +x（車道那一側）：等車的人看著馬路上來的車（使用者：眼睛要朝向外面道路） */
       grp.add(f);
       s.figs.push(f);
     }

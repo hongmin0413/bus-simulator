@@ -6,7 +6,7 @@ import { addMoney } from './ui.js';
 import { schoolTech } from './school.js';
 
 const NEAR = 14;   // 離路口邊緣這麼近就算「正在過路口」：大客車轉彎要甩很大，這一段不判逆向與變換車道
-let prevBox = null, speedingT = 0, wrongT = 0, laneCool = 0;
+let prevBox = null, speedingT = 0, wrongT = 0, laneCool = 0, yellowT = 0, yellowCool = 0;
 let zone = null;        // 進入路口範圍時記下的行車方向與時間；不在路口範圍時為 null
 let lane = null;        // 目前在第幾個車道（由內往外，-1 = 壓到對向）；剛離開路口或重設後為 null
 const sigT = { L: -99, R: -99 };   // 左、右方向燈最後一次亮著的時間
@@ -36,7 +36,7 @@ const STOP_JOLT = 2.4, SPIKE = 4.2, HARD = 3;
 export function resetRules() {
   hardT = 0; comfortCool = 0; prevV = 0; prevA = 0;
   prevBox = null; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; departT = null;
-  sigT.L = sigT.R = -99;
+  sigT.L = sigT.R = -99; yellowT = 0; yellowCool = 0;
 }
 
 // 進站：在停靠區開門時呼叫。靠邊停車前要打右燈（開門前 8 秒內打過就算）
@@ -115,6 +115,9 @@ export function updateRules(dt) {
   }
   lane = now;
 
+  // 壓到雙黃線（使用者 2026-11-29）：大道與一般道路中間是雙黃線，左邊的輪子（離車身中心約 1 公尺）壓上去超過 0.4 秒就扣 30，之後 4 秒內不重複扣
+  yellowCool -= dt;
+  if (road.n > 1 && lat - 1.0 < 0.2) { yellowT += dt; if (yellowT > 0.4 && yellowCool <= 0) { addMoney(-30, '壓到雙黃線'); yellowCool = 4; } } else yellowT = 0;
   // 逆向：車身中心越過中線超過 0.3 公尺、持續 1.5 秒（大客車轉彎、閃違停車時短暫壓線不算）
   if (lat < -0.3) {
     wrongT += dt;

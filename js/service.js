@@ -40,7 +40,7 @@ export function toggleDoors() {
     if (Math.abs(bus.v) > 0.2) { toast('請先完全停車'); return; }
     bus.doors = true;
     sfx.doorOpen();
-    if (zone.inZone) {
+    if (zone.inZone && !app.school) {
       checkArrive();
       const s = stops[game.next];
       const alight = game.onboard.filter((d) => d === game.next).length;

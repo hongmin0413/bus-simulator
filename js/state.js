@@ -22,7 +22,7 @@ export const tilt = { active: false, sign: 1, zero: 0, raw: 0, val: 0, ux: 0, uy
 // orbit: 車外視角繞著公車轉的角度與距離（yaw 0 = 正後方；pitch 越大越俯視）。切換視角時會記住，重新開始或換關卡時回到 ORBIT0
 export const ORBIT0 = { yaw: 0, pitch: 0.35, dist: 20 };
 // fsdPause：FSD 暫停後到玩家自己踩踏板或再按 FSD 之前，車子停下來／熄火不扣分（使用者：FSD 一定要滿分）
-export const app = { knob: { x: 2, y: 0, drag: false }, fsdPause: false, orbit: { ...ORBIT0, drag: false }, running: false, paused: false, level: 0, school: false, sens: 1, camMode: 0, muted: false, time: 0 };
+export const app = { knob: { x: 2, y: 0, drag: false }, reach: { hand: null, key: null, t: 0, hold: false, dir: 1 }, fsdPause: false, orbit: { ...ORBIT0, drag: false }, running: false, paused: false, level: 0, school: false, sens: 1, camMode: 0, muted: false, time: 0 };
 
 // 載重係數：空車重 ÷ 目前總重（空車 = 1，載滿約 0.74）。同樣的力，加速度要乘上這個數
 export const loadFactor = () => BUS_MASS / (BUS_MASS + game.onboard.length * PAX_MASS);

@@ -174,8 +174,8 @@ export function updateHud() {
     tx = sc.target[0] - (bus.x - OX + fx * dims.mid); tz = sc.target[1] - (bus.z - OZ + fz * dims.mid);
     text('moneyIco', '📝');
     text('money', Math.max(0, school.score) + ' 分');
-    text('stopNo', '目前項目');
-    text('stopName', `第 ${sc.n}/${sc.total} 項 ${sc.name}`);
+    text('stopNo', `第 ${sc.n}/${sc.total} 項`);   // 上面寫第幾項／全部項目，下面只寫項目名稱（使用者：字才不會被切掉）
+    text('stopName', sc.name);
     const t = Math.floor(school.time);
     text('stopTimer', '用時 ' + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
     cls('stopTimer', 'late', false);
