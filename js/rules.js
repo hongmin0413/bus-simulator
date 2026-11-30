@@ -1,7 +1,7 @@
 // 交通違規與行車平順度判定：闖紅燈、超速、逆向、轉彎或變換車道沒打方向燈、進站出站沒打方向燈。全部用公車的格子座標（bg）判斷
-import { CELL, LIMIT_KMH, ROAD_V, ROAD_H, nodeOf, hasLight } from './config.js';
+import { CELL, LIMIT_KMH, ROAD_V, ROAD_H, nodeOf, hasLight, DEPOT } from './config.js';
 import { lightState } from './world.js';
-import { bus, bg, app } from './state.js';
+import { bus, bg, app, game } from './state.js';
 import { addMoney } from './ui.js';
 import { schoolTech } from './school.js';
 
@@ -10,6 +10,7 @@ let prevBox = null, speedingT = 0, wrongT = 0, laneCool = 0, yellowT = 0, yellow
 let zone = null;        // 進入路口範圍時記下的行車方向與時間；不在路口範圍時為 null
 let lane = null;        // 目前在第幾個車道（由內往外，-1 = 壓到對向）；剛離開路口或重設後為 null
 const sigT = { L: -99, R: -99 };   // 左、右方向燈最後一次亮著的時間
+let wasInLot = true;    // 上一格是不是在總站裡（開場在總站裡；出去時要檢查方向燈）
 let departT = null;     // 在站牌關門的時間；之後起步時要檢查有沒有打左燈。不在等起步時為 null
 
 // ── 行車平順度：車上有站著的乘客，頓一下就會站不穩 ──
@@ -35,7 +36,7 @@ const STOP_JOLT = 2.4, SPIKE = 4.2, HARD = 3;
 
 export function resetRules() {
   hardT = 0; comfortCool = 0; prevV = 0; prevA = 0;
-  prevBox = null; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; departT = null;
+  prevBox = null; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; departT = null; wasInLot = true;
   sigT.L = sigT.R = -99; yellowT = 0; yellowCool = 0;
 }
 
@@ -72,6 +73,12 @@ export function updateRules(dt) {
   // 超速
   speedingT = kmh > LIMIT_KMH + 6 ? speedingT + dt : 0;
   if (speedingT > 2) { addMoney(-20, '超速'); speedingT = 0; }
+
+  // 總站：停車場裡與出入口附近不判逆向、雙黃線、換車道（停車場沒有車道；進出總站的口在往東那一側，開過入口後直接倒車進去），頂多出總站沒打方向燈會扣（使用者）
+  const inLot = bg.x > DEPOT.xc - DEPOT.hw && bg.x < DEPOT.xc + DEPOT.hw && bg.z > DEPOT.z0;
+  if (wasInLot && !inLot && !game.final && bus.v > 0.3 && Math.max(sigT.L, sigT.R) < t - 8) addMoney(-20, '出總站未打方向燈');
+  wasInLot = inLot;
+  if (bg.x > DEPOT.xc - DEPOT.hw - 14 && bg.x < DEPOT.xc + DEPOT.hw + 14 && bg.z > DEPOT.z0 - 14) { lane = null; wrongT = 0; yellowT = 0; zone = null; return; }
 
   // 以下看車身中心在哪：路口範圍內，還是某一條路的路段上
   const i = nodeOf(bg.x), j = nodeOf(bg.z), dx = bg.x - i * CELL, dz = bg.z - j * CELL;

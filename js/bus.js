@@ -1,6 +1,6 @@
 // 公車模型與行駛物理
-import { dims, clamp, angDiff, onRoad, unwarp } from './config.js';
-import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops } from './world.js';
+import { dims, clamp, angDiff, onRoad, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
+import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops, OBSTACLES } from './world.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
 import { cars } from './traffic.js';
@@ -13,6 +13,24 @@ import { OX, OZ, groundY, schoolBlocked, schoolCrash } from './school.js';
 import { buildBus, CITY, SCHOOL_BUS, WIPER_REST, WIPER_SWEEP } from './busmodel.js';
 export const rigs = { city: buildBus(CITY), school: buildBus(SCHOOL_BUS) };
 rigs.school.mesh.visible = false;
+// 總站左右兩格停著的別台公車：跟市區公車一樣，但路線牌是空的（沒有號碼、站名），沒有司機。只有一般關卡才放（setupDepot）
+const DEPOT_SLOTS = [-2, -1, 1, 2];   // 中間那格（0）是玩家的，其他四格各停一台
+const depotBase = buildBus({ ...CITY, sign: '' }, { driver: false, noCabin: true });
+const depotRigs = DEPOT_SLOTS.map((_, k) => (k === 0 ? depotBase : { mesh: depotBase.mesh.clone(true) }));   // 只蓋一次，其他台用複製（共用同一份形狀與材質，啟動快、記憶體少）
+for (const r of depotRigs) r.mesh.visible = false;
+export function setupDepot(on) {
+  const mid = (CITY.zr + CITY.zf) / 2;
+  depotRigs.forEach((r, k) => {
+    r.mesh.visible = on;
+    if (!on) return;
+    scene.add(r.mesh);   // resetTraffic 清車輛時會把它們從場景拿掉，要放回去
+    const x = DEPOT.xc + DEPOT_SLOTS[k] * DEPOT.bw, z = DEPOT.cz, w = DEPOT.w(x, z), hh = DEPOT.th() + DEPOT.h;   // 總站是固定的長方形（不跟著城市彎），用 DEPOT.w 轉成世界座標
+    r.mesh.position.set(w[0] - Math.sin(hh) * mid, 0, w[1] - Math.cos(hh) * mid);   // 模型原點在後軸，車身中心在它前方 mid
+    r.mesh.rotation.y = hh;
+    const u = unwarp(w[0], w[1]), gh = unwarpH(u.x, u.z, hh);   // 格子座標要跟玩家的 bg 一致（用世界座標轉回來的）
+    cars.push({ kind: 'bus', parked: true, w: 2.5, len: 12, x: u.x, z: u.z, h: gh, v: 0, d: { x: 0, z: -1 }, off: 0, fx: Math.sin(gh), fz: Math.cos(gh), mesh: r.mesh, active: true });
+  });
+}
 export let rig = rigs.city;   // 目前使用中的那一台
 // 換關卡時呼叫：切換車身模型與尺寸（尺寸在 config.js 的 dims，物理、鏡頭、判定都讀它）
 // 市區公車前後的路線牌：路線號碼加起訖站（使用者：哪到哪要寫對）
@@ -31,7 +49,16 @@ const tmp = {};
 function blocked(x, z, h) {
   const fx = Math.sin(h), fz = Math.cos(h);
   for (const [lx, lz] of SAMPLE) {
-    unwarp(x + lx * fz + lz * fx, z - lx * fx + lz * fz, tmp);
+    const wx = x + lx * fz + lz * fx, wz = z - lx * fx + lz * fz;
+    {   // 總站：離馬路邊 2 公尺以後是停車場深處，東西兩面與後面的圍牆是物體（使用者）：取樣點（比車身內縮約 0.3～0.6 公尺）碰到牆就撞上
+      const L = DEPOT.local(wx, wz), ox = Math.abs(L[0] - DEPOT.xc);
+      if (L[1] > DEPOT.z0 + 2 && ox < DEPOT.hw + 1.5) {
+        if (ox > DEPOT.hw - 0.3 || L[1] > DEPOT.z0 + DEPOT.D - 0.6) return true;
+        continue;
+      }
+    }
+    if (DEPOT.contains(wx, wz, 0.5)) continue;   // 總站的停車場靠馬路那 2 公尺（長方形，用世界座標判斷）
+    unwarp(wx, wz, tmp);
     if (!onRoad(tmp.x, tmp.z, 0.9)) return true;
   }
   return false;
@@ -52,7 +79,11 @@ export function updateBus(dt) {
 
   // 方向盤：手機傾斜 > 畫面拖曳 > 鍵盤
   let target, rate = 1.6;
-  if (tilt.active) {
+  // FSD 開著時轉向完全交給 FSD（input.drag，還沒設的時候就是 0），手機的傾斜、畫面拖曳、鍵盤一律不管。
+  // 以前手機一收到第一筆傾斜資料，轉向就只看手機的傾斜、忽略 FSD 的指令（使用者：手機版 FSD 有時失敗、點校正也沒用）；
+  // 第一次修只擋「FSD 正在設 drag 的時候」，FSD 剛開始、還沒設 drag 的那幾秒仍會被傾斜帶著轉，所以改成整段 FSD 都不看傾斜
+  if (app.fsdRunning) { target = input.drag ?? 0; rate = 4; }
+  else if (tilt.active) {
     let t = angDiff(tilt.raw, tilt.zero) / SENS[app.sens];   // 手機轉到這個角度就打到底
     t = Math.abs(t) < 0.04 ? 0 : t;
     tilt.val += (clamp(t, -1, 1) - tilt.val) * Math.min(1, dt * 28);
@@ -108,11 +139,32 @@ export function updateBus(dt) {
   const fx = bg.fx, fz = bg.fz;
   for (const car of cars) {
     const rx = car.x - bg.x, rz = car.z - bg.z;
+    if (car.kind === 'bus') {   // 總站停著的公車：用它自己的朝向算（長方形 12 × 2.5），玩家的車身取幾個點（含後照鏡的寬度 1.45）
+      if (Math.abs(rx) > 20 || Math.abs(rz) > 20 || Math.abs(bus.v) < 0.3) continue;
+      let hit = false;
+      for (const k of [-5.5, -2.7, 0, 2.7, 5.5]) {
+        const px = bg.x + fx * k - car.x, pz = bg.z + fz * k - car.z;
+        if (Math.abs(-px * car.fz + pz * car.fx) < 1.25 + 1.45 && Math.abs(px * car.fx + pz * car.fz) < 6.2) hit = true;
+      }
+      if (hit) { crash('碰撞車輛'); break; }
+      continue;
+    }
     const lz = rx * fx + rz * fz, lx = -rx * fz + rz * fx;
     if (Math.abs(lx) < 1.3 + car.w / 2 && Math.abs(lz) < 6 + car.len / 2 && Math.abs(bus.v) > 0.5 && lz * bus.v > 0) {
       car.v = 0;
       crash(car.kind === 'scooter' ? '碰撞機車' : '碰撞車輛');
       break;
+    }
+  }
+
+  // 固定的柱子（號誌桿、總站的立牌）：車身（長方形，含後照鏡寬 1.6）碰到就撞上，扣錢並彈回來
+  if (Math.abs(bus.v) > 0.3) {
+    for (const p of OBSTACLES) {
+      const rx = p.x - bg.x, rz = p.z - bg.z;
+      if (rx > 9 || rx < -9 || rz > 9 || rz < -9) continue;
+      const lz = rx * fx + rz * fz, lx = -rx * fz + rz * fx;
+      // 車身半寬 1.3；後照鏡只在車頭附近，往外多突出到 1.6
+      if (Math.abs(lz) < 6.2 + p.r && lz * bus.v > 0 && Math.abs(lx) < (lz > 4 ? 1.6 : 1.3) + p.r) { crash('撞到柱子'); break; }
     }
   }
 
@@ -149,7 +201,7 @@ export function updateBus(dt) {
 // 車身模型上會動的部分：車門、前輪、方向盤、雨刷、煞車燈與方向燈
 function updateModel(dt, braking) {
   const { doorMeshes, frontWheels, steeringWheel, wipers, brakeMat, reverseMat, sigMat } = rig;
-  rig.pax.forEach((m, i) => { m.visible = i < game.onboard.length; });
+  rig.setPax(game.onboard.length);   // 乘客是一個合併的物件，只畫前 n 位
   rig.animDriver(bus, input, eng.gear, dt, app.knob, app.reach);
   rig.pedals[0].rotation.x = -0.7 + input.clutch * 0.45; rig.pedals[1].rotation.x = -0.7 + input.brake * 0.45; rig.pedals[2].rotation.x = -0.7 + input.gas * 0.45;
   bus.doorT = clamp(bus.doorT + (bus.doors ? 1 : -1) * dt * 2, 0, 1);
@@ -176,7 +228,7 @@ function updateModel(dt, braking) {
   syncBusMesh();
 }
 export function syncBusMesh() {
-  const { mesh: busMesh, ext, cabin } = rig;
+  const { mesh: busMesh, ext, cabin, doorRoot } = rig;
   // 坡道：前後軸所在的地面高度決定車身的高度與仰角
   if (app.school) {
     const yr = groundY(bus.x - OX, bus.z - OZ), yf = groundY(bus.x - OX + Math.sin(bus.h) * dims.wb, bus.z - OZ + Math.cos(bus.h) * dims.wb);
@@ -185,5 +237,5 @@ export function syncBusMesh() {
   busMesh.position.set(bus.x, bus.y, bus.z);
   busMesh.rotation.y = bus.h;
   busMesh.rotation.x = -bus.pitch;
-  ext.rotation.z = cabin.rotation.z = -bus.roll;   // 整個車身繞著地面的縱軸傾斜
+  ext.rotation.z = cabin.rotation.z = doorRoot.rotation.z = -bus.roll;   // 整個車身繞著地面的縱軸傾斜
 }

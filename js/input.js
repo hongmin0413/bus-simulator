@@ -230,6 +230,19 @@ tap($('hand'), toggleHand, 'L', 'hand');
 tap($('doorBtn'), toggleDoors, 'R', 'door');
 tap($('wiperBtn'), toggleWiper, 'R', 'wiper');
 tap($('camBtn'), cycleCam);
+// 轉頭（看人行道的行人）：點一下就自動轉到一定角度、停一下再轉回來（不用按住）；再點一次同一邊就提早轉回來。鍵盤 Z 看左、V 看右。車子照常開
+{
+  let timer = 0;
+  const look = (dir) => {
+    clearTimeout(timer);
+    if (app.look === dir) { app.look = 0; return; }   // 轉到一半又點同一邊：轉回來
+    app.look = dir;
+    timer = setTimeout(() => { app.look = 0; }, 600);   // 轉到定位（約 0.25 秒）後只停約 0.35 秒就轉回（使用者：停頓再短一點）
+  };
+  for (const [id, dir] of [['lookL', 1], ['lookR', -1]]) $(id).addEventListener('pointerdown', (e) => { e.preventDefault(); if (app.running && !app.paused) look(dir); });
+  addEventListener('keydown', (e) => { if (e.repeat || !app.running || app.paused) return; if (e.code === 'KeyZ') look(1); else if (e.code === 'KeyV') look(-1); });
+  addEventListener('blur', () => { clearTimeout(timer); app.look = 0; });
+}
 tap($('calBtn'), () => calibrate(false));
 // 發動鈕：按住到引擎點著才放；手指放開或滑出去就算放開
 {

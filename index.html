@@ -47,7 +47,14 @@
 
 <div id="hud" hidden><div id="hudIn">
   <div id="top">
-    <div class="mirror" id="mirL"></div>
+    <!-- 左鏡：FSD 與倍速鈕貼在它下方（只有駕訓班有） -->
+    <div id="leftCol">
+      <div class="mirror" id="mirL"></div>
+      <div id="viewBtns">
+        <button id="fsdBtn" hidden title="切換自動駕駛">FSD</button>
+        <div id="fsdSpd" hidden><button data-s="1" class="on" title="自動駕駛速度 1 倍">1×</button><button data-s="2" title="自動駕駛速度 2 倍">2×</button><button data-s="4" title="自動駕駛速度 4 倍">4×</button></div>
+      </div>
+    </div>
     <div id="info">
       <div class="panel" id="stats">
         <span><i id="moneyIco">💰</i> <b id="money">$0</b></span>
@@ -55,8 +62,13 @@
       </div>
       <!-- 系統按鈕：暫停、全螢幕 -->
       <div id="sysBtns">
-        <button id="pauseBtn" aria-label="暫停">II</button>
-        <button class="fsToggle" aria-label="切換全螢幕"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        <button id="pauseBtn" aria-label="暫停" title="暫停">II</button>
+        <button class="fsToggle" aria-label="切換全螢幕" title="切換全螢幕"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      </div>
+      <!-- 視角、校正：暫停鈕下面一排，都是圖示 -->
+      <div id="viewRow">
+        <button id="camBtn" aria-label="視角" title="視角"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+        <button id="calBtn" aria-label="校正方向盤" title="校正方向盤"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><path d="M3.2 10.5h5.6M15.2 10.5h5.6M12 14.2V21"/></svg></button>
       </div>
     </div>
     <div id="mid">
@@ -68,39 +80,35 @@
           <div class="sub"><span id="stopTimer">0:00</span></div>
         </div>
       </div>
+      <!-- 提示與訊息：下一站面板下方：小螢幕撐滿資訊欄與地圖之間，大螢幕置中 -->
+      <div id="msgs">
+        <!-- 行車視野輔助畫面：倒車時顯示車後，其他時候不顯示 -->
+        <div id="monitor" hidden><span id="monitorTxt">後方</span></div>
+        <div class="panel" id="turn" hidden></div>
+        <div class="panel" id="hint"></div>
+        <div id="toasts"></div>
+      </div>
     </div>
     <canvas id="map" width="200" height="200"></canvas>
     <div class="mirror round" id="mirC"></div>
     <div class="mirror" id="mirR"></div>
   </div>
 
-  <!-- 視角、校正方向盤：在左後照鏡下方、方向燈上方 -->
-  <div id="viewBtns">
-    <button id="camBtn">視角</button>
-    <button id="fsdBtn" hidden>FSD</button>
-    <div id="fsdSpd" hidden><button data-s="1" class="on">1×</button><button data-s="2">2×</button><button data-s="4">4×</button></div>
-    <button id="calBtn">校正</button>
-  </div>
-
-  <!-- 提示與訊息：放在上排下方、左右手控制區之間，不會蓋到按鈕 -->
-  <div id="msgs">
-    <!-- 行車視野輔助畫面：倒車時顯示車後，其他時候不顯示 -->
-    <div id="monitor" hidden><span id="monitorTxt">後方</span></div>
-    <div class="panel" id="turn" hidden></div>
-    <div class="panel" id="hint"></div>
-    <div id="toasts"></div>
-  </div>
-
   <!-- 中下：上排是喇叭、雙黃燈、雨刷、車門（都是儀表台上的開關）；下排是手煞車、儀表（時速表、方向燈指示與檔位與警示燈、轉速表）、發動鈕 -->
   <div id="center">
+    <!-- 轉頭鈕：一個在手煞車上面、一個在發動鈕上面，點一下自動轉頭看左、右再轉回 -->
+    <button id="lookL" class="look" aria-label="向左看" title="向左看"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="8" r="4"/><path d="M5 21v-3a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v3"/><path d="M5 5H1m0 0 3-3M1 5l3 3"/></svg></button>
+    <button id="lookR" class="look" aria-label="向右看" title="向右看"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="8" r="4"/><path d="M5 21v-3a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v3"/><path d="M19 5h4m0 0-3-3m3 3-3 3"/></svg></button>
     <div id="lamps">
+      <!-- 方向燈：喇叭左邊，上面是左、下面是右 -->
+      <div id="signals"><button id="sigL" data-sig="L" aria-label="左方向燈" title="左方向燈">◀</button><button id="sigR" data-sig="R" aria-label="右方向燈" title="右方向燈">▶</button></div>
       <button id="horn">喇叭</button>
-      <button id="hazard">▲</button>
+      <button id="hazard" title="雙黃燈（警示燈）" aria-label="雙黃燈">▲</button>
       <button id="wiperBtn">雨刷</button>
       <button id="doorBtn">車門</button>
     </div>
     <div id="centerRow">
-      <button id="hand" class="on"><b>P</b><span>手煞車</span></button>
+      <button id="hand" class="on" title="手煞車（P）"><b>P</b><span>手煞車</span></button>
       <div class="panel" id="dash">
         <div class="gauge">
           <svg id="speedo" viewBox="0 0 120 62"><text x="60" y="40" text-anchor="middle" font-size="6.5" fill="#9aa7b5">km/h</text><g id="speedNeedle" class="needle"><line x1="60" y1="58" x2="60" y2="16"/></g><circle cx="60" cy="58" r="4.5" fill="#dfe6ee"/></svg>
@@ -116,13 +124,12 @@
           <div class="gval"><b id="rpmTxt">0</b> rpm</div>
         </div>
       </div>
-      <button id="ign"><b>🔑</b><span id="ignTxt">發動</span></button>
+      <button id="ign" title="發動／熄火"><b>🔑</b><span id="ignTxt">發動</span></button>
     </div>
   </div>
 
-  <!-- 左手：方向燈在上，離合器在下 -->
+  <!-- 左手：離合器 -->
   <div id="left">
-    <div id="signals"><button id="sigL" data-sig="L">◀</button><button id="sigR" data-sig="R">▶</button></div>
     <div id="leftRow">
       <div class="pedal" id="clutch"><i id="clutchFill"></i><span>離合器</span></div>
     </div>
@@ -170,7 +177,7 @@
       <li><b>到站</b>：停進黃色停靠區，按「車門」上下客，上完再按一次關門。跑完一圈就結算。</li>
       <li><b>交通規則</b>：靠右行駛。闖紅燈、超速、逆向、沒禮讓行人、碰撞都會扣錢。</li>
       <li><b>駕訓班</b>：依序過 11 個項目，100 分起算、70 分及格。壓黃色壓管、壓白線、熄火、沒打方向燈會扣分。</li>
-      <li><b>其他</b>：「視角」切換駕駛座與車外（車外可拖曳、捏合）。倒車時自動顯示車後畫面。左上「II」是暫停。駕訓班有「FSD」鈕：從目前的項目開始自動駕駛，再按一次關掉、換你開。</li>
+      <li><b>其他</b>：「視角」切換駕駛座與車外（車外可拖曳、捏合）。倒車時自動顯示車後畫面。手煞車、發動鈕上面的轉頭鈕點一下，會自動轉頭看左邊、右邊再轉回來（鍵盤 Z、V），車子照常開。左上「II」是暫停。駕訓班有「FSD」鈕：從目前的項目開始自動駕駛，再按一次關掉、換你開。</li>
     </ul>
     <p class="kb">鍵盤：W 油門・S 煞車・Shift 離合器・A D 方向・按住 Shift 再按住 Enter 發動・1–6 / R / N 檔位・空白鍵 手煞車・Q E 方向燈・H 雙黃燈・G 喇叭・F 車門・X 雨刷・C 視角・Backspace 回上一站・M 靜音・P 暫停</p>
   </div>

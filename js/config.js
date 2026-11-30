@@ -2,8 +2,8 @@
 export const N = 6;            // 每邊街廓數
 export const CELL = 100;       // 路口間距 (m)
 export const WORLD = N * CELL;
-// CAP：核定載客數。12 公尺市區公車座位加站位大約 60～70 人
-export const WHEELBASE = 6, CAP = 65, LIMIT_KMH = 50;
+// CAP：載客上限 = 車上畫得出來的位置：24 個座位（後方 16、車尾長椅 4、前面博愛座 4）加 20 個站位（走道、行李區、輪椅區、車門旁）；真實 12 公尺低地板公車約 60 人，但車廂模型放不下那麼多人
+export const WHEELBASE = 6, CAP = 44, LIMIT_KMH = 50;
 // 公車：長 12 公尺、軸距 6、前懸 2.7、後懸 3.3。BODY_MID 是車身中心在後軸前方多遠；
 // BODY_Z 是車身模型（照 z = -3 ~ 9 寫的）要往後移多少，後懸才會是 3.3
 export const BODY_MID = 2.7, BODY_Z = -0.3;
@@ -14,7 +14,7 @@ export const BUS_MASS = 12000, PAX_MASS = 65;
 
 // ───────── 道路規格 ─────────
 // 三種道路：L 大道（單向三線）、M 一般道路（單向兩線）、S 巷道（單向一線）。
-// widths 是由中線往外各車道的寬度；最外側車道特別寬（4.6 公尺），公車旁邊還容得下一台機車。
+// widths 是由中線往外各車道的寬度；每條車道都是 3.5 公尺（市區車道實際平均寬度約 3.0～3.5，要比大客車含後照鏡的寬度寬）。
 // EDGE 是最外側車道到人行道之間的路面邊線空間。
 export const EDGE = 0.4;
 function roadType(name, widths) {
@@ -23,10 +23,40 @@ function roadType(name, widths) {
   for (const w of widths) { lanes.push(x + w / 2); x += w; bounds.push(x); }
   return { name, n: widths.length, lanes, bounds, half: x + EDGE };
 }
-const TYPES = { L: roadType('L', [3.3, 3.3, 4.6]), M: roadType('M', [3.4, 4.6]), S: roadType('S', [4.6]) };
+export const LANE_W = 3.5;
+const TYPES = { L: roadType('L', [LANE_W, LANE_W, LANE_W]), M: roadType('M', [LANE_W, LANE_W]), S: roadType('S', [LANE_W]) };
 // 第 0～6 條路各是哪一種（縱向、橫向各一組）。關卡路線主要走第 1、3、5 條，進階關卡會經過巷道
 export const ROAD_V = ['M', 'L', 'S', 'M', 'S', 'L', 'M'].map((k) => TYPES[k]);   // 縱向道路（沿 z），x = i * CELL
 export const ROAD_H = ['M', 'L', 'M', 'M', 'S', 'L', 'M'].map((k) => TYPES[k]);   // 橫向道路（沿 x），z = j * CELL
+// ───────── 總站（一般關卡的起點與終點）─────────
+// 在街廓 (1, 1) 靠第一條路（往東開的那條）右側（南邊）挖一個缺口，裡面是三個並排的倒車入庫車位（每格 4.5 公尺），中間那格是玩家的，
+// 左右兩格停著別台公車（沒有路線號碼與站名）。車頭朝北（朝馬路）倒進去停：一開場要開出來，最後一站之後要倒回去。
+export const DEPOT = (() => {
+  // 參考真實總站（新店客運新店站空拍，images/city-bus/總站-新店客運空拍.jpg）：一大片空地，車子整排停好，前面有很大的迴轉空間。
+  // 規格：標準大客車 12.2 × 2.5 公尺（內政部設計車種）；車位每格 4.2 公尺寬、深 13.5 公尺（車長加 1.5）；前面倒車用的空地 22 公尺深（使用者：先右轉切進來、左轉、再倒車入庫，空地要夠深，不用佔住馬路車道）；7 格並排
+  const bw = 4.2, n = 7, A = 22, B = 13.5, D = A + B, i = 0, j = 1;
+  const hw = n * bw / 2 + 1.5;                                              // 缺口半寬
+  const xc = 40, z0 = j * CELL + ROAD_H[j].half;   // 放在街廓 (0,1) 靠西邊（離最近的紅綠燈路口 (1,1) 有 60 公尺以上，開出來不會馬上遇到紅綠燈；使用者）；z0：馬路邊（人行道緣）
+  const zBack = z0 + D - 0.8;                                                // 車尾貼著後牆（留 0.8 公尺）
+  const d = { i, j, bw, n, A, B, D, hw, xc, z0, h: Math.PI, cx: xc, cz: zBack - 6 };   // cx, cz：停好時車身中心（12 公尺長）的位置（格子座標）
+  // 總站是一個正正方方的長方形（使用者：不要被城市的彎曲推歪）：用一個固定的平移加旋轉把格子座標轉成世界座標，
+  // 原點取在玩家停好時的車身中心（那裡跟 warp 完全一致，玩家出庫、入庫的判定才對得上），旋轉角取那一點格子 +z 方向在世界的朝向。
+  // 要在 warp 之後才能算，所以第一次用到才算並記下來
+  let c0 = null, th = 0;
+  const init = () => {
+    if (c0) return;
+    c0 = warp(d.xc, d.z0);   // 原點取在馬路邊、停車場中央：靠馬路的口跟實際路邊對得上（越往南越靠 warp 的推歪，但那裡是停車場裡面，用長方形就好）
+    // 旋轉角取「馬路在這裡的走向」（往東的切線），不是格子 +z 方向的朝向：城市的彎曲對 x、z 兩個方向的推歪不一樣，用 +z 方向會讓停車場的邊跟馬路邊差到 3 公尺
+    const a = warp(d.xc - 1, d.z0), b = warp(d.xc + 1, d.z0);
+    th = -Math.atan2(b.z - a.z, b.x - a.x);
+  };
+  d.th = () => { init(); return th; };
+  d.local = (wx, wz) => { init(); const sa = Math.sin(th), ca = Math.cos(th), ux = wx - c0.x, uz = wz - c0.z; return [d.xc + ux * ca - uz * sa, d.z0 + ux * sa + uz * ca]; };   // 世界座標轉回停車場座標（w 的反運算）
+  d.pose = (wx, wz, h) => { const [lx, lz] = d.local(wx, wz); return { dx: lx - d.cx, dz: lz - d.cz, dh: Math.atan2(Math.sin(h - th - d.h), Math.cos(h - th - d.h)) }; };   // 車身中心（世界座標）與朝向相對於中間車位的偏差
+  d.contains = (wx, wz, tol = 0) => { const [lx, lz] = d.local(wx, wz); return lx > d.xc - d.hw - tol && lx < d.xc + d.hw + tol && lz > d.z0 - tol && lz < d.z0 + d.D + tol; };   // 世界座標是不是在長方形停車場裡
+  d.w = (x, z) => { init(); const dx = x - d.xc, dz = z - d.z0, sa = Math.sin(th), ca = Math.cos(th); return [c0.x + dx * ca + dz * sa, c0.z - dx * sa + dz * ca]; };   // 格子 +x → 世界 (cos th, -sin th)，格子 +z → (sin th, cos th)
+  return d;
+})();
 // 朝 d 方向行駛、前後的路口是 (i, j) 時：自己這條路、與之交叉的那條路
 export const ownRoad = (d, i, j) => (d.x ? ROAD_H[j] : ROAD_V[i]);
 export const crossRoad = (d, i, j) => (d.x ? ROAD_V[i] : ROAD_H[j]);
@@ -38,11 +68,12 @@ export const curbBack = (R, u) => (u >= R ? 0 : R - Math.sqrt(R * R - (R - u) * 
 export const XWALK = 3;           // 斑馬線離路口邊緣的距離，斑馬線寬 3 公尺
 export const STOP_LINE = 6.8;     // 停止線離路口邊緣的距離（有機車停等區時，這條是機車的停止線）
 export const MOTO_BOX = 4.2;      // 機車停等區的深度；汽車的停止線再往後這麼多
+export const SINGLE_BACK = 3.5;   // 單線道（巷道）的停止線再往後這麼多：大車要有空間轉進、轉出路口
 // 該方向有沒有機車停等區：有紅綠燈、而且至少兩線
 export const hasBox = (d, i, j) => hasLight(i, j) && ownRoad(d, i, j).n >= 2;
-// 汽車（與公車）的停止線離路口中心多遠
+// 汽車（與公車）的停止線離路口中心多遠；單線道再往後 SINGLE_BACK（機車也一樣）
 export const stopDist = (d, i, j, scooter) =>
-  crossRoad(d, i, j).half + (hasLight(i, j) ? STOP_LINE + (!scooter && hasBox(d, i, j) ? MOTO_BOX : 0) : 0.8);
+  crossRoad(d, i, j).half + (hasLight(i, j) ? STOP_LINE + (!scooter && hasBox(d, i, j) ? MOTO_BOX : 0) : 0.8) + (ownRoad(d, i, j).n === 1 ? SINGLE_BACK : 0);
 
 // ───────── 彎曲的城市 ─────────
 // 所有邏輯（車流、行人、路線、違規判定）都在「格子座標」上算，道路是直的棋盤；

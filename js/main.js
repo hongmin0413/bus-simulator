@@ -1,9 +1,9 @@
 // 進入點：關卡選單、暫停選單、主迴圈
-import { CELL, EDGE, ROAD_V, ROAD_H, $, fmt } from './config.js';
+import { CELL, EDGE, ROAD_V, ROAD_H, $, fmt, DEPOT, dims } from './config.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0 } from './state.js';
 import { renderer, updateLights, beam, stops, ROUTE_NODES, buildRoute, setCityVisible } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, START, OX, OZ } from './school.js';
-import { updateBus, syncBusMesh, setBusModel, setBusSign } from './bus.js';
+import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
 import { cars, resetTraffic, updateCars } from './traffic.js';
 import { setNextStop, updateService, toggleDoors } from './service.js';
@@ -46,25 +46,26 @@ function loadLevel(n) {
   setCityVisible(!app.school);
   setSchoolVisible(app.school);
   buildRoute(L);
-  Object.assign(game, { money: 0, served: 0, onboard: [], service: null, timeMul: L.timeMul, lapDone: false, started: false });
+  Object.assign(game, { money: 0, served: 0, onboard: [], service: null, timeMul: L.timeMul, lapDone: false, started: false, final: false, finalT: 0 });
   Object.assign(bus, { doors: false, doorT: 0, jolt: 0, roll: 0, brakeP: 0, wiper: false, wiperT: 0, steerFrac: 0, hand: true, signal: null, hazard: false, blink: false });
   Object.assign(eng, { clutch: 0, rpm: 0, on: false, thr: 0, crank: 0 });   // 開場引擎是熄火的，要踩離合器按「發動」
   input.gas = input.brake = input.clutch = 0;
-  // 起點：路線第一個路口往東 24 公尺、最外側車道
+  // 起點：路線第一個路口往東 24 公尺、貼著路緣
   if (app.school) {
     // 駕訓班：停在起點框裡，車頭朝南
     Object.assign(bus, { x: OX + START.x, z: OZ + START.z, h: START.h, v: 0, steer: 0 });
     refreshGrid();
     resetSchool();
   } else {
-    const [i0, j0] = ROUTE_NODES[0], road = ROAD_H[j0];
-    placeBusAt(i0 * CELL + ROAD_V[i0].half + 24, j0 * CELL + road.half - EDGE - 2.3, Math.PI / 2);
+    placeBusAt(DEPOT.cx, DEPOT.cz, DEPOT.h);   // 一般關卡從總站出發：在中間那格，車頭朝北（朝馬路）
+    { const w = DEPOT.w(DEPOT.cx, DEPOT.cz); bus.h = DEPOT.th() + DEPOT.h; bus.x = w[0] - Math.sin(bus.h) * dims.mid; bus.z = w[1] - Math.cos(bus.h) * dims.mid; refreshGrid(); }   // 總站是不跟著城市彎的長方形，車要跟車位線完全對齊
   }
   Object.assign(zone, { inZone: false, along: 0, lat: 0, dist: 0 });   // 上一關停在站牌的停靠區裡結束時，這個旗標會留著；進駕訓班開車門就被扣「進站未打方向燈」（使用者）
   app.fsdPause = false; app.fsdRunning = false; Object.assign(app.reach, { hand: null, key: null, t: 0, hold: false });
   window.__sim?.ap?.resetFsd?.();   // 自動駕駛的暫停存檔與狀態也要清掉，不然上一次留下來的存檔會讓 FSD 從錯的階段開始
   resetRules();
   resetTraffic(L);
+  setupDepot(!app.school);   // 總站左右兩格的公車（resetTraffic 會清掉所有車，所以每次載入關卡後才放）
   resetPeds(L.peds, L.range);
   if (!app.school) setNextStop(0);
   setGear('N');
@@ -109,7 +110,7 @@ async function startLevel(n) {
   if (!tiltReady) { tiltReady = true; await enableTilt(); }
   loadLevel(n);
   // 每次開始（含重新開始）都回到駕駛座視角，車外視角也回到正後方
-  app.camMode = 0;
+  app.camMode = 0; app.look = app.lookV = 0;
   Object.assign(app.orbit, ORBIT0);
   $('levelCancel').hidden = true;
   $('start').classList.add('hide');

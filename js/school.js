@@ -749,10 +749,11 @@ const lampMats = [basic(0x3a0a0a), basic(0x3a2a05), basic(0x04362b)];
     const [px, pz] = LPs(-4.6, LA); B.push([0.25, 5.4, 0.25, px, 2.7, pz, POST, 0.12]);
     const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 5.0, 8).rotateZ(PI / 2), lambert(POST)), [ax, az] = LPs(-2.1, LA); arm.position.set(ax, 5.3, az); arm.rotation.y = LP[2]; group.add(arm);
     const box = new THREE.Mesh(boxGeo([[4.05, 1.35, 0.55, 0, 0, 0, HOUSING, 0.16]]), vcMat), [bx, bz] = LPs(-1.7, LA); box.position.set(bx, 4.8, bz); box.rotation.y = LP[2]; group.add(box);
-    // 燈面是平的圓形貼在燈箱前面，上面一小片遮陽罩（使用者：紅綠燈全部用平面）
+    // 燈面是平的圓形貼在燈箱前面（使用者：紅綠燈全部用平面），每顆燈上面有圓弧狀的帽簷（半圓筒，約 220 度；只有前面一面）
     const disc = new THREE.CircleGeometry(0.48, 28), dark = lambert(HOUSING);
+    const hood = new THREE.CylinderGeometry(0.56, 0.56, 0.55, 20, 1, true, PI - 1.92, 3.84).rotateX(PI / 2).translate(0, 0, -0.55), hoodMat = lambert(HOUSING, { side: THREE.DoubleSide });
     lampMats.forEach((m, k) => { const l = new THREE.Mesh(disc, m); const [lx, lz] = LPs(-0.5 - k * 1.2, LA - 0.29); l.position.set(lx, 4.8, lz); l.rotation.y = LP[2] + PI; group.add(l);
-      const v = new THREE.Mesh(boxGeo([[1.05, 0.08, 0.24, 0, 0, 0, HOUSING, 0.035]]), vcMat), [vx, vz] = LPs(-0.5 - k * 1.2, LA - 0.4); v.position.set(vx, 5.4, vz); v.rotation.y = LP[2]; group.add(v); });
+      const v = new THREE.Mesh(hood, hoodMat), [vx, vz] = LPs(-0.5 - k * 1.2, LA); v.position.set(vx, 4.8, vz); v.rotation.y = LP[2]; group.add(v); });
     lightCv.width = 64; lightCv.height = 64;
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), new THREE.MeshBasicMaterial({ map: lightTex, transparent: true })), [sx, sz] = LPs(-1.7, LA - 0.292); sign.position.set(sx, 4.8, sz); sign.rotation.y = LP[2] + PI; group.add(sign); }   // 秒數蓋在中間黃燈的燈面上（紅燈、綠燈時黃燈不亮，使用者）
   // 平交道：兩側各一支交叉形標誌
@@ -1112,20 +1113,20 @@ export function schoolResetPose() {
 export function schoolInfo() {
   const cur = Math.min(school.cur, ITEMS.length - 1), z = bus.z - OZ, faz = z + Math.cos(bus.h) * dims.wb;
   let hint = '';
-  if (!st.started) hint = '打左燈起步，再打右燈右轉進曲線進退';
-  else if (cur === 0) hint = st.s === 0 ? '打右燈右轉，進曲線進退' : st.s === 1 ? '不要壓黃色壓管，後輪過出口白線再停' : bus.signal === 'R' ? '右燈已打，沿原路倒車退出來' : '倒車退出最後一個半圓就可以打右燈，後輪過入口白線前一定要打';
-  else if (cur === 1) hint = st.parked ? '打左燈駛出' : z > PARK.z1 + 10 ? '順著左偏往前' : '開過停車格，先打右燈再倒車一次停進去（車頭也要進白線內）';
-  else if (cur === 2) hint = !st.armN ? '打右燈右轉進巷，到底左轉' : !st.armS ? '倒車直直退到另一頭' : '左轉開出巷子，打右燈右轉';
-  else if (cur === 3) hint = st.parked ? '打右燈右轉駛出' : '開過車庫，先打右燈再倒車一次停進去（車頭也要進白線內）';
-  else if (cur === 4) hint = '直行，右彎不用打方向燈';
-  else if (cur === 5) hint = '打左燈，沿半圓左彎';
-  else if (cur === 6) hint = '連續換 2 個檔位（1→3、2→4）';
-  else if (cur === 7) hint = '減速，輪子走進黑管中間';
-  else if (cur === 8) hint = school.light === 'r' ? '紅燈停' : school.light === 'y' ? '黃燈，準備停' : school.lightSec > 0 && school.lightSec <= 5 ? '綠燈剩不到 5 秒，可以停' : '綠燈行';
-  else if (cur === 9) hint = st.rampStop === true ? (faz < RAMP.up1 ? '離合器放到車身抖，再放煞車' : '下坡不要放空檔') : '輪子走黑管中間，前輪停在兩條白線間';
-  else if (cur === 10) hint = '打左燈，沿半圓左彎';
-  else if (cur === 11) hint = '減速到 15 以下，停線前再通過';
-  else if (cur === 12) hint = '停在停止線前再通過';
+  if (!st.started) hint = '打左燈起步';
+  else if (cur === 0) hint = st.s === 0 ? '打右燈，右轉進曲線進退' : st.s === 1 ? '不碰黃色壓管，倒到出口白線' : bus.signal === 'R' ? '沿原路倒車退出' : '退出時打右燈';
+  else if (cur === 1) hint = st.parked ? '打左燈駛出' : z > PARK.z1 + 10 ? '順著左偏往前' : '開過車格，打右燈倒車入庫';
+  else if (cur === 2) hint = !st.armN ? '右轉進巷，到底左轉' : !st.armS ? '直直倒車到另一頭' : '左轉開出，打右燈右轉';
+  else if (cur === 3) hint = st.parked ? '打右燈駛出' : '開過車庫，打右燈倒車入庫';
+  else if (cur === 4) hint = '直行';
+  else if (cur === 5) hint = '打左燈，左彎';
+  else if (cur === 6) hint = '連換 2 檔（1→3、2→4）';
+  else if (cur === 7) hint = '輪子走黑管中間';
+  else if (cur === 8) hint = school.light === 'r' ? '紅燈停' : school.light === 'y' ? '黃燈，準備停' : school.lightSec > 0 && school.lightSec <= 5 ? '綠燈快完了，可以停' : '綠燈行';
+  else if (cur === 9) hint = st.rampStop === true ? (faz < RAMP.up1 ? '放離合器到車身抖，再放煞車' : '下坡不要放空檔') : '輪子走黑管中間，停在兩條白線間';
+  else if (cur === 10) hint = '打左燈，左彎';
+  else if (cur === 11) hint = '減速到 15 以下，過停線';
+  else if (cur === 12) hint = '停在停止線前';
   else hint = '車頭停在終點線前';
   const v = vis(cur);
   return { n: shown(v), total: ITEMS.length - NOSHOW.size, name: ITEMS[v], target: TARGET[v], hint };

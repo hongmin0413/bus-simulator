@@ -1,6 +1,6 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在格子座標上移動，畫的時候才轉成世界座標
-import { N, CELL, EDGE, ownRoad, crossRoad, stopDist, warp, warpH, clamp, rand, pick, angDiff, rightOf, leftOf, inGrid, hasLight } from './config.js';
-import { THREE, scene, boxGeo, vcMat, winMat, mirrorStatic, mirrorGeo, wheelBoxes, wheelGeo, basic, lightState, stops, turnBox } from './world.js';
+import { N, CELL, EDGE, ownRoad, crossRoad, stopDist, warp, warpH, clamp, rand, pick, angDiff, rightOf, leftOf, inGrid, hasLight, DEPOT } from './config.js';
+import { THREE, scene, boxGeo, vcMat, winMat, mirrorStatic, mirrorGeo, wheelBoxes, wheelGeo, basic, lightState, stops, turnBox, OBSTACLES } from './world.js';
 import { app, bg, wiperAng } from './state.js';
 import { peds } from './peds.js';
 
@@ -39,6 +39,9 @@ const seatAt = (x, y0, z, shirt, arm = 0.38) => [[0.42, 0.1, 0.42, x, y0, z, 0x1
 const seatBase = (x, y0, z) => [[0.42, 0.1, 0.42, x, y0, z, 0x1c2128, 0.04], [0.42, 0.5, 0.08, x, y0 + 0.26, z - 0.22, 0x1c2128, 0.03]];
 const rider = (x, y0, z, shirt) => [[0.36, 0.36, 0.2, x, y0 + 0.22, z, shirt, 0.07], [0.2, 0.2, 0.2, x, y0 + 0.5, z, 0xe0b48f, 0.1], [0.22, 0.09, 0.22, x, y0 + 0.59, z - 0.012, 0x2a2018, 0.05], [0.04, 0.04, 0.03, x - 0.05, y0 + 0.52, z + 0.1, 0x14100c, 0.0145], [0.04, 0.04, 0.03, x + 0.05, y0 + 0.52, z + 0.1, 0x14100c, 0.0145],
   ...[1, -1].flatMap((sx) => [[0.07, 0.28, 0.07, x + sx * 0.21, y0 + 0.2, z + 0.02, shirt, 0.03], [0.09, 0.09, 0.09, x + sx * 0.15, y0 + 0.08, z + 0.18, 0xe0b48f, 0.045]])];
+// 儀表板與方向盤（簡單的方塊）：儀表板是一塊淺灰色的台子，上面有兩個亮藍色的錶；方向盤是淺灰色的方圈加中心與轉向柱，擋風玻璃外看得到
+const dashBoard = (x, y, z, w) => [[w, 0.16, 0.5, x, y, z, 0x5a626c, 0.05], [0.34, 0.1, 0.03, x + w * 0.28, y + 0.12, z - 0.2, 0x9ec9ee, 0.02], [0.2, 0.1, 0.03, x + w * 0.05, y + 0.12, z - 0.2, 0x9ec9ee, 0.02], [0.3, 0.04, 0.05, x - w * 0.3, y + 0.09, z - 0.18, 0x2a2f36, 0.015]];
+const carWheel = (x, y, z, s = 1) => [[0.4 * s, 0.045, 0.045, x, y + 0.2 * s, z, 0x8a929c, 0.02], [0.4 * s, 0.045, 0.045, x, y - 0.2 * s, z, 0x8a929c, 0.02], [0.045, 0.4 * s, 0.045, x - 0.2 * s, y, z, 0x8a929c, 0.02], [0.045, 0.4 * s, 0.045, x + 0.2 * s, y, z, 0x8a929c, 0.02], [0.12, 0.12, 0.06, x, y, z, 0x3a4049, 0.03], [0.06, 0.06, 0.45 * s, x, y - 0.16 * s, z + 0.22 * s, 0x2a2f36, 0.02]];
 const flasher = basic(0x6a4a00);      // 違停車的雙黃燈，全部共用一個材質一起閃
 const brakeLit = basic(0xff2a1a);     // 亮起的煞車燈
 const blinkLit = basic(0xffb000);     // 亮起的方向燈
@@ -66,7 +69,7 @@ function buildMesh(kind, flashing) {
     if (kind === 'truck') return boxGeo([
       [1.9, 0.75, 1.5, 0, 0.85, 1.75, paint, 0.2, 'z-,y+'], [1.9, 0.15, 1.5, 0, 1.95, 1.75, paint, 0.07, 'y-'], [1.9, 0.65, 0.1, 0, 1.55, 1.05, paint], [0.08, 0.65, 0.08, 0.9, 1.55, 2.48, paint], [0.08, 0.65, 0.08, -0.9, 1.55, 2.48, paint],   // 車頭（駕駛艙是空的，擋風玻璃另外用透明的）
       ...[1, -1].flatMap((sx) => [[0.02, 0.75, 0.03, sx * 0.955, 0.85, 1.05, 0x0c0d0f], [0.02, 0.75, 0.03, sx * 0.955, 0.85, 2.3, 0x0c0d0f], [0.03, 0.04, 0.2, sx * 0.96, 1.0, 1.7, 0x9aa0a6], [0.14, 0.1, 0.08, sx * 1.08, 1.5, 2.4, 0x14171c, 0.03], [0.14, 0.04, 0.05, sx * 0.99, 1.47, 2.4, 0x14171c]]),   // 車門縫、門把、後照鏡（加一小段撐桿接到車門）
-      ...seatAt(0.45, 1.3, 1.75, 0x3b5b8c), [1.7, 0.2, 0.3, 0, 1.3, 2.3, DARK], ...wheelBoxes(0.45, 1.6, 2.1, 0.9),
+      ...seatAt(0.45, 1.3, 1.75, 0x3b5b8c), ...dashBoard(0, 1.42, 2.28, 1.7), ...carWheel(0.45, 1.62, 2.02, 1.0),
       [2.0, 0.55, 3.5, 0, 0.85, -0.8, 0x2f6fbf, 0.14, 'z+'], [1.9, 0.3, 4.6, 0, 0.45, 0, DARK, 0.1],    // 貨斗、底盤
       [0.3, 0.14, 0.08, 0.8, 0.5, -hl + 0.02, TAIL, 0.04], [0.3, 0.14, 0.08, -0.8, 0.5, -hl + 0.02, TAIL, 0.04],
       [0.28, 0.14, 0.08, 0.55, 0.62, -hl + 0.02, 0xcfd2d6, 0.04], [0.28, 0.14, 0.08, -0.55, 0.62, -hl + 0.02, 0xcfd2d6, 0.04],   // 倒車燈（白色，在尾燈內側）
@@ -75,10 +78,10 @@ function buildMesh(kind, flashing) {
     return boxGeo([
       // 轎車：引擎蓋與行李廂是實心的，中間乘客艙是空的（地板低、窗下是薄門板），玻璃另外用透明的，看得到裡面的人（使用者：都是轎車，地板不用太高）
       [1.9, 0.6, hl - 0.85, 0, 0.72, (hl + 0.85) / 2, paint, 0.2, 'z-'], [1.9, 0.6, hl - 1.35, 0, 0.72, -(hl + 1.35) / 2, paint, 0.2, 'z+'], [1.9, 0.1, 2.2, 0, 0.5, -0.25], [0.05, 0.5, 2.2, 0.925, 0.77, -0.25, paint], [0.05, 0.5, 2.2, -0.925, 0.77, -0.25, paint], [1.7, 0.06, 1.9, 0, 1.6, -0.25, paint, 0.03],
-      ...[[0.8, 0.8], [-0.8, 0.8], [0.8, -1.3], [-0.8, -1.3]].map(([px, pz]) => [0.07, 0.58, 0.07, px, 1.3, pz, paint]), [1.5, 0.5, 0.08, 0, 1.3, -1.0, 0x1c2128], [1.6, 0.2, 0.3, 0, 1.1, 0.7, DARK],
+      ...[[0.8, 0.8], [-0.8, 0.8], [0.8, -1.3], [-0.8, -1.3]].map(([px, pz]) => [0.07, 0.58, 0.07, px, 1.3, pz, paint]), [1.5, 0.5, 0.08, 0, 1.3, -1.0, 0x1c2128], ...dashBoard(0, 1.1, 0.68, 1.6),
       // 車門縫、門把、後照鏡（一般汽車的樣子）
       ...[1, -1].flatMap((sx) => [[0.02, 0.52, 0.03, sx * 0.955, 0.78, 0.85, 0x0c0d0f], [0.02, 0.52, 0.03, sx * 0.955, 0.78, -0.25, 0x0c0d0f], [0.02, 0.52, 0.03, sx * 0.955, 0.78, -1.15, 0x0c0d0f], [0.03, 0.04, 0.2, sx * 0.96, 0.92, 0.5, 0x9aa0a6], [0.03, 0.04, 0.2, sx * 0.96, 0.92, -0.6, 0x9aa0a6], [0.14, 0.1, 0.08, sx * 1.08, 1.07, 0.8, paint, 0.03], [0.14, 0.04, 0.05, sx * 0.99, 1.04, 0.8, paint]]),
-      ...seatAt(0.45, 0.76, 0.0, 0x3b5b8c), ...wheelBoxes(0.45, 1.2, 0.4, 0.85),
+      ...seatAt(0.45, 0.76, 0.0, 0x3b5b8c), ...carWheel(0.45, 1.2, 0.42, 1.0),
       ...seatBase(-0.45, 0.76, 0.0), ...(paint % 2 ? rider(-0.45, 0.76, 0.0, 0xc45b3a) : []),   // 副駕駛座一定有，有些車上有人
       ...seatBase(0.45, 0.76, -0.85), ...seatBase(-0.45, 0.76, -0.85), ...(paint % 3 === 0 ? rider(0.45, 0.76, -0.85, 0x7a8fa6) : []), ...(paint % 5 === 0 ? rider(-0.45, 0.76, -0.85, 0x6b8f71) : []),   // 後排兩個座位（轎車四個座位），偶爾有人，
       [1.94, 0.2, K.len + 0.06, 0, 0.38, 0, DARK, 0.09],                                                                             // 保險桿與底盤
@@ -165,12 +168,19 @@ function planNext(c) {
 }
 // 從路口 (ni, nj) 開上 nd 方向的那條路，走第 lane 個車道
 function enterRoad(c, nd, lane) {
+  const dIn = c.d, offIn = c.off, rIn = rightOf(dIn);
   const r = rightOf(nd), road = ownRoad(nd, c.ni, c.nj), out = crossRoad(nd, c.ni, c.nj).half + 3;
   c.lane = Math.min(lane, road.n - 1);
   c.off = laneOff(c, road, c.lane);
   c.tx = c.ni * CELL + nd.x * out + r.x * c.off;
   c.tz = c.nj * CELL + nd.z * out + r.z * c.off;
   c.phase = 1;
+  // 轉彎：先開到「進來的車道線」與「出去的車道線」的交點，再往出口開，才不會切到轉角的人行道（也不會撞到號誌桿）
+  c.wp = null;
+  if (nd.x !== dIn.x || nd.z !== dIn.z) {
+    const u = (r.x * dIn.x + r.z * dIn.z) * c.off;
+    c.wp = { x: c.ni * CELL + dIn.x * u + rIn.x * offIn, z: c.nj * CELL + dIn.z * u + rIn.z * offIn };
+  }
   c.d = nd; c.ni += nd.x; c.nj += nd.z;
 }
 // 左轉前看對向有沒有直行或右轉的車正要通過路口；有就先等（最多等 6 秒，避免卡死）
@@ -238,6 +248,7 @@ function spawnParked() {
     const r = rightOf(d), t = rand(crossRoad(d, i, j).half + 26, CELL - stopDist(d, i + d.x, j + d.z, false) - 22);
     const x = i * CELL + d.x * t + r.x * off, z = j * CELL + d.z * t + r.z * off;
     if (Math.hypot(x - bg.x, z - bg.z) < 40) continue;
+    if (Math.hypot(x - DEPOT.xc, z - DEPOT.z0) < 40) continue;   // 總站出口前面不放違停車（不然一開場就被擋住）
     if (stops.some((s) => s.d.x === d.x && s.d.z === d.z && Math.hypot(s.x - x, s.z - z) < 34)) continue;
     if (parked.some((o) => Math.hypot(o.x - x, o.z - z) < 30)) continue;
     const h = Math.atan2(d.x, d.z);
@@ -272,6 +283,47 @@ export function resetTraffic(level) {
   }
   for (let k = 0; k < level.scooters; k++) spawnCar('scooter');
   refreshActive();
+}
+
+// ── 碰撞：每台車（含後照鏡、輪子）用幾個圓近似，行人、號誌桿、公車也是物體。
+// 原則：盡量不要相撞（前面的減速、讓行走判斷已經在 updateCars 裡）；萬一下一步會撞上，就停在原地等有空間再走（使用者：真的過不去就停下來等）。
+const SHAPE = { car: { r: 1.0, o: [-1.2, 0, 1.2] }, taxi: { r: 1.0, o: [-1.2, 0, 1.2] }, truck: { r: 1.1, o: [-1.7, 0, 1.7] }, scooter: { r: 0.45, o: [-0.6, 0.6] }, bus: { r: 1.35, o: [-4.5, -1.5, 1.5, 4.5] } };
+function blockedAt(c, x, z, h) {
+  const S = SHAPE[c.kind], sx = Math.sin(h), cz = Math.cos(h);
+  for (const o of act) {
+    if (o === c) continue;
+    const ddx = o.x - x, ddz = o.z - z;
+    if (ddx > 8 || ddx < -8 || ddz > 8 || ddz < -8) continue;
+    const T = SHAPE[o.kind], osx = Math.sin(o.h), ocz = Math.cos(o.h), rr = S.r + T.r - 0.05;
+    for (const a of S.o) {
+      const ax = x + sx * a, az = z + cz * a;
+      for (const b of T.o) { const bx = o.x + osx * b - ax, bz = o.z + ocz * b - az; if (bx * bx + bz * bz < rr * rr) return true; }
+    }
+  }
+  for (const p of peds) {   // 行人（站著等的也算）
+    const ddx = p.x - x, ddz = p.z - z;
+    if (ddx > 4 || ddx < -4 || ddz > 4 || ddz < -4) continue;
+    for (const a of S.o) { const bx = p.x - (x + sx * a), bz = p.z - (z + cz * a); if (bx * bx + bz * bz < (S.r + 0.3) * (S.r + 0.3)) return true; }
+  }
+  for (const a of S.o) {   // 玩家的公車：12.6 × 3.2 公尺的長方形（含後照鏡）
+    const rx = x + sx * a - bg.x, rz = z + cz * a - bg.z;
+    const px = -rx * bg.fz + rz * bg.fx, pz = rx * bg.fx + rz * bg.fz;
+    const ex = Math.max(Math.abs(px) - 1.6, 0), ez = Math.max(Math.abs(pz) - 6.3, 0);
+    if (ex * ex + ez * ez < S.r * S.r) return true;
+  }
+  return false;
+}
+// 號誌桿是固定的：壓到就把車往外推開（不停車，不然會永遠卡在桿子前）
+function pushOutOfPoles(c) {
+  const S = SHAPE[c.kind], sx = Math.sin(c.h), cz = Math.cos(c.h);
+  for (const p of OBSTACLES) {
+    const ddx = p.x - c.x, ddz = p.z - c.z;
+    if (ddx > 4 || ddx < -4 || ddz > 4 || ddz < -4) continue;
+    for (const a of S.o) {
+      const bx = c.x + sx * a - p.x, bz = c.z + cz * a - p.z, d = Math.hypot(bx, bz), need = S.r + p.r;
+      if (d < need && d > 1e-4) { c.x += bx / d * (need - d); c.z += bz / d * (need - d); }
+    }
+  }
 }
 
 // 從 (x, z) 沿著 (fx, fz) 直直開下去，還要多遠會碰到公車的車身（已經在車身範圍內回傳 0，碰不到回傳 -1）
@@ -400,6 +452,8 @@ export function updateCars(dt) {
       ax = nx + c.d.x * al; az = nz + c.d.z * al;
     }
 
+    if (c.phase === 1 && c.wp) { if (Math.hypot(c.wp.x - c.x, c.wp.z - c.z) < 3.2) c.wp = null; else { ax = c.wp.x; az = c.wp.z; } }
+
     // 煞車燈：明顯在減速，或停著不動時亮。方向燈：快到路口要轉彎、正在轉彎、或正在變換車道時閃
     const braking = want < c.v - 0.4 || (c.v < 0.3 && want < 0.3);
     if (c.lcT > 0) c.lcT -= dt;
@@ -413,8 +467,12 @@ export function updateCars(dt) {
     c.v += clamp(want - c.v, -9 * dt, c.acc * dt);
     const turn = (c.v / 3.5) * dt;
     c.h += clamp(angDiff(Math.atan2(ax - c.x, az - c.z), c.h), -turn, turn);
+    const ox = c.x, oz = c.z, oh = c.h;
     c.x += Math.sin(c.h) * c.v * dt;
     c.z += Math.cos(c.h) * c.v * dt;
+    // 下一步會撞到別的車、行人或公車（原本沒有重疊）：留在原地等；號誌桿則被推開
+    if (c.v > 0.05 && blockedAt(c, c.x, c.z, c.h) && !blockedAt(c, ox, oz, oh)) { c.x = ox; c.z = oz; c.h = oh; c.v = 0; }
+    pushOutOfPoles(c);
     if (arrived) {
       if (c.phase === 1) targetExit(c);
       else if (c.phase === 2) { c.phase = 3; c.v = 0; c.h = Math.atan2(c.nd.x, c.nd.z); }
