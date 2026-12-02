@@ -17,7 +17,7 @@ export const eng = { gear: 'N', clutch: 0, rpm: IDLE, on: true, thr: 0, crank: 0
 export const game = { money: 0, served: 0, next: 0, timeLeft: 0, onboard: [], service: null, timeMul: 1, lapDone: false, bell: false, started: false, final: false, finalT: 0 };   // bell: 這一站有人按了下車鈴
 export const zone = { inZone: false, along: 0, lat: 0, dist: 0 };
 export const input = { gas: 0, brake: 0, clutch: 0, clutchSlow: false, left: false, right: false, drag: null };
-export const tilt = { active: false, sign: 1, zero: 0, raw: 0, val: 0, ux: 0, uy: 0, needCal: true };
+export const tilt = { active: false, sign: 1, zero: 0, raw: 0, val: 0, ux: 0, uy: 0, needCal: true, autoCal: false };
 // level: 目前關卡編號；school: 這一關是不是駕訓班（封閉場地，不載客）；sens: 轉向靈敏度 0 低／1 中／2 高
 // orbit: 車外視角繞著公車轉的角度與距離（yaw 0 = 正後方；pitch 越大越俯視）。切換視角時會記住，重新開始或換關卡時回到 ORBIT0
 export const ORBIT0 = { yaw: 0, pitch: 0.35, dist: 20 };

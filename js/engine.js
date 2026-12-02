@@ -123,7 +123,8 @@ export function updateEngine(dt) {
       const idleGov = clamp((IDLE + 10 - rpm) / 60, 0, 1) * lowTorque(rpm);
       torque = Math.max(gas, idleGov);
     } else if (eng.crank > 0) torque = clamp((260 - rpm) / 100, 0, 1) * 0.35;   // 啟動馬達把引擎帶到 200 多轉
-    const friction = rpm > 1 ? 0.07 + 0.11 * rpm / REDLINE : 0;
+    // 超過紅線後引擎阻力急升（柴油引擎斷油、轉太快的壓縮阻力）：下長坡掛低檔，車速只會停在紅線附近，不會一路衝上去讓轉速飆到 4000～5000
+    const friction = rpm > 1 ? 0.07 + 0.11 * rpm / REDLINE + clamp((rpm - REDLINE) / 300, 0, 1) : 0;
     const clutchT = grip ? clamp((rpm - v * dir * ratio) / 120, -1, 1) * grip : 0;
     eng.rpm = Math.max(0, rpm + (torque - friction - clutchT) * INERTIA * h);
     tq = Math.abs(clutchT);

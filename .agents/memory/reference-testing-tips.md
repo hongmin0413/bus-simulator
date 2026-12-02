@@ -1,4 +1,4 @@
-# 測試注意事項（現況：2026-11-29 整理）
+# 測試注意事項（現況：2026-12-02 整理）
 
 ## 啟動與關閉
 - 先看 8765 埠有沒有被占用。被使用者自己開的 `start.bat` 占用時直接用它測，測完不要關。
@@ -15,7 +15,7 @@
 
 ## 手機版面與觸控（一定要做命中測試）
 - 在已開啟遊戲的分頁裡加 iframe（`src="/"`、固定寬高、z-index 很大），用 `contentWindow.__sim` 與 `contentDocument` 操作，再用 zoom 截那一塊。
-- 尺寸至少測 568×320、640×330（使用者的手機）、667×375、725×334、844×390、932×430。電腦全螢幕寬度測過不代表手機沒問題。
+- 尺寸至少測 568×320、640×330（使用者的手機）、667×375、725×334、844×390、932×430。電腦全螢幕寬度測過不代表手機沒問題。看第一視角的視野（例如停在某處看不看得到號誌）也用這個 iframe：`startLevel` 後把 `bus.x／z／h` 設成要的位置（連設幾次、隔 0.3 秒），結算選單跳出來就把 `#menu` 藏起來再截。
 - **直接對按鈕 `dispatchEvent` 會繞過「這個座標點到誰」的判定，按鈕被蓋住也測不出來**（曾因此把手機上按不到的手煞車與發動鈕推上線）。正確做法：`doc.elementFromPoint(x, y)` 取得該座標實際的目標，確認是按鈕本身或子元素，再把事件送給它。每個控制項檢查中心與四個角；按鈕有圓角，四個角要往內縮 7px 左右，貼著外框 2px 的點其實在圓角外面，會誤判成被蓋住。
 - 只負責排版的外框（`#left`、`#right`、`#center`）不要設 pointer-events: auto；只有真正要按的元素才設。
 - 踏板與排檔會呼叫 `setPointerCapture`，合成事件沒有真的指標，要把 `Element.prototype.setPointerCapture` 換成空函式、`hasPointerCapture` 換成回傳 true。多指用不同的 pointerId。
@@ -26,7 +26,9 @@
 ## 駕訓班
 - 場地座標、擺放公車、`__sim.school`：見 reference-driving-school-level.md「測試方法」；整條路線用 FSD 重跑：見 reference-autopilot.md。
 - **改完場地的檢查清單**：①載入頁面後 `(await import('./js/school.js')).ISSUES` 要是空陣列（`park`／`alley` 等是線碰到安全島；草地已不畫，`LAYOUT.checkGreen()` 用不到）②真 FSD 整條跑完 100 分、`school.log` 沒有扣分 ③重畫俯視圖 ④用駕駛座畫面對照該項資料夾的照片。
-- **俯視圖畫法**：用 `LAYOUT.lists`（平面三角形陣列 x,y,z）在頁面畫 canvas（z 往右、x 往上，寬 2100、高約 580，`BOUND` 四邊各留 6 公尺灰色；寬 1049 時黑管旁黃線會糊掉），轉 base64 POST 給臨時 node 小伺服器（收完自己結束）寫到 `.agents/memory/images/driving-school/topdown-current.jpg`；不要複製截圖暫存檔（會複製到舊的）。顏色用實際材質色（場外 8a857a、場地草地 6f9d5b、柏油 3b3e44、白線 e2e2e2、黃線 f2c200、黑管 050506）。**三個坑**：①先 `await __sim.startLevel(0)` 讓場地建好再讀 `LAYOUT.lists`（只 import 模組時 `GREEN` 還沒清掉，會多畫遊戲裡不畫的草地帶）；②`GREEN` 不要畫；③三角形要一個一個 `beginPath/fill`，不能全部塞同一條路徑（方向相反的三角形會互相抵消，安全島內部變草地）。要求見 feedback-user-preferences.md。
+- **俯視圖畫法**：用 `LAYOUT.lists`（平面三角形陣列 x,y,z）在頁面畫 canvas（z 往右、x 往上，寬 2100、高約 580，`BOUND` 四邊各留 6 公尺灰色；寬 1049 時黑管旁黃線會糊掉），轉 base64 POST 給臨時 node 小伺服器（收完自己結束）寫到 `.agents/memory/images/driving-school/俯視圖/topdown-current.jpg`；不要複製截圖暫存檔（會複製到舊的）。顏色用實際材質色（場外 8a857a、場地草地 6f9d5b、柏油 3b3e44、白線 e2e2e2、黃線 f2c200、黑管 050506）。**三個坑**：①先 `await __sim.startLevel(0)` 讓場地建好再讀 `LAYOUT.lists`（只 import 模組時 `GREEN` 還沒清掉，會多畫遊戲裡不畫的草地帶）；②`GREEN` 不要畫；③三角形要一個一個 `beginPath/fill`，不能全部塞同一條路徑（方向相反的三角形會互相抵消，安全島內部變草地）。要求見 feedback-user-preferences.md。
+- **衛星疊圖的坑**：疊圖工具每次頁面重新載入後對位會歸零，畫之前一定要先套「整張轉 +2.6 度」（以遊戲座標 (20, 0) 為軸，見 reference-driving-school-map.md）；忘了的話北端會偏好幾公尺（2026-12-01 踩過，使用者問「對照圖怎麼突然差這麼多」）。
+- **檔案換行**：這台電腦 core.autocrlf=true，checkout、stash／stash pop 會把工作區的檔案寫成 CRLF（版本庫裡還是 LF），用 node 字串比對改檔會對不上，也違反「除了 start.bat 都用 LF」。遇到就把 git 追蹤的文字檔（start.bat 以外）轉回 LF。Edit 工具不受影響。要比較改前改後的效能，量「看得見的網格數」比較穩（繪製次數會隨鏡頭、車流、輪到哪面後照鏡變動）。
 - 載入時間：先下載約 20 個 JS（含 1.2 MB 的 three.js）再執行，電腦約 0.7 秒、手機會慢好幾倍；`performance.mark('app-ready')` 方便量。
 
 ## 改檔的陷阱（都真的踩過）
@@ -41,3 +43,9 @@
 
 ## 測不到的項目
 - 手指實際的手感、旋轉手機、聲音、手機溫度與流暢度。回報時要明講。
+
+## 衛星圖疊圖
+- 伺服器不給 `.agents/` 底下的檔案（403）。做法：暫時開一個本機 node 小伺服器（另一個埠、加 CORS）讀圖片並收 POST 存檔，在遊戲分頁用 canvas 畫衛星圖，再用 `LAYOUT.lists` 的三角形照「遊戲座標 → 全景像素」的轉換畫上去，`canvas.rotate` 轉成場地方向。對位數字見 reference-driving-school-map.md。
+
+- **常用的暫存測試工具**（放 scratchpad，換電腦要重寫）：本機 node 小伺服器（8790，CORS，`?f=tool:檔名` 給 scratchpad 的腳本、`?f=圖檔` 讀寫 images/driving-school）；`run.js`（`RUN(stages)` 背景跑 FSD、`RES()` 回分數與扣分位置）；`steer.js`（每格記方向盤 `__st`、`SPIKES()` 找急打）；`shot.js`（`SHOT({cam, look, fov, W, H})` 用另一台相機截圖）。用完把小伺服器關掉。
+- **FSD 整條跑的時候分頁會整個凍住**：`ap.pace = 0` 時 `steps` 只用 await（微任務），從頭到尾不讓出主執行緒，路線卡住時要跑到 6000 步上限才結束，分頁會無回應、工具逾時，連關分頁都關不掉。測試時先把 `ap.steps` 包一層，每 300 步 `await new Promise(r => setTimeout(r, 0))`，再分次輪詢結果。

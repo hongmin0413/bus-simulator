@@ -1,7 +1,9 @@
 // 行人：在有紅綠燈的路口走斑馬線過馬路。行人號誌是綠燈、而且剩下的時間夠走完才會起步
-import { N, CELL, XWALK, ownRoad, crossRoad, cornerR, curbBack, warp, warpH, rand, pick } from './config.js';
+import { dims, N, CELL, XWALK, ownRoad, crossRoad, cornerR, curbBack, warp, warpH, rand, pick } from './config.js';
 import { THREE, scene, lambert, walkLeft, boxGeo } from './world.js';
-import { bg } from './state.js';
+import { bg, app } from './state.js';
+import { cars } from './traffic.js';
+import { SHAPES, busShape, body, gap } from './collide.js';
 
 export const peds = [];   // { x, z, walking, ... }（格子座標）；walking = 正在馬路上
 const MAX = 300;
@@ -21,10 +23,13 @@ function place(p) {
   p.x = p.cx + p.px * p.s;
   p.z = p.cz + p.pz * p.s;
 }
-// 讓行人直接走到對面（被公車撞到後用，避免連續判定）
-export function finishCrossing(p) {
-  p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p.wait = rand(8, 20);
-  place(p);
+// 往前走一步會不會碰到車（公車或路上的車）：會的話站在原地等它開走（使用者：大客車停在斑馬線上時行人直接穿過去，應該停下來等）
+function stepBlocked(p, ns) {
+  const nx = p.cx + p.px * ns, nz = p.cz + p.pz * ns, A = body(SHAPES.ped, nx, nz, 0), O = body(SHAPES.ped, p.x, p.z, 0);
+  const near = (B) => { const g = gap(A, B); return g < 0.15 && g < gap(O, B); };
+  if (!app.school && Math.abs(bg.x - nx) < 12 && Math.abs(bg.z - nz) < 12 && near(body(busShape(dims.zr, dims.zf), bg.x, bg.z, bg.h))) return true;
+  for (const c of cars) if (Math.abs(c.x - nx) < 6 && Math.abs(c.z - nz) < 6 && near(body(SHAPES[c.kind], c.x, c.z, c.h))) return true;
+  return false;
 }
 
 export function resetPeds(count, rng = 220) {
@@ -59,15 +64,17 @@ export function updatePeds(dt) {
   peds.forEach((p, k) => {
     if (dt > 0 && Math.abs(p.x - bg.x) + Math.abs(p.z - bg.z) > range * 1.3) return;
     const was = p.walking;
+    let halt = false;
     if (p.walking) {
-      p.s += p.dir * p.speed * dt;
+      const ns = p.s + p.dir * p.speed * dt;
+      if (dt > 0 && stepBlocked(p, ns)) halt = true; else p.s = ns;
       if (p.s * p.dir >= p.edge) { p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p.wait = rand(4, 25); }
     } else {
       p.wait -= dt;
       if (p.wait <= 0 && walkLeft(p.i, p.j, p.axis) > (2 * p.edge) / p.speed + 0.4) p.walking = true;
     }
     if (!was && !p.walking && dt > 0) return;   // 站著等的人不用重算位置
-    if (p.walking) p.ph += dt * p.speed * 4.6;   // 步伐：走得越快擺得越快
+    if (p.walking && !halt) p.ph += dt * p.speed * 4.6;   // 步伐：走得越快擺得越快
     place(p);
     const y = Math.abs(p.s) > p.half ? 0.2 : 0;   // 站在人行道上時高一階
     warp(p.x, p.z, tmp);

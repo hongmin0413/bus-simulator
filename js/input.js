@@ -24,7 +24,7 @@ function onMotion(e) {
   const ux = g.x * Math.cos(th) - g.y * Math.sin(th), uy = g.x * Math.sin(th) + g.y * Math.cos(th);
   if (Math.hypot(ux, uy) < 2.5) return; // 手機幾乎平放時不更新
   tilt.ux = ux; tilt.uy = uy; tilt.active = true;
-  if (tilt.needCal) { tilt.needCal = false; calibrate(true); }
+  if (tilt.needCal || tilt.autoCal) { tilt.needCal = false; calibrate(true); }   // autoCal：進關卡或重新開始後，玩家還沒踩任何踏板、車也還沒動之前，一直以目前拿手機的角度當正中（不能只在按按鈕後幾秒內校正：那時手機常常還沒拿好；使用者：選擇關卡、重新開始時沒有自動校正）
   tilt.raw = tiltAngle();
 }
 export async function enableTilt() {

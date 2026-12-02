@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title 手排公車模擬器
+title 大客車模擬器
 
 where node >nul 2>nul
 if errorlevel 1 goto nonode

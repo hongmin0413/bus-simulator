@@ -84,7 +84,7 @@ const portError = (port) => (e) => {
 const ips = lanAddresses();
 http.createServer(handler).on('error', portError(HTTP_PORT)).listen(HTTP_PORT, () => {
   console.log('');
-  console.log('  手排公車模擬器 已啟動（關閉此視窗即停止）');
+  console.log('  大客車模擬器 已啟動（關閉此視窗即停止）');
   console.log('');
   console.log('  電腦：http://localhost:' + HTTP_PORT + '/');
   if (process.argv.includes('--open')) openBrowser(0);

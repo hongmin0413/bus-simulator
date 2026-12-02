@@ -1,7 +1,7 @@
 {
-  "name": "手排公車模擬器",
-  "short_name": "手排公車",
-  "description": "原創的 3D 手排公車駕駛遊戲",
+  "name": "大客車模擬器",
+  "short_name": "大客車",
+  "description": "原創的 3D 大客車駕駛遊戲",
   "lang": "zh-Hant",
   "start_url": "./",
   "scope": "./",

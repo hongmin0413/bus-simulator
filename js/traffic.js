@@ -1,8 +1,9 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在格子座標上移動，畫的時候才轉成世界座標
-import { N, CELL, EDGE, ownRoad, crossRoad, stopDist, warp, warpH, clamp, rand, pick, angDiff, rightOf, leftOf, inGrid, hasLight, DEPOT } from './config.js';
-import { THREE, scene, boxGeo, vcMat, winMat, mirrorStatic, mirrorGeo, wheelBoxes, wheelGeo, basic, lightState, stops, turnBox, OBSTACLES } from './world.js';
+import { dims, N, CELL, EDGE, ownRoad, crossRoad, stopDist, warp, warpH, clamp, rand, pick, angDiff, rightOf, leftOf, inGrid, hasLight, hasTurnBox, DEPOT } from './config.js';
+import { THREE, scene, boxGeo, vcMat, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelBoxes, wheelGeo, basic, lightState, stops, turnBox, OBSTACLES } from './world.js';
 import { app, bg, wiperAng } from './state.js';
 import { peds } from './peds.js';
+import { SHAPES, busShape, body, gap } from './collide.js';
 
 export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長），公車碰撞判定會用到；parked = true 是違停車
 const parked = [];        // cars 裡違停的那幾台
@@ -48,9 +49,67 @@ const blinkLit = basic(0xffb000);     // 亮起的方向燈
 const geoCache = {};                  // 同車種同顏色共用幾何體
 const cached = (key, make) => (geoCache[key] ||= make());
 
+// 車窗與車頂（2026-12-01 使用者：車窗不是一大片、窗戶上緣是圓弧的）：用側面輪廓（z 往前、y 往上）做。
+// 車頂與前後擋風玻璃是輪廓沿 x 拉出來的帶子；兩側是一片有窗洞的側框（A、B、C 柱與車頂邊），窗洞裡放玻璃，窗的上角是圓弧
+const glassDS = winMat.clone(); glassDS.side = THREE.DoubleSide;
+const paintMats = {}, paintMat = (c) => (paintMats[c] ||= new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide }));
+// 圓角：pts 的每個角用半徑 rs[i] 的圓弧（0 是直角）；closed 是封閉多邊形
+function roundPath(pts, rs, closed = false, n = 6) {
+  const out = [], N = pts.length;
+  for (let i = 0; i < N; i++) {
+    const P = pts[i], r = rs[i] || 0;
+    if (!r || (!closed && (i === 0 || i === N - 1))) { out.push(P); continue; }
+    const A = pts[(i - 1 + N) % N], C = pts[(i + 1) % N], la = Math.hypot(A[0] - P[0], A[1] - P[1]), lc = Math.hypot(C[0] - P[0], C[1] - P[1]);
+    const u = [(A[0] - P[0]) / la, (A[1] - P[1]) / la], v = [(C[0] - P[0]) / lc, (C[1] - P[1]) / lc], ang = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1])));
+    const rr = Math.min(r, Math.tan(ang / 2) * Math.min(la, lc) * 0.49), t = rr / Math.tan(ang / 2), bl = Math.hypot(u[0] + v[0], u[1] + v[1]) || 1, b = [(u[0] + v[0]) / bl, (u[1] + v[1]) / bl], d = rr / Math.sin(ang / 2), O = [P[0] + b[0] * d, P[1] + b[1] * d];
+    const T1 = [P[0] + u[0] * t, P[1] + u[1] * t], T2 = [P[0] + v[0] * t, P[1] + v[1] * t], a1 = Math.atan2(T1[1] - O[1], T1[0] - O[0]);
+    let da = Math.atan2(T2[1] - O[1], T2[0] - O[0]) - a1; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
+    for (let k = 0; k <= n; k++) out.push([O[0] + rr * Math.cos(a1 + da * k / n), O[1] + rr * Math.sin(a1 + da * k / n)]);
+  }
+  return out;
+}
+// 多邊形切掉一條直線外面的部分：留下 (p − q)·nrm ≥ 0 的那一側
+const clipHalf = (poly, q, nrm) => { const f = (p) => (p[0] - q[0]) * nrm[0] + (p[1] - q[1]) * nrm[1], out = []; for (let i = 0; i < poly.length; i++) { const p = poly[i], r = poly[(i + 1) % poly.length], fp = f(p), fr = f(r); if (fp >= 0) out.push(p); if ((fp >= 0) !== (fr >= 0)) { const t = fp / (fp - fr); out.push([p[0] + (r[0] - p[0]) * t, p[1] + (r[1] - p[1]) * t]); } } return out; };
+// 側面形狀（z, y）放到車身座標：形狀的 X = −z，擠出方向是 +x（從 x0 開始）
+const toSide = (x0) => new THREE.Matrix4().set(0, 0, 1, x0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1);
+const shapeOf = (poly) => new THREE.Shape(poly.map(([z, y]) => new THREE.Vector2(-z, y)));
+function sideFrame(outline, holes, x0, depth) { const sh = shapeOf(outline); for (const h of holes) sh.holes.push(new THREE.Path(h.map(([z, y]) => new THREE.Vector2(-z, y)))); return new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false, curveSegments: 1 }).applyMatrix4(toSide(x0)); }
+const sidePane = (poly, x) => new THREE.ShapeGeometry(shapeOf(poly)).applyMatrix4(toSide(x));
+// 輪廓（從前往後、上面那一側）沿 x 從 x0 拉到 x1 的帶子，法線朝外（上、前、後）
+function sweepX(pts, x0, x1) {
+  const pos = [], uv = [], L = [0]; for (let i = 1; i < pts.length; i++) L.push(L[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const tot = L.at(-1) || 1;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [z1, y1] = pts[i], [z2, y2] = pts[i + 1], v1 = L[i] / tot, v2 = L[i + 1] / tot;
+    pos.push(x0, y1, z1, x1, y1, z1, x1, y2, z2, x0, y1, z1, x1, y2, z2, x0, y2, z2); uv.push(0, v1, 1, v1, 1, v2, 0, v1, 1, v2, 0, v2);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals(); return g;
+}
+// 轎車的上半部（車頂、前後擋風玻璃、兩側窗框與車窗）：B 是窗下緣（腰線）高度
+function sedanTop() {
+  const B = 1.02, W0 = [1.0, B], RF = [0.16, 1.55], RR = [-0.98, 1.55], R0 = [-1.55, B], N = 6;
+  const prof = roundPath([W0, RF, RR, R0], [0, 0.32, 0.36, 0], false, N);   // 0：擋風玻璃下緣；1～N+1：前面圓角；N+2～2N+2：後面圓角；最後：後擋玻璃下緣
+  const roof = prof.slice(1, 2 * N + 3), wind = [prof[0], prof[1]], rear = [prof[2 * N + 2], prof.at(-1)];
+  // 窗洞：A 柱線往內 0.07、車頂往下 0.07、C 柱線往內 0.1、窗下緣比腰線高 0.05；B 柱在 z −0.32 ～ −0.22（對齊前後門的門縫）
+  const inward = (P, Q, d) => { const dx = Q[0] - P[0], dy = Q[1] - P[1], l = Math.hypot(dx, dy); let n = [-dy / l, dx / l]; if ((-0.3 - P[0]) * n[0] + (1.25 - P[1]) * n[1] < 0) n = [-n[0], -n[1]]; return [[P[0] + n[0] * d, P[1] + n[1] * d], n]; };
+  let win = [[3, B + 0.05], [3, 3], [-3, 3], [-3, B + 0.05]];
+  for (const [P, Q, d] of [[W0, RF, 0.07], [RF, RR, 0.07], [RR, R0, 0.1]]) { const [q, n] = inward(P, Q, d); win = clipHalf(win, q, n); }
+  const rnd = (poly) => roundPath(poly, poly.map((p) => (p[1] > 1.3 ? 0.16 : 0.025)), true, 5);
+  const front = rnd(clipHalf(win, [-0.22, 0], [1, 0])), back = rnd(clipHalf(win, [-0.32, 0], [-1, 0]));
+  return { roof: sweepX(roof, -0.87, 0.87), glass: [sweepX(wind, -0.84, 0.84), sweepX(rear, -0.84, 0.84)], frames: [sideFrame(prof, [front, back], 0.82, 0.05), sideFrame(prof, [front, back], -0.87, 0.05)], panes: [front, back].flatMap((w) => [sidePane(w, 0.845), sidePane(w, -0.845)]) };
+}
+// 小貨車駕駛室的兩側窗框與車門窗（前上角圓弧）、擋風玻璃與後窗
+function truckTop() {
+  const outline = roundPath([[2.5, 1.225], [2.02, 1.88], [1.05, 1.88], [1.05, 1.225]], [0, 0.14, 0.04, 0], true, 6);   /* 2026-12-01 使用者：車頭也要斜，跟車門窗前緣一樣斜（上面往後縮 0.48） */
+  // 車門窗（2026-12-01 使用者：貨車窗戶不會完全是方的）：上短下長的梯形、前緣往後斜，四個角都是圓角
+  const win = roundPath([[2.36, 1.34], [2.04, 1.78], [1.2, 1.78], [1.2, 1.34]], [0.06, 0.12, 0.08, 0.06], true, 6);   /* 2026-12-01 使用者：上短下長的圓弧梯形，前緣是斜的；比側面窗框小一圈（四周約留 0.1～0.14） */
+  const rr = (w, h, r) => { const sh = new THREE.Shape(), x = w / 2, y = h / 2; sh.moveTo(-x + r, -y); sh.lineTo(x - r, -y); sh.absarc(x - r, -y + r, r, -Math.PI / 2, 0); sh.lineTo(x, y - r); sh.absarc(x - r, y - r, r, 0, Math.PI / 2); sh.lineTo(-x + r, y); sh.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI); sh.lineTo(-x, -y + r); sh.absarc(-x + r, -y + r, r, Math.PI, 1.5 * Math.PI); return new THREE.ShapeGeometry(sh, 6); };
+  return { frames: [sideFrame(outline, [win], 0.9, 0.05), sideFrame(outline, [win], -0.95, 0.05)], panes: [sidePane(win, 0.925), sidePane(win, -0.925)], wind: rr(1.66, 0.7, 0.12).rotateX(-Math.atan2(0.48, 0.655)).translate(0, 1.55, 2.27), back: rr(1.1, 0.36, 0.06).translate(0, 1.6, 0.995) };
+}
+
 // 區域 +z 為車頭、+x 為左側。整台車合併成一個幾何體，只要畫一次；
 // 煞車燈與方向燈是另外的小零件，平常不顯示（不用畫），亮的時候才顯示
-function buildMesh(kind, flashing) {
+export function buildMesh(kind, flashing) {   // export：測試時在主控台單獨拿一台車出來看
   const K = KINDS[kind], hl = K.len / 2, hw = K.w / 2;
   const paint = kind === 'scooter' ? pick(SCOOTER_COLORS) : kind === 'taxi' ? 0xf7c600 : kind === 'truck' ? 0x1e5aa8 : pick(CAR_COLORS);
   const extra = kind === 'scooter' ? Math.floor(rand(0, 4)) : 0;
@@ -67,28 +126,30 @@ function buildMesh(kind, flashing) {
       ...[1, -1].flatMap((sx) => [[0.03, 0.2, 0.03, sx * 0.2, 1.46, 0.64, DARK, 0.012], [0.16, 0.03, 0.03, sx * 0.27, 1.55, 0.63, DARK, 0.012], [0.17, 0.12, 0.03, sx * 0.36, 1.57, 0.62, DARK, 0.05]]),   // 後照鏡：從把手往上、再往外伸出去（鏡子比把手握把還外面、也更高，正常機車的後照鏡會突出來；使用者）   // 後照鏡的支架與鏡殼
           ]);
     if (kind === 'truck') return boxGeo([
-      [1.9, 0.75, 1.5, 0, 0.85, 1.75, paint, 0.2, 'z-,y+'], [1.9, 0.15, 1.5, 0, 1.95, 1.75, paint, 0.07, 'y-'], [1.9, 0.65, 0.1, 0, 1.55, 1.05, paint], [0.08, 0.65, 0.08, 0.9, 1.55, 2.48, paint], [0.08, 0.65, 0.08, -0.9, 1.55, 2.48, paint],   // 車頭（駕駛艙是空的，擋風玻璃另外用透明的）
-      ...[1, -1].flatMap((sx) => [[0.02, 0.75, 0.03, sx * 0.955, 0.85, 1.05, 0x0c0d0f], [0.02, 0.75, 0.03, sx * 0.955, 0.85, 2.3, 0x0c0d0f], [0.03, 0.04, 0.2, sx * 0.96, 1.0, 1.7, 0x9aa0a6], [0.14, 0.1, 0.08, sx * 1.08, 1.5, 2.4, 0x14171c, 0.03], [0.14, 0.04, 0.05, sx * 0.99, 1.47, 2.4, 0x14171c]]),   // 車門縫、門把、後照鏡（加一小段撐桿接到車門）
-      ...seatAt(0.45, 1.3, 1.75, 0x3b5b8c), ...dashBoard(0, 1.42, 2.28, 1.7), ...carWheel(0.45, 1.62, 2.02, 1.0),
-      [2.0, 0.55, 3.5, 0, 0.85, -0.8, 0x2f6fbf, 0.14, 'z+'], [1.9, 0.3, 4.6, 0, 0.45, 0, DARK, 0.1],    // 貨斗、底盤
+      [1.9, 0.75, 1.5, 0, 0.85, 1.75, paint, 0.2, 'z-,y+'], [1.9, 0.15, 1.0, 0, 1.95, 1.5, paint, 0.07, 'y-'], [1.9, 0.65, 0.1, 0, 1.55, 1.05, paint],   /* 車頂往後縮到 z 2.0（車頭上半是斜的）；原本前面兩根直柱拿掉（側框就是斜的 A 柱） */   // 車頭（駕駛艙是空的，擋風玻璃另外用透明的）
+      ...[1, -1].flatMap((sx) => [[0.02, 0.75, 0.03, sx * 0.955, 0.85, 1.05, 0x0c0d0f], [0.02, 0.75, 0.03, sx * 0.955, 0.85, 2.3, 0x0c0d0f], [0.03, 0.04, 0.2, sx * 0.96, 1.0, 1.7, 0x9aa0a6], [0.14, 0.1, 0.08, sx * 1.08, 1.5, 2.28, 0x14171c, 0.03], [0.14, 0.04, 0.05, sx * 0.99, 1.47, 2.28, 0x14171c]]),   // 車門縫、門把、後照鏡（加一小段撐桿接到車門）
+      ...seatAt(0.45, 1.3, 1.5, 0x3b5b8c), ...dashBoard(0, 1.42, 2.08, 1.7), ...carWheel(0.45, 1.6, 1.82, 1.0),   /* 車頭上半改斜後，座位、儀表台、方向盤往後挪，不會穿出擋風玻璃 */
+      [1.96, 0.08, 3.5, 0, 0.76, -0.8, 0x3d434b], ...[0.5, -0.5].map((x) => [0.12, 0.12, 3.6, x, 0.66, -0.8, DARK]),   // 貨斗：平的底板（架在兩根大樑上）；2026-12-01 使用者：檢查貨車合理性（原本是一整塊圓角實心塊）
+      ...[1, -1].flatMap((sx) => [[0.05, 0.42, 3.5, sx * 0.975, 1.01, -0.8, 0x2f6fbf, 0.015], [0.07, 0.04, 3.5, sx * 0.975, 1.22, -0.8, 0x24589a, 0.015], [0.07, 0.03, 3.5, sx * 0.975, 1.0, -0.8, 0x24589a]]), [1.96, 0.42, 0.05, 0, 1.01, -2.525, 0x2f6fbf, 0.015], [1.96, 0.42, 0.05, 0, 1.01, 0.925, 0x2f6fbf, 0.015],   // 兩側與車尾的欄板、前面的擋板（上緣與中間各一條補強）
+      [1.9, 0.3, 4.6, 0, 0.45, 0, DARK, 0.1],    // 底盤
       [0.3, 0.14, 0.08, 0.8, 0.5, -hl + 0.02, TAIL, 0.04], [0.3, 0.14, 0.08, -0.8, 0.5, -hl + 0.02, TAIL, 0.04],
       [0.28, 0.14, 0.08, 0.55, 0.62, -hl + 0.02, 0xcfd2d6, 0.04], [0.28, 0.14, 0.08, -0.55, 0.62, -hl + 0.02, 0xcfd2d6, 0.04],   // 倒車燈（白色，在尾燈內側）
       [0.32, 0.18, 0.09, 0.75, 0.95, 2.5, 0xf3f0dc, 0.045], [0.32, 0.18, 0.09, -0.75, 0.95, 2.5, 0xf3f0dc, 0.045],   // 頭燈
     ]);
     return boxGeo([
       // 轎車：引擎蓋與行李廂是實心的，中間乘客艙是空的（地板低、窗下是薄門板），玻璃另外用透明的，看得到裡面的人（使用者：都是轎車，地板不用太高）
-      [1.9, 0.6, hl - 0.85, 0, 0.72, (hl + 0.85) / 2, paint, 0.2, 'z-'], [1.9, 0.6, hl - 1.35, 0, 0.72, -(hl + 1.35) / 2, paint, 0.2, 'z+'], [1.9, 0.1, 2.2, 0, 0.5, -0.25], [0.05, 0.5, 2.2, 0.925, 0.77, -0.25, paint], [0.05, 0.5, 2.2, -0.925, 0.77, -0.25, paint], [1.7, 0.06, 1.9, 0, 1.6, -0.25, paint, 0.03],
-      ...[[0.8, 0.8], [-0.8, 0.8], [0.8, -1.3], [-0.8, -1.3]].map(([px, pz]) => [0.07, 0.58, 0.07, px, 1.3, pz, paint]), [1.5, 0.5, 0.08, 0, 1.3, -1.0, 0x1c2128], ...dashBoard(0, 1.1, 0.68, 1.6),
+      [1.9, 0.6, hl - 0.85, 0, 0.72, (hl + 0.85) / 2, paint, 0.2, 'z-'], [1.9, 0.6, hl - 1.35, 0, 0.72, -(hl + 1.35) / 2, paint, 0.2, 'z+'], [1.9, 0.1, 2.2, 0, 0.5, -0.25], [0.05, 0.5, 2.2, 0.925, 0.77, -0.25, paint], [0.05, 0.5, 2.2, -0.925, 0.77, -0.25, paint],   /* 車頂、柱子、車窗在 sedanTop()（圓弧的） */
+      [1.5, 0.36, 0.08, 0, 1.2, -0.98, 0x1c2128],   /* 後座椅背後面的隔板：不可以高過後擋玻璃（圓弧車頂之後原本的高度會從玻璃穿出去） */ ...dashBoard(0, 1.1, 0.68, 1.6),
       // 車門縫、門把、後照鏡（一般汽車的樣子）
       ...[1, -1].flatMap((sx) => [[0.02, 0.52, 0.03, sx * 0.955, 0.78, 0.85, 0x0c0d0f], [0.02, 0.52, 0.03, sx * 0.955, 0.78, -0.25, 0x0c0d0f], [0.02, 0.52, 0.03, sx * 0.955, 0.78, -1.15, 0x0c0d0f], [0.03, 0.04, 0.2, sx * 0.96, 0.92, 0.5, 0x9aa0a6], [0.03, 0.04, 0.2, sx * 0.96, 0.92, -0.6, 0x9aa0a6], [0.14, 0.1, 0.08, sx * 1.08, 1.07, 0.8, paint, 0.03], [0.14, 0.04, 0.05, sx * 0.99, 1.04, 0.8, paint]]),
-      ...seatAt(0.45, 0.76, 0.0, 0x3b5b8c), ...carWheel(0.45, 1.2, 0.42, 1.0),
+      ...seatAt(0.45, 0.76, 0.0, 0x3b5b8c), ...carWheel(0.45, 1.13, 0.36, 0.9),   /* 方向盤低一點、小一點：上緣不可以穿出斜的擋風玻璃 */
       ...seatBase(-0.45, 0.76, 0.0), ...(paint % 2 ? rider(-0.45, 0.76, 0.0, 0xc45b3a) : []),   // 副駕駛座一定有，有些車上有人
       ...seatBase(0.45, 0.76, -0.85), ...seatBase(-0.45, 0.76, -0.85), ...(paint % 3 === 0 ? rider(0.45, 0.76, -0.85, 0x7a8fa6) : []), ...(paint % 5 === 0 ? rider(-0.45, 0.76, -0.85, 0x6b8f71) : []),   // 後排兩個座位（轎車四個座位），偶爾有人，
       [1.94, 0.2, K.len + 0.06, 0, 0.38, 0, DARK, 0.09],                                                                             // 保險桿與底盤
       [0.4, 0.16, 0.08, 0.62, 0.85, -hl + 0.02, TAIL, 0.04], [0.4, 0.16, 0.08, -0.62, 0.85, -hl + 0.02, TAIL, 0.04],   // 尾燈（沒亮的時候是暗紅色）
       [0.2, 0.12, 0.08, 0.25, 0.82, -hl + 0.02, 0xcfd2d6, 0.04], [0.2, 0.12, 0.08, -0.25, 0.82, -hl + 0.02, 0xcfd2d6, 0.04],   // 倒車燈（白色，在車尾中間）
       [0.4, 0.14, 0.08, 0.62, 0.85, hl - 0.02, 0xf3f0dc, 0.04], [0.4, 0.14, 0.08, -0.62, 0.85, hl - 0.02, 0xf3f0dc, 0.04],   // 頭燈（車頭上緣）
-      ...(kind === 'taxi' ? [[0.5, 0.18, 0.25, 0, 1.74, 0, 0xf5f5f5]] : []),   // 車頂燈
+      ...(kind === 'taxi' ? [[0.5, 0.18, 0.25, 0, 1.64, -0.4, 0xf5f5f5, 0.04]] : []),   // 車頂燈
     ]);
   });
   const m = new THREE.Mesh(geo, vcMat);
@@ -96,13 +157,18 @@ function buildMesh(kind, flashing) {
     const wh = cached('wh' + kind, () => kind === 'scooter' ? wheelGeo([[0.26, 0.14, 0, 0.26, 0.9, 0x0c0d0f], [0.26, 0.14, 0, 0.26, -0.9, 0x0c0d0f], [0.15, 0.17, 0, 0.26, 0.9, 0xc9ced6], [0.15, 0.17, 0, 0.26, -0.9, 0xc9ced6]]) : kind === 'truck' ? wheelGeo([[0.8, 0.26, 0.88, 0.34, 1.6], [0.8, 0.26, -0.88, 0.34, 1.6], [0.8, 0.26, 0.88, 0.34, -1.5], [0.8, 0.26, -0.88, 0.34, -1.5]].map(([r, w, x, y, z]) => [0.34, w, x, y, z, 0x0c0d0f]).concat([[0.88, 1.6], [-0.88, 1.6], [0.88, -1.5], [-0.88, -1.5]].map(([x, z]) => [0.21, 0.28, x + Math.sign(x) * 0.01, 0.34, z, 0xc9ced6]))) : wheelGeo([[0.86, 1.35], [-0.86, 1.35], [0.86, -1.35], [-0.86, -1.35]].flatMap(([x, z]) => [[0.31, 0.24, x, 0.31, z, 0x0c0d0f], [0.19, 0.26, x + Math.sign(x) * 0.005, 0.31, z, 0xc9ced6]])));
     m.add(new THREE.Mesh(wh, vcMat));
   }
-  if (kind !== 'scooter') {   // 透明的車窗玻璃（全車共用同一個材質）
-    const gl = new THREE.Mesh(cached('glass' + kind, () => kind === 'truck' ? new THREE.BoxGeometry(1.8, 0.65, 1.45) : new THREE.BoxGeometry(1.66, 0.58, 2.2)), winMat);
-    gl.position.set(0, kind === 'truck' ? 1.55 : 1.3, kind === 'truck' ? 1.78 : -0.25); gl.renderOrder = 2; m.add(gl);
+  if (kind === 'truck') {   // 駕駛室：兩側窗框＋車門窗、擋風玻璃、後窗（原本是一整塊玻璃方塊）
+    const t = cached('top' + kind, truckTop), pm = paintMat(paint);   // 2026-12-02 渲染優化：窗框併成一個、玻璃併成一個（同種車共用）
+    m.add(new THREE.Mesh(cached('frM' + kind, () => mergeParts(t.frames.map((g) => [g]))), pm));
+    { const gl = new THREE.Mesh(cached('glM' + kind, () => mergeParts([...t.panes, t.wind, t.back].map((g) => [g]))), glassDS); gl.renderOrder = 2; m.add(gl); }
+  } else if (kind !== 'scooter') {   // 轎車、計程車：圓弧車頂、前後擋風玻璃、兩側窗框與前後門各一片車窗
+    const t = cached('top' + kind, sedanTop), pm = paintMat(paint);   // 2026-12-02 渲染優化：車頂與窗框併成一個、玻璃併成一個（同種車共用）
+    m.add(new THREE.Mesh(cached('frM' + kind, () => mergeParts([t.roof, ...t.frames].map((g) => [g]))), pm));
+    { const gl = new THREE.Mesh(cached('glM' + kind, () => mergeParts([...t.glass, ...t.panes].map((g) => [g]))), glassDS); gl.renderOrder = 2; m.add(gl); }
   }
   {   // 後照鏡的鏡面（朝車尾、有天空與路面的反射）：轎車、小貨車、機車都有
     const mgeo = cached('mirg', () => mirrorGeo(0.12, 0.08, 0.012)), pos = kind === 'scooter' ? [[0.36, 1.57, 0.603], [-0.36, 1.57, 0.603]] : kind === 'truck' ? [[1.08, 1.5, 2.355], [-1.08, 1.5, 2.355]] : [[1.08, 1.07, 0.76], [-1.08, 1.07, 0.76]];
-    for (const [x, y, z] of pos) { const mg = new THREE.Mesh(mgeo, mirrorStatic); mg.position.set(x, y, z); mg.rotation.y = Math.PI; mg.scale.x = -1; m.add(mg); }
+    m.add(new THREE.Mesh(cached('mirM' + kind, () => mergeParts(pos.map(([x, y, z]) => [mgeo, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI, 0)), new THREE.Vector3(-1, 1, 1))]))), mirrorStatic));   // 兩面鏡子併成一個（2026-12-02 渲染優化）
   }
   if (kind !== 'scooter') {   // 雨刷（所有有擋風玻璃的車都有，雨刷開著的時候一起擺）：貼在擋風玻璃前面下緣，平常橫躺
     // 轎車的雨刷跟大客車不一樣：兩支細細的、前後兩支長短不同（駕駛側比較長），支點在擋風玻璃下緣偏中間，平常斜斜躺著、尖端朝副駕駛側（不是大客車那種朝左），不會動（按鈕只控制開的那台）
@@ -160,7 +226,7 @@ function planNext(c) {
   if (opts[0] === straight && Math.random() < 0.5) nd = straight;
   c.next = nd;
   c.turn = nd === left ? 'L' : nd === right ? 'R' : null;
-  c.twoStage = nd === left && c.kind === 'scooter' && hasLight(c.ni, c.nj);   // 機車在有紅綠燈的路口左轉要兩段式
+  c.twoStage = nd === left && c.kind === 'scooter' && hasTurnBox(c.d, c.ni, c.nj);   // 機車在有待轉區的路口（有紅綠燈、兩條路都至少兩線）左轉要兩段式
   const road = ownRoad(c.d, c.ni, c.nj);
   c.wantLane = c.kind === 'scooter' || !c.turn ? c.lane : c.turn === 'L' ? 0 : road.n - 1;
   c.changeAt = rand(32, 58);   // 離停等點多遠時開始變換車道
@@ -285,33 +351,26 @@ export function resetTraffic(level) {
   refreshActive();
 }
 
-// ── 碰撞：每台車（含後照鏡、輪子）用幾個圓近似，行人、號誌桿、公車也是物體。
+// ── 碰撞：每台車是照實際長寬的圓角長方形加後照鏡（collide.js），行人、號誌桿、公車也是物體。號誌桿的推開還是用下面幾個圓近似。
 // 原則：盡量不要相撞（前面的減速、讓行走判斷已經在 updateCars 裡）；萬一下一步會撞上，就停在原地等有空間再走（使用者：真的過不去就停下來等）。
 const SHAPE = { car: { r: 1.0, o: [-1.2, 0, 1.2] }, taxi: { r: 1.0, o: [-1.2, 0, 1.2] }, truck: { r: 1.1, o: [-1.7, 0, 1.7] }, scooter: { r: 0.45, o: [-0.6, 0.6] }, bus: { r: 1.35, o: [-4.5, -1.5, 1.5, 4.5] } };
-function blockedAt(c, x, z, h) {
-  const S = SHAPE[c.kind], sx = Math.sin(h), cz = Math.cos(h);
+// 跟周圍的車、行人、玩家的公車之間最小的空隙（公尺）。形狀是照實際長寬的圓角長方形加後照鏡（collide.js）
+function gapAt(c, x, z, h) {
+  const A = body(SHAPES[c.kind], x, z, h);
+  let g = Infinity;
   for (const o of act) {
     if (o === c) continue;
     const ddx = o.x - x, ddz = o.z - z;
-    if (ddx > 8 || ddx < -8 || ddz > 8 || ddz < -8) continue;
-    const T = SHAPE[o.kind], osx = Math.sin(o.h), ocz = Math.cos(o.h), rr = S.r + T.r - 0.05;
-    for (const a of S.o) {
-      const ax = x + sx * a, az = z + cz * a;
-      for (const b of T.o) { const bx = o.x + osx * b - ax, bz = o.z + ocz * b - az; if (bx * bx + bz * bz < rr * rr) return true; }
-    }
+    if (ddx > 10 || ddx < -10 || ddz > 10 || ddz < -10) continue;
+    g = Math.min(g, gap(A, body(SHAPES[o.kind], o.x, o.z, o.h)));
   }
   for (const p of peds) {   // 行人（站著等的也算）
     const ddx = p.x - x, ddz = p.z - z;
     if (ddx > 4 || ddx < -4 || ddz > 4 || ddz < -4) continue;
-    for (const a of S.o) { const bx = p.x - (x + sx * a), bz = p.z - (z + cz * a); if (bx * bx + bz * bz < (S.r + 0.3) * (S.r + 0.3)) return true; }
+    g = Math.min(g, gap(A, body(SHAPES.ped, p.x, p.z, 0)));
   }
-  for (const a of S.o) {   // 玩家的公車：12.6 × 3.2 公尺的長方形（含後照鏡）
-    const rx = x + sx * a - bg.x, rz = z + cz * a - bg.z;
-    const px = -rx * bg.fz + rz * bg.fx, pz = rx * bg.fx + rz * bg.fz;
-    const ex = Math.max(Math.abs(px) - 1.6, 0), ez = Math.max(Math.abs(pz) - 6.3, 0);
-    if (ex * ex + ez * ez < S.r * S.r) return true;
-  }
-  return false;
+  if (!app.school) g = Math.min(g, gap(A, body(busShape(dims.zr, dims.zf), bg.x, bg.z, bg.h)));   // 玩家的公車
+  return g;
 }
 // 號誌桿是固定的：壓到就把車往外推開（不停車，不然會永遠卡在桿子前）
 function pushOutOfPoles(c) {
@@ -471,7 +530,7 @@ export function updateCars(dt) {
     c.x += Math.sin(c.h) * c.v * dt;
     c.z += Math.cos(c.h) * c.v * dt;
     // 下一步會撞到別的車、行人或公車（原本沒有重疊）：留在原地等；號誌桿則被推開
-    if (c.v > 0.05 && blockedAt(c, c.x, c.z, c.h) && !blockedAt(c, ox, oz, oh)) { c.x = ox; c.z = oz; c.h = oh; c.v = 0; }
+    if (c.v > 0.05) { const gn = gapAt(c, c.x, c.z, c.h); if (gn < 0.1 && gn < gapAt(c, ox, oz, oh) - 1e-4) { c.x = ox; c.z = oz; c.h = oh; c.v = 0; } }   // 下一步會碰到（而且比現在更近）就停在原地等；以前「本來就重疊」時照樣往前走，會穿過去（使用者：不能再有穿過去）
     pushOutOfPoles(c);
     if (arrived) {
       if (c.phase === 1) targetExit(c);

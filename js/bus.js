@@ -1,21 +1,23 @@
 // 公車模型與行駛物理
 import { dims, clamp, angDiff, onRoad, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
-import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops, OBSTACLES } from './world.js';
+import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops, OBSTACLES, mergeStatic } from './world.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
 import { cars } from './traffic.js';
 import { addMoney } from './ui.js';
 import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
-import { peds, finishCrossing } from './peds.js';
+import { peds } from './peds.js';
+import { SHAPES, busShape, body, gap, postGap } from './collide.js';
 import { updateRules, updateComfort } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash } from './school.js';
-import { buildBus, CITY, SCHOOL_BUS, WIPER_REST, WIPER_SWEEP } from './busmodel.js';
+import { buildBus, CITY, SCHOOL_BUS, WIPER_REST, WIPER_SWEEP, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
 export const rigs = { city: buildBus(CITY), school: buildBus(SCHOOL_BUS) };
 rigs.school.mesh.visible = false;
 // 總站左右兩格停著的別台公車：跟市區公車一樣，但路線牌是空的（沒有號碼、站名），沒有司機。只有一般關卡才放（setupDepot）
 const DEPOT_SLOTS = [-2, -1, 1, 2];   // 中間那格（0）是玩家的，其他四格各停一台
 const depotBase = buildBus({ ...CITY, sign: '' }, { driver: false, noCabin: true });
+depotBase.cabin.parent.remove(depotBase.cabin); mergeStatic(depotBase.mesh);   // 2026-12-02 渲染優化：停著的公車不會動，一台一百多個網格依材質併成幾個（下面四台都是複製這一台）
 const depotRigs = DEPOT_SLOTS.map((_, k) => (k === 0 ? depotBase : { mesh: depotBase.mesh.clone(true) }));   // 只蓋一次，其他台用複製（共用同一份形狀與材質，啟動快、記憶體少）
 for (const r of depotRigs) r.mesh.visible = false;
 export function setupDepot(on) {
@@ -45,6 +47,7 @@ export function setBusModel(school) {
 
 // 車身上用來判斷是否壓上人行道的取樣點 [左右, 前後]
 const SAMPLE = [[-1.05, -2.7], [1.05, -2.7], [-1.05, 8.3], [1.05, 8.3], [-1.05, 2.7], [1.05, 2.7]];
+const WHEELS = [[-0.95, 0], [0.95, 0], [-1.03, 6], [1.03, 6]];   /* 2026-12-01 輪距照真實大客車：後輪雙胎中心 ±0.95、前輪 ±1.03（原本 ±1.15 太寬） */   // 後軸與前軸的四個輪子 [左右, 前後]（軸距 6）
 const tmp = {};
 function blocked(x, z, h) {
   const fx = Math.sin(h), fz = Math.cos(h);
@@ -61,7 +64,40 @@ function blocked(x, z, h) {
     unwarp(wx, wz, tmp);
     if (!onRoad(tmp.x, tmp.z, 0.9)) return true;
   }
+  // 四個輪子也要在路面上（使用者：前輪很早就會卡到，不會壓上人行道、公園；容許 0.3 公尺時輪胎還是會壓上去一半）：輪子中心要在路緣內 0.15 公尺（輪胎外緣剛好貼著路緣）。
+  // 運動學量過，全城六個右轉彎在 −0.1 公尺時可行的路徑數跟 0.1 公尺時一樣（輪子不是轉彎的瓶頸），所以收到 −0.15；總站裡面照上面車身的判斷
+  for (const [lx, lz] of WHEELS) {
+    const wx = x + lx * fz + lz * fx, wz = z - lx * fx + lz * fz, L = DEPOT.local(wx, wz);
+    if (L[1] > DEPOT.z0 + 2 && Math.abs(L[0] - DEPOT.xc) < DEPOT.hw + 1.5) continue;
+    if (DEPOT.contains(wx, wz, 0.5)) continue;
+    unwarp(wx, wz, tmp);
+    if (!onRoad(tmp.x, tmp.z, -0.15)) return true;
+  }
   return false;
+}
+
+// 車身（圓角長方形，加左右後照鏡）移到 (x, z, h)（世界座標、後軸）會不會碰到車輛、柱子、行人。
+// 只有「移過去之後碰到、而且比現在更靠近」才算，所以已經貼著的時候往外開得走（不會卡死），往裡面開就擋住——不會穿過去
+const tmpG = {};
+function bodyHit(x, z, h) {
+  unwarp(x + Math.sin(h) * dims.mid, z + Math.cos(h) * dims.mid, tmpG);
+  const S = busShape(dims.zr, dims.zf), N = body(S, tmpG.x, tmpG.z, unwarpH(tmpG.x, tmpG.z, h)), O = body(S, bg.x, bg.z, bg.h);
+  for (const car of cars) {
+    if (Math.abs(car.x - bg.x) > 20 || Math.abs(car.z - bg.z) > 20) continue;
+    const B = body(SHAPES[car.kind], car.x, car.z, car.h), g = gap(N, B);
+    if (g < 0 && g < gap(O, B) - 1e-4) return { text: car.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car };
+  }
+  for (const p of OBSTACLES) {
+    if (Math.abs(p.x - bg.x) > 10 || Math.abs(p.z - bg.z) > 10) continue;
+    const g = postGap(N, p.x, p.z, p.r);
+    if (g < 0 && g < postGap(O, p.x, p.z, p.r) - 1e-4) return { text: '撞到柱子' };
+  }
+  for (const p of peds) {
+    if (Math.abs(p.x - bg.x) > 10 || Math.abs(p.z - bg.z) > 10) continue;
+    const B = body(SHAPES.ped, p.x, p.z, 0), g = gap(N, B);
+    if (g < 0 && g < gap(O, B) - 1e-4) return { ped: p };
+  }
+  return null;
 }
 
 // 轉向靈敏度（低、中、高）：手機轉幾弧度打到底，約 32、23、16 度
@@ -82,6 +118,7 @@ export function updateBus(dt) {
   // FSD 開著時轉向完全交給 FSD（input.drag，還沒設的時候就是 0），手機的傾斜、畫面拖曳、鍵盤一律不管。
   // 以前手機一收到第一筆傾斜資料，轉向就只看手機的傾斜、忽略 FSD 的指令（使用者：手機版 FSD 有時失敗、點校正也沒用）；
   // 第一次修只擋「FSD 正在設 drag 的時候」，FSD 剛開始、還沒設 drag 的那幾秒仍會被傾斜帶著轉，所以改成整段 FSD 都不看傾斜
+  if (tilt.autoCal && (input.clutch > 0 || input.gas > 0 || input.brake > 0 || Math.abs(bus.v) > 0.05 || app.fsdRunning)) tilt.autoCal = false;   // 開始操作了：不再自動校正
   if (app.fsdRunning) { target = input.drag ?? 0; rate = 4; }
   else if (tilt.active) {
     let t = angDiff(tilt.raw, tilt.zero) / SENS[app.sens];   // 手機轉到這個角度就打到底
@@ -130,57 +167,24 @@ export function updateBus(dt) {
 
   const nh = bus.h - (bus.v / dims.wb) * Math.tan(bus.steer) * dt;
   const nx = bus.x + Math.sin(nh) * bus.v * dt, nz = bus.z + Math.cos(nh) * bus.v * dt;
+  const hit = app.school ? null : bodyHit(nx, nz, nh);
   if (app.school ? schoolBlocked(nx, nz, nh) : blocked(nx, nz, nh)) crash('撞上人行道');
+  else if (hit && hit.ped) {   // 撞到行人：車停住（不會穿過去），重罰
+    bus.v = 0;
+    if (pedCool <= 0) { addMoney(-200, '撞到行人'); sfx.thump(0.5); pedCool = 4; }
+  } else if (hit) { if (hit.car && !hit.car.parked) hit.car.v = 0; crash(hit.text); }
   else { bus.x = nx; bus.z = nz; bus.h = nh; }
   refreshGrid();   // 以下的判定都在格子座標上做（bg：車身中心與朝向）
   if (app.school) { updateModel(dt, braking); return; }   // 駕訓班：沒有車流、行人與站牌，項目的判定在 school.js
 
-  // 與車輛碰撞
+  // 與車輛、柱子、行人的碰撞在移動之前就判斷了（bodyHit）；這裡只剩「未禮讓行人」：車頭前 3.5 公尺內有人在過馬路還不減速
   const fx = bg.fx, fz = bg.fz;
-  for (const car of cars) {
-    const rx = car.x - bg.x, rz = car.z - bg.z;
-    if (car.kind === 'bus') {   // 總站停著的公車：用它自己的朝向算（長方形 12 × 2.5），玩家的車身取幾個點（含後照鏡的寬度 1.45）
-      if (Math.abs(rx) > 20 || Math.abs(rz) > 20 || Math.abs(bus.v) < 0.3) continue;
-      let hit = false;
-      for (const k of [-5.5, -2.7, 0, 2.7, 5.5]) {
-        const px = bg.x + fx * k - car.x, pz = bg.z + fz * k - car.z;
-        if (Math.abs(-px * car.fz + pz * car.fx) < 1.25 + 1.45 && Math.abs(px * car.fx + pz * car.fz) < 6.2) hit = true;
-      }
-      if (hit) { crash('碰撞車輛'); break; }
-      continue;
-    }
-    const lz = rx * fx + rz * fz, lx = -rx * fz + rz * fx;
-    if (Math.abs(lx) < 1.3 + car.w / 2 && Math.abs(lz) < 6 + car.len / 2 && Math.abs(bus.v) > 0.5 && lz * bus.v > 0) {
-      car.v = 0;
-      crash(car.kind === 'scooter' ? '碰撞機車' : '碰撞車輛');
-      break;
-    }
-  }
-
-  // 固定的柱子（號誌桿、總站的立牌）：車身（長方形，含後照鏡寬 1.6）碰到就撞上，扣錢並彈回來
-  if (Math.abs(bus.v) > 0.3) {
-    for (const p of OBSTACLES) {
-      const rx = p.x - bg.x, rz = p.z - bg.z;
-      if (rx > 9 || rx < -9 || rz > 9 || rz < -9) continue;
-      const lz = rx * fx + rz * fz, lx = -rx * fz + rz * fx;
-      // 車身半寬 1.3；後照鏡只在車頭附近，往外多突出到 1.6
-      if (Math.abs(lz) < 6.2 + p.r && lz * bus.v > 0 && Math.abs(lx) < (lz > 4 ? 1.6 : 1.3) + p.r) { crash('撞到柱子'); break; }
-    }
-  }
-
-  // 行人：撞到重罰；車頭前 3.5 公尺內有人在過馬路還不減速，算未禮讓
   pedCool -= dt;
   for (const p of peds) {
     if (!p.walking) continue;
     const rx = p.x - bg.x, rz = p.z - bg.z;
     const lz = rx * fx + rz * fz, lx = -rx * fz + rz * fx;
-    if (Math.abs(lx) < 1.6 && Math.abs(lz) < 6.3 && Math.abs(bus.v) > 0.3) {
-      bus.v = 0;
-      finishCrossing(p);
-      addMoney(-200, '撞到行人');
-      sfx.thump(0.5);
-      pedCool = 4;
-    } else if (pedCool <= 0 && bus.v > 1.5 && lz > 6 && lz < 9.5 && Math.abs(lx) < 2.4) {
+    if (pedCool <= 0 && bus.v > 1.5 && lz > dims.zf - dims.mid && lz < dims.zf - dims.mid + 3.5 && Math.abs(lx) < 2.4) {
       addMoney(-60, '未禮讓行人');
       pedCool = 4;
     }
@@ -203,7 +207,7 @@ function updateModel(dt, braking) {
   const { doorMeshes, frontWheels, steeringWheel, wipers, brakeMat, reverseMat, sigMat } = rig;
   rig.setPax(game.onboard.length);   // 乘客是一個合併的物件，只畫前 n 位
   rig.animDriver(bus, input, eng.gear, dt, app.knob, app.reach);
-  rig.pedals[0].rotation.x = -0.7 + input.clutch * 0.45; rig.pedals[1].rotation.x = -0.7 + input.brake * 0.45; rig.pedals[2].rotation.x = -0.7 + input.gas * 0.45;
+  rig.pedals[0].rotation.x = PEDAL_REST + input.clutch * PEDAL_TRAVEL; rig.pedals[1].rotation.x = PEDAL_REST + input.brake * PEDAL_TRAVEL; rig.pedals[2].rotation.x = PEDAL_REST + input.gas * PEDAL_TRAVEL;   /* 落地式踏板：踩下去往前倒 */
   bus.doorT = clamp(bus.doorT + (bus.doors ? 1 : -1) * dt * 2, 0, 1);
   doorMeshes.forEach((d) => (d.rotation.y = d.userData.sign * bus.doorT * 1.45));   // 往車內摺
   frontWheels.forEach((w) => (w.rotation.y = -Math.max(-0.55, Math.min(0.55, bus.steer))));   // 視覺上的轉角最多約 31 度（輪洞夠大，轉到底也不會卡住），輪子才不會鑽進車身

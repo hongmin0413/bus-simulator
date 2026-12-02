@@ -68,9 +68,11 @@ export const curbBack = (R, u) => (u >= R ? 0 : R - Math.sqrt(R * R - (R - u) * 
 export const XWALK = 3;           // 斑馬線離路口邊緣的距離，斑馬線寬 3 公尺
 export const STOP_LINE = 6.8;     // 停止線離路口邊緣的距離（有機車停等區時，這條是機車的停止線）
 export const MOTO_BOX = 4.2;      // 機車停等區的深度；汽車的停止線再往後這麼多
-export const SINGLE_BACK = 3.5;   // 單線道（巷道）的停止線再往後這麼多：大車要有空間轉進、轉出路口
+export const SINGLE_BACK = 7;   // 單線道（巷道）的停止線再往後這麼多：大車要有空間轉進、轉出路口。大客車右轉進巷道時車尾會甩進對向車道，離路口邊緣最遠約 4.9（從大道）、8.4（從一般道路）、11.9（從巷道）公尺（2026-11-30 運動學量的），停止線在有號誌路口離邊緣 6.8 + 7 = 13.8 公尺才不會擋到（原本 3.5：10.3，巷道轉巷道會擋；使用者：要再退多一點）
 // 該方向有沒有機車停等區：有紅綠燈、而且至少兩線
 export const hasBox = (d, i, j) => hasLight(i, j) && ownRoad(d, i, j).n >= 2;
+// 機車待轉區：有紅綠燈、而且開進去的路與交叉的路都至少兩線（路比較小的路口沒有待轉格，使用者）
+export const hasTurnBox = (d, i, j) => hasLight(i, j) && ownRoad(d, i, j).n >= 2 && crossRoad(d, i, j).n >= 2;
 // 汽車（與公車）的停止線離路口中心多遠；單線道再往後 SINGLE_BACK（機車也一樣）
 export const stopDist = (d, i, j, scooter) =>
   crossRoad(d, i, j).half + (hasLight(i, j) ? STOP_LINE + (!scooter && hasBox(d, i, j) ? MOTO_BOX : 0) : 0.8) + (ownRoad(d, i, j).n === 1 ? SINGLE_BACK : 0);

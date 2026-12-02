@@ -121,6 +121,7 @@ async function startLevel(n) {
   layout();   // 後照鏡的位置要在 HUD 顯示之後重算（HUD 隱藏時量到的大小是 0，鏡子會被關掉）
   if (wantFull) await goFull();
   tilt.needCal = true;   // 以現在拿手機的角度當作方向盤正中（一開始車是停著、方向盤本來就是正的）
+  tilt.autoCal = true;   // 之後一直校正到玩家第一次踩踏板或車子動了為止（bus.js 關掉）
   const id = ++startId;
   for (const ms of [250, 700, 1300, 2200]) setTimeout(() => { if (id === startId && bus.v === 0) tilt.needCal = true; }, ms);   // 進關卡、重新開始都要自動校正：按按鈕的當下手機還在動、全螢幕與轉向鎖定也要時間才穩定，所以車還沒動之前在 0.25～2.2 秒內重複校正幾次（使用者：重新開始好像沒校正）   // 全螢幕與轉向鎖定要一點時間才穩定，穩定後再校正一次
   app.paused = false;
