@@ -27,7 +27,7 @@ export function installAutopilot(s) {
         const c = s.school.cur, stages = ['runS', 'runPark', 'runAlley', 'runGarage', 'runSouthGear', 'runFinish'];
         let st = c === 0 ? 0 : c <= 3 ? c : c <= 8 ? 4 : 5, skip = 0;
         const sv = this.fsdSave; this.fsdResume = null; if (sv && sv.cur === c && sv.time <= s.school.time) { st = sv.stage; skip = sv.step; this.fsdResume = { len: sv.len, idx: sv.idx, stage: sv.stage, step: sv.step }; }   // 暫停後項目沒變：接著上次停的那個動作繼續（不然從這個項目的開頭）
-        this.fsdSave = null;
+        this.fsdSave = null; if (!this.fsdResume) this.lpDec = undefined;   // 暫停後繼續沿用先前「有沒有在紅綠燈停」的決定
         if (st === 0 && skip === 0 && Math.abs(s.bus.v) < 0.05) {   // 還沒起步（什麼都沒做也要能開）：發動、放手煞車、先打左燈等一下再起步（起駛前一定要打方向燈）
           if (!s.eng.on) { s.eng.on = true; s.eng.rpm = 600; }
           s.bus.hand = false; s.input.clutch = 1; s.input.gas = 0; s.input.brake = 0; await this.steps(10); this.sig('L'); await this.steps(30); s.bus.v = 0.6; await this.steps(40);
@@ -81,7 +81,7 @@ export function installAutopilot(s) {
         this.shiftT--;
       } else {
         if (this.shiftT === 0 && i.brake === 1 && !this.braking) i.brake = 0;
-        { const tg = v < 0.35 ? 1 : v < 1.2 ? 0.5 : 0; i.clutch += Math.max(-0.006, Math.min(0.15, tg - i.clutch)); if (i.clutch < 0.005) i.clutch = 0; }   // 起步先踩著、離合器慢慢放（每格最多抬 0.006，約 2.8 秒從踩到底抬到底，踏板看得出來在慢慢抬；要踩下去時才快）；離合器還踩著（> 0.3）時不踩油門，只有換檔以外要等離合器抬到咬合點才給油（使用者：踩油門時不會同時踩離合器）
+        { const tg = v < 0.35 ? 1 : v < 1.2 ? 0.5 : 0; i.clutch += Math.max(v >= 1.3 ? -0.03 : -0.006, Math.min(0.15, tg - i.clutch));   /* 2026-12-02 使用者：不需要踩離合器的地方不要踩。車速到 1.3 m/s（1 檔約 800 轉）以上離合器就不用再半踩，快一點抬起來（原本一律 −0.006，起步後要 2 秒多才放完，直線上看起來一直踩著） */ if (i.clutch < 0.005) i.clutch = 0; }   // 起步先踩著、離合器慢慢放（每格最多抬 0.006，約 2.8 秒從踩到底抬到底，踏板看得出來在慢慢抬；要踩下去時才快）；離合器還踩著（> 0.3）時不踩油門，只有換檔以外要等離合器抬到咬合點才給油（使用者：踩油門時不會同時踩離合器）
         i.gas = i.clutch > 0.3 ? 0 : Math.max(0.15, Math.min(0.7, 0.14 + 0.1 * v + 0.12 * Math.max(0, speed - v)));
         if (dir > 0 && b.pitch < -0.03) i.gas = 0;   // 下坡不踩油門（使用者）
         if (this.noGas && v > 0.8) i.gas = 0;   // 換到 3 檔之後、上坡起步放開離合器之後都不用再踩油門（使用者）
@@ -128,7 +128,7 @@ export function installAutopilot(s) {
       }
       if (!this.cont) { s.input.brake = 1; s.bus.v = 0; s.input.drag = 0; await this.steps(50); s.input.brake = 0; }
     },
-    garageLd: 1.8, revDx: 0.6, alleyDx: -0.3, alleyDz: 0.8, sRd: 0, sX0: 0, sRevLz: 0.6, sRevX: 14,   // 第一關倒退出來往右靠多少、曲巷出口往右靠多少（公尺）
+    bxA: 8, bxS: 4, bxLd: 4, parkLd: 6, alleyLd: 4, garageLd: 1.0, garDz: 0, garR: 5, garN: 0, outR: 4.3, outN: 0, revDx: 0.6, alleyDx: -0.3, alleyDz: 0.8, sRd: 0, sX0: 0, sRevLz: 0.6, sRevX: 14,   // 第一關倒退出來往右靠多少、曲巷出口往右靠多少（公尺）
     // 沿車道中線走的路線，離某一邊白線不到 need 公尺的地方往另一邊挪（2026-12-01 曲線進退入口下面的安全島往車道伸、教練車加長後，沿中線走車身右側會擦到）
     // 沿車道中線的路線改成走兩條白線的正中間（2026-12-01 南端內線往車道收、外線平移之後，中線不在兩條白線中間）
     mid(path, wOf = () => 1) { const C = M.CENTER, L = M.LAYOUT; const sh = path.map(([x, z]) => { const c = C.reduce((b, q) => ((q[0] - x) ** 2 + (q[1] - z) ** 2 < (b[0] - x) ** 2 + (b[1] - z) ** 2 ? q : b)), d = ((L.LW.get(c) ?? 1.75) - (L.RW.get(c) ?? 1.75)) / 2; return [Math.cos(c[2]) * d, -Math.sin(c[2]) * d]; });
@@ -163,7 +163,7 @@ export function installAutopilot(s) {
       await this.steps(Math.max(0, n - 10)); this.chk(); s.input.brake = 0;
     },
     // 開始駕訓班並讓引擎直接運轉、打左燈起步
-    async begin() { await s.startLevel(0); s.app.camMode = 0; s.eng.on = true; s.eng.rpm = 600; s.bus.hand = false; s.step(5); this.sig('L'); s.bus.v = 0.6; s.step(40); this.out = []; this.hits = []; this.lastDir = 0; this.gearOverride = null; this.shiftT = 0; },
+    async begin() { this.lpDec = undefined; await s.startLevel(0); s.app.camMode = 0; s.eng.on = true; s.eng.rpm = 600; s.bus.hand = false; s.step(5); this.sig('L'); s.bus.v = 0.6; s.step(40); this.out = []; this.hits = []; this.lastDir = 0; this.gearOverride = null; this.shiftT = 0; },
     // ───────── 駕訓班整條路線（依 school.js 的 LAYOUT 與 SFRAME 算座標，場地改了會跟著動；一段一段驗證過再加）─────────
     get P() {
       const L = M.LAYOUT, { W, S } = M.SFRAME, A = (c, r, a0, a1) => this.arc(c, r, a0, a1);
@@ -197,15 +197,14 @@ export function installAutopilot(s) {
       this.sig('L');   // 曲線進退出來後順著左偏往前要打左燈
       /* 2026-12-02 曲線退出來接往前、斜線接直路都會急打（使用者）：從車子現在的位置起，跟開過格子那段串成一條再平滑 */
       const PR0 = 8, zEnd0 = PARK.z1 - 0.5 + dims.zr, dX0 = (PARK.x0 + PARK.x1) / 2 - XA2, zs0 = zEnd0 - 2 * PR0 * Math.sin(Math.acos(1 - dX0 / (2 * PR0)));
-      const AP = this.smooth([this.here(), this.ahead(2.5), ...this.keep(this.seg(...this.ahead(9), XA2, PARK.z1 + 8)), [XA2, PARK.z1 + 4], [XA2, zs0 + 6], [XA2, zs0 + 2], [XA2, zs0]], 10), ja = this.near(AP, [XA2, PARK.z1 + 8]);
-      await this.follow(AP, 1, 1.7, 3, 2, 6000, AP[ja]);
-      this.sigOff();   // 左偏開完、車身回正之後燈要熄（真車方向盤回正會自己跳；FSD 的方向盤動作很小，不會觸發，所以這裡直接關）
+      const AP = this.lap([this.here(), this.ahead(2.5), ...this.keep(this.seg(...this.ahead(9), XA2, PARK.z1 + 8)), [XA2, PARK.z1 + 4], [XA2, zs0 + 6], [XA2, zs0 + 2], [XA2, zs0], [XA2, zs0 - 2]], 120, 3), ja = this.near(AP, [XA2, PARK.z1 + 8]);
+      /* 2026-12-02 使用者：1 到 2 方向盤還是會左右晃。原本在左偏結束處切成兩段 follow（追蹤距離與車速不同，接頭方向盤跳一下），改成一整段（追蹤點 2 公尺，終點多 2 公尺剛好停在原位），打燈用 cbs，路線改 lap 反覆平均 */
+      await this.follow(AP, 1, 1.6, this.parkLd, 2, 6000, null, [[AP[ja], () => this.sigOff()]]);   // 左偏開完、車身回正之後燈要熄（真車方向盤回正會自己跳；FSD 的方向盤動作很小，不會觸發，所以這裡直接關）
       // 2026-12-01 依停車格位置與車長算（原本座標照 9.2 公尺的車寫死）：停妥時車身在格子正中間（前後各留一樣多）；倒車與駛出都用一段平順的 S 形（smoothstep），長度 SL 讓最小轉彎半徑大於 8 公尺
       // 倒車（後軸走的路線）：兩段半徑 PR 的圓弧，先往格子裡轉 th、再轉回來（真實路邊停車的做法）；開始轉時後軸已經過了格子南邊那段路邊緣石（不然車身右側會掃到）。
       // 停妥時車尾離格子北端 0.5（往北靠，前面留的空間多）。駛出也是兩段圓弧，反過來
       const PR = 8, zEnd = PARK.z1 - 0.5 + dims.zr, dX = PX - XA2, th = Math.acos(1 - dX / (2 * PR)), zs = zEnd - 2 * PR * Math.sin(th), N = 16;
       const two = (x0, z0, x1, z1, sg) => { const out = []; for (let k = 0; k <= N; k++) { const a = th * k / N; out.push([x0 + sg * PR * (1 - Math.cos(a)), z0 + Math.sign(z1 - z0) * PR * Math.sin(a)]); } for (let k = N - 1; k >= 0; k--) { const a = th * k / N; out.push([x1 - sg * PR * (1 - Math.cos(a)), z1 - Math.sign(z1 - z0) * PR * Math.sin(a)]); } return out; };
-      await this.follow(AP.slice(ja), 1, 1.5, 3, 0);   // 沿車道中線開過格子（靠格子太近，車身會掃到格子北端的黑管）
       this.sig('R');   // 倒車進去之前要打右燈
       await this.follow(two(XA2, zs, PX, zEnd, 1), -1, 1.0, 2.5, 0); await this.wait(60); this.mark('park-in');
       this.sig('L'); await this.follow([...two(PX, zEnd, XA2, zs, -1), [XA2, zs - 3], [XA2, zs - 6]], 1, 1.2, 2.5, 0); this.mark('park-out');   // 駛出後多直走 3 公尺把車身擺正，再接曲巷（使用者：接曲巷時會小幅急打）
@@ -217,13 +216,13 @@ export function installAutopilot(s) {
       /* 2026-12-02 使用者：進直巷先靠右（+z 那側），左轉進北段才有更多空間：右轉後走在巷子中線右邊 DZ，左轉半徑跟著加大 DZ */
       const DZ = this.alleyDz, R2b = 5.5, zc = z + DZ - R2b;   /* 2026-12-02 使用者（試過可行）：右轉進直巷後先轉到車頭跟前方安全島平行、靠右直走，再左轉。T 字下移後直巷變短，右轉半徑 6.5、左轉 6.8 中間幾乎沒有直線；改成 5 與 5.5（大客車最小約 4.4），中間約 2.9 公尺直線 */
       let aStop = 0; for (let a = PI / 2; a >= 0; a -= 0.005) { if (zc + R2b * Math.sin(a) - dims.wb * Math.cos(a) <= ALLEY.n + 0.9) { aStop = a; break; } }
-      this.sig('R'); await this.follow(this.smooth([this.here(), [XA2, z + DZ + R1 + 3], ...A([XA2 + R1, z + DZ + R1], R1, PI, 1.5 * PI), [cx - R2b, z + DZ], ...A([cx - R2b, zc], R2b, PI / 2, aStop)], 2), 1, 1.3, 2.2, 0); this.mark('alley-north');   // 前方看 2.2 公尺、慢一點：直線那段才會先轉正再左轉
+      this.sig('R'); await this.follow(this.smooth([this.here(), [XA2, z + DZ + R1 + 3], ...A([XA2 + R1, z + DZ + R1], R1, PI, 1.5 * PI), [cx - R2b, z + DZ], ...A([cx - R2b, zc], R2b, PI / 2, aStop)], 2), 1, 1.3, this.alleyLd, 0); this.mark('alley-north');   // 前方看 2.2 公尺、慢一點：直線那段才會先轉正再左轉
       { const b = s.bus, P0 = [b.x - s.OX, b.z - s.OZ], T0 = [-Math.sin(b.h), -Math.cos(b.h)], P3 = [cx, z + 4], k = 0.45 * Math.hypot(P3[0] - P0[0], P3[1] - P0[1]), P1 = [P0[0] + T0[0] * k, P0[1] + T0[1] * k], P2 = [P3[0], P3[1] - k];   // 倒車：後軸從現在的位置沿一條平順的曲線（起點順著車身、終點順著南段）退到南段
         const bz = Array.from({ length: 31 }, (_, i) => { const t = i / 30, u = 1 - t; return [u * u * u * P0[0] + 3 * u * u * t * P1[0] + 3 * u * t * t * P2[0] + t * t * t * P3[0], u * u * u * P0[1] + 3 * u * u * t * P1[1] + 3 * u * t * t * P2[1] + t * t * t * P3[1]]; });
         await this.follow([...bz, [cx, z + 6.5]], -1, 1.0, 2.5, 0); this.mark('alley-south'); }   // 最後再直直退 2.5 公尺把車身擺正（車尾離南端黑管約 0.5）
       await this.follow([[cx, z + 6.5], [cx, z + 5], ...A([cx - R3, z + 5], R3, 0, -PI / 2)], 1, 1.5, 3, 0); this.sig('R');   // 左彎回到直巷就先打右燈（使用者：出巷的右燈太晚）
       await this.follow([[cx - R3, z], [XF + R4, z]], 1, 1.5, 3, 0);
-      await this.follow([[XF + R4, z], ...A([XF + R4, z - R4], R4, PI / 2, PI), [XF, z - R4 - 3], [XA2, z - R4 - 6], [XA2, gz - 6]], 1, 1.2, 3, 0); this.mark('alley-out');   // 轉完沿車道中線直走（2026-12-01 教練車加長後，原本轉完偏右，車頭右前角擦到車庫北邊的路邊緣石）
+      await this.follow([[XF + R4, z], ...A([XF + R4, z - R4], R4, PI / 2, PI), [XF, z - R4 - 3], [XA2, z - R4 - 6], [XA2, gz - 6 - this.garDz]], 1, 1.2, 3, 0); this.mark('alley-out');   // 轉完沿車道中線直走（2026-12-01 教練車加長後，原本轉完偏右，車頭右前角擦到車庫北邊的路邊緣石）
     },
     // 倒車入庫：往前開過車庫、倒車一次進去、打右燈駛出
     async runGarage() { await this.runGarageIn(); await this.runGarageOut(); },
@@ -232,17 +231,17 @@ export function installAutopilot(s) {
       const { L, A } = this.P, g = L.GARAGE, gz = (g.z0 + g.z1) / 2;
       this.sig('R');   // 倒車進去之前要打右燈
       // 2026-12-01 照車庫位置與車長算（原本座標照舊車道與 9.2 公尺的車寫死）：從車道中線（後軸）倒車、半徑 GR 轉 90 度進車庫，停在車尾離後牆 0.3
-      const GR = 5, xs = L.XA2, xe = g.x1 - 0.2 + dims.zr;   // 車尾離後牆 0.3，車頭才在白線內 0.75 以上（判定 nosePast）
-      await this.follow([[xs, gz - GR - 1], ...A([xs + GR, gz - GR], GR, PI, PI / 2), [xe + 0.15, gz]], -1, 1.2, this.garageLd, 0); await this.wait(60); this.mark('garage-in');   /* 終點多給 0.15（試過 0.3 會退到黑管正上方）：追蹤到終點前會早一點停（2026-12-02 車庫縮短 0.25 後車頭差一點過不了白線） */   // 車頭要退到過了車庫口的白線（車庫長 10.5、車長 9.2，後面只剩一點點空間） this.mark('garage-in');
+      const GR = this.garR, xs = L.XA2, xe = g.x1 - 0.2 + dims.zr;   // 車尾離後牆 0.3，車頭才在白線內 0.75 以上（判定 nosePast）
+      await this.follow([[xs, gz - GR - 1 - this.garDz], [xs, gz - GR + this.garN], ...A([xs + GR, gz - GR + this.garN], GR, PI, PI / 2), [xs + GR + 1, gz + this.garN * 0.5], [xe + 0.15, gz]], -1, 1.2, this.garageLd, 0); await this.wait(60); this.mark('garage-in');   /* 終點多給 0.15（試過 0.3 會退到黑管正上方）：追蹤到終點前會早一點停（2026-12-02 車庫縮短 0.25 後車頭差一點過不了白線） */   // 車頭要退到過了車庫口的白線（車庫長 10.5、車長 9.2，後面只剩一點點空間） this.mark('garage-in');
     },
     async runGarageOut() {
       const { L, A } = this.P, g = L.GARAGE, gz = (g.z0 + g.z1) / 2;
-      const xa = L.XA2, OR = 5.8, xe = g.x1 - 0.2 + dims.zr;
-      this.sig('R'); await this.follow([[xe, gz], [xa + OR, gz], ...A([xa + OR, gz - OR], OR, PI / 2, PI), [xa + 0.2, gz - OR - 2], [xa, gz - OR - 4], [xa, gz - OR - 6], [xa, gz - OR - 9]], 1, 1.5, 3, 0);   /* 多直走 3 公尺擺正再接南端（2026-12-02 接頭會急打） */ this.mark('garage-out');   // 往前開到離車庫口遠一點再轉（使用者：太早轉會碰到右邊黑管） this.mark('garage-out');
+      const xa = L.XA2, OR = this.outR, xe = g.x1 - 0.2 + dims.zr, gn = gz + this.outN;
+      this.sig('R'); await this.follow([[xe, gz], [xe - 2, gn], [xa + OR, gn], ...A([xa + OR, gn - OR], OR, PI / 2, PI), [xa + 0.2, gn - OR - 2], [xa, gn - OR - 4], [xa, gz - OR - 6], [xa, gz - OR - 9]], 1, 1.5, 3, 0);   /* garDz：倒車入庫前多往前開幾公尺再倒（2026-12-02 使用者：再往前一點才轉彎，輪子不會壓到口子的黑管） */   /* 多直走 3 公尺擺正再接南端（2026-12-02 接頭會急打） */ this.mark('garage-out');   // 往前開到離車庫口遠一點再轉（使用者：太早轉會碰到右邊黑管） this.mark('garage-out');
     },
     // 南端右彎與半圓 → 直線換檔（連續換兩個檔位）→ 狹橋 → 紅綠燈
     async runSouthGear() {
-      const { L } = this.P, { ZS, XA2, XB1, GEAR, BRIDGE, LIGHT_Z } = L, BX = (L.pipes.bridge.box[0] + L.pipes.bridge.box[2]) / 2, run = (zz, v = 2.5) => this.follow([[BX, s.bus.z - s.OZ], [BX, zz]], 1, v, 4, 3);   /* 2026-12-02 使用者：南端出彎後直接走狹橋中心那條線（原本先走車道中線、換完檔再往右移） */
+      const { L } = this.P, { ZS, XA2, XB1, XB2, GEAR, BRIDGE, LIGHT_Z } = L, BX = (L.pipes.bridge.box[0] + L.pipes.bridge.box[2]) / 2, run = (zz, v = 2.5) => this.follow([[BX, s.bus.z - s.OZ], [BX, zz]], 1, v, 4, 3);   /* 2026-12-02 使用者：南端出彎後直接走狹橋中心那條線（原本先走車道中線、換完檔再往右移） */
       await this.follow(this.smooth([this.here(), this.ahead(2), [XA2, s.bus.z - s.OZ - 5], [XA2, ZS + 2]], 6), 1, 1.0, 2, 2);   // 2026-12-02 從車子現在的位置平滑接過去（車庫駛出接南端會急打）   // 南端右彎不用打方向燈（使用者）；車庫駛出的右燈回正就會自己熄   // 進彎前先順著車道把車身擺正（連續開時帶著前一個項目的轉向）
       { const RAW = this.track(this.mid(L.SOUTH.map(([x, z]) => [x, z]), (i) => Math.max(0, Math.min(1, (i - L.SB_N) / 12))), (i) => (i < L.SB_N + 24 && i > 4 ? 6 : 1), (i) => (i < L.SB_N + 20 ? 0.4 : 1)), BW = this.bow(RAW, this.southD), n0 = L.SB_N, mb = n0 + Math.floor((RAW.length - n0) * 0.8);
         const NP = BW.map((p, k) => { const t = Math.max(0, Math.min(1, (k - (mb - 16)) / 16)); return [p[0] * (1 - t) + RAW[k][0] * t, p[1] * (1 - t) + RAW[k][1] * t]; });   // 半圓出口前 8 公尺把往內挪的路線漸漸收回車道中線，出彎就直接回正（使用者：FSD 在南端會先往右一點才回正）   // 右彎與半圓直接沿南端的車道中線走（半圓大小會跟車道間距一起變）
@@ -250,13 +249,19 @@ export function installAutopilot(s) {
         const m2 = n0 + Math.floor((NP.length - n0) * 0.8);
         await this.follow(NP.slice(n0, m2 + 1), 1, 1.5, 2.5, 0); this.sig('L');   // 半圓快出來時燈如果已經自己跳掉了就補打（左彎沒補打視為沒打）
         await this.follow(NP.slice(m2), 1, 1.5, 2.5, 0); this.sig('L'); this.mark('south'); }
-      await this.follow(this.smooth([this.here(), this.ahead(2), [BX, s.bus.z - s.OZ + 10], [BX, GEAR.z0 - dims.zf - 4]], 8), 1, 1.6, 4, 2);   // 出彎後慢慢移到狹橋中心那條線
-      /* 換檔測試的車速可以低（使用者：只要轉速超過怠速，不一定是該檔位的正常車速） */ this.gearOverride = '1'; await run(GEAR.z0 - dims.zf + 0.4, 1.6); this.sigOff();   // 2026-12-02 使用者：紅綠燈那段不用打左燈（南端左彎的燈一直沒熄，直走到紅綠燈都還亮著）   // 車頭剛過白線就換 2 檔（使用者）
+      { const z1 = s.bus.z - s.OZ; this.gearOverride = '1'; await this.follow(this.smooth([this.here(), this.ahead(2), [BX, z1 + this.bxA], [BX, z1 + this.bxA + 3], [BX, z1 + this.bxA + 6], [BX, GEAR.z0 - dims.zf + 0.4]], this.bxS), 1, 1.6, this.bxLd, 3); }   /* 一路走到換檔起點前（原本在這裡切成兩段，接頭方向盤跳一下：approach 結束時還差幾公分，下一段重新追就修一次） */   /* 2026-12-02 使用者：南端回正後沒有一開始就到狹橋中心線、晃一下。原本平滑太寬（8 點）路線到終點前還沒收到 BX，後面一段直線追蹤時再修一次；改成 bxA 公尺內收到 BX、之後都在 BX 上 */   // 出彎後慢慢移到狹橋中心那條線
+      /* 換檔測試的車速可以低（使用者：只要轉速超過怠速，不一定是該檔位的正常車速） */ this.sigOff();   // 2026-12-02 使用者：紅綠燈那段不用打左燈（南端左彎的燈一直沒熄，直走到紅綠燈都還亮著）   // 車頭剛過白線就換 2 檔（使用者）
       this.gearOverride = '2'; await run(GEAR.z0 + 10, 2.6); this.gearOverride = '3'; this.noGas = true; await run(GEAR.z1 + 2, 3.6); this.mark('gear');
       { const bx = (L.pipes.bridge.box[0] + L.pipes.bridge.box[2]) / 2, z0 = s.bus.z - s.OZ;   // 狹橋的中心比車道中線偏 0.42（車道往外側加寬），沿橋的中心走，前面 9 公尺慢慢移過去（追後軸，後輪上橋前就對正）
         /* 2026-12-02 狹橋接紅綠燈前的左偏原本是兩段，接頭會急打（使用者）：串成一條、平滑 */
         const LP = this.smooth([[bx, z0], [bx, BRIDGE.z1 + 1], ...this.seg(XB1, BRIDGE.z1 + 8, XB1, LIGHT_Z - dims.zf + 1.0)], 8)   /* 2026-12-02 使用者：停等時離停止線太遠（原本車頭離畫的停止線 2 公尺），改成約 0.3 公尺 */, jb = this.near(LP, [bx, BRIDGE.z1 + 1]);
         await this.follow(LP, 1, 3, 4, 0, 6000, LP[jb]);   // 3 檔直接過狹橋，不用換回 1 檔（使用者）
+        /* 2026-12-02 使用者：過狹橋是 3 檔。紅綠燈有停下來就在那裡換 1 檔；沒停下來（到的時候是綠燈、剩的秒數夠過）就不要在過紅綠燈時換，開到紅綠燈與上坡下端中間停下來換再起步。lpDec 決定一次（暫停後繼續不改） */
+        if (this.lpDec === undefined) { const R = LP.slice(jb), ni = this.near(R, this.here()); let rem = 0; for (let k = ni; k + 1 < R.length; k++) rem += Math.hypot(R[k + 1][0] - R[k][0], R[k + 1][1] - R[k][1]); this.lpInfo = [s.school.light, s.school.lightSec, +rem.toFixed(1)]; this.lpDec = s.school.light === 'g' && s.school.lightSec - rem / 2.2 >= 6; }
+        if (this.lpDec) {
+          const EXT = this.smooth([...LP.slice(jb), ...this.mid(this.seg(XB1, LP.at(-1)[1] + 1, XB2, (LIGHT_Z + L.RAMP.up0) / 2 + 10)).filter((p) => p[1] > LP.at(-1)[1] + 1)], 8), zMid = (LIGHT_Z + L.RAMP.up0) / 2, jm = EXT.findIndex((p) => p[1] >= zMid);
+          await this.follow(EXT, 1, 3, 3, 0, 6000, EXT[jm]); await this.wait(40); this.mark('at-light'); this.noGas = false; this.gearOverride = '1'; setGear('1'); return;
+        }
         await this.follow(LP.slice(jb), 1, 2.2, 3); } this.mark('at-light');   // 紅綠燈前車道已經開始左偏，沿車道中線走，不能直走在 XB1 上
       this.noGas = false; await this.wait(30); this.gearOverride = '1'; setGear('1');   // 紅燈停住之後才換回 1 檔，等綠燈
       await this.waitGreen();   // 等到綠燈（紅燈 15 秒）
@@ -267,12 +272,14 @@ export function installAutopilot(s) {
       const { L } = this.P, { XB1, XB2, XA1, RAMP, RAIL, XWALK, FINISH } = L, RUP = RAMP.up0;
       // 2026-12-01：都走兩條白線正中間（坡道那條的中線不在兩條白線中間，坡道黑管照白線中間擺；西邊那條路是斜的，不能用固定的 XA1 直走），北端迴轉照車長補前輪外甩
       const B2 = this.mid(this.seg(XB2, RUP - 10, XB2, RAMP.dn1 + 8)), A1 = this.mid(this.seg(XA1, RAIL.stop + 20, XA1, FINISH - 5)), at = (P, zz) => { const p = P.reduce((b, q) => (Math.abs(q[1] - zz) < Math.abs(b[1] - zz) ? q : b)); return [p[0], zz]; };
-      const zR = RAMP.up1 - 2.5 - dims.wb, zRail = RAIL.stop + dims.zf + 1.0, zWalk = XWALK.stop + dims.zf + 0.1, zFin = FINISH + dims.zf + 0.1;
-      await this.follow([...this.mid(this.seg(XB1, L.LIGHT_Z + 2, XB2, RUP - 8)), at(B2, RUP - 4), at(B2, zR)], 1, 1.5, 4, 0); await this.wait(80); this.mark('ramp-stop');
+      const zR = RAMP.up1 - 2.5 - dims.wb, zRail = RAIL.stop + dims.zf + 0.1 /* 2026-12-02 使用者：平交道停的地方離停止線有點距離（原本 1.0，實際停下來離線 1.2 公尺）；跟行人穿越道一樣，停下來車頭離線約 0.4 */, zWalk = XWALK.stop + dims.zf + 0.1, zFin = FINISH + dims.zf + 0.1;
+      { let F0 = [...this.mid(this.seg(XB1, L.LIGHT_Z + 2, XB2, RUP - 8)), at(B2, RUP - 4), at(B2, zR)]; if (this.lpDec) { const hz = this.here()[1]; F0 = this.smooth([this.here(), this.ahead(2), ...F0.filter((p) => p[1] > hz + 3)], 6); }   /* 沒在紅綠燈停：已經在中間停下來換過檔，從車子現在的位置接著開 */
+        await this.follow(F0, 1, 1.5, 4, 0); } await this.wait(80); this.mark('ramp-stop');
       this.gearOverride = '1'; this.noGas = true; await this.follow(B2.filter((p) => p[1] > RUP + 5), 1, 2, 4, 3); this.noGas = false; this.gearOverride = null; this.mark('ramp-done');
       this.sig('L'); await this.follow([...this.mid(this.seg(XB2, RAMP.dn1 + 6, XA1, RAIL.stop + 14)), at(A1, zRail + 4), at(A1, zRail)], 1, 1.8, 3.5, dims.wb * 0.25);   /* 2026-12-02 迴轉外圈縮小（W_LOUT = W_AO）後改 0.25：前外輪、後內輪離白線都約 0.4。北端迴轉追後軸前 0.25 軸距那一點：前輪往外、後輪往內的偏移差不多大（車道兩邊都只剩幾公分；追前後輪正中間時後輪會壓內線） */ await this.follow([at(A1, zRail), at(A1, zRail - 0.05)], 1, 1, 3); await this.wait(40); this.mark('rail-stop');
-      await this.follow([at(A1, zRail - 1.5), at(A1, zWalk)], 1, 1.0, 3); await this.wait(40); this.mark('walk-stop');
-      await this.follow([at(A1, zWalk - 0.6), at(A1, zFin)], 1, 1.0, 3); await this.wait(40); this.mark('finish');
+      /* 2026-12-02 使用者：平交道那條直線不用一直踩離合器。直線用 1.6 m/s（1 檔約 990 轉，不用踩離合器），最後 7 公尺才降到 1 m/s 停 */
+      await this.follow([at(A1, zRail - 1.5), at(A1, zWalk + 7)], 1, 1.6, 3); await this.follow([at(A1, zWalk + 7), at(A1, zWalk)], 1, 1.0, 3); await this.wait(40); this.mark('walk-stop');
+      await this.follow([at(A1, zWalk - 0.6), at(A1, zFin + 7)], 1, 1.6, 3); await this.follow([at(A1, zFin + 7), at(A1, zFin)], 1, 1.0, 3); await this.wait(40); this.mark('finish');
     },
   };
   s.ap = ap;

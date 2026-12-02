@@ -150,7 +150,8 @@ const PARK_ISL = PARK.z1 - 0.25 + (GAR_END - GARAGE.x1);   // 路邊停車北端
 
    // 車庫：寬 4.5、深 13，開口朝西（車道那一側）
 const GZ = (GARAGE.z0 + GARAGE.z1) / 2;
-const GEAR = { z0: ALLEY.z - GEAR_LEN, z1: ALLEY.z };   // 直線換檔（使用者 2026-11-29）：終點線在曲巷 T 字的中間，起點往回退，長度照官方 45 公尺；狹橋位置另外從紅綠燈往回推（下一行）   // 換檔、狹橋位置從紅綠燈往回推（南端半圓放大後 SEND 往南移了，不再從 SEND 往北推，不然狹橋離紅綠燈太遠）；   // 往北移：最後一條白線在曲巷中間偏北一點（相對位置圖：最後那條線在曲巷橫條中心北邊約 2 公尺）
+const GEAR_SH = 1.8;   /* 2026-12-02 使用者在疊圖畫綠線：換檔起點往前（北）移，起點 −77.7（先估 4 太多），終點跟著移（長度仍 45） */
+const GEAR = { z0: ALLEY.z - GEAR_LEN + GEAR_SH, z1: ALLEY.z + GEAR_SH };   // 直線換檔（使用者 2026-11-29）：終點線在曲巷 T 字的中間，起點往回退，長度照官方 45 公尺；狹橋位置另外從紅綠燈往回推（下一行）   // 換檔、狹橋位置從紅綠燈往回推（南端半圓放大後 SEND 往南移了，不再從 SEND 往北推，不然狹橋離紅綠燈太遠）；   // 往北移：最後一條白線在曲巷中間偏北一點（相對位置圖：最後那條線在曲巷橫條中心北邊約 2 公尺）
 const SLACK = Math.max(0, (LIGHT_Z - 8) - (GEAR.z1 + 10 + BRIDGE_LEN + 10));   // 換檔到紅綠燈之間多出來的距離，平均分給兩個空隙                                 // 換檔穩定測試：45 公尺內依序換到 3 檔（官方）
 const BRIDGE = { z0: LIGHT_Z - 34, z1: LIGHT_Z - 34 + BRIDGE_LEN };                                 // 狹橋
 // 狹橋與坡道的黑管：共四條，左右各兩條夾出一條輪道，輪子剛好過得去（輪道寬 1.2 公尺；後軸雙輪一組約 0.6 公尺寬）。數字是離中線的距離
@@ -291,7 +292,7 @@ const W_AO = 2.14 /* 2026-12-02 使用者：照空拍圖這段路寬約 3.9（1.
      直線 x = SI_XA（倒車入庫後那條路的左邊線）→ 半徑 SI_R1 的圓角 → 斜邊 x = SI_A + SI_B × z → 半徑 SI_R2 的圓角 → 圓心 SI_O、半徑 SI_R 的圓弧（描的線到 SI_END 為止，之後 12 公尺慢慢接回原本的迴轉內線）。
      各點左寬度 = 沿左法線量到這條線的距離（先前用直線取最小值的做法白線會抖） */
   let SI_OUT = null;   // 內側目標線從斜邊開始那一段（外側照它平移用）
-  { const SI_XA = 17.5, SI_A = -36.542, SI_B = -0.7096, SI_O = [24.05, -103.09], SI_R = 8.86, SI_R1 = 15, SI_R2 = 15, SI_END = [22.41, -111.6];
+  { const SI_XA = 17.5, SI_A = -36.542, SI_B = -0.7096, SI_O = [24.05, -103.09], SI_R = 8.86, SI_R1 = 10 /* 2026-12-02 使用者圈衛星圖：內側斜邊接直路是「直線很多才轉水平」，圓角小一點（15 → 19 → 10） */, SI_R2 = 15, SI_END = [22.41, -111.6];
     const cr2 = (u, v) => u[0] * v[1] - u[1] * v[0], tgt = [], dA = [0, -1], dl = Math.hypot(SI_B, 1), dD = [-SI_B / dl, -1 / dl], P0 = [SI_A + SI_B * -80, -80];
     const arcTo = (C, r, A, B, s) => { const a0 = Math.atan2(A[1] - C[1], A[0] - C[0]); let da = Math.atan2(B[1] - C[1], B[0] - C[0]) - a0; while (s > 0 && da < 0) da += 2 * PI; while (s < 0 && da > 0) da -= 2 * PI; const n = Math.max(2, Math.ceil(Math.abs(da) * r / 0.25)); for (let k = 1; k <= n; k++) { const t = a0 + da * k / n; tgt.push([C[0] + r * Math.cos(t), C[1] + r * Math.sin(t)]); } };
     const turnS = (C, A, u) => Math.sign((A[0] - C[0]) * u[1] - (A[1] - C[1]) * u[0]);
@@ -338,18 +339,32 @@ const W_AO = 2.14 /* 2026-12-02 使用者：照空拍圖這段路寬約 3.9（1.
       const w = jEnd === null ? 1 : ease(Math.max(0, 1 - (j - jEnd) / 24)), w0 = RW.get(p); RW.set(p, w0 + (best - w0) * w);
     }); }
   { /* 2026-12-01 使用者（疊圖圈的，衛星圖那裡也是白白的鋪面）：南端從項目路往斜邊轉的那一段，右邊（安全島那側）白線再往外，原本最窄只剩 1.34，兩邊太靠近。右寬至少 SB_MIN，從項目路接過來慢慢加，再平滑一下 */
-    const so = PIECES.south, SB_MIN = 2.3 /* 2026-12-02 使用者：這段再出去一點（1.85 → 2.3） */, n = 60, r = so.slice(0, n).map((p, k) => Math.max(RW.get(p), H + (SB_MIN - H) * ease(Math.min(1, k / 8))));
+    const so = PIECES.south, SB_MIN = 2.3 /* 2026-12-02 使用者：這段再出去一點（1.85 → 2.3） */, n = 60, DIAG_OUT = 1.0 /* 2026-12-02 使用者（圈 X 到斜邊下端）：斜邊這段外線再往外，從斜邊起點慢慢加到 1.0 公尺（k 30 起維持），斜邊整條平行往外 */, r = so.slice(0, n).map((p, k) => Math.max(RW.get(p) + DIAG_OUT * ease(Math.min(1, k / 30)), H + (SB_MIN - H) * ease(Math.min(1, k / 8))));
     let q = r; for (let pass = 0; pass < 3; pass++) q = q.map((v, k) => { if (k < 2 || k > n - 3) return v; const w = Math.min(8, k - 1, n - 2 - k); let a = 0, c = 0; for (let j = k - w; j <= k + w; j++) { a += q[j]; c++; } return a / c; });   /* 轉角處取最大值會有折角，平滑寬一點（±4 公尺、3 次） */
     for (let k = 0; k < n; k++) RW.set(so[k], q[k]);
     /* 中線在這裡轉得很急，右邊（彎的內側）加寬後邊線變尖角（使用者圈的）：邊線改成「項目路右邊線直線 → 半徑 SB_RF 圓弧 → 斜邊右邊線」，右寬沿右法線量到這條線 */
-    const nR = (p) => [-Math.cos(p[2]), Math.sin(p[2])], SB_RF = 6, E = so.slice(0, n).map((p, k) => { const m = nR(p); return [p[0] + m[0] * q[k], p[1] + m[1] * q[k]]; });
+    const nR = (p) => [-Math.cos(p[2]), Math.sin(p[2])], SB_RF = 9 /* 2026-12-02 使用者圈衛星圖：斜邊接項目路的外側圓角再大一點（6 → 9） */, E = so.slice(0, n).map((p, k) => { const m = nR(p); return [p[0] + m[0] * q[k], p[1] + m[1] * q[k]]; });
     const P1 = E[0], u = [0, -1], ja = Math.min(n - 1, 30), jb = n - 1, Q = E[ja], dv = [E[jb][0] - Q[0], E[jb][1] - Q[1]], dl = Math.hypot(...dv), v = [dv[0] / dl, dv[1] / dl];
     const cr = (a, b) => a[0] * b[1] - a[1] * b[0], tI = cr([Q[0] - P1[0], Q[1] - P1[1]], v) / cr(u, v), I = [P1[0] + u[0] * tI, P1[1] + u[1] * tI];
     const ang = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1]))), T = SB_RF * Math.tan(ang / 2), A = [I[0] - u[0] * T, I[1] - u[1] * T], B = [I[0] + v[0] * T, I[1] + v[1] * T], sg = Math.sign(cr(u, v)), Cc = [A[0] - u[1] * sg * SB_RF, A[1] + u[0] * sg * SB_RF];
     const a0 = Math.atan2(A[1] - Cc[1], A[0] - Cc[0]); let da = Math.atan2(B[1] - Cc[1], B[0] - Cc[0]) - a0; while (da > PI) da -= 2 * PI; while (da < -PI) da += 2 * PI;
     const tg = [[A[0] - u[0] * 20, A[1] - u[1] * 20], ...Array.from({ length: 25 }, (_, k) => [Cc[0] + SB_RF * Math.cos(a0 + da * k / 24), Cc[1] + SB_RF * Math.sin(a0 + da * k / 24)]), [B[0] + v[0] * 30, B[1] + v[1] * 30]];
     SB_EDGE = { so, ja, raw: E.slice(0, ja + 1), pts: [A, ...tg.slice(1, -1), B, Q] }; }   // 白線與柏油在這一段改用圓角的點（見畫邊線的地方）
+  { /* 2026-12-02 使用者（疊圖畫紅線只是其中一段，目標是一個順的圓弧）：南端迴轉外圈整個改成一個圓弧，同時跟進來的斜邊外線（L1）、回去那條直路的外線（x = xL2，圓弧結束時剛好切在它上面）相切；彎道尖端（z 最小處）在 TIP。原本是斜線接半徑 13.3 的圓、再慢慢縮回直線（尖端不夠外、半徑漸小不像圓） */
+    const O = [24.05, -103.09], TIP = -117.0, ow = (k) => { const p = so[k], w = RW.get(p), m = [-Math.cos(p[2]), Math.sin(p[2])]; return [p[0] + m[0] * w, p[1] + m[1] * w]; };
+    const P1 = ow(48), P2 = ow(57), dl = Math.hypot(P2[0] - P1[0], P2[1] - P1[1]), d1 = [(P2[0] - P1[0]) / dl, (P2[1] - P1[1]) / dl];
+    let n1 = [-d1[1], d1[0]]; if ((O[0] - P1[0]) * n1[0] + (O[1] - P1[1]) * n1[1] < 0) n1 = [-n1[0], -n1[1]];
+    const xL2 = ow(so.length - 1)[0], R = (TIP - P1[1] - (P1[0] - xL2) * n1[0] / n1[1]) / ((1 - n1[0]) / n1[1] - 1), cz = P1[1] + (R - (xL2 + R - P1[0]) * n1[0]) / n1[1], C = [xL2 + R, cz], phiA = Math.atan2(-n1[1], -n1[0]);
+    const OUT_C = -30 * PI / 180, OUT_HW = 60 * PI / 180, OUT_IN = 0.8;   /* 2026-12-02 使用者圈 1：左上到頂那邊感覺比較寬，往內。中心 −30°、±60°（尖端 −90° 不動），最多往內 0.8 */   /* 2026-12-02 使用者畫的綠線：外圈上緣（左上到頂）再往內約 0.6，圓弧感；兩端用餘弦收回，圓弧與斜邊相切處不動 */
+    for (let k = 52; k < so.length; k++) { const p = so[k], m = [-Math.cos(p[2]), Math.sin(p[2])], bq = m[0] * (p[0] - C[0]) + m[1] * (p[1] - C[1]), cq = (p[0] - C[0]) ** 2 + (p[1] - C[1]) ** 2 - R * R, disc = bq * bq - cq; if (disc < 0) continue; const t = -bq + Math.sqrt(disc), phi = Math.atan2(p[1] + m[1] * t - C[1], p[0] + m[0] * t - C[0]); if (phi <= phiA && phi > -PI + 1e-6) { let tt = t, ph = phi; for (let it = 0; it < 3; it++) { const u = (ph - OUT_C) / OUT_HW, R2 = R - (Math.abs(u) < 1 ? OUT_IN * 0.5 * (1 + Math.cos(PI * u)) : 0), d2 = bq * bq - (cq + R * R - R2 * R2); if (d2 < 0) break; tt = -bq + Math.sqrt(d2); ph = Math.atan2(p[1] + m[1] * tt - C[1], p[0] + m[0] * tt - C[0]); } RW.set(p, tt); } else if (k < 80) { const dn = m[0] * n1[0] + m[1] * n1[1]; if (Math.abs(dn) > 1e-6) RW.set(p, ((P1[0] - p[0]) * n1[0] + (P1[1] - p[1]) * n1[1]) / dn); } } }   /* 圓弧開始之前（還在斜邊上）的點照斜邊外線 L1 */
+  { /* 2026-12-02 使用者：南端下緣（迴轉左下）太窄，內圈往內一點。內線半徑從 −100° 起照一條平順的曲線縮（8.86 → 約 7.4，一路平順往內不來回），路寬從 4.1 加到約 4.9，最後 10 點收回去接直路；原本是 8.86 之後逐漸縮、沒有一定的形狀 */
+    const O = [24.05, -103.09], n = so.length, AN = [[-60, 8.86], [-75, 8.86], [-90, 8.5], [-100, 8.2], [-110, 7.85], [-120, 7.5], [-130, 7.2], [-140, 6.97], [-150, 6.9], [-160, 6.92], [-172.3, 7.0], [-180, 7.05], [-190, 7.1]];   /* 使用者畫的綠線（2026-12-02）：內圈左下往內，最深約 6.85（−150°），再慢慢回到直路的內線；Catmull-Rom 內插 */
+    const rin = (th) => { let i = 1; while (i < AN.length - 2 && th < AN[i + 1][0]) i++; const [a0, r0] = AN[i - 1], [a1, r1] = AN[i], [a2, r2] = AN[i + 1], [a3, r3] = AN[i + 2], u = (th - a1) / (a2 - a1), m1 = (r2 - r0) / (a2 - a0) * (a2 - a1), m2 = (r3 - r1) / (a3 - a1) * (a2 - a1), u2 = u * u, u3 = u2 * u; return (2 * u3 - 3 * u2 + 1) * r1 + (u3 - 2 * u2 + u) * m1 + (-2 * u3 + 3 * u2) * r2 + (u3 - u2) * m2; };
+    for (let k = 80; k < n; k++) { const p = so[k], w = LW.get(p), ml = [Math.cos(p[2]), -Math.sin(p[2])], i = [p[0] + ml[0] * w, p[1] + ml[1] * w], th = Math.atan2(i[1] - O[1], i[0] - O[0]) * 180 / PI, Ro = Math.hypot(i[0] - O[0], i[1] - O[1]); if (th > -75 || th < -179) continue; const Rn = rin(th), tap = 1; LW.set(p, w + (Ro - Rn) * tap); } }
   set(PIECES.b1, () => [W_BL, LANE_W - W_BL]);   /* 換檔那條整段往外側（工廠那邊）加寬到 LANE_W（使用者：衛星圖有陰影看起來比較窄，整段都加寬） */
+  { /* 2026-12-02 使用者圈 2：南端內圈左下接直路沒接順。內圈的凹進去（最深 6.9）不在南端結束處硬收回，結束時還在往內 0.58 公尺（R 7.0），換檔那條直路最前面 7 公尺內線再慢慢移回原位（餘弦），整條內線連續、沒有急轉角 */
+    const lw0 = LW.get(so.at(-1)), pa = so.at(-5), pb = so.at(-1), m0 = (lw0 - LW.get(pa)) / (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) || 1), b1 = PIECES.b1, LEN = 8; let acc = 0;   /* 起點的斜率接南端結束時的斜率（Hermite），不然斜率先變平再變陡，看起來往上再往下（使用者） */
+    b1.forEach((p, k) => { if (k) acc += Math.hypot(p[0] - b1[k - 1][0], p[1] - b1[k - 1][1]); if (acc < LEN) { const u = acc / LEN, u2 = u * u, u3 = u2 * u; LW.set(p, (2 * u3 - 3 * u2 + 1) * lw0 + (u3 - 2 * u2 + u) * m0 * LEN + (-2 * u3 + 3 * u2) * W_BL); } }); }
   set(PIECES.jogB, (t) => [lerp(W_BL, W_N, t), lerp(LANE_W - W_BL, LANE_W - W_N, t)]);
   set(PIECES.b2, () => [W_N, LANE_W - W_N]);   /* 坡道那條整段也是 */
   set(PIECES.north, (t) => ends(t, [W_N, LANE_W - W_N], [W_LIN, W_LOUT], [W_LIN, W_LOUT]));
@@ -492,7 +507,7 @@ const lampMats = LAMP_OFF.map((c) => basic(c));
   /* 各段緣石的端點與顏色（2026-12-02 使用者：兩段接頭都是黃的、中間還多一小截，看起來像斷掉）：新的一段頭或尾離別段的端點不到 0.7 公尺，就直接從那個端點畫起，顏色接相反色 */
   const CEND = [], cnear = (p, r = 0.7) => { let b = null, bd = r;   /* 0.7 內算同一個接頭（延續顏色）；只有 0.25 內才把端點移過去（移太遠會拉出缺口） */ for (const e of CEND) { const d = Math.hypot(e.p[0] - p[0], e.p[1] - p[1]); if (d < bd) { bd = d; b = e; } } return b; };
   let CID = 0;   // 每一條緣石的編號（記在 CURBSEGS 第 5 格）：補縫時不要把斷頭接回自己那一條
-  const curbRaw = (pts0) => {
+  const curbRaw = (pts0, forceCol) => {   /* forceCol：補縫的短短一小段整段用這個顏色（2026-12-02 使用者：車庫旁安全島接車道緣石那裡顏色亂：補縫從別段的尾巴延續顏色、碰到另一段的頭又換色，擠出兩小截 0.3 公尺的黃、黑） */
     const cid = ++CID;
     { let L = 0; for (let k = 1; k < pts0.length; k++) L += Math.hypot(pts0[k][0] - pts0[k - 1][0], pts0[k][1] - pts0[k - 1][1]); if (L < 0.1) { for (let k = 1; k < pts0.length; k++) if (Math.hypot(pts0[k][0] - pts0[k - 1][0], pts0[k][1] - pts0[k - 1][1]) > 1e-6) CURBSEGS.push([pts0[k - 1][0], pts0[k - 1][1], pts0[k][0], pts0[k][1]]); return; } }   // 補縫的極短一小段（10 公分內）只記位置不畫：畫出來是一小截來回的緣石，看起來像一條黑線（2026-12-02 使用者）
     if (pts0.length > 1 && !cnear(pts0[0]) && cnear(pts0.at(-1))) pts0 = [...pts0].reverse();
@@ -500,6 +515,7 @@ const lampMats = LAMP_OFF.map((c) => basic(c));
     const pts = [], cols = []; let acc = e0 ? (e0.end ? e0.acc : Math.min(e0.first, CBL - 0.01)) : 0, col = e0 ? e0.col : 0, run0 = 0, first = null;   // 接在別段的尾巴：延續那一塊的顏色與長度（不然尾巴剩一小截黑、接著又是黃，看起來像一條黑線）
     for (let k = 0; k + 1 < pts0.length; k++) { const [ax, az] = pts0[k], [bx, bz] = pts0[k + 1], L = Math.hypot(bx - ax, bz - az); if (L < 1e-6) continue; let t = 0; if (!pts.length) pts.push([ax, az]);
       while (t < L - 1e-6) { const st = Math.min(L - t, CBL - acc); t += st; acc += st; run0 += st; pts.push([ax + (bx - ax) * t / L, az + (bz - az) * t / L]); cols.push(col); if (acc >= CBL - 1e-6) { if (first === null) first = run0; acc = 0; col ^= 1; } } }   /* first：第一塊的長度（別段從這一段的頭接出去時，兩邊合起來剛好一塊） */
+    if (forceCol !== undefined) for (let k = 0; k < cols.length; k++) cols[k] = forceCol;
     const seg = (list, ax, az, bx, bz, track) => {
       const len = Math.hypot(bx - ax, bz - az);
       if (len < 1e-6) return;
@@ -690,9 +706,9 @@ const lampMats = LAMP_OFF.map((c) => basic(c));
   // 外框（兩側與尾端）是黃線＋黑管；入口兩個轉角是圓弧（照片 倒車入庫：黑管與安全島在入口是弧形的，像曲線進退、曲巷的入口），緣石離黑管 2 公尺
   // 倒車入庫的黃線與黑管：裡面是直線，口子這一頭往外開一小段弧（不是開到車道邊），最外面的兩個端點之間用白線封起來（使用者：車頭白線位置連接黑管、像封起來）
   const gq = (sg) => { const o = [], zE = sg > 0 ? g.z1 : g.z0, zO = zE + sg * 0.45; for (let k = 0; k <= 8; k++) { const t = k / 8, x = (1 - t) * (1 - t) * (g.x0 + 0.9) + 2 * t * (1 - t) * (g.x0 + 1.7) + t * t * (g.x0 + 3.2), z = (1 - t) * (1 - t) * zO + 2 * t * (1 - t) * zE + t * t * zE; o.push([x, z]); } return o; };
-  // 判定壓管只算直的那一段（口子那一小段往外開的弧只是畫出來的樣子，不計分：弧尖端在倒車的輪子掃過的範圍裡）
+  // 口子那一小段往外開的弧也計分（2026-12-02 使用者：倒車入庫壓到黑管沒扣分）
   kerb('garage', [gq(1).at(-1), [g.x1, g.z1], [g.x1, g.z0], gq(-1)[gq(-1).length - 1]], [[EA, GZ], [g.x1, GZ]], 0.9, [[g.x1, g.z1]], 5, 0, 0);
-  for (const sg of [1, -1]) { const fp = gq(sg), cc = dense([[EA, GZ], [g.x1, GZ]], 0.5); ribbon(YELLOW, fp, 0.34, 0.035); tube(away(fp, cc, -0.25)); }
+  for (const sg of [1, -1]) { const fp = gq(sg), cc = dense([[EA, GZ], [g.x1, GZ]], 0.5); ribbon(YELLOW, fp, 0.34, 0.035); const ft = away(fp, cc, -0.25); addPipe('garage', ft, NODRAW, 0.06, TUBE_W); tube(ft); }   /* 2026-12-02 使用者：FSD 倒車入庫壓到口子的黑管沒扣分。口子這兩小段弧的黑管原本只畫不計分，改成跟裡面的黑管一樣計分 */
   line([[g.x0 + 0.9, g.z0 - 0.45], [g.x0 + 0.9, g.z1 + 0.45]], 0.16);
   {
     // 倒車入庫的安全島：兩側離黃線 GAP（跟曲線進退一樣），尾端離 4 公尺（使用者：停車末端跟安全島有很大距離，照片 倒車入庫/5），入口圓弧同圓心、半徑小一點，尾端轉角斜切
@@ -729,7 +745,7 @@ const lampMats = LAMP_OFF.map((c) => basic(c));
       CURBSEGS.forEach((sg, i) => { if (i === e.i || (sg[4] && sg[4] === CURBSEGS[e.i][4])) return; const p = dseg(e.x, e.z, sg), d = Math.hypot(p[0] - e.x, p[1] - e.z); if (d < best) { best = d; np = p; } });
       if (np && best > 0.02) { const sg = CURBSEGS[e.i], dx = sg[2] - sg[0], dz = sg[3] - sg[1], vx = np[0] - e.x, vz = np[1] - e.z, l = Math.hypot(dx, dz) || 1; if (Math.abs(dx * vz - dz * vx) / l > 0.05 * best) fixes.push([[e.x, e.z], np]); }   /* 補的線跟斷頭那段在同一直線上（會疊在原本的緣石上、顏色亂掉）就不補（2026-12-02 使用者：這邊安全島顏色有問題） */
     }
-    for (const f of fixes) curbRaw(f);
+    for (const f of fixes) { const a = cnear(f[0]), b = cnear(f[1]), fc = a && !a.end ? a.col : b && !b.end ? b.col : (a || b)?.col; curbRaw(f, fc); }   // 補縫整段跟接上去的那一段的頭同色（兩邊都是別段的尾巴時用其中一邊的顏色）
     /* 第二輪（使用者圈的安全島不見）：還懸空的端點（重複的線段只算一次），跟 3.4 公尺內最近的另一個懸空端點兩兩接起來；車道開口都比 3.5 公尺寬，不會被封起來 */
     const uniq = new Map(); for (const sg of CURBSEGS) { const a = key(sg[0], sg[1]), b = key(sg[2], sg[3]); uniq.set(a < b ? a + '|' + b : b + '|' + a, sg); }
     const cnt = new Map(), pos = new Map(); for (const [ax, az, bx, bz] of uniq.values()) for (const [x, z] of [[ax, az], [bx, bz]]) { const k = key(x, z); cnt.set(k, (cnt.get(k) || 0) + 1); pos.set(k, [x, z]); }
@@ -1191,7 +1207,7 @@ export function updateSchool(dt) {
     const g = pipes[id];
     let hit = false;
     if (x > g.box[0] - 12 && x < g.box[2] + 12 && z > g.box[1] - 12 && z < g.box[3] + 12) {
-      for (const sg of g.segs) { for (let k = 0; k < 4; k++) if (distSeg(wheels[k][0], wheels[k][1], sg) < WHEEL[k][2] + 0.05) { hit = true; school.hitInfo = { id, k, w: [wheels[k][0], wheels[k][1]], sg: [...sg] }; break; } if (hit) break; }
+      for (const sg of g.segs) { for (let k = 0; k < 4; k++) if (distSeg(wheels[k][0], wheels[k][1], sg) < WHEEL[k][2] + 0.08) { hit = true; school.hitInfo = { id, k, w: [wheels[k][0], wheels[k][1]], sg: [...sg] }; break; } if (hit) break; }
     }
     if (hit) {
       if (!g.touch) {
