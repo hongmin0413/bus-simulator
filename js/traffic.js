@@ -9,7 +9,7 @@ export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長
 const parked = [];        // cars 裡違停的那幾台
 // 分區啟用：只有離公車 range 公尺內的車才會移動與繪製，更遠的車原地凍結並隱藏（離開範圍一小段才會凍結，避免邊界閃爍）。
 // 車再多也只有周圍這一圈在耗效能；範圍由關卡的 range 決定（見 levels.js）
-const act = [];           // 這一格有啟用的車
+export const act = [];    // 這一格有啟用的車（行人也用它，不用掃全部的車）
 let range = 220, carId = 0, unjamT = 0;
 
 // w / len：車寬、車長；vmax：最高速範圍 (m/s)；acc：一般起步的加速度（市區開車不會全油門）
@@ -263,6 +263,14 @@ function oncoming(c) {
   }
   return false;
 }
+// 路口 (c.ni, c.nj) 裡面有沒有橫向（跟自己方向不平行）的車正在通過
+function busyCross(c) {
+  for (const o of act) {
+    if (o === c || o.parked || o.phase !== 1 || o.ni - o.d.x !== c.ni || o.nj - o.d.z !== c.nj) continue;
+    if (Math.abs(Math.sin(o.h) * c.d.x + Math.cos(o.h) * c.d.z) < 0.8) return true;
+  }
+  return false;
+}
 // 到了停等點、可以走的時候：照先前決定的方向開進路口。回傳 false 表示還要等
 function proceed(c, dt) {
   const nd = c.next, right = rightOf(c.d);
@@ -275,6 +283,7 @@ function proceed(c, dt) {
     return true;
   }
   if (c.turn === 'L' && c.yieldT < 6 && oncoming(c)) { c.yieldT += dt; return false; }
+  if (!hasLight(c.ni, c.nj) && c.yieldT < 6 && busyCross(c)) { c.yieldT += dt; return false; }   // 沒有紅綠燈的路口：橫向有車正在路口裡就先等它過（2026-12-03 使用者：車跟車常在路口卡在一起）
   enterRoad(c, nd, c.turn === 'L' ? 0 : c.turn === 'R' ? 9 : c.lane);   // 左轉進內側車道、右轉進外側車道、直行不換
   return true;
 }
@@ -355,21 +364,23 @@ export function resetTraffic(level) {
 // 原則：盡量不要相撞（前面的減速、讓行走判斷已經在 updateCars 裡）；萬一下一步會撞上，就停在原地等有空間再走（使用者：真的過不去就停下來等）。
 const SHAPE = { car: { r: 1.0, o: [-1.2, 0, 1.2] }, taxi: { r: 1.0, o: [-1.2, 0, 1.2] }, truck: { r: 1.1, o: [-1.7, 0, 1.7] }, scooter: { r: 0.45, o: [-0.6, 0.6] }, bus: { r: 1.35, o: [-4.5, -1.5, 1.5, 4.5] } };
 // 跟周圍的車、行人、玩家的公車之間最小的空隙（公尺）。形狀是照實際長寬的圓角長方形加後照鏡（collide.js）
+let blocker = null, blockPed = null;   // gapAt 最近的那個東西（車子記在 blocker，行人記在 blockPed）
 function gapAt(c, x, z, h) {
   const A = body(SHAPES[c.kind], x, z, h);
-  let g = Infinity;
+  let g = Infinity; blocker = null; blockPed = null;
   for (const o of act) {
     if (o === c) continue;
     const ddx = o.x - x, ddz = o.z - z;
     if (ddx > 10 || ddx < -10 || ddz > 10 || ddz < -10) continue;
-    g = Math.min(g, gap(A, body(SHAPES[o.kind], o.x, o.z, o.h)));
+    const go = gap(A, body(SHAPES[o.kind], o.x, o.z, o.h));
+    if (go < g) { g = go; blocker = o; }
   }
   for (const p of peds) {   // 行人（站著等的也算）
     const ddx = p.x - x, ddz = p.z - z;
     if (ddx > 4 || ddx < -4 || ddz > 4 || ddz < -4) continue;
-    g = Math.min(g, gap(A, body(SHAPES.ped, p.x, p.z, 0)));
+    const gp = gap(A, body(SHAPES.ped, p.x, p.z, 0)); if (gp < g) { g = gp; blocker = null; blockPed = p; }
   }
-  if (!app.school) g = Math.min(g, gap(A, body(busShape(dims.zr, dims.zf), bg.x, bg.z, bg.h)));   // 玩家的公車
+  if (!app.school && Math.abs(bg.x - x) < 16 && Math.abs(bg.z - z) < 16) { const gb = gap(A, body(busShape(dims.zr, dims.zf), bg.x, bg.z, bg.h)); if (gb < g) { g = gb; blocker = null; blockPed = null; } }   // 玩家的公車
   return g;
 }
 // 號誌桿是固定的：壓到就把車往外推開（不停車，不然會永遠卡在桿子前）
@@ -408,14 +419,16 @@ function laneClear(c, off) {
   for (const o of act) {
     if (o === c || o.d.x !== c.d.x || o.d.z !== c.d.z) continue;
     const px = o.x - c.x, pz = o.z - c.z;
+    if (o.parked) { const f = px * c.d.x + pz * c.d.z; if (f > -(o.len + c.len) / 2 - 1 && f < 30 && Math.abs(px * rX + pz * rZ - (off - c.off)) < (o.w + c.w) / 2 + 0.3) return false; continue; }   // 目標車道前面 30 公尺內有違停車：先不要切進去（以前切進去後直接撞上違停車的車尾卡住）
     if (Math.abs(px * c.d.x + pz * c.d.z) < (o.len + c.len) / 2 + 3 && Math.abs(px * rX + pz * rZ - (off - c.off)) < (o.w + c.w) / 2 + 0.3) return false;
   }
   return true;
 }
 
+export const STATS = { blocks: 0, crashes: 0 };
+let actT = 0;
 export function updateCars(dt) {
-  refreshActive();
-  const blink = app.time % 0.8 < 0.4;
+  if ((actT -= dt) <= 0) { actT = 0.2; refreshActive(); }   // 效能：誰在範圍內每 0.2 秒重算一次就好（450 台車每格都算距離太浪費）
   flasher.color.setHex(app.time % 0.9 < 0.45 ? 0xffb000 : 0x6a4a00);
   const wa = wiperAng();
   for (const c of act) { c.fx = Math.sin(c.h); c.fz = Math.cos(c.h); const w = c.mesh.userData.wipers;  }   // 先算好朝向，下面兩兩比對時不用重算
@@ -457,13 +470,14 @@ export function updateCars(dt) {
       const rx = o.x - c.x, rz = o.z - c.z;
       if (o === c || rx > 45 || rx < -45 || rz > 45 || rz < -45) continue;
       if (o.fx * fx + o.fz * fz < 0.3) {   // 方向不同的車（路口裡橫向穿越、對向轉彎）：只讓編號比自己小的先走（兩台互相等就死了），避免在路口撞在一起、卡成一團（使用者：要避免出車禍，不然會塞車）
-        if (o.parked || o.id > c.id) continue;
+        if (o.parked || o.id > c.id || (o.blockBy === c && o.blockT > 0.3)) continue;   // 對方正在等我（被我擋住）就不讓它，不然兩台互等卡死
         const f2 = rx * fx + rz * fz, la = -rx * fz + rz * fx, a1 = -fz * o.fx + fx * o.fz, a2 = fz * o.fz + fx * o.fx, b1 = fx * o.fx + fz * o.fz, b2 = -fx * o.fz + fz * o.fx;
         const extL = Math.abs(a1) * o.len / 2 + Math.abs(a2) * o.w / 2, extF = Math.abs(b1) * o.len / 2 + Math.abs(b2) * o.w / 2;
         if (f2 <= 0 || Math.abs(la) > c.w / 2 + extL + 0.5 || f2 - extF - c.len / 2 > 3 + c.v * 1.0) continue;
         want = Math.min(want, Math.max(0, f2 - extF - c.len / 2 - 1.2) * 1.2);
         continue;
       }
+      if (o.parked && c.phase === 0) continue;   // 違停車不用跟在後面停下來：下面瞄準點會往左偏繞過去（以前跟到它後面 2.6 公尺就停住、再也繞不出去）
       const fwd = rx * fx + rz * fz, gap = (o.len + c.len) / 2 + 2.6;
       if (fwd <= 0 || fwd > gap + look || Math.abs(-rx * fz + rz * fx) > (o.w + c.w) / 2 - 0.1) continue;
       want = Math.min(want, Math.max(0, fwd - gap) * 1.2);
@@ -519,18 +533,25 @@ export function updateCars(dt) {
     const sig = c.phase === 1 ? c.sig : c.turn && c.phase === 0 && dist < 38 && !c.twoStage ? c.turn : c.lcT > 0 ? c.lcSig : null;
     if (c.phase === 0) c.sig = c.turn && !c.twoStage ? c.turn : null;   // 進路口後沿用進來前的方向燈
     ud.brake.visible = braking;
-    ud.L.visible = blink && sig === 'L';
-    ud.R.visible = blink && sig === 'R';
+    const bl = (app.time + (c.id % 7) * 0.11) % 0.8 < 0.4;   // 每台車的閃爍時間錯開（以前全部同一拍，很多車同時打方向燈看起來像大家都在打雙閃）
+    ud.L.visible = bl && (sig === 'L' || !!c.crash);   // 只有互卡（小擦撞）停在路上的車打雙閃（2026-12-03 使用者）
+    ud.R.visible = bl && (sig === 'R' || !!c.crash);   // 一定要是 true／false：c.crash 沒設時是 undefined，three.js 只有 visible === false 才不畫，以前所有車的方向燈都一直亮著（看起來全部在打雙閃）
 
     c.waiting = mustStop || c.react > 0;   // 等紅燈或起步反應中不算卡住
+    // 兩台互相擋住（都在等對方）超過 2 秒：編號大的那台倒車退開一點（1.2 秒），另一台就過得去（真的駕駛也會這樣喬）
+    if (c.backT > 0) { c.backT -= dt; want = -1.2; }
+    else if (c.blockT > 2 && c.blockBy && (c.blockBy.parked || (c.blockBy.blockBy === c && c.id > c.blockBy.id))) { c.backT = 1.2; c.blockT = 0; }   // 卡在違停車後面也一樣退一點再繞
     c.v += clamp(want - c.v, -9 * dt, c.acc * dt);
-    const turn = (c.v / 3.5) * dt;
+    const turn = c.v > 0 ? (c.v / (c.kind === 'scooter' ? 1.6 : 3.5)) * dt : 0;   // 倒車退開時不轉向；機車轉得比汽車急（繞違停車、鑽車縫）
     c.h += clamp(angDiff(Math.atan2(ax - c.x, az - c.z), c.h), -turn, turn);
     const ox = c.x, oz = c.z, oh = c.h;
     c.x += Math.sin(c.h) * c.v * dt;
     c.z += Math.cos(c.h) * c.v * dt;
     // 下一步會撞到別的車、行人或公車（原本沒有重疊）：留在原地等；號誌桿則被推開
-    if (c.v > 0.05) { const gn = gapAt(c, c.x, c.z, c.h); if (gn < 0.1 && gn < gapAt(c, ox, oz, oh) - 1e-4) { c.x = ox; c.z = oz; c.h = oh; c.v = 0; } }   // 下一步會碰到（而且比現在更近）就停在原地等；以前「本來就重疊」時照樣往前走，會穿過去（使用者：不能再有穿過去）
+    let blk = null;
+    if (Math.abs(c.v) > 0.05) { const gn = gapAt(c, c.x, c.z, c.h), who = blocker, wp = blockPed; if (gn < 0.1 && gn < gapAt(c, ox, oz, oh) - 1e-4) { c.x = ox; c.z = oz; c.h = oh; c.v = 0; blk = who || true; if (wp && !c.crash) { c.crash = true; c.okT = 0; STATS.crashes++; } } }   /* 碰到行人（讓行沒來得及、貼上去才停）也打雙閃（2026-12-03 使用者） */
+    if (blk && blk !== true && !(c.backT > 0)) { c.blockT = (c.blockT || 0) + dt; c.blockBy = blk; STATS.blocks++; } else if (c.v > 0.5) { c.blockT = 0; c.blockBy = null; if (c.crash && (c.okT = (c.okT || 0) + dt) > 1) c.crash = c.okT = 0; }   // 只算被別台車擋住（被公車、行人擋住是正常的等待）
+    if (c.blockT > 3 && !c.crash && !c.blockBy.parked && Math.cos(c.h - c.blockBy.h) < 0.85) {   /* 同方向排在後面只是在等，不算；方向不同（路口裡橫向、對向轉彎）卡住才算小擦撞 */ c.crash = true; c.okT = 0; STATS.crashes++; }   // 下一步會碰到（而且比現在更近）就停在原地等；以前「本來就重疊」時照樣往前走，會穿過去（使用者：不能再有穿過去）
     pushOutOfPoles(c);
     if (arrived) {
       if (c.phase === 1) targetExit(c);

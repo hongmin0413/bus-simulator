@@ -2,7 +2,7 @@
 import { dims, N, CELL, XWALK, ownRoad, crossRoad, cornerR, curbBack, warp, warpH, rand, pick } from './config.js';
 import { THREE, scene, lambert, walkLeft, boxGeo } from './world.js';
 import { bg, app } from './state.js';
-import { cars } from './traffic.js';
+import { act } from './traffic.js';
 import { SHAPES, busShape, body, gap } from './collide.js';
 
 export const peds = [];   // { x, z, walking, ... }（格子座標）；walking = 正在馬路上
@@ -20,32 +20,53 @@ const dummy = new THREE.Object3D(), tmpColor = new THREE.Color(), tmp = {};
 const set = (m, idx, x, y, z, rx, ry) => { dummy.position.set(x, y, z); dummy.rotation.set(rx, ry, 0, 'YXZ'); dummy.updateMatrix(); m.setMatrixAt(idx, dummy.matrix); };
 
 function place(p) {
-  p.x = p.cx + p.px * p.s;
-  p.z = p.cz + p.pz * p.s;
+  p.x = p.cx + p.ux * p.off + p.px * p.s;
+  p.z = p.cz + p.uz * p.off + p.pz * p.s;
+}
+// 行人跟行人也不能撞在一起（2026-12-03 使用者）：只跟同一條斑馬線上的人比（p.grp，通常幾個人）。
+// 同方向、前面有人就停下來跟著；迎面來的人或站在路邊等的人擋住時，往旁邊（斑馬線寬度內）讓開再走
+const PED_D = 0.5;
+function pedBlocked(p, ns, dt) {
+  const nx = p.cx + p.ux * p.off + p.px * ns, nz = p.cz + p.uz * p.off + p.pz * ns;
+  for (const q of p.grp) {
+    if (q === p) continue;
+    const d2 = (q.x - nx) ** 2 + (q.z - nz) ** 2;
+    if (d2 >= PED_D * PED_D || d2 >= (q.x - p.x) ** 2 + (q.z - p.z) ** 2) continue;
+    if (q.walking && q.dir === p.dir) return true;
+    let t = q.off + (p.off >= q.off ? PED_D + 0.1 : -PED_D - 0.1);
+    if (Math.abs(t) > 1.4) t = q.off + (t > 0 ? -PED_D - 0.1 : PED_D + 0.1);
+    p.offT = Math.max(-1.4, Math.min(1.4, t));
+    return true;
+  }
+  return false;
 }
 // 往前走一步會不會碰到車（公車或路上的車）：會的話站在原地等它開走（使用者：大客車停在斑馬線上時行人直接穿過去，應該停下來等）
 function stepBlocked(p, ns) {
-  const nx = p.cx + p.px * ns, nz = p.cz + p.pz * ns, A = body(SHAPES.ped, nx, nz, 0), O = body(SHAPES.ped, p.x, p.z, 0);
+  const nx = p.cx + p.ux * p.off + p.px * ns, nz = p.cz + p.uz * p.off + p.pz * ns, A = body(SHAPES.ped, nx, nz, 0), O = body(SHAPES.ped, p.x, p.z, 0);
   const near = (B) => { const g = gap(A, B); return g < 0.15 && g < gap(O, B); };
   if (!app.school && Math.abs(bg.x - nx) < 12 && Math.abs(bg.z - nz) < 12 && near(body(busShape(dims.zr, dims.zf), bg.x, bg.z, bg.h))) return true;
-  for (const c of cars) if (Math.abs(c.x - nx) < 6 && Math.abs(c.z - nz) < 6 && near(body(SHAPES[c.kind], c.x, c.z, c.h))) return true;
+  for (const c of act) if (Math.abs(c.x - nx) < 6 && Math.abs(c.z - nz) < 6 && near(body(SHAPES[c.kind], c.x, c.z, c.h))) return true;
   return false;
 }
 
 export function resetPeds(count, rng = 220) {
   peds.length = 0;
   range = rng;
+  const groups = new Map();   // 同一條斑馬線的人
   const n = Math.min(count, MAX);
   for (let k = 0; k < n; k++) {
     const i = 1 + Math.floor(rand(0, N - 1)), j = 1 + Math.floor(rand(0, N - 1));
     const u = pick([{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }]);   // 斑馬線在路口的哪一側
     // 斑馬線橫越的是沿 u 方向的那條路：half 是那條路的半寬，斑馬線中心離路口中心 c
-    const along = XWALK + 1.5 + rand(-1.1, 1.1), c = crossRoad(u, i, j).half + along;
+    const c = crossRoad(u, i, j).half + XWALK + 1.5, key = i + ',' + j + ',' + u.x + ',' + u.z, grp = groups.get(key) || groups.set(key, []).get(key), side = Math.random() < 0.5 ? -1 : 1;
+    let off = rand(-1.1, 1.1);
+    for (let t = 0; t < 6 && grp.some((q) => q.s * side > 0 && Math.abs(q.off - off) < PED_D); t++) off = rand(-1.1, 1.1);   // 站在路邊等的人不要疊在一起
+    const along = XWALK + 1.5 + off;
     // edge：等候位置離路中線的距離（人行道邊）。轉角是圓的，路緣在這裡比直線的路邊退後一些
-    const half = ownRoad(u, i, j).half + curbBack(cornerR(i, j), along), side = Math.random() < 0.5 ? -1 : 1, edge = half + 0.6;
+    const half = ownRoad(u, i, j).half + curbBack(cornerR(i, j), along), edge = half + 0.6;
     const p = {
       i, j, axis: u.x !== 0 ? 0 : 1, half, edge,   // axis：被橫越的那條路的行車方向
-      cx: i * CELL + u.x * c, cz: j * CELL + u.z * c, px: -u.z, pz: u.x,
+      cx: i * CELL + u.x * c, cz: j * CELL + u.z * c, px: -u.z, pz: u.x, ux: u.x, uz: u.z, off, offT: off, grp,
       s: side * edge, dir: -side, walking: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
     };
     place(p);
@@ -53,7 +74,7 @@ export function resetPeds(count, rng = 220) {
     torsoM.setColorAt(k, tmpColor.set(shirt)); headM.setColorAt(k, tmpColor.set(skin)); hairM.setColorAt(k, tmpColor.set(pick(HAIRS)));
     for (const q of [0, 1]) { legM.setColorAt(k * 2 + q, tmpColor.set(pants)); armM.setColorAt(k * 2 + q, tmpColor.set(shirt)); }
     p.ph = rand(0, 6.28);
-    peds.push(p);
+    peds.push(p); grp.push(p);
   }
   torsoM.count = headM.count = hairM.count = n; legM.count = armM.count = eyeM.count = n * 2;
   for (const m of [torsoM, headM, hairM, legM, armM]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
@@ -67,7 +88,8 @@ export function updatePeds(dt) {
     let halt = false;
     if (p.walking) {
       const ns = p.s + p.dir * p.speed * dt;
-      if (dt > 0 && stepBlocked(p, ns)) halt = true; else p.s = ns;
+      if (p.off !== p.offT) { const m = 1.2 * dt; p.off = Math.abs(p.offT - p.off) <= m ? p.offT : p.off + Math.sign(p.offT - p.off) * m; }   // 往旁邊讓
+      if (dt > 0 && (stepBlocked(p, ns) || pedBlocked(p, ns, dt))) halt = true; else p.s = ns;
       if (p.s * p.dir >= p.edge) { p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p.wait = rand(4, 25); }
     } else {
       p.wait -= dt;

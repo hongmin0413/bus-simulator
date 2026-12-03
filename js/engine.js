@@ -75,7 +75,7 @@ export function shift(g) {
 
 // 推進引擎與離合器，回傳引擎經離合器傳到車輪的加速度 (m/s²)
 export function updateEngine(dt) {
-  eng.thr += clamp((bus.doors ? 0 : input.gas) - eng.thr, -6 * dt, 4 * dt);
+  eng.thr += clamp(input.gas - eng.thr, -6 * dt, 4 * dt);
   const g = eng.gear, dir = g === 'R' ? -1 : 1;
   if (input.clutchSlow) {
     // 鍵盤：按下約 0.2 秒踩到底；放開時自動幫忙做半離合——
@@ -91,8 +91,8 @@ export function updateEngine(dt) {
     // 上坡起步（只有車頭朝上坡入 1 檔；使用者指定 2 檔、R 檔不幫）：踩著煞車或拉著手煞車也幫，離合器會慢放到半離合就停住，
     // 等放開煞車車子開始走，再繼續放完。這是坡道起步的正常做法，不踩煞車車會先往下滑
     const uphill = g === '1' && bus.pitch > 0.02;
-    const canStart = (g === '1' || g === '2' || g === 'R') && !bus.doors && (uphill || (!bus.hand && input.brake < 0.1));
-    const assist = eng.on && g !== 'N' && (moving ? !bus.hand && !bus.doors : canStart);
+    const canStart = (g === '1' || g === '2' || g === 'R') && (uphill || (!bus.hand && input.brake < 0.1));
+    const assist = eng.on && g !== 'N' && (moving ? !bus.hand : canStart);
     if (assist && eng.clutch <= CLUTCH_BITE + 0.02 && eng.clutch > CLUTCH_BITE - CLUTCH_RANGE) {
       const slip = Math.abs(eng.rpm - wheelRpm);
       down = slip < 80 ? 2 : eng.rpm < 570 ? 0 : 0.3;

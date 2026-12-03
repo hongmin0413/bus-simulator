@@ -11,7 +11,8 @@ let zone = null;        // 進入路口範圍時記下的行車方向與時間�
 let lane = null;        // 目前在第幾個車道（由內往外，-1 = 壓到對向）；剛離開路口或重設後為 null
 const sigT = { L: -99, R: -99 };   // 左、右方向燈最後一次亮著的時間
 let wasInLot = true;    // 上一格是不是在總站裡（開場在總站裡；出去時要檢查方向燈）
-let departT = null;     // 在站牌關門的時間；之後起步時要檢查有沒有打左燈。不在等起步時為 null
+let doorFined = false;  // 這次開門已經因為開著門行駛扣過錢（關門後重置）
+let departT = null;     // 在站牌乘客上下車完的時間；之後起步時要檢查有沒有打左燈。不在等起步時為 null
 
 // ── 行車平順度：車上有站著的乘客，頓一下就會站不穩 ──
 // 數值是參考一般說法估的：公車平常的加減速約 1～1.5 m/s²，超過 2.5～3 站著的人就抓不住
@@ -36,7 +37,7 @@ const STOP_JOLT = 2.4, SPIKE = 4.2, HARD = 3;
 
 export function resetRules() {
   hardT = 0; comfortCool = 0; prevV = 0; prevA = 0;
-  prevBox = null; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; departT = null; wasInLot = true;
+  prevBox = null; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; departT = null; wasInLot = true; doorFined = false;
   sigT.L = sigT.R = -99; yellowT = 0; yellowCool = 0;
 }
 
@@ -44,17 +45,23 @@ export function resetRules() {
 export function checkArrive() {
   if (app.time - sigT.R > 8) addMoney(-20, '進站未打方向燈');
 }
-// 出站：在站牌關門時呼叫。之後車子一起步就檢查有沒有打左燈
+// 出站：在站牌乘客上下車完時呼叫（不是關門時：門開著也能起步）。之後車子一起步就檢查有沒有打左燈
 export function startDepart() { departT = app.time; }
 export const waitingDepart = () => departT !== null;
 // 這一側的方向燈現在是不是亮著（提示用）
 export const signalOn = (side) => bus.signal === side && !bus.hazard;
 
+// 車門沒關就起步（真實的車開著門也開得動，所以不擋，只扣錢）：車子動起來（超過 1 km/h）時車門還開著，每次開門只扣一次。駕訓班也要判，所以獨立出來
+export function checkDoors() {
+  if (!bus.doors) doorFined = false;
+  else if (!doorFined && Math.abs(bus.v) > 0.3) { doorFined = true; if (app.school) schoolTech('車門未關起步'); else addMoney(-50, '車門未關起步'); }
+}
+
 export function updateRules(dt) {
   const t = app.time, kmh = Math.abs(bus.v) * 3.6;
   if (bus.signal && !bus.hazard) sigT[bus.signal] = t;   // 開著雙黃燈時別人看不出方向燈，不算
   laneCool -= dt;
-  // 出站起步：車子動起來的時候，從關門前 3 秒到現在都沒打過左燈就扣錢
+  // 出站起步：車子動起來的時候，從乘客上下車完前 3 秒到現在都沒打過左燈就扣錢
   if (departT !== null && bus.v > 1) {
     if (sigT.L < departT - 3) addMoney(-20, '出站未打方向燈');
     departT = null;
@@ -75,10 +82,10 @@ export function updateRules(dt) {
   if (speedingT > 2) { addMoney(-20, '超速'); speedingT = 0; }
 
   // 總站：停車場裡與出入口附近不判逆向、雙黃線、換車道（停車場沒有車道；進出總站的口在往東那一側，開過入口後直接倒車進去），頂多出總站沒打方向燈會扣（使用者）
-  const inLot = bg.x > DEPOT.xc - DEPOT.hw && bg.x < DEPOT.xc + DEPOT.hw && bg.z > DEPOT.z0;
+  const inLot = bg.x > DEPOT.xc - DEPOT.hw && bg.x < DEPOT.xc + DEPOT.hw && bg.z > DEPOT.z0 && bg.z < DEPOT.z0 + DEPOT.D;   // 總站後面要有邊界（以前總站正後方一整條都算在總站裡）
   if (wasInLot && !inLot && !game.final && bus.v > 0.3 && Math.max(sigT.L, sigT.R) < t - 8) addMoney(-20, '出總站未打方向燈');
   wasInLot = inLot;
-  if (bg.x > DEPOT.xc - DEPOT.hw - 14 && bg.x < DEPOT.xc + DEPOT.hw + 14 && bg.z > DEPOT.z0 - 14) { lane = null; wrongT = 0; yellowT = 0; zone = null; return; }
+  if (bg.x > DEPOT.xc - DEPOT.hw - 14 && bg.x < DEPOT.xc + DEPOT.hw + 14 && bg.z > DEPOT.z0 - 14 && bg.z < DEPOT.z0 + DEPOT.D + 14) { lane = null; wrongT = 0; yellowT = 0; zone = null; return; }
 
   // 以下看車身中心在哪：路口範圍內，還是某一條路的路段上
   const i = nodeOf(bg.x), j = nodeOf(bg.z), dx = bg.x - i * CELL, dz = bg.z - j * CELL;

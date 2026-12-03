@@ -249,14 +249,14 @@ export function updateHud() {
   let depText = '';
   if (!sc && !game.final && game.next === 0 && game.served === 0 && ROUTE_NODES.length) {
     const [ni, nj] = ROUTE_NODES[0], toNode = ni * CELL - bg.x;
-    if (bg.z > DEPOT.z0 + 1 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2) depText = '出庫後右轉';
+    if (bg.z > DEPOT.z0 + 1 && bg.z < DEPOT.z0 + DEPOT.D + 2 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2) depText = '出庫後右轉';
     else if (toNode > 12 && Math.abs(bg.z - nj * CELL) < 30) depText = '直行' + Math.round(toNode / 10) * 10 + '公尺過路口';   // 直行的距離是要開的長度，維持「直行X公尺」（使用者）；轉彎才是「X公尺後左轉」
   }
   // 最後一站之後回總站（總站在街廓 (0,1) 北邊、馬路南側，只有往東那一側的車道開得進去，進去是右轉，不用橫越對向車道與雙黃線）：
   // 最後一站在路口 (1,1) 與 (1,2) 之間往北開 → 直行過 (1,1)、在 (1,0) 左轉往西、(0,0) 左轉往南、(0,1) 左轉往東（開在往東車道）→ 右轉進總站，進去後倒車入庫
   if (!sc && game.final) {
     const nz = DEPOT.j * CELL, left = DEPOT.xc - DEPOT.hw, r10 = (v) => Math.round(v / 10) * 10;
-    if (bg.z > DEPOT.z0 + 1 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2) depText = '倒車入庫車尾對準中間那格';
+    if (bg.z > DEPOT.z0 + 1 && bg.z < DEPOT.z0 + DEPOT.D + 2 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2) depText = '倒車入庫車尾對準中間那格';
     else if (Math.abs(bg.x - CELL) < 30 && bg.z > 12 && bg.z < 175) depText = r10(bg.z) + '公尺後左轉';                      // 沿路口 (1,*) 那條路往北，到 (1,0) 左轉
     else if (Math.abs(bg.z) < 30 && bg.x > 12 && bg.x < CELL + 15) depText = r10(bg.x) + '公尺後左轉';                     // 沿第 0 排往西，到 (0,0) 左轉
     else if (Math.abs(bg.x) < 30 && bg.z > -15 && bg.z < nz - 8) depText = r10(nz - bg.z) + '公尺後左轉';                   // 沿第 0 條路往南，到 (0,1) 左轉
@@ -267,13 +267,13 @@ export function updateHud() {
   if (showTurn) text('turn', depText || Math.round(nav.dist / 10) * 10 + '公尺後' + (nav.side === 'L' ? '左轉' : '右轉'));
   let hint = '';
   const sv = game.service, still = Math.abs(bus.v) < 0.2;
-  const parkedFinal = !sc && game.final && (() => { const c = busCenter(), p = DEPOT.pose(c.x, c.z, bus.h); return Math.abs(bus.v) < 0.15 && Math.abs(p.dx) < 1.0 && Math.abs(p.dz) < 1.5 && Math.abs(p.dh) < 0.18; })();   // 回總站停好了：接著要換 N 檔、熄火、拉手煞車才算結束
-  if (parkedFinal) hint = eng.gear !== 'N' ? '停好了，換 N 檔' : eng.on ? '按發動鈕熄火' : !bus.hand ? '拉手煞車' : '完成';
+  const parkedFinal = !sc && game.final && (() => { const c = busCenter(), p = DEPOT.pose(c.x, c.z, bus.h); return Math.abs(bus.v) < 0.15 && Math.abs(p.dx) < 1.0 && Math.abs(p.dz) < 1.5 && Math.abs(p.dh) < 0.18; })();   // 回總站停好了：接著要換 N 檔、拉手煞車、熄火才算結束
+  if (parkedFinal) hint = eng.gear !== 'N' ? '停好了，換 N 檔' : !bus.hand ? '拉手煞車' : eng.on ? '按發動鈕熄火' : '完成';   // 順序：空檔、手煞車、熄火（2026-12-03 使用者：跟駕訓班一樣）
   else if (eng.crank > 0) hint = '按住「發動」，離合器不要放';
   else if (!eng.on) hint = eng.clutch >= CLUTCH_BITE ? '按住「發動」到引擎點著' : '踩離合器到底，按住「發動」';
   else if (bus.doors) hint = sv && !sv.done ? '乘客上下車中…' : '按「車門」關門';
   else if (sc) hint = bus.hand && (eng.gear !== 'N' || !still) ? '放開手煞車（P）' : sc.hint;
-  else if (game.final) hint = !nearDepot() ? '' : !(bg.z > DEPOT.z0 + 1 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2) ? (bus.signal === 'R' ? '右轉進總站' : '打右燈，右轉進總站') : !bus.hazard ? '打雙黃燈，左轉後倒車入庫' : '左轉後倒車入庫到中間那格';   // 進總站前打右燈右轉；進去之後、要倒車前才打雙黃燈提醒別的車（使用者：打雙黃燈就沒有打右燈的意義了）
+  else if (game.final) hint = !nearDepot() ? '' : !(bg.z > DEPOT.z0 + 1 && bg.z < DEPOT.z0 + DEPOT.D + 2 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2) ? (bus.signal === 'R' ? '右轉進總站' : '打右燈，右轉進總站') : !bus.hazard ? '打雙黃燈，左轉後倒車入庫' : '左轉後倒車入庫到中間那格';   // 進總站前打右燈右轉；進去之後、要倒車前才打雙黃燈提醒別的車（使用者：打雙黃燈就沒有打右燈的意義了）
   else if (waitingDepart() && !signalOn('L')) hint = '出站先打左燈';
   else if (zone.inZone) hint = still ? '按「車門」開門' : '請停在停靠區內';
   else if (zone.dist < 45 && zone.along < 0 && !still && !signalOn('R')) hint = '進站先打右燈';

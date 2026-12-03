@@ -1,6 +1,6 @@
 // 公車模型與行駛物理
-import { dims, clamp, angDiff, onRoad, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
-import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops, OBSTACLES, mergeStatic } from './world.js';
+import { dims, clamp, angDiff, offRoad, unwarp, unwarpH, warp, warpH, DEPOT, ROAD_V, ROAD_H, WORLD, N } from './config.js';
+import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops, OBSTACLES, BUILDINGS, mergeStatic } from './world.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
 import { cars } from './traffic.js';
@@ -9,8 +9,8 @@ import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
 import { peds } from './peds.js';
 import { SHAPES, busShape, body, gap, postGap } from './collide.js';
-import { updateRules, updateComfort } from './rules.js';
-import { OX, OZ, groundY, schoolBlocked, schoolCrash } from './school.js';
+import { updateRules, updateComfort, checkDoors } from './rules.js';
+import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES } from './school.js';
 import { buildBus, CITY, SCHOOL_BUS, WIPER_REST, WIPER_SWEEP, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
 export const rigs = { city: buildBus(CITY), school: buildBus(SCHOOL_BUS) };
 rigs.school.mesh.visible = false;
@@ -49,53 +49,79 @@ export function setBusModel(school) {
 const SAMPLE = [[-1.05, -2.7], [1.05, -2.7], [-1.05, 8.3], [1.05, 8.3], [-1.05, 2.7], [1.05, 2.7]];
 const WHEELS = [[-0.95, 0], [0.95, 0], [-1.03, 6], [1.03, 6]];   /* 2026-12-01 輪距照真實大客車：後輪雙胎中心 ±0.95、前輪 ±1.03（原本 ±1.15 太寬） */   // 後軸與前軸的四個輪子 [左右, 前後]（軸距 6）
 const tmp = {};
-function blocked(x, z, h) {
+// 車身取樣點撞進總站圍牆、或開出市區外圍多深，全部加起來；0 = 沒碰到。輪子壓上路緣不擋（另外在 checkCurb 扣錢），樓、樹、柱子在 bodyHit
+// 2026-12-03 使用者：不小心卡在人行道時應該還能前進或後退——以前只要有一點壓出去就整個不能動（只能被彈回），
+// 現在跟撞車一樣：只有「移過去之後壓得比現在更深」才擋，沿著路緣或往外開都可以
+function curbPen(x, z, h) {
   const fx = Math.sin(h), fz = Math.cos(h);
+  let pen = 0;
   for (const [lx, lz] of SAMPLE) {
     const wx = x + lx * fz + lz * fx, wz = z - lx * fx + lz * fz;
     {   // 總站：離馬路邊 2 公尺以後是停車場深處，東西兩面與後面的圍牆是物體（使用者）：取樣點（比車身內縮約 0.3～0.6 公尺）碰到牆就撞上
       const L = DEPOT.local(wx, wz), ox = Math.abs(L[0] - DEPOT.xc);
-      if (L[1] > DEPOT.z0 + 2 && ox < DEPOT.hw + 1.5) {
-        if (ox > DEPOT.hw - 0.3 || L[1] > DEPOT.z0 + DEPOT.D - 0.6) return true;
+      if (L[1] > DEPOT.z0 + 2 && L[1] < DEPOT.z0 + DEPOT.D + 1.5 && ox < DEPOT.hw + 1.5) {   /* 後面也要有邊界：以前沒有，總站正後方一整條（一路到城市邊）都算在圍牆裡，開過那邊的路就「撞上人行道」（2026-12-03 使用者） */
+        pen += Math.max(0, ox - (DEPOT.hw - 0.3)) + Math.max(0, L[1] - (DEPOT.z0 + DEPOT.D - 0.6));
         continue;
       }
     }
     if (DEPOT.contains(wx, wz, 0.5)) continue;   // 總站的停車場靠馬路那 2 公尺（長方形，用世界座標判斷）
-    unwarp(wx, wz, tmp);
-    if (!onRoad(tmp.x, tmp.z, 0.9)) return true;
+    unwarp(wx, wz, tmp);   // 市區外圍：最外側那條路的人行道再出去 3.5 公尺就不能開（城市的邊）。人行道、樓前空地可以壓上去，撞到樓、樹、柱子由 bodyHit 擋（2026-12-03 使用者：開上人行道一點就卡住）
+    pen += Math.max(0, -ROAD_V[0].half - 3.5 - tmp.x, tmp.x - WORLD - ROAD_V[N].half - 3.5, -ROAD_H[0].half - 3.5 - tmp.z, tmp.z - WORLD - ROAD_H[N].half - 3.5);
   }
-  // 四個輪子也要在路面上（使用者：前輪很早就會卡到，不會壓上人行道、公園；容許 0.3 公尺時輪胎還是會壓上去一半）：輪子中心要在路緣內 0.15 公尺（輪胎外緣剛好貼著路緣）。
-  // 運動學量過，全城六個右轉彎在 −0.1 公尺時可行的路徑數跟 0.1 公尺時一樣（輪子不是轉彎的瓶頸），所以收到 −0.15；總站裡面照上面車身的判斷
-  for (const [lx, lz] of WHEELS) {
-    const wx = x + lx * fz + lz * fx, wz = z - lx * fx + lz * fz, L = DEPOT.local(wx, wz);
-    if (L[1] > DEPOT.z0 + 2 && Math.abs(L[0] - DEPOT.xc) < DEPOT.hw + 1.5) continue;
-    if (DEPOT.contains(wx, wz, 0.5)) continue;
-    unwarp(wx, wz, tmp);
-    if (!onRoad(tmp.x, tmp.z, -0.15)) return true;
-  }
-  return false;
+  return pen;
+}
+const blocked = (x, z, h) => { const p = curbPen(x, z, h); return p > 1e-4 && p > curbPen(bus.x, bus.z, bus.h) + 1e-4; };
+// 輪子壓上路緣：路緣石只有約 20 公分高，大客車的輪子爬得上去，真實不會被擋住，但算違規（2026-12-03 使用者：照真實改）。
+// 以前輪子中心要在路緣內 0.15 公尺，超過就跟撞牆一樣擋住，右轉的起轉時機只有幾公尺能過、轉進巷道幾乎轉不過去。
+// 現在輪子中心越過路緣線（輪胎有一半在路緣上）就算壓上：頓一下、扣錢（每次壓上只扣一次，四輪都回到路面 1 秒後才重新算）。總站裡面不算
+const onCurb = [false, false, false, false], wheelY = [0, 0, 0, 0];   // wheelY：各輪底下的高度（壓上路緣時 0.2，爬上去要一點時間）
+let curbFined = false, curbClearT = 0;
+function checkCurb(dt) {
+  const fx = Math.sin(bus.h), fz = Math.cos(bus.h);
+  let any = false;
+  WHEELS.forEach(([lx, lz], k) => {
+    const wx = bus.x + lx * fz + lz * fx, wz = bus.z - lx * fx + lz * fz, L = DEPOT.local(wx, wz);
+    let on = false;
+    if (!(L[1] > DEPOT.z0 + 2 && L[1] < DEPOT.z0 + DEPOT.D + 1.5 && Math.abs(L[0] - DEPOT.xc) < DEPOT.hw + 1.5) && !DEPOT.contains(wx, wz, 0.5)) { unwarp(wx, wz, tmp); on = offRoad(tmp.x, tmp.z) > 0; }
+    if (on !== onCurb[k] && Math.abs(bus.v) > 0.3) { sfx.thump(on ? 0.22 : 0.15); if (on) bus.v *= 0.85; }   // 爬上、掉下路緣：咚一聲，爬上去時被擋掉一點車速（車身抬高與傾斜見 syncBusMesh）
+    onCurb[k] = on; any = any || on;
+    wheelY[k] += clamp((on ? 0.2 : 0) - wheelY[k], -dt * (1 + Math.abs(bus.v) * 2), dt * (1 + Math.abs(bus.v) * 2));
+  });
+  if (any) { curbClearT = 0; if (!curbFined) { curbFined = true; addMoney(-20, '壓到路緣石'); } }
+  else if ((curbClearT += dt) > 1) curbFined = false;
 }
 
 // 車身（圓角長方形，加左右後照鏡）移到 (x, z, h)（世界座標、後軸）會不會碰到車輛、柱子、行人。
 // 只有「移過去之後碰到、而且比現在更靠近」才算，所以已經貼著的時候往外開得走（不會卡死），往裡面開就擋住——不會穿過去
 const tmpG = {};
+let coachList = null;   // 駕訓班停著的大客車（格子座標），第一次用到才換算
+const coachCars = () => coachList ??= COACHES.map((c) => { const u = unwarp(c.x, c.z); SHAPES.coach ??= busShape(SCHOOL_BUS.zr, SCHOOL_BUS.zf); return { kind: 'coach', parked: true, x: u.x, z: u.z, h: unwarpH(u.x, u.z, c.h) }; });
+const bldShape = (b) => (b.shape ??= { hl: b.hl, hw: b.hw, r: 0.05, y0: 0, y1: 99, parts: [] });
 function bodyHit(x, z, h) {
+  const tol = 0.03 * Math.hypot(x - bus.x, z - bus.z) + 1e-4;   // 沿著旁邊的東西開（空隙幾乎不變）不算更靠近；格子座標換算與彎路會讓空隙有一點點雜訊，以前會卡住（使用者：行人在左右兩側就動不了）。
+  // 只容許很小的雜訊（約 2 度以內的斜角）：原本容許移動距離的 30%，斜斜靠過去（17 度以內）整個穿進去也不算撞（2026-12-03 使用者：後照鏡撞進別台公車沒事）
+  const worse = (g, g0) => g < 0 && (g < g0 - tol || (g < -0.03 && g < g0 - 1e-4));   // 已經重疊 3 公分以上：再靠近一點點都擋
   unwarp(x + Math.sin(h) * dims.mid, z + Math.cos(h) * dims.mid, tmpG);
   const S = busShape(dims.zr, dims.zf), N = body(S, tmpG.x, tmpG.z, unwarpH(tmpG.x, tmpG.z, h)), O = body(S, bg.x, bg.z, bg.h);
-  for (const car of cars) {
+  for (const car of app.school ? coachCars() : cars) {
     if (Math.abs(car.x - bg.x) > 20 || Math.abs(car.z - bg.z) > 20) continue;
     const B = body(SHAPES[car.kind], car.x, car.z, car.h), g = gap(N, B);
-    if (g < 0 && g < gap(O, B) - 1e-4) return { text: car.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car };
+    if (worse(g, gap(O, B))) return { text: car.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car };
   }
   for (const p of OBSTACLES) {
     if (Math.abs(p.x - bg.x) > 10 || Math.abs(p.z - bg.z) > 10) continue;
     const g = postGap(N, p.x, p.z, p.r);
-    if (g < 0 && g < postGap(O, p.x, p.z, p.r) - 1e-4) return { text: '撞到柱子' };
+    if (worse(g, postGap(O, p.x, p.z, p.r))) return { text: '撞到柱子' };
+  }
+  for (const b of BUILDINGS) {   // 樓：照實際的長方形（以前只要車身伸出路緣 3.5 公尺就當作撞到樓，可是樓的大小不一，有的離路緣很遠）
+    if (Math.abs(b.x - bg.x) > b.hw + 16 || Math.abs(b.z - bg.z) > b.hl + 16) continue;
+    const B = body(bldShape(b), b.x, b.z, 0), g = gap(N, B);
+    if (worse(g, gap(O, B))) return { text: '撞到建築' };
   }
   for (const p of peds) {
     if (Math.abs(p.x - bg.x) > 10 || Math.abs(p.z - bg.z) > 10) continue;
     const B = body(SHAPES.ped, p.x, p.z, 0), g = gap(N, B);
-    if (g < 0 && g < gap(O, B) - 1e-4) return { ped: p };
+    if (worse(g, gap(O, B))) return { ped: p };
   }
   return null;
 }
@@ -105,6 +131,7 @@ export const SENS = [0.55, 0.4, 0.28];
 const MAX_STEER = 0.85;
 let pedCool = 0, hitCooldown = 0, peakP = 0, prevBrk = 0;
 function crash(text) {
+  bus.lastHit = text;   // 測試用：最後一次撞到什麼（__sim.bus.lastHit）
   const hard = Math.abs(bus.v) > 1.5;
   bus.v = -bus.v * 0.25;
   if (hard && hitCooldown <= 0) { if (app.school) schoolCrash(); else addMoney(-50, text); sfx.thump(0.5); hitCooldown = 1.5; }
@@ -134,10 +161,10 @@ export function updateBus(dt) {
   // 縱向：引擎（經離合器）+ 煞車 + 阻力
   // 氣壓煞車：踩下踏板後氣壓要一點時間才建立起來（約 0.2 秒到全力），放開也不是瞬間洩完
   bus.brakeP += clamp(input.brake - bus.brakeP, -7 * dt, 5 * dt);
-  const hand = bus.hand || bus.doors, brk = bus.brakeP;
+  const hand = bus.hand, brk = bus.brakeP;
   const v0 = bus.v;
   const engA = updateEngine(dt);
-  // 手煞車（與開門時的連鎖煞車）只作用在後軸：行進間拉起的減速度比腳煞車小，車停住後才鎖得住引擎的推力
+  // 手煞車只作用在後軸（開門不會自動煞車，開著門起步另外扣錢，見 rules.js）：行進間拉起的減速度比腳煞車小，車停住後才鎖得住引擎的推力
   // 煞車的力道是固定的，車越重減速越慢；輪胎抓地力有上限，所以空車踩到八成多就到頂（6 m/s²），載滿時踩到底約 5.3
   const load = loadFactor();
   const brakeA = Math.min(6, brk * 7.2 * load) + (hand ? (Math.abs(bus.v) > 0.5 ? 3.5 * load : 8) : 0);
@@ -167,15 +194,17 @@ export function updateBus(dt) {
 
   const nh = bus.h - (bus.v / dims.wb) * Math.tan(bus.steer) * dt;
   const nx = bus.x + Math.sin(nh) * bus.v * dt, nz = bus.z + Math.cos(nh) * bus.v * dt;
-  const hit = app.school ? null : bodyHit(nx, nz, nh);
-  if (app.school ? schoolBlocked(nx, nz, nh) : blocked(nx, nz, nh)) crash('撞上人行道');
+  const hit = bodyHit(nx, nz, nh);
+  if (app.school ? schoolBlocked(nx, nz, nh) : blocked(nx, nz, nh)) crash('撞到圍牆');
   else if (hit && hit.ped) {   // 撞到行人：車停住（不會穿過去），重罰
     bus.v = 0;
     if (pedCool <= 0) { addMoney(-200, '撞到行人'); sfx.thump(0.5); pedCool = 4; }
   } else if (hit) { if (hit.car && !hit.car.parked) hit.car.v = 0; crash(hit.text); }
   else { bus.x = nx; bus.z = nz; bus.h = nh; }
   refreshGrid();   // 以下的判定都在格子座標上做（bg：車身中心與朝向）
-  if (app.school) { updateModel(dt, braking); return; }   // 駕訓班：沒有車流、行人與站牌，項目的判定在 school.js
+  checkDoors();
+  if (app.school) { updateModel(dt, braking); return; }
+  checkCurb(dt);   // 駕訓班：沒有車流、行人與站牌，項目的判定在 school.js
 
   // 與車輛、柱子、行人的碰撞在移動之前就判斷了（bodyHit）；這裡只剩「未禮讓行人」：車頭前 3.5 公尺內有人在過馬路還不減速
   const fx = bg.fx, fz = bg.fz;
@@ -197,7 +226,9 @@ export function updateBus(dt) {
   zone.along = sx * s.d.x + sz * s.d.z;
   zone.lat = sx * s.r.x + sz * s.r.z;
   zone.dist = Math.hypot(sx, sz);
-  zone.inZone = Math.abs(zone.along) < 4.5 && Math.abs(zone.lat) < 1.8 && Math.abs(angDiff(bg.h, s.heading)) < 0.3;
+  // 停靠區被別的車佔住（違停、擦撞停在那）時不一定要對準：前後 12、左右 3.6 公尺內、角度 26 度內都可以開門（2026-12-03 使用者）
+  if (zone.dist < 40) { zone.taken = false; for (const c of cars) { const ax = c.x - s.x, az = c.z - s.z; if (Math.abs(ax) > 14 || Math.abs(az) > 14 || Math.abs(c.v) > 1) continue; if (Math.abs(ax * s.d.x + az * s.d.z) < 8 && Math.abs(ax * s.r.x + az * s.r.z) < 2.5) { zone.taken = true; break; } } } else zone.taken = false;
+  zone.inZone = zone.taken ? Math.abs(zone.along) < 12 && Math.abs(zone.lat) < 3.6 && Math.abs(angDiff(bg.h, s.heading)) < 0.45 : Math.abs(zone.along) < 4.5 && Math.abs(zone.lat) < 1.8 && Math.abs(angDiff(bg.h, s.heading)) < 0.3;
 
   updateModel(dt, braking);
 }
@@ -238,8 +269,10 @@ export function syncBusMesh() {
     const yr = groundY(bus.x - OX, bus.z - OZ), yf = groundY(bus.x - OX + Math.sin(bus.h) * dims.wb, bus.z - OZ + Math.cos(bus.h) * dims.wb);
     bus.y = yr; bus.pitch = Math.atan2(yf - yr, dims.wb);
   } else bus.y = bus.pitch = 0;
-  busMesh.position.set(bus.x, bus.y, bus.z);
+  // 輪子壓上路緣（只有畫面）：照四個輪子底下的高度把車身抬高、前後仰、左右傾（不然輪子下緣陷進人行道裡；使用者）。WHEELS 順序：右後、左後、右前、左前
+  const cy = app.school ? 0 : (wheelY[0] + wheelY[1]) / 2, cp = app.school ? 0 : Math.atan2((wheelY[2] + wheelY[3]) / 2 - cy, dims.wb), cr = app.school ? 0 : ((wheelY[0] + wheelY[2]) - (wheelY[1] + wheelY[3])) / 2 / 2.0;
+  busMesh.position.set(bus.x, bus.y + cy, bus.z);
   busMesh.rotation.y = bus.h;
-  busMesh.rotation.x = -bus.pitch;
-  ext.rotation.z = cabin.rotation.z = doorRoot.rotation.z = -bus.roll;   // 整個車身繞著地面的縱軸傾斜
+  busMesh.rotation.x = -bus.pitch - cp;
+  ext.rotation.z = cabin.rotation.z = doorRoot.rotation.z = -bus.roll - cr;   // 整個車身繞著地面的縱軸傾斜
 }

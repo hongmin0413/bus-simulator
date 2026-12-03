@@ -8,6 +8,8 @@ import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, winMatIn, mir
 // 原點在後軸中心。區域 +z 為車頭，+x 為左側（駕駛座），-x 為右側（車門）。zr / zf 是車尾與車頭的 z 座標
 export const CITY = { zr: -3.3, zf: 8.7, wb: 6, sign: '2 市區環線', paint: 0xf4f4f0, stripe: 0xf4f4f0, band: 0xee7a22, skirt: 0xee7a22, citySeat: 0x2f55a0 };   // 座椅藍色（使用者給的低地板公車車內照片：一般座椅藍、優先座紅）   // 橘色柴油款（使用者：有些 307 比較橘）：白車頂與白色細帶，窗下與裙邊是大片橘色   // 市區公車照台北客運 307 的外觀：白底、下半橘色飄帶（stripe）、淺灰裙邊（使用者；照片在 .agents/memory/images/driving-school/307公車）
 export const SCHOOL_BUS = { zr: -2.9, zf: 7.3, wb: 5.0,   /* 2026-12-01 加長：照片上的教練車是 36 人座、總重 13.5 噸的甲類大客車，約 10～10.5 公尺；原本 9.2（−2.6～6.6、軸距 4.4） */ sign: '駕訓班', paint: 0xe3a41a, band: 0xe3a41a, skirt: 0x0f7f6a, stripes: true, oneDoor: true };
+// 左右後照鏡的拍攝點與瞄準點（view.js 的 HUD 後照鏡用；座標規則見 view.js 的 local：z ≥ 0 從車頭算、z < 0 從車尾算）。車上鏡子模型的角度也照它算
+export const MIR_VIEW = { L: { pos: [1.95, 2.08, 9.6], look: [1.92, -3.9, -18.3] }, R: { pos: [-1.95, 2.15, 9.8], look: [-1.92, -3.9, -18.3] } };
 export const WIPER_REST = -1.45, WIPER_SWEEP = 1.75;
 export const PEDAL_REST = 0.8, PEDAL_TRAVEL = 0.35;   // 踏板沒踩時往前斜的角度、踩到底再往前倒多少（弧度）   // 雨刷橫躺的角度、一次擺多少（弧度）
 const TRIM = 0x2b3038, DARK = 0x14171c, RIM = 0x3a4049, GREY = 0x6b727c, YELLOW = 0xf2c200, ARCH = 0x101317, WINDOW = 0x1a2733, PLATE = 0xf5f5f5;
@@ -73,7 +75,7 @@ export function buildBus(spec, opts = {}) {
     const capTop = spec.stripe ? 3.06 : 3.1, capMat = {};
     for (const [sz, sy] of [[1, SIGN_YF], [-1, SIGN_YR]]) {   // 路線牌下緣以上是黑色（跟路線牌兩端的黑色側板接在一起；使用者：黃色板子太長蓋住黑色）
       const sb = sy - SIGN_H / 2, bands = [...bandsY.map(([b0, b1, col]) => [b0, b1, col]), [YTOP, sb, spec.paint], [sb, capTop, 0x0b0a08]];
-      for (const [b0, b1, col] of bands) { if (b1 - b0 < 0.004) continue; const g0 = new THREE.CylinderGeometry(RC, RC, b1 - b0, 10, 1, true, 0, Math.PI / 2), m0 = capMat[col] ||= lambert(col);
+      for (const [b0, b1, col] of bands) { if (b1 - b0 < 0.004) continue; const g0 = new THREE.CylinderGeometry(RC, RC, b1 - b0, 10, 1, true, 0, Math.PI / 2), m0 = capMat[col] ||= lambert(col, { side: THREE.DoubleSide });   /* 兩面都畫：從車外隔著車窗看到對面車角的內側時，單面的圓柱面是透明的，看起來車角斷掉（2026-12-03 使用者） */
         for (const [sx, th] of sz > 0 ? [[1, 0], [-1, -Math.PI / 2]] : [[1, Math.PI / 2], [-1, Math.PI]]) { const c = new THREE.Mesh(g0, m0); c.rotation.y = th; c.position.set(sx * (1.26 - RC), (b0 + b1) / 2, sz > 0 ? zfR : zrR); ext.add(c); } } } }
   if (!spec.oneDoor) {   // 低地板：地板是一片薄板（中間整條、兩側各自避開輪洞），兩端是前後板
     { const [rz, rR] = WHEELS[0], a = Math.max(zr, rz - rR - 0.15), b = rz + rR + 0.15; for (const [z0, z1, w] of [[zr, a, 1.6], [a, b, 1.36], [b, zf, 1.6]]) if (z1 - z0 > 0.004) E.push([w, FL - 0.45, z1 - z0, 0, (FL + 0.45) / 2, (z0 + z1) / 2, spec.paint]); }   /* 中間地板板：後輪那一段窄一點（x 到 0.68），不伸進後輪洞 */
@@ -89,6 +91,7 @@ export function buildBus(spec, opts = {}) {
     // 市區公車（低地板）：門口沒有階梯，直接走進去（使用者）
   }
   const CTOP = spec.stripe ? 3.06 : 3.1;
+  if (spec.oneDoor) for (const [sx, sz] of [[1, 1], [1, -1], [-1, -1]]) { const sb = (sz > 0 ? SIGN_YF : SIGN_YR) - SIGN_H / 2; E.push([0.15, sb - YTOP, 0.23, sx * 1.17, (YTOP + sb) / 2, sz > 0 ? zf - 0.135 : zr + 0.135, spec.paint]); }   /* 教練車車角內側補一根車身色的柱子：車角只是一片 1/4 圓弧，斜著看會從擋風玻璃邊緣直接看穿到側窗外面，像斷了一條縫（2026-12-03 使用者）。右前是車門，不補 */
   for (const sx of [1, -1]) {   /* 原本的方角柱與補板拿掉，四個角改成圓柱面（下面 corner caps） */   /* 上緣到頂蓋下面為止（使用者：頂到橘色頂蓋裡多一塊怪怪的） */   /* 四個角：側窗到 ±0.15 為止、角柱只有 0.1 寬，中間空了一條看得到車內（使用者 2026-12-01），補一片車身色的板子 */   /* 車角的柱子頂到車頂裡面，不留縫（使用者圈的：車頂圓角跟柱子之間斷掉） */ if (!spec.oneDoor) continue; if (sx > 0) E.push([0.06, 0.55, LEN - 2 * RC, 1.22, 1.78, zm, spec.paint]); else for (const [a, b2] of dsegs) { const a1 = Math.max(a, zrR), b1 = Math.min(b2, zfR); if (b1 - a1 > 0.004) E.push([0.06, 0.55, b1 - a1, -1.22, 1.78, (a1 + b1) / 2, spec.paint]); } }   // 右側的腰牆在門口那一段斷開（使用者：開門時有東西卡在那）
   const DW = spec.oneDoor ? 1.1 : 1.6, DX = spec.oneDoor ? 0.6 : 0.35;   // 儀表台寬度與中心：教練車只到駕駛這一側（x 0.05～1.15），不要伸到右邊階梯上面（使用者：懸空在階梯上）
   E.push([DW, 0.45, 0.5, DX, 1.75 + DY, zf - 0.35, DARK, 0.1], ...seatOnly(0.8, 1.7 + DY, zf - 1.22));
@@ -96,7 +99,7 @@ export function buildBus(spec, opts = {}) {
   if (!spec.oneDoor) E.push([0.3, 0.75, 0.3, 0.0, FL + 0.15, F(8.05), 0x9aa1a8, 0.03], [0.32, 0.06, 0.32, 0.0, FL + 0.55, F(8.05), 0xe8c11b, 0.02]);   // 前門旁的投幣箱：車外也要看得到（跟第一視角駕駛艙裡的同一個位置；駕駛艙整個下降 0.5，所以高度比駕駛艙裡的低 0.5）   // opts.driver === false：場地裡停著的別台，沒有司機
   // 座位：左右各兩個雙人座，從司機後面一路排到車尾（中門那一側留出門口）
   const seatCol = spec.oneDoor ? 0x4a3a2a : (spec.citySeat ?? 0x2d5c7a), seatPos = [], standPos = [];   // seatPos：坐著的位置 [x, z, 地板高度, 面向]；standPos：站著的位置 [x, z, 地板高度, 面向, 手要不要舉起來抓吊環]（面向 0 = 車頭，±1 = 朝 ±x）
-  for (let z = zf - 2.25; spec.oneDoor && z > zr + 0.9; z -= 0.95) for (const x of [0.94, 0.42, -0.42, -0.94]) {
+  for (let z = zf - 2.25; spec.oneDoor && z > zr + 0.6; z -= 0.9) for (const x of [0.94, 0.42, -0.42, -0.94]) {   // 教練車 9 排 × 4 = 36 座（2026-12-03 使用者：真實是 36 人座，原本間距 0.95 只排得下 8 排）
     if (!spec.oneDoor && x < 0 && Math.abs(z - L(2.6)) < 1.3) continue;
     if (!spec.oneDoor && Math.abs(x) > 0.9 && WHEELS.some(([wz, R]) => Math.abs(z - 0.14 - wz) < R + 0.5)) continue;   // 輪洞上方不放靠窗的座位（不然椅子會從輪洞的背板穿出來，從洞裡看得到）
     const sw = spec.oneDoor ? 0.5 : 0.46;   // 市區公車座椅窄一點，走道才有約 0.55 公尺
@@ -150,23 +153,20 @@ export function buildBus(spec, opts = {}) {
         fp('side', sx > 0 ? 0.74 : -1.2, sx > 0 ? 1.2 : -0.74, z - 0.25, z + 0.25);
         seatPos.push([sx * 0.93, z, FL, -sx]);   // 前面的博愛座也可以坐，朝走道
       }
-      E.push([0.9, 1.2, 0.03, sx * 0.74, FL + 0.65, 3.62, PAN, 0.012], [0.9, 0.035, 0.035, sx * 0.74, FL + 1.27, 3.62, STEEL, 0.017]);   /* 2026-12-01 地板降 0.2 後擋板藏到車窗下緣後面、車外看不到，加高 0.2 回原本離地高度（使用者） */
+      E.push([0.45, 0.8, 0.03, sx * 0.965, FL + 0.45, 3.62, PAN, 0.012], [0.45, 0.035, 0.035, sx * 0.965, FL + 0.87, 3.62, STEEL, 0.017]);   // 2026-12-03 使用者：擋板寬改一半（0.45，只擋到博愛座的深度 x 0.74～1.19）、高 0.8（下緣仍離地 5 公分），上緣扶手跟著降   /* 2026-12-01 地板降 0.2 後擋板藏到車窗下緣後面、車外看不到，加高 0.2 回原本離地高度（使用者） */
     }
     E.push([0.9, 0.012, 1.3, 0.62, FL + 0.007, L(2.6), YEL, 0.004]);   // 輪椅區黃色地板
-    // ③ 後方階層：每一行一層（薄地板蓋在後輪拱上面，底下是空的不擋輪洞）；兩側在每一層交界有白色前面板、走道中間有階梯（寬 0.54，深藍灰色，前緣黃色，每階高約 0.2）
+    // ③ 後方階層：每一行一層（薄地板蓋在後輪拱上面，底下是空的不擋輪洞）；每一層交界就是一階：兩側白色前面板、走道中間深藍灰色立面（寬 0.54），前緣黃色
     const levels = [...TIERS.map((t) => ({ z: t.z, L: t.L })), BENCH];
     for (let i = 0; i < levels.length; i++) {
       const cur = levels[i], zHi = i === 0 ? cur.z + 0.5 : (levels[i - 1].z + cur.z) / 2, zLo = i === levels.length - 1 ? zr + 0.1 : (cur.z + levels[i + 1].z) / 2;
       if (i > 0) {   // 薄地板：這一層的範圍
         E.push([2.4, 0.04, zHi - zLo, 0, FL + cur.L - 0.02, (zHi + zLo) / 2, 0xd9d6cc, 0.01]);
       }
-      if (i > 0 && cur.L - levels[i - 1].L > 0.05) {   // 與前一層的交界（同一層就沒有）：兩側白色前面板＋走道中間的階梯
-        const prev = levels[i - 1].L, rise = cur.L - prev, n = Math.max(1, Math.ceil(rise / 0.31)), sh = rise / n;
-        for (const sx of [1, -1]) E.push([0.92, cur.L, 0.03, sx * 0.73, FL + cur.L / 2, zHi, PAN, 0.012]);   // 前面板一路到地板（原本只有兩層之間那一段，底下是空的、看得到輪子；使用者）
-        for (let k = 0; k < n; k++) {
-          const zFront = zHi + 0.22 * (n - k), hTop = prev + sh * (k + 1);
-          E.push([0.54, hTop, zFront - zHi + 0.22, 0, FL + hTop / 2, (zFront + zHi - 0.22) / 2, STEP, 0.01], [0.54, 0.015, 0.05, 0, FL + hTop + 0.002, zFront - 0.025, YEL, 0.005]);
-        }
+      if (i > 0 && cur.L - levels[i - 1].L > 0.05) {   // 與前一層的交界（同一層就沒有）：兩側白色前面板＋走道中間的立面
+        // 每一層的抬高本身就是一階（2026-12-03 使用者：每層只有一階，原本 0.5 的高差拆成兩階；不用另外做階梯），走道那段立面用階梯色、層的前緣一條黃色防滑條
+        for (const sx of [1, -1]) E.push([0.92, cur.L - 0.006, 0.03, sx * 0.73 + sx * 0.003, FL + (cur.L - 0.006) / 2, zHi, PAN, 0.012]);   /* 上緣比這一層地板低一點、內緣離階梯 3 毫米：同一個平面重疊會閃（2026-12-03 使用者：車外看裡面，後面階梯在閃） */   // 前面板一路到地板（原本只有兩層之間那一段，底下是空的、看得到輪子；使用者）
+        E.push([0.54, cur.L - 0.006, 0.03, 0, FL + (cur.L - 0.006) / 2, zHi, STEP, 0.01], [0.54, 0.015, 0.05, 0, FL + cur.L + 0.009, zHi - 0.025, YEL, 0.005]);
       }
     }
     for (const t of TIERS) for (const x of [0.96, 0.5, -0.5, -0.96]) {
@@ -187,10 +187,13 @@ export function buildBus(spec, opts = {}) {
     // 站位：座位（24 個）坐滿了才有人站——前段走道兩排、行李區（上面）、輪椅區、車門旁、後段走道。站在走道的人舉手抓吊環
     // 前段走道兩排（每排 7 人，x ±0.26，排得比較密：行李區旁邊的 4 個站位也在這裡，離車頭近的先）：外側的手舉起來抓吊環（吊環在外側肩膀正上方 x ±0.52）
     for (const z of [6.5, 6.0, 5.5, 5.0, 4.5, 4.0, 3.1]) for (const x of [0.26, -0.26]) standPos.push([x, z, FL, 0, x > 0 ? { a: [0.52, FL + 1.86, z] } : { b: [-0.52, FL + 1.86, z] }]);
-    // 輪椅區（黃色地板）：兩根立柱（x 0.28、0.76，z 2.3），站在旁邊的人伸手扶；走道中間再站一個也扶同一根柱子
-    for (const x of [0.28, 0.76]) E.push([0.04, H - FL, 0.04, x, FL + (H - FL) / 2, 2.3, STEEL, 0.02]);
-    for (const z of [1.95, 2.65]) { standPos.push([0.5, z, FL, 0, { b: [0.28, FL + 1.2, 2.3] }]); standPos.push([0.98, z, FL, 0, { b: [0.76, FL + 1.2, 2.3] }]); }
-    standPos.push([-0.02, 2.3, FL, 0, { a: [0.28, FL + 1.2, 2.3] }]);
+    // 輪椅區（黃色地板）：中門正對面不放立柱（2026-12-03 使用者：那邊不會有柱子，原本 x 0.28、0.76 兩根），改成靠牆一條橫扶手（真實低地板公車輪椅區是牆上的扶手），
+    // 站在輪椅區的三個人用左手扶牆上的扶手；走道上兩個人用右手扶中門前後的門口立柱（x -0.55、z 中門 ±0.7）
+    { const zc = L(2.6), wr = 1.1, wy = FL + 0.95;
+      E.push([0.035, 0.035, 1.3, wr, wy, zc, STEEL, 0.017]);
+      for (const e of [-0.6, 0.6]) E.push([0.12, 0.03, 0.03, wr + 0.06, wy, zc + e, STEEL, 0.012]);   // 扶手兩端固定到牆上
+      for (const e of [-0.5, 0, 0.5]) standPos.push([0.72, zc + e, FL, 0, { a: [wr, wy, zc + e] }]);
+      for (const e of [-0.7, 0.7]) standPos.push([-0.1, zc + e * 0.8, FL, 0, { b: [-0.55, FL + 1.2, zc + e] }]); }
     // 後段走道一個：扶博愛座擋板旁的立柱（x 0.3、z 0.85）
     standPos.push([0, 0.95, FL, 0, { a: [0.3, FL + 1.25, 0.88] }]);
     // 吊環：三角形環，三個角只倒小圓角（半徑約 1 公分，真的吊環不是圓滾滾的），尖端朝上、左右對稱。
@@ -250,16 +253,25 @@ export function buildBus(spec, opts = {}) {
   const arm = (pts, rad = 0.045) => { const tb = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'centripetal'), 18, rad, 8, false), armMat); mirGrp.add(tb); };
   const LX = 1.58, LZ = zf - 0.02, LY = 2.08;   // 左邊（駕駛側）鏡子：在車頭左前角、駕駛旁邊那扇窗的前緣外面（使用者圈在照片上的位置），駕駛可以把手伸出窗戶直接調整，往外突出約 0.4 公尺（鏡子外緣離車身約 0.45 公尺；原本 0.75，使用者說橫向太多）
   arm([[1.2, 2.3, zf - 0.04], [1.34, 2.33, zf + 0.0], [LX - 0.1, 2.33, LZ + 0.05], [LX - 0.02, 2.22, LZ + 0.05]], 0.045);   // 支架末端斜斜插進鏡殼上半部（原本只貼在鏡殼頂面，某些角度看起來浮著）   // 支架從左前 A 柱（x 1.2、z 車頭 -0.04）伸出去，不穿過側窗（使用者：不能從窗戶出去）
-  MIR.push([0.28, 0.46, 0.08, LX, LY, LZ + 0.05, DARK, 0.04, 'y+']);
-  { const mg = new THREE.Mesh(mirrorGeo(0.26, 0.42, 0.035), mirrorStatic); mg.position.set(LX, LY, LZ + 0.05 - 0.042); mg.rotation.y = Math.PI; mg.scale.x = -1; mirGrp.add(mg); mirrors.L = mg; }
+  // 鏡子（鏡殼＋鏡面）轉到真的會照出 HUD 後照鏡那個畫面的角度：鏡面法線 = 「往駕駛眼睛」與「往鏡中看到的方向」的角平分線（2026-12-03 使用者：外面的後照鏡要轉成跟視野一樣的角度）
+  const EYE = new THREE.Vector3(0.8, 2.3 - CDROP, zf - 1.35);   // 駕駛眼睛（view.js 第一視角）
+  const mirrorUnit = (k, x, y, z) => {
+    const v = MIR_VIEW[k], ofs = (q) => q + (q >= 0 ? zf - 9 : zr + 3);
+    const see = new THREE.Vector3(v.look[0] - v.pos[0], v.look[1] - v.pos[1], ofs(v.look[2]) - ofs(v.pos[2])).normalize();
+    const n = EYE.clone().sub(new THREE.Vector3(x, y, z)).normalize().add(see).normalize();
+    const g = new THREE.Group(); g.position.set(x, y, z); g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), n); mirGrp.add(g);
+    g.add(new THREE.Mesh(boxGeo([[0.28, 0.46, 0.08, 0, 0, 0, DARK, 0.04, 'y+']]), vcMat));
+    const mg = new THREE.Mesh(mirrorGeo(0.26, 0.42, 0.035), mirrorStatic); mg.position.set(0, 0, -0.042); mg.rotation.y = Math.PI; mg.scale.x = -1; g.add(mg); mirrors[k] = mg;
+  };
+  mirrorUnit('L', LX, LY, LZ + 0.05);
   const RX = -1.58, RZ = zf + 0.4, RY = 2.15;   // 右邊（車門側）：長方形主鏡加下面的圓鏡
   arm([[-1.2, 2.36, zf - 0.03], [-1.38, 2.36, zf + 0.0], [RX + 0.05, 2.36, zf + 0.14], [RX, 2.36, RZ]]);
   // 圓鏡在右後照鏡的內側下方（車身這一側）：支架從右鏡鏡殼的下緣內側延伸出去（使用者圈的位置），接在圓鏡框上緣；框與鏡面一起轉向車身
   const CX = RX + 0.12, CY = 1.8, CZ = RZ - 0.06, CROT = new THREE.Euler(-0.45, -1.14, 0, 'YXZ');   // 圓鏡裝在右鏡鏡殼下緣內側旁邊（使用者框的位置，比之前高）
   const CEDGE = (() => { let best = null; for (let i = 0; i < 24; i++) { const a2 = i / 24 * Math.PI * 2, p = new THREE.Vector3(Math.cos(a2) * 0.17, Math.sin(a2) * 0.17, 0).applyEuler(CROT).add(new THREE.Vector3(CX, CY, CZ)); if (!best || p.x < best.x) best = p; } return best; })();   // 圓鏡框上離鏡殼最近的點（轉過之後），支架末端插在這裡
   arm([[RX + 0.05, 1.97, RZ], [(RX + 0.05 + CEDGE.x) / 2, (1.97 + CEDGE.y) / 2, (RZ + CEDGE.z) / 2], [CEDGE.x, CEDGE.y + 0.01, CEDGE.z]], 0.024);   // 支架很短：從鏡殼內側伸到圓鏡框
-  MIR.push([0.28, 0.46, 0.08, RX, RY, RZ, DARK, 0.04, 'y+'], [0.05, 0.05, 0.05, RX, 2.0, RZ, DARK, 0.02]);
-  { const mg = new THREE.Mesh(mirrorGeo(0.26, 0.42, 0.035), mirrorStatic); mg.position.set(RX, RY, RZ - 0.042); mg.rotation.y = Math.PI; mg.scale.x = -1; mirGrp.add(mg); mirrors.R = mg; }
+  MIR.push([0.05, 0.05, 0.05, RX, 2.0, RZ, DARK, 0.02]);
+  mirrorUnit('R', RX, RY, RZ);
   { const rg = new THREE.Group(); rg.position.set(CX, CY, CZ); rg.rotation.copy(CROT); mirGrp.add(rg);   // 整組（框＋鏡面）一起轉，鏡面法線朝向 HUD 圓鏡拍攝的方向（往車身、往下、略朝車尾）
     const rim = new THREE.Mesh(new THREE.CircleGeometry(0.17, 28), basic(0x14171c, { side: THREE.DoubleSide })); rim.position.set(0, 0, 0.002); rg.add(rim);
     const rm = new THREE.Mesh(mirrorGeo(0.28, 0.28, 0.03, true), basic(0xffffff, { map: mirrorStatic.map, side: THREE.DoubleSide })); rm.position.set(0, 0, -0.01); rm.rotation.y = Math.PI; rm.scale.x = -1; rg.add(rm); mirrors.C = rm; }   // 圓鏡鏡面；玩家那台由 view.js 換成即時畫面
@@ -433,7 +445,8 @@ export function buildBus(spec, opts = {}) {
   C.push([0.08, 2.6, 0.1, -1.24, 2.05, F(7.02), DARK]);
   if (spec.oneDoor) C.push([0.06, 0.55, 1.85, -1.245, 0.72, F(8.0), TRIM]);
   if (!spec.oneDoor) C.push([0.3, 0.75, 0.3, 0.0, FL + 0.15 + CDROP, F(8.05), GREY], [0.32, 0.06, 0.32, 0.0, FL + 0.55 + CDROP, F(8.05), YELLOW]);   // 投幣箱站在乘客地板上（跟車外那個同一個位置）   // 教練車沒有投幣箱（使用者）
-  if (spec.oneDoor) C.push([1.2, 1.0, 0.1, -0.62, 1.05, zf - 0.12, spec.paint, 0.03]);   // 教練車：儀表台縮短後，車門前面（階梯上方）到擋風玻璃下緣補一片車頭面板，不然往右看會直接透出去看到地面（使用者）   // 投幣箱：在儀表台前緣旁邊、離車門約 1.1 公尺（使用者：原本太靠近車門）
+  if (spec.oneDoor) C.push([1.2, 1.0, 0.1, -0.62, 1.05, zf - 0.12, spec.paint, 0.03]);
+  else C.push([1.24, 0.56, 0.06, -0.6, FL + CDROP + 0.26, zf - 0.09, 0x2a2e35, 0.02]);   // 市區公車也一樣：車門前面、擋風玻璃下緣以下補一片面板（2026-12-03 使用者：往右看有透明的地方直接看到雨刷下面）   // 教練車：儀表台縮短後，車門前面（階梯上方）到擋風玻璃下緣補一片車頭面板，不然往右看會直接透出去看到地面（使用者）   // 投幣箱：在儀表台前緣旁邊、離車門約 1.1 公尺（使用者：原本太靠近車門）
   {   // 右側（車門側）的牆與車窗（市區公車與教練車都有，高度各自照車型）：往右轉頭才看得到，要跟車外看到的一樣（車門口那段是門，其他是下半車身加透明車窗）
     const CR = [], lowH = spec.oneDoor ? 0.55 : 1.05, lowY = spec.oneDoor ? 1.775 : 1.0, wy = spec.oneDoor ? 2.55 : 2.29, wh = spec.oneDoor ? 1.05 : 1.58;
     for (const [sa, sb] of dsegs) {

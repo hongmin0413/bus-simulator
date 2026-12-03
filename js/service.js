@@ -57,26 +57,28 @@ export function toggleDoors() {
     if (game.service && !game.service.done) { return; }
     bus.doors = false;
     sfx.doorClose();
-    if (game.service) {
-      game.service = null;
-      startDepart();
-      if (game.next === stops.length - 1) {   // 最後一站：回總站倒車入庫（停好才算完成一圈）
-        game.final = true; game.finalT = 0; game.timeLeft = 120 * game.timeMul;
-        const w = DEPOT.w(DEPOT.cx, DEPOT.cz);   // 總站是不跟著城市彎的長方形，要用 DEPOT.w 轉世界座標（用 warp 光柱會偏掉）
-        stops.forEach((o) => (o.zoneMat.opacity = 0.15));
-        beam.position.set(w[0], 25, w[1]);
-        setBusSign('不載客');   // 最後一站之後路線牌改成「不載客」（回總站；真實客運的寫法查不到，先用意思最明確的字）；下次開始關卡時 main.js 會換回路線牌
-        toast('回總站：倒車入庫到中間那格', 'good');
-      } else setNextStop(game.next + 1);
-    }
+    if (game.service) finishStop();
   }
+}
+
+// 這一站結束：關門時，或乘客上下車完（或沒上下完）門開著就開走時。換下一站（最後一站之後回總站）
+function finishStop() {
+  game.service = null;
+  if (game.next === stops.length - 1) {   // 最後一站：回總站倒車入庫（停好才算完成一圈）
+    game.final = true; game.finalT = 0; game.timeLeft = 120 * game.timeMul;
+    const w = DEPOT.w(DEPOT.cx, DEPOT.cz);   // 總站是不跟著城市彎的長方形，要用 DEPOT.w 轉世界座標（用 warp 光柱會偏掉）
+    stops.forEach((o) => (o.zoneMat.opacity = 0.15));
+    beam.position.set(w[0], 25, w[1]);
+    setBusSign('不載客');   // 最後一站之後路線牌改成「不載客」（回總站；真實客運的寫法查不到，先用意思最明確的字）；下次開始關卡時 main.js 會換回路線牌
+    toast('回總站：倒車入庫到中間那格', 'good');
+  } else setNextStop(game.next + 1);
 }
 
 export function updateService(dt) {
   if (app.school) return;
   if (!game.started && eng.on && !bus.hand) game.started = true;   // 第一次發動並放開手煞車才開始計時
   if (game.started && !game.service) game.timeLeft -= dt;
-  // 回總站倒車入庫：車身中心在中間那格（左右偏差 1 公尺內、前後 1.5 公尺內）、車頭朝北（偏差 10 度內）、停住，還要換 N 檔、熄火、拉手煞車，撐 1 秒才算完成一圈（使用者）
+  // 回總站倒車入庫：車身中心在中間那格（左右偏差 1 公尺內、前後 1.5 公尺內）、車頭朝北（偏差 10 度內）、停住，還要換 N 檔、拉手煞車、熄火，撐 1 秒才算完成一圈（使用者）
   if (game.final) {
     const c = busCenter(), p = DEPOT.pose(c.x, c.z, bus.h);   // 用世界座標跟長方形車位比（車位不跟著城市彎）
     const ok = Math.abs(p.dx) < 1.0 && Math.abs(p.dz) < 1.5 && Math.abs(p.dh) < 0.18 && Math.abs(bus.v) < 0.15 && eng.gear === 'N' && !eng.on && bus.hand;
@@ -93,7 +95,22 @@ export function updateService(dt) {
   }
 
   const sv = game.service;
-  if (!sv || sv.done || bus.doorT < 1) return;
+  // 門開著就開走（2026-12-03 使用者：車門沒關也能起步）：還沒上下完的乘客就不上下了——要下車的留在車上、下一站再下（最後一站就直接下車），要上車的留在站牌；扣錢。
+  // 這一站就此結束（換下一站），不然門要等乘客上下完才能關、車子在動乘客又不會上下，會關不了門
+  if (sv && Math.abs(bus.v) > 1) {
+    if (!sv.done) {
+      sv.done = true;
+      if (sv.alight > 0) {
+        if (sv.last) game.onboard.length = 0;
+        else game.onboard.forEach((d, k) => { if (d === sv.stop) game.onboard[k] = (sv.stop + 1) % stops.length; });
+      }
+      addMoney(-50, '乘客還沒上下完就開走');
+      startDepart();
+    }
+    finishStop();
+    return;
+  }
+  if (!sv || sv.done || bus.doorT < 1 || Math.abs(bus.v) > 0.2) return;   // 車子在動時乘客不上下車
   sv.t -= dt;
   if (sv.t > 0) return;
   sv.t = 0.3;
@@ -107,6 +124,7 @@ export function updateService(dt) {
     sv.board--; sv.fare += 15; game.money += 15;
   } else {
     sv.done = true;
+    startDepart();   // 乘客上下車完就開始等起步，之後車子一動就檢查有沒有打左燈（2026-12-03 使用者：現在可以不關門就起步，原本關門才開始算，開著門走就不會判）
     if (sv.fare) toast(`車資 +$${fmt(sv.fare)}`, 'good');
     if (sv.perfect) addMoney(20, '完美停靠');
     if (sv.onTime) addMoney(30, '準點到站');

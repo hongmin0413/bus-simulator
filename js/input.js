@@ -54,7 +54,7 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'Enter') ignition(true);
   const m = /^Digit([1-6])$/.exec(e.code);
   if (m) shift(m[1]);
-  else if (e.code === 'KeyR') shift('R');
+  else if (e.code === 'KeyR') { if (eng.gear !== 'N' && eng.gear !== 'R') { if (!canShift('N')) { shift('N'); return; } shift('N'); } shift('R'); }   // 鍵盤：在別的檔位按 R 自動先回空檔再進 R（2026-12-03 使用者：鍵盤一個一個按很麻煩）；拖曳排檔桿照舊要先回空檔
   else if (e.code === 'KeyN') shift('N');
   else if (e.code === 'KeyF') toggleDoors();
   else if (e.code === 'KeyC') cycleCam();

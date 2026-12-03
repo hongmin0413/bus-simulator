@@ -17,6 +17,7 @@ export const BUS_MASS = 12000, PAX_MASS = 65;
 // widths 是由中線往外各車道的寬度；每條車道都是 3.5 公尺（市區車道實際平均寬度約 3.0～3.5，要比大客車含後照鏡的寬度寬）。
 // EDGE 是最外側車道到人行道之間的路面邊線空間。
 export const EDGE = 0.4;
+export const BAY_L = 15;   // 公車停靠區標線長度（在路段正中間）；world.js 的路面邊線在這一段會斷開
 function roadType(name, widths) {
   const lanes = [], bounds = [0];   // lanes：各車道中心離中線的距離；bounds：各車道線離中線的距離
   let x = 0;
@@ -137,5 +138,16 @@ export function onRoad(x, z, tol = 0) {
   // 路口的四個轉角是圓角：切掉的那一塊也是路面
   const R = cornerR(i, j);
   return u < R && w < R && (R - u) ** 2 + (R - w) ** 2 > (R - tol) ** 2;
+}
+// 點離路面多遠（公尺）：0 以下表示在路面上。onRoad(x, z, tol) 等於 offRoad(x, z) <= tol 的近似；撞人行道時拿來比較「有沒有更深入」
+export function offRoad(x, z) {
+  const i = nodeOf(x), j = nodeOf(z), hv = ROAD_V[i].half, hh = ROAD_H[j].half;
+  const out = Math.max(-ROAD_V[0].half - x, x - WORLD - ROAD_V[N].half, -ROAD_H[0].half - z, z - WORLD - ROAD_H[N].half);
+  if (out > 0) return out;
+  const u = Math.abs(x - i * CELL) - hv, w = Math.abs(z - j * CELL) - hh;
+  if (u <= 0 || w <= 0) return Math.min(u, w);
+  const R = cornerR(i, j);
+  if (u < R && w < R) return R - Math.hypot(R - u, R - w);   // 圓角轉角：離圓弧多遠
+  return Math.min(u, w);
 }
 export const $ = (id) => document.getElementById(id);

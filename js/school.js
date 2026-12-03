@@ -477,6 +477,7 @@ const group = new THREE.Group();
 group.position.set(OX, 0, OZ);
 group.visible = false;
 scene.add(group);
+export const COACHES = [];   // 停著的別台大客車，玩家的車會撞到（2026-12-03 使用者：駕訓班的車也要有碰撞）
 const coachRigs = [], COACH_PROTO = new Map();   // COACH_PROTO：每種顏色只蓋一台、合併網格，其他同色的複製（2026-12-02 渲染優化）   // 場地裡別台大客車（跟玩家同一個模型）
 // 車頭兩角超過紅綠燈停止線多少公尺（負的是還沒到）；只算停止線附近（沿線 4 公尺內），別的路段穿過這條線的延長線不算
 export function slPast(x, z, h) { const S = LAYOUT.SL; if (!S) return -99; const nx = Math.sin(S.hr), nz = Math.cos(S.hr), fx = Math.sin(h), fz = Math.cos(h); let m = -99; for (const lx of [-1.25, 1.25]) { const px = x + lx * fz + dims.zf * fx - S.p[0], pz = z - lx * fx + dims.zf * fz - S.p[1]; if (Math.abs(px * nz - pz * nx) < 4) m = Math.max(m, px * nx + pz * nz); } return m; }
@@ -996,7 +997,7 @@ const lampMats = LAMP_OFF.map((c) => basic(c));
     if (!COACH_PROTO.has(c)) { const r0 = buildBus({ ...SCHOOL_BUS, paint: c, band: c }, { parent: new THREE.Group(), driver: false, noCabin: true }); r0.mesh.parent.remove(r0.mesh); r0.cabin.parent.remove(r0.cabin); mergeStatic(r0.mesh); COACH_PROTO.set(c, r0.mesh); }   /* 停著的車不會動：一台八十幾個網格併成十個以內 */
     const r = { mesh: COACH_PROTO.get(c).clone(true) }; group.add(r.mesh);
     r.mesh.position.set(px, 0, pz + (SCHOOL_BUS.zr + SCHOOL_BUS.zf) / 2); r.mesh.rotation.y = PI;   // 車頭朝 -z；模型原點在後軸，pz 是車身中心
-    coachRigs.push(r);
+    coachRigs.push(r); COACHES.push({ x: OX + px, z: OZ + pz, h: PI });   // 碰撞用（世界座標的車身中心；bus.js 換成格子座標）
   }
   for (const [px, pz] of []) {   // 場地裡不放樹（使用者：這邊沒有樹，進去時右邊那顆也拿掉）
     B.push([0.5, 2.4, 0.5, px, 1.2, pz, 0x6b4a2f], [3.2, 3.2, 3.2, px, 3.8, pz, 0x3f7f3a]);

@@ -82,15 +82,17 @@
       </div>
       <!-- 提示與訊息：下一站面板下方：小螢幕撐滿資訊欄與地圖之間，大螢幕置中 -->
       <div id="msgs">
-        <!-- 行車視野輔助畫面：倒車時顯示車後，其他時候不顯示 -->
-        <div id="monitor" hidden><span id="monitorTxt">後方</span></div>
         <div class="panel" id="turn" hidden></div>
         <div class="panel" id="hint"></div>
         <div id="toasts"></div>
       </div>
     </div>
     <canvas id="map" width="200" height="200"></canvas>
-    <div class="mirror round" id="mirC"></div>
+    <!-- 圓鏡，下面是行車視野輔助畫面（倒車時才顯示車後；下緣跟右後照鏡下緣對齊） -->
+    <div id="rightCol">
+      <div class="mirror round" id="mirC"></div>
+      <div id="monitor" hidden><span id="monitorTxt">後方</span></div>
+    </div>
     <div class="mirror" id="mirR"></div>
   </div>
 
@@ -159,9 +161,8 @@
       <button class="fsToggle" id="fsStart" data-label>全螢幕</button>
     </div>
     <p id="startTip">選一個關卡開始。載客關卡依序停靠各站，跑完一圈結算；駕訓班是封閉場地的考驗項目練習。</p>
-    <div id="levels"></div>
+    <div id="levelsWrap"><div id="levels"></div><p id="loading" hidden></p></div>
     <button id="levelCancel" hidden>取消，回到暫停選單</button>
-    <p id="loading" hidden></p>
   </div>
 </div>
 <!-- 操作說明：在開始畫面按「操作說明」才跳出來 -->
@@ -179,7 +180,7 @@
       <li><b>駕訓班</b>：依序過 11 個項目，100 分起算、70 分及格。壓黃色壓管、壓白線、熄火、沒打方向燈會扣分。</li>
       <li><b>其他</b>：「視角」切換駕駛座與車外（車外可拖曳、捏合）。倒車時自動顯示車後畫面。手煞車、發動鈕上面的轉頭鈕點一下，會自動轉頭看左邊、右邊再轉回來（鍵盤 Z、V），車子照常開。左上「II」是暫停。駕訓班有「FSD」鈕：從目前的項目開始自動駕駛，再按一次關掉、換你開。</li>
     </ul>
-    <p class="kb">鍵盤：W 油門・S 煞車・Shift 離合器・A D 方向・按住 Shift 再按住 Enter 發動・1–6 / R / N 檔位・空白鍵 手煞車・Q E 方向燈・H 雙黃燈・G 喇叭・F 車門・X 雨刷・C 視角・Backspace 回上一站・M 靜音・P 暫停</p>
+    <p class="kb">鍵盤：W 油門・S 煞車・Shift 離合器・A D 方向・按住 Shift 再按住 Enter 發動・1–6 / R / N 檔位（在其他檔按 R 會自動先回 N）・空白鍵 手煞車・Q E 方向燈・H 雙黃燈・G 喇叭・F 車門・X 雨刷・C 視角・Backspace 回上一站・M 靜音・P 暫停</p>
   </div>
 </div>
 <div id="menu" hidden>

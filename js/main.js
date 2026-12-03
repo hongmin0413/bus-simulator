@@ -272,7 +272,7 @@ layout();
 renderLevels();
 $('loading').hidden = true;
 performance.mark('app-ready');
-if (window.__pendingStart != null) { const n = window.__pendingStart; window.__pendingStart = null; startLevel(n); }   // boot.js 的選單在主程式好之前按了關卡：現在開始   // 量測用：載入中…消失的時間點（performance.getEntriesByName('app-ready')）
+dispatchEvent(new Event('app-ready'));   // boot.js：拿掉「載入中…」，關卡可以按了   // 量測用：載入中…消失的時間點（performance.getEntriesByName('app-ready')）
 requestAnimationFrame(frame);
 
 import('./autopilot.js').then((m) => { m.installAutopilot(window.__sim); $('fsdBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); window.__sim.ap.fsdToggle(); }); $('fsdSpd').addEventListener('pointerdown', (e) => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); const ap = window.__sim.ap; ap.timeScale = +b.dataset.s; ap.clk = 0; $('fsdSpd').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); }); });   // FSD 倍速鈕：三個小圓鈕 1×／2×／4×，只有 FSD 開著才顯示、每次開啟回到 1×   // 測試用的自動駕駛（__sim.ap）

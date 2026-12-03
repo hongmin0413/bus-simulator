@@ -1,7 +1,7 @@
 // 場景、城市（道路、標線、街廓）、紅綠燈與行人號誌、路線與站牌
 import * as THREE from '../lib/three.module.js';   // three 0.160.0，直接放在版本庫裡，GitHub Pages 才載得到
 import {
-  N, CELL, WORLD, ROAD_V, ROAD_H, ownRoad, crossRoad, cornerR, curbBack, XWALK, STOP_LINE, EDGE, hasBox, hasTurnBox, stopDist,
+  N, CELL, WORLD, ROAD_V, ROAD_H, ownRoad, crossRoad, cornerR, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, hasBox, hasTurnBox, stopDist,
   warp, warpH, rand, pick, rightOf, hasLight, $,
   DEPOT, unwarp,
 } from './config.js';
@@ -263,6 +263,8 @@ function canvasTex(w, h, draw, k = 1) {   // k：解析度倍數（畫的時候�
 const DIRS = [{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }];
 // 固定的柱子（路口的號誌桿、總站的立牌；格子座標，半徑 r 公尺）：車輛移動時當障礙物避開（traffic.js），玩家開過去會撞到（bus.js）
 export const OBSTACLES = [];
+// 樓（格子座標的長方形，中心 x, z、半寬 hw（x 向）、半長 hl（z 向））：公車開上人行道時撞到樓才擋（bus.js），人行道與樓之間的空地可以壓上去
+export const BUILDINGS = [];
 // 格子座標上的一條線段（a → b），切成小段後各自擺到世界座標，彎路上才會跟著彎
 function seg(list, ax, az, bx, bz, wid, y = 0.03) {
   const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 8));
@@ -310,6 +312,9 @@ function slab(shape) {
   g.translate(0, 0.2, 0);
   return g;
 }
+// 路面邊線在公車停靠區那一段的白線（instance 範圍），buildRoute 用 setBayGaps 藏起來
+const bayEdge = new Map(), ZERO = new THREE.Matrix4().makeScale(0, 0, 0), bayHidden = [];
+let whiteMesh = null;
 {
   const asphalt = new THREE.Mesh(new THREE.PlaneGeometry(WORLD + 200, WORLD + 200), lambert(0x3b3e44));
   asphalt.rotation.x = -Math.PI / 2;
@@ -340,7 +345,8 @@ function slab(shape) {
     (park ? parks : paved).push(slab(new THREE.Shape(outline(x0, x1, z0, z1, [cornerR(i, j), cornerR(i + 1, j), cornerR(i + 1, j + 1), cornerR(i, j + 1)], notch))));
     if (park) {
       for (let k = 0; k < 14; k++) {
-        const w = warp(cx + rand(-sx / 2 + 6, sx / 2 - 6), cz + rand(-sz / 2 + 6, sz / 2 - 6)), s = rand(0.8, 1.4);
+        const tx = cx + rand(-sx / 2 + 6, sx / 2 - 6), tz = cz + rand(-sz / 2 + 6, sz / 2 - 6), w = warp(tx, tz), s = rand(0.8, 1.4);
+        OBSTACLES.push({ x: tx, z: tz, r: 0.25 });   // 樹幹也是障礙物（公車開上公園會撞到）
         trunks.push({ x: w.x, y: 0.2 + s, z: w.z, sx: 0.5, sy: 2 * s, sz: 0.5 });
         crowns.push({ x: w.x, y: 0.2 + 4.4 * s, z: w.z, sx: s, sy: s, sz: s });
       }
@@ -351,11 +357,12 @@ function slab(shape) {
     for (const ox of [-1, 1]) for (const oz of [-1, 1]) {
       if (isDepot && oz === -1) continue;   // 總站那一側（靠馬路的兩棟）不蓋樓
       const bh = Math.random() < 0.2 ? rand(40, 70) : rand(10, 34);
-      const gx = cx + ox * (lx / 2 + 1.5), gz = cz + oz * (lz / 2 + 1.5), w = warp(gx, gz);
+      const gx = cx + ox * (lx / 2 + 1.5), gz = cz + oz * (lz / 2 + 1.5), w = warp(gx, gz), bsx = rand(lx * 0.55, lx * 0.82), bsz = rand(lz * 0.55, lz * 0.82);
       buildings.push({
         x: w.x, y: 0.2 + bh / 2, z: w.z, ry: (warpH(gx, gz, 0) + warpH(gx, gz, Math.PI / 2) - Math.PI / 2) / 2,
-        sx: rand(lx * 0.55, lx * 0.82), sy: bh, sz: rand(lz * 0.55, lz * 0.82), c: pick(palette),
+        sx: bsx, sy: bh, sz: bsz, c: pick(palette),
       });
+      BUILDINGS.push({ x: gx, z: gz, hw: bsx / 2, hl: bsz / 2 });
     }
   }
   scene.add(new THREE.Mesh(mergeGeos(paved), lambert(0xa3a39c)));
@@ -368,9 +375,14 @@ function slab(shape) {
 
   // ── 標線 ──
   const yellow = [], white = [], icons = [];
-  // 沿著 d 方向的虛線：從 (x, z) 往 d 畫 len 公尺，線段 4 公尺、間隔 6 公尺
-  const dashed = (list, x, z, d, len, wid) => {
-    for (let t = 1; t + 4 <= len; t += 10) seg(list, x + d.x * t, z + d.z * t, x + d.x * (t + 4), z + d.z * (t + 4), wid);
+  // 沿著 d 方向的虛線：從 (x, z) 往 d 畫 len 公尺，線段 4 公尺、間隔約 6 公尺（車道線規格）。
+  // 間隔微調成剛好填滿整段：起點就是一段線；ends = true 時終點也剛好是線段結尾（兩端接停止線），否則終點留一個間隔再接白實線
+  // （2026-12-03 使用者：虛線跟停止線、白實線有時太遠或太短。原本固定從 1 公尺處開始每 10 公尺一段，尾端會空出 0～9 公尺）
+  const dashed = (list, x, z, d, len, wid, ends = false) => {
+    const span = ends ? len + 6 : len, n = Math.round(span / 10);
+    if (n < 1 || len < 4) return;
+    const P = span / n;
+    for (let k = 0; k < n; k++) { const t = k * P; seg(list, x + d.x * t, z + d.z * t, x + d.x * (t + 4), z + d.z * (t + 4), wid); }
   };
   for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) for (const d of DIRS) {
     // 從路口 (i, j) 沿 d 開往路口 (ti, tj) 的這半邊道路
@@ -388,7 +400,7 @@ function slab(shape) {
     if (d.x + d.z > 0) {
       const u0 = hc + (lit ? STOP_LINE : 0.8);
       if (road.n > 1) { line(yellow, u0, 0.2, uFrom, 0.2, 0.14); line(yellow, u0, -0.2, uFrom, -0.2, 0.14); }
-      else { const u0s = stopDist(d, ti, tj, false), uFs = CELL - stopDist({ x: -d.x, z: -d.z }, i, j, false); dashed(yellow, ...P(uFs, 0), d, uFs - u0s, 0.14); }   // 巷道的黃虛線兩端停在各自的停止線（停止線退後那一段沒有中線；使用者）
+      else { const u0s = stopDist(d, ti, tj, false), uFs = CELL - stopDist({ x: -d.x, z: -d.z }, i, j, false); dashed(yellow, ...P(uFs, 0), d, uFs - u0s, 0.14, true); }   // 巷道的黃虛線兩端停在各自的停止線（停止線退後那一段沒有中線；使用者）
     }
     // 車道線：白虛線，接近路口的最後 18 公尺改成白實線（禁止變換車道）
     for (let k = 1; k < road.n; k++) {
@@ -401,8 +413,13 @@ function slab(shape) {
     // 有紅綠燈的路口停止線在 6.8 公尺外、路緣只退一點點，維持直線。
     const lat0 = road.half - EDGE, litFront = lit, litBack = hasLight(i, j), edgeBlk = (bx, bz) => bx >= 0 && bx < N && bz >= 0 && bz < N, bi = Math.floor((i + ti) / 2 + r.x / 2), bj = Math.floor((j + tj) / 2 + r.z / 2),
       hasCurb = edgeBlk(bi, bj), Rt = hasCurb ? cornerR(ti, tj) : 0, Rf = hasCurb ? cornerR(i, j) : 0, hcF = crossRoad(d, i, j).half;
-    const uA = litFront ? uStop : Math.max(uStop, hc + Rt), uB = litBack ? uFrom : CELL - hcF - Rf;   // 直的那一段兩端（沒燈的那端停在圓弧結束的地方）
-    line(white, uA, lat0, uB, lat0, 0.12);
+    const uA = litFront ? (hasBox(d, ti, tj) ? hc + STOP_LINE : uStop) : Math.max(uStop, hc + Rt), uB = litBack ? uFrom : CELL - hcF - Rf;   // 直的那一段兩端（沒燈的那端停在圓弧結束的地方）
+    if (uA < CELL / 2 - BAY_L / 2 && uB > CELL / 2 + BAY_L / 2) {   // 路段正中間（公車站可能在這裡）單獨一段：有站的時候 buildRoute 把它藏起來（停靠區靠人行道那邊不要線，2026-12-03 使用者）
+      const ue = BAY_L / 2 - 0.15;   // 藏起來的那段比停靠區短一個線寬：邊線伸進停靠區前後橫線的寬度裡，兩條線直角接起來（使用者）
+      line(white, uA, lat0, CELL / 2 - ue, lat0, 0.12);
+      const k0 = white.length; line(white, CELL / 2 - ue, lat0, CELL / 2 + ue, lat0, 0.12); bayEdge.set(`${i},${j},${d.x},${d.z}`, [k0, white.length]);
+      line(white, CELL / 2 + ue, lat0, uB, lat0, 0.12);
+    } else line(white, uA, lat0, uB, lat0, 0.12);
     // 轉角（沒有紅綠燈的路口）：路緣是 1/4 圓弧，邊線畫成同圓心、半徑多 EDGE 的圓弧（比路緣往路中間 0.4 公尺），一個轉角只由「開進這個路口、轉角在右手邊」的那條路畫一次，
     // 弧線兩端剛好接上兩條路各自的直邊線（以前兩條路各畫一遍、兩條不同心的線疊在一起，使用者說怪怪的）
     const arcLat = (u1) => road.half + Rt - Math.sqrt((Rt + EDGE) ** 2 - (Rt - u1) ** 2);   // 弧線在離轉角起點 u1 處（從橫向道路邊緣算）離中線多遠
@@ -411,15 +428,17 @@ function slab(shape) {
       for (let k = 1; k <= 12; k++) { const ph = k / 12 * Math.PI / 2, uu = hc + Rt - (Rt + EDGE) * Math.sin(ph), ll = road.half + Rt - (Rt + EDGE) * Math.cos(ph); line(white, pu, pl, uu, ll, 0.12); pu = uu; pl = ll; }
     }
     // 停止線；有機車停等區的話，前面再多一個白框
-    line(white, uStop, 0.3, uStop, litFront || Rt === 0 ? road.half - EDGE : arcLat(Math.min(Rt, uStop - hc + 0.3)) - 0.05, 0.4);   // 停止線寬 0.4，斜斜碰到弧線時靠近圓弧中心那側的角會凸出去：終點取線寬外側再往內縮一點   // 沒燈的路口停止線拉長到碰到彎的邊線
-    if (hasBox(d, ti, tj)) {
-      const u1 = hc + STOP_LINE, w = road.half - EDGE;
-      line(white, u1, 0.3, u1, w, 0.3);
-      line(white, u1, 0.4, uStop, 0.4, 0.2);
+    if (!hasBox(d, ti, tj)) line(white, uStop, 0.3, uStop, litFront || Rt === 0 ? road.half - EDGE : arcLat(Math.min(Rt, uStop - hc + 0.3)) - 0.05, 0.4);   // 有機車停等區時沒有另外一條橫跨的停止線：汽車停在停等區框的後緣（2026-12-03 使用者給的圖）   // 停止線寬 0.4，斜斜碰到弧線時靠近圓弧中心那側的角會凸出去：終點取線寬外側再往內縮一點   // 沒燈的路口停止線拉長到碰到彎的邊線
+    if (hasBox(d, ti, tj)) {   // 機車停等區：自己一個獨立的長方形框（四邊都畫），旁邊照樣有雙黃線、路面邊線，不跟它們疊在一起（2026-12-03 使用者給的圖）；框的後緣就是汽車的停止線；框前面另有一條停止線（機車的），中間空 0.35 公尺
+      const u0 = hc + STOP_LINE, u1 = u0 + 0.9, wl = 0.62, w = road.half - EDGE - 0.45;   // u0：框前面的停止線（機車停在這裡；2026-12-03 使用者：停等區前面還是要有停止線、但不跟框重疊），框從它後面 0.5 公尺開始
+      line(white, u0 + 0.2, 0.3, u0 + 0.2, road.half - EDGE, 0.4);   // 停止線：跟一般路口一樣寬 0.4、橫跨整個車道，前緣在 u0
+      line(white, u1, wl - 0.1, u1, w + 0.1, 0.3);
+      line(white, uStop, wl - 0.1, uStop, w + 0.1, 0.3);
+      line(white, u1, wl, uStop, wl, 0.2);
       line(white, u1, w, uStop, w, 0.2);
       {   // 每個框只畫一個圖案，放在框的正中間（使用者：不需要每條車道一個）
-        const [gx, gz] = P((u1 + uStop) / 2, (road.bounds[road.n] + 0.4) / 2), p = warp(gx, gz);
-        icons.push({ x: p.x, y: 0.035, z: p.z, sx: 0.9, sz: 2.5, ry: warpH(gx, gz, Math.atan2(d.x, d.z)) + Math.PI });   // 實際尺寸 90 × 250 公分（框深約 3.9 公尺，上下各留約 0.7 公尺）
+        const [gx, gz] = P((u1 + uStop) / 2, (w + wl) / 2), p = warp(gx, gz);
+        icons.push({ x: p.x, y: 0.035, z: p.z, sx: 0.9, sz: 2.5, ry: warpH(gx, gz, Math.atan2(d.x, d.z)) + Math.PI });   // 實際尺寸 90 × 250 公分（框深約 3.3 公尺，上下各留約 0.4 公尺）
       }
     }
     // 斑馬線：橫跨整條路
@@ -459,7 +478,7 @@ function slab(shape) {
     }
   }
   instanced(FLAT, markMat(0xe0b020), yellow);
-  instanced(FLAT, markMat(0xdddddd), white);
+  whiteMesh = instanced(FLAT, markMat(0xdddddd), white);
   // 機車停等區裡的機車圖案：照交通部標線規定的圖樣（使用者給的圖）：寬 90 公分、長 250 公分，騎士俯視——安全帽（有面罩）、身體、斜的雙臂握龍頭，下面是座墊圓與兩條斜腿、中間一條直的車身；
   // 座標是照規定圖量出來的像素（圖上 1 公分約 1.11 像素），左半邊畫好後左右鏡射
   const moto = canvasTex(100, 277, (g) => {
@@ -599,7 +618,7 @@ const MAN_RED = manTex('#ff2a2a', null), MAN_GREEN = [0, 1, 2, 3].map((i) => man
       pedBox.push({ x: q.x, y: 2.95, z: q.z, ry: a });
       (pedNums[key] ||= []).push({ x: q.x + nx * 0.16, y: 3.26, z: q.z + nz * 0.16, sx: 0.54, sy: 0.54, ry: a });
       (pedMen[key] ||= []).push({ x: q.x + nx * 0.16, y: 2.68, z: q.z + nz * 0.16, sx: 0.54, sy: 0.54, ry: a });
-      for (const hy of [3.26, 2.68]) pedHoods.push({ x: q.x + nx * 0.15, y: hy, z: q.z + nz * 0.15, ry: a });   // 兩格（秒數、小人）各一個方形遮陽罩（使用者）
+      for (const hy of [3.26, 2.68]) pedHoods.push({ x: q.x + nx * 0.11, y: hy, z: q.z + nz * 0.11, ry: a });   /* 罩子根部插進外殼 4 公分（2026-12-03 使用者：罩子跟後面的外殼有分離感；外殼圓角讓前面邊緣往後彎，罩子貼在平面上會露縫） */   // 兩格（秒數、小人）各一個方形遮陽罩（使用者）
     }
   }
   // 燈頭、行人號誌外殼、遮陽罩都是圓角的（使用者：紅綠燈要有圓弧）；桿子與橫桿是圓柱
@@ -611,8 +630,8 @@ const MAN_RED = manTex('#ff2a2a', null), MAN_GREEN = [0, 1, 2, 3].map((i) => man
   // 帽簷：圓弧狀（半圓筒，罩住燈面的上半與兩側，約 220 度），往車子來的方向（-z）伸出 0.55 公尺；兩面各一組
   { const hood = new THREE.CylinderGeometry(0.56, 0.56, 0.55, 20, 1, true, Math.PI - 1.92, 3.84).rotateX(Math.PI / 2).translate(0, 0, -0.55);
     instanced(hood, lambert(HOUSING, { side: THREE.DoubleSide }), visors); }
-  instanced(rb(0.62, 1.25, 0.3, 0.14), vcMat, pedBox);
-  instanced(hoodGeo(0.6, 0.57, 0.3), lambert(HOUSING, { side: THREE.DoubleSide }), pedHoods);
+  instanced(rb(0.62, 1.25, 0.3, 0.06), vcMat, pedBox);
+  instanced(hoodGeo(0.6, 0.57, 0.19), lambert(HOUSING, { side: THREE.DoubleSide }), pedHoods);   // 深 0.19：4 公分插在外殼裡，露出 15 公分（原本露出 30，使用者：伸太出去，一半就好）
   instanced(new THREE.CircleGeometry(0.54, 28), basic(0x050505), bezels);
   const sphere = new THREE.CircleGeometry(0.48, 28);
   for (const key in lamps) {
@@ -674,6 +693,34 @@ const shelterGeo = boxGeo([
   [0.45, 0.1, 3, -0.4, 0.7, 0, 0x7a5a3a], [0.1, 3, 0.1, 0.6, 1.7, 3.2, 0x59636e], [0.12, 0.8, 0.8, 0.6, 3.0, 3.2, 0x1565c0],
 ].map((p) => { p[3] += SHELTER_X; return p; }));
 const glassMat = lambert(0x9fc4dd, { transparent: true, opacity: 0.6 });
+// 公車停靠區標線（2026-12-03 使用者）：靠人行道那邊不畫（那一段的路面邊線也藏起來，見 setBayGaps），其餘三邊白實線圍起來，前後兩條橫線接到原本的路面邊線，中間寫「公車停靠區」。
+// 整塊畫在一張貼圖上、一個平面（每站只多一次繪製）。區域座標：+z 行駛方向、+x 車道那一側。停靠區中心離路緣 1.98（車道中心再往路緣 0.17，車道側的白線才不會壓到白虛線車道線，使用者），
+// 車道側白線外緣離路緣 3.73（車道線在 3.83～3.97），路面邊線在 x = BAY_EDGE
+const BAY_SHIFT = 0.17, BAY_X0 = -1.75, BAY_X1 = 1.75, BAY_W = BAY_X1 - BAY_X0, BAY_EDGE = -(1.75 - BAY_SHIFT);
+const bayGeo0 = new THREE.PlaneGeometry(BAY_W, BAY_L, 1, 12).rotateX(-Math.PI / 2).rotateY(Math.PI).translate((BAY_X0 + BAY_X1) / 2, 0.04, 0);   // 轉 180 度：貼圖上方朝行駛方向、貼圖左邊是車道那一側
+// 每一站複製一份，頂點照格子座標一個一個 warp 過去（跟路面標線一樣跟著城市彎）：整片硬的 15 公尺放上去，兩端會跟路面邊線差到 2 公尺，接不起來（使用者）
+function bayGeoAt(s, grp) {
+  const g = bayGeo0.clone(), pos = g.attributes.position, v = new THREE.Vector3();
+  grp.updateMatrixWorld(true);
+  for (let k = 0; k < pos.count; k++) {   // 以路面邊線為基準：沿線位置照格子座標 warp（兩端剛好是邊線斷開的地方），橫向在世界座標垂直往車道那側量（城市 warp 有一點斜切，直接 warp 橫向會讓前後橫線歪掉，不是直角，使用者）
+    const lx = pos.getX(k), lz = pos.getZ(k), ex = s.x + s.d.x * lz - s.r.x * BAY_EDGE, ez = s.z + s.d.z * lz - s.r.z * BAY_EDGE;
+    const E = warp(ex, ez), A = warp(ex + s.d.x * 0.5, ez + s.d.z * 0.5), B = warp(ex - s.d.x * 0.5, ez - s.d.z * 0.5), Lw = warp(ex - s.r.x, ez - s.r.z);
+    let tx = A.x - B.x, tz = A.z - B.z; const tl = Math.hypot(tx, tz); tx /= tl; tz /= tl;
+    let nx = tz, nz = -tx; const lwx = Lw.x - E.x, lwz = Lw.z - E.z; if (nx * lwx + nz * lwz < 0) { nx = -nx; nz = -nz; }
+    const off = (lx - BAY_EDGE) * (nx * lwx + nz * lwz);   // 格子座標 1 公尺在世界座標的垂直距離（車道線也是這樣 warp 的，車道側的白線才不會壓到車道線）
+    grp.worldToLocal(v.set(E.x + nx * off, pos.getY(k), E.z + nz * off)); pos.setXYZ(k, v.x, v.y, v.z);
+  }
+  return g;
+}
+const bayMat = basic(0xffffff, { map: canvasTex(128, Math.round(128 * BAY_L / BAY_W), (g) => {
+  const W = 128, H = Math.round(128 * BAY_L / BAY_W), k = W / BAY_W, lw = 0.15 * k;
+  g.fillStyle = '#e2e2e2';
+  const xe = (BAY_X1 - BAY_EDGE + 0.06) * k;   // 路面邊線外緣在貼圖上的位置
+  g.fillRect(0, 0, lw, H); g.fillRect(0, 0, xe, lw); g.fillRect(0, H - lw, xe, lw);   // 車道側的長邊、前後兩條橫線（右邊靠人行道不畫，橫線畫到路面邊線為止）
+  g.font = 'bold 96px "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const chars = [...'公車停靠區'], step = (H - 4 * lw) / chars.length;   // 路面文字由遠到近排：第一個字在最遠（貼圖最上面），駕駛由上往下讀（2026-12-03 使用者：原本的字序不對），字本身拉長
+  chars.forEach((c, i) => { g.save(); g.translate((lw + xe - 0.12 * k) / 2, 2 * lw + step * (i + 0.5)); g.scale(0.6, step / 104); g.fillText(c, 0, 4); g.restore(); });
+}), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 
 function textSprite(text) {
   const tex = canvasTex(512, 128, (g) => {
@@ -697,13 +744,14 @@ export function buildRoute(level) {
     g.userData.label.material.map.dispose();
     g.userData.label.material.dispose();
     g.userData.zoneMat.dispose();
+    g.userData.bayGeo.dispose();
   }
   stopGroups.length = 0; stops.length = 0; ROUTE_NODES.length = 0;
   ROUTE_NODES.push(...level.nodes);
   level.stops.forEach(([leg, block], idx) => {   // [路段, 第幾個街廓]
     const a = ROUTE_NODES[leg], b = ROUTE_NODES[(leg + 1) % ROUTE_NODES.length];
     const d = { x: Math.sign(b[0] - a[0]), z: Math.sign(b[1] - a[1]) }, r = rightOf(d);
-    const road = ownRoad(d, a[0], a[1]), lat = road.half - EDGE - 1.75;   // 停靠位置：車身右側離路緣約半公尺
+    const road = ownRoad(d, a[0], a[1]), lat = road.half - EDGE - 1.75 + BAY_SHIFT;   // 停靠位置：外側車道中心再往路緣 0.17，車身右側離路緣約 0.7 公尺
     const px = (a[0] + d.x * (block + 0.5)) * CELL, pz = (a[1] + d.z * (block + 0.5)) * CELL;
     const s = {
       idx, leg, name: level.names[idx], d, r, heading: Math.atan2(d.x, d.z),
@@ -719,12 +767,9 @@ export function buildRoute(level) {
     const label = textSprite(`${idx + 1}. ${s.name}`);
     label.position.set(SHELTER_X, 4.4, 0);
     grp.add(label);
-    s.zoneMat = basic(0xffd54a, { transparent: true, opacity: 0.25, depthWrite: false });
-    const zoneMesh = new THREE.Mesh(FLAT, s.zoneMat);
-    zoneMesh.scale.set(3, 1, 13);
-    zoneMesh.position.y = 0.05;
-    grp.add(zoneMesh);
-    grp.userData = { label, zoneMat: s.zoneMat };
+    const bayGeo = bayGeoAt(s, grp); grp.add(new THREE.Mesh(bayGeo, bayMat));
+    s.zoneMat = basic(0xffd54a, { transparent: true, opacity: 0.25, depthWrite: false });   // 黃色的停靠區色塊拿掉了（2026-12-03 使用者：不要黃色），材質留著給 service.js 設透明度用，不畫
+    grp.userData = { label, zoneMat: s.zoneMat, bayGeo };
     { const parts = [], cum = [0];   // 候車的人排成兩排；人數超過 FIGS 時只畫出 FIGS 個。2026-12-02 渲染優化：每站所有人併成一個網格（原本一人一個），人數用 drawRange 控制
       for (let k = 0; k < FIGS; k++) {
         const g = standingFig(pick(FIG_COLORS), pick(SKINS_W), pick(PANTS_W), pick(HAIRS_W));   // 站著等車的人：有頭髮、眼睛、手、腳（使用者）
@@ -737,6 +782,15 @@ export function buildRoute(level) {
     stops.push(s);
     updateFigs(s);
   });
+  setBayGaps(level.stops.map(([leg, block]) => { const a = ROUTE_NODES[leg], b = ROUTE_NODES[(leg + 1) % ROUTE_NODES.length], dx = Math.sign(b[0] - a[0]), dz = Math.sign(b[1] - a[1]); return `${a[0] + dx * block},${a[1] + dz * block},${dx},${dz}`; }));
+}
+// 有公車站的路段：路面邊線在停靠區那 15 公尺藏起來（縮成 0），換關卡時先全部還原
+function setBayGaps(keys) {
+  if (!whiteMesh) return;
+  for (const [k, m] of bayHidden) whiteMesh.setMatrixAt(k, m);
+  bayHidden.length = 0;
+  for (const key of keys) { const r = bayEdge.get(key); if (!r) continue; for (let k = r[0]; k < r[1]; k++) { const m = new THREE.Matrix4(); whiteMesh.getMatrixAt(k, m); bayHidden.push([k, m]); whiteMesh.setMatrixAt(k, ZERO); } }
+  whiteMesh.instanceMatrix.needsUpdate = true;
 }
 
 // 下一站的指示光柱

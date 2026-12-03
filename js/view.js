@@ -2,6 +2,7 @@
 import { $, dims } from './config.js';
 import { THREE, renderer, scene, camera } from './world.js';
 import { rig, rigs } from './bus.js';
+import { MIR_VIEW } from './busmodel.js';
 import { bus, bg, eng, app, busCenter } from './state.js';
 
 // ───────── 主鏡頭：0 = 駕駛座（左駕）, 1 = 車外（可拖曳繞著看、捏合縮放） ─────────
@@ -43,8 +44,9 @@ function updateCamera(dt) {
 // pos / look 為車身座標 [左(+)右(-), 高度, 前(+)後(-)]（車身從 z = -3 到 9；實際位置還要加 BODY_Z）
 const MIRRORS = [
   // 鏡子架在車頭外側前方，往後、往下、略往外看：內側約四分之一是車身，下緣照得到前輪，後輪在中段
-  { id: 'mirL', res: [320, 180], fov: 48, pos: [1.95, 2.08, 9.6], look: [9.97, -7.0, -18.3] },
-  { id: 'mirR', res: [320, 180], fov: 48, pos: [-1.95, 2.15, 9.8], look: [-9.97, -3.9, -18.3] },
+  // 2026-12-03 使用者：鏡子是直的（跟車外的後照鏡一樣，寬:高 = 0.62），視野縮小。fov 是直向視角（固定），橫向約 39 度；幾乎正後方、往下 12 度：內側下角照得到前輪（使用者），內側邊緣是自己的車身
+  { id: 'mirL', res: [200, 323], fov: 60, ...MIR_VIEW.L },   // 位置與瞄準點在 busmodel.js（車上的鏡子模型照它轉角度）
+  { id: 'mirR', res: [200, 323], fov: 60, ...MIR_VIEW.R },
   // 車頭右前角的廣角圓鏡（大客車的前方下視鏡）：拍攝位置就是模型上圓鏡的位置（前門柱旁、車身外側），往左前下方看；真的鏡子不可能從車頭前面拍到自己，只拍得到車頭的右前角、保險桿一小段和正前方、右前方的死角
   { id: 'mirC', res: [200, 200], fov: 105, pos: [-1.46, 1.8, 9.34], look: [0.2, 0.4, 8.7], round: true },
 ];
@@ -71,6 +73,15 @@ for (const r of Object.values(rigs)) for (const [k, id] of [['L', 'mirL'], ['R',
 
 for (const r of Object.values(rigs)) { const mm = MIRRORS.find((q) => q.id === 'mirC'); if (r.mirrors.C) r.mirrors.C.material = new THREE.MeshBasicMaterial({ map: mm.rt.texture, side: THREE.DoubleSide }); }   // 車頭右前的圓鏡也貼 HUD 圓鏡的即時畫面
 
+// 圓角長方形（像素大小），UV 照外框 0～1：左右後照鏡的畫面跟鏡框一樣四個角是圓的（以前框是圓角、畫面還是直角，角會露出來）
+function rrGeo(w, h, r) {
+  const x = w / 2, y = h / 2, sh = new THREE.Shape();
+  sh.moveTo(-x + r, -y); sh.lineTo(x - r, -y); sh.absarc(x - r, -y + r, r, -Math.PI / 2, 0); sh.lineTo(x, y - r); sh.absarc(x - r, y - r, r, 0, Math.PI / 2);
+  sh.lineTo(-x + r, y); sh.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI); sh.lineTo(-x, -y + r); sh.absarc(-x + r, -y + r, r, Math.PI, 1.5 * Math.PI);
+  const g = new THREE.ShapeGeometry(sh, 6), pos = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / w + 0.5, pos.getY(i) / h + 0.5);
+  return g;
+}
 export function layout() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false);
@@ -82,11 +93,14 @@ export function layout() {
     const r = m.el.getBoundingClientRect();
     m.quad.visible = r.width > 0;
     m.quad.position.set(r.left + r.width / 2, h - (r.top + r.height / 2), 0);
-    m.quad.scale.set(-r.width, r.height, 1); // 負值 = 左右翻轉，才是鏡中影像
+    if (m.id === 'mirL' || m.id === 'mirR') {   // 鏡面是圓角長方形：圓角約短邊的 16%（真的大客車後照鏡 28 × 46 公分，圓角約 4～5 公分）
+      const rad = Math.round(Math.min(r.width, r.height) * 0.16), key = r.width + 'x' + r.height + 'r' + rad;
+      if (m.key !== key && r.width > 0) { m.key = key; m.el.style.borderRadius = rad + 'px'; m.quad.geometry.dispose(); m.quad.geometry = rrGeo(r.width, r.height, rad); }
+      m.quad.scale.set(-1, 1, 1);
+    } else m.quad.scale.set(-r.width, r.height, 1); // 負值 = 左右翻轉，才是鏡中影像
     if (r.width > 0) {
       m.cam.aspect = r.width / r.height;
       const rh = Math.round(m.res[0] / m.cam.aspect); if (m.rt.height !== rh) m.rt.setSize(m.res[0], rh);   // 拍的畫面比例跟貼的框一樣，才不會被拉扁或拉長
-      if (m.id === 'mirL' || m.id === 'mirR') m.cam.fov = 2 * Math.atan(Math.tan(m.fov * Math.PI / 360) * (16 / 9) / m.cam.aspect) * 180 / Math.PI;   // 鏡子比 16:9 高：橫向視野不變，直向多看一點
       m.cam.updateProjectionMatrix();
     }
   }
