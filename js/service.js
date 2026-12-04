@@ -40,7 +40,7 @@ export function toggleDoors() {
   if (!bus.doors) {
     if (Math.abs(bus.v) > 0.2) { toast('請先完全停車'); return; }
     bus.doors = true;
-    sfx.doorOpen();
+    sfx.doorStart(true);
     if (zone.inZone && !app.school) {
       checkArrive();
       const s = stops[game.next];
@@ -56,7 +56,7 @@ export function toggleDoors() {
   } else {
     if (game.service && !game.service.done) { return; }
     bus.doors = false;
-    sfx.doorClose();
+    sfx.doorStart(false);
     if (game.service) finishStop();
   }
 }
@@ -70,7 +70,7 @@ function finishStop() {
     stops.forEach((o) => (o.zoneMat.opacity = 0.15));
     beam.position.set(w[0], 25, w[1]);
     setBusSign('不載客');   // 最後一站之後路線牌改成「不載客」（回總站；真實客運的寫法查不到，先用意思最明確的字）；下次開始關卡時 main.js 會換回路線牌
-    toast('回總站：倒車入庫到中間那格', 'good');
+    toast('前方路口左轉，從黃網線進總站', 'good');
   } else setNextStop(game.next + 1);
 }
 
@@ -122,6 +122,7 @@ export function updateService(dt) {
     s.waiting--; updateFigs(s);
     game.onboard.push((sv.stop + 1 + Math.floor(Math.random() * (stops.length - 1))) % stops.length);
     sv.board--; sv.fare += 15; game.money += 15;
+    game.stats.boarded++; game.stats.fare += 15;
   } else {
     sv.done = true;
     startDepart();   // 乘客上下車完就開始等起步，之後車子一動就檢查有沒有打左燈（2026-12-03 使用者：現在可以不關門就起步，原本關門才開始算，開著門走就不會判）

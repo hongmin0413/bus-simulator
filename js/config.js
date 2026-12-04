@@ -2,8 +2,8 @@
 export const N = 6;            // 每邊街廓數
 export const CELL = 100;       // 路口間距 (m)
 export const WORLD = N * CELL;
-// CAP：載客上限 = 車上畫得出來的位置：24 個座位（後方 16、車尾長椅 4、前面博愛座 4）加 20 個站位（走道、行李區、輪椅區、車門旁）；真實 12 公尺低地板公車約 60 人，但車廂模型放不下那麼多人
-export const WHEELBASE = 6, CAP = 44, LIMIT_KMH = 50;
+// CAP：載客上限 = 車上畫得出來的位置：25 個座位（後方 16、車尾長椅 4、前面博愛座 5）加 20 個站位（走道、行李區、輪椅區、車門旁）；真實 12 公尺低地板公車約 60 人，但車廂模型放不下那麼多人
+export const WHEELBASE = 6, CAP = 45, LIMIT_KMH = 50;
 // 公車：長 12 公尺、軸距 6、前懸 2.7、後懸 3.3。BODY_MID 是車身中心在後軸前方多遠；
 // BODY_Z 是車身模型（照 z = -3 ~ 9 寫的）要往後移多少，後懸才會是 3.3
 export const BODY_MID = 2.7, BODY_Z = -0.3;
@@ -30,7 +30,7 @@ const TYPES = { L: roadType('L', [LANE_W, LANE_W, LANE_W]), M: roadType('M', [LA
 export const ROAD_V = ['M', 'L', 'S', 'M', 'S', 'L', 'M'].map((k) => TYPES[k]);   // 縱向道路（沿 z），x = i * CELL
 export const ROAD_H = ['M', 'L', 'M', 'M', 'S', 'L', 'M'].map((k) => TYPES[k]);   // 橫向道路（沿 x），z = j * CELL
 // ───────── 總站（一般關卡的起點與終點）─────────
-// 在街廓 (1, 1) 靠第一條路（往東開的那條）右側（南邊）挖一個缺口，裡面是三個並排的倒車入庫車位（每格 4.5 公尺），中間那格是玩家的，
+// 在街廓 (0, 1) 靠第一條路（往東開的那條）右側（南邊）挖一個缺口，裡面是三個並排的倒車入庫車位（每格 4.5 公尺），中間那格是玩家的，
 // 左右兩格停著別台公車（沒有路線號碼與站名）。車頭朝北（朝馬路）倒進去停：一開場要開出來，最後一站之後要倒回去。
 export const DEPOT = (() => {
   // 參考真實總站（新店客運新店站空拍，images/city-bus/總站-新店客運空拍.jpg）：一大片空地，車子整排停好，前面有很大的迴轉空間。
@@ -39,7 +39,7 @@ export const DEPOT = (() => {
   const hw = n * bw / 2 + 1.5;                                              // 缺口半寬
   const xc = 40, z0 = j * CELL + ROAD_H[j].half;   // 放在街廓 (0,1) 靠西邊（離最近的紅綠燈路口 (1,1) 有 60 公尺以上，開出來不會馬上遇到紅綠燈；使用者）；z0：馬路邊（人行道緣）
   const zBack = z0 + D - 0.8;                                                // 車尾貼著後牆（留 0.8 公尺）
-  const d = { i, j, bw, n, A, B, D, hw, xc, z0, h: Math.PI, cx: xc, cz: zBack - 6 };   // cx, cz：停好時車身中心（12 公尺長）的位置（格子座標）
+  const d = { i, j, bw, n, A, B, D, hw, xc, z0, gateHalf: 6, wallZ: z0 + 1.2, h: Math.PI, cx: xc, cz: zBack - 6 };   // cx, cz：停好時車身中心（12 公尺長）的位置（格子座標）
   // 總站是一個正正方方的長方形（使用者：不要被城市的彎曲推歪）：用一個固定的平移加旋轉把格子座標轉成世界座標，
   // 原點取在玩家停好時的車身中心（那裡跟 warp 完全一致，玩家出庫、入庫的判定才對得上），旋轉角取那一點格子 +z 方向在世界的朝向。
   // 要在 warp 之後才能算，所以第一次用到才算並記下來
@@ -56,6 +56,7 @@ export const DEPOT = (() => {
   d.pose = (wx, wz, h) => { const [lx, lz] = d.local(wx, wz); return { dx: lx - d.cx, dz: lz - d.cz, dh: Math.atan2(Math.sin(h - th - d.h), Math.cos(h - th - d.h)) }; };   // 車身中心（世界座標）與朝向相對於中間車位的偏差
   d.contains = (wx, wz, tol = 0) => { const [lx, lz] = d.local(wx, wz); return lx > d.xc - d.hw - tol && lx < d.xc + d.hw + tol && lz > d.z0 - tol && lz < d.z0 + d.D + tol; };   // 世界座標是不是在長方形停車場裡
   d.w = (x, z) => { init(); const dx = x - d.xc, dz = z - d.z0, sa = Math.sin(th), ca = Math.cos(th); return [c0.x + dx * ca + dz * sa, c0.z - dx * sa + dz * ca]; };   // 格子 +x → 世界 (cos th, -sin th)，格子 +z → (sin th, cos th)
+  d.box = { left: xc - d.gateHalf, right: xc + d.gateHalf, north: j * CELL, south: j * CELL + ROAD_H[j].n * LANE_W };
   return d;
 })();
 // 朝 d 方向行駛、前後的路口是 (i, j) 時：自己這條路、與之交叉的那條路
@@ -108,6 +109,7 @@ export function unwarpH(x, z, wh) {
 }
 
 // ───────── 動力系統 ─────────
+export const SIGNAL_PERIOD = 0.60, ALERT_BEEP_DURATION = 0.20; // 方向燈與倒車警報共用的週期及聲長（秒）
 export const IDLE = 600, REDLINE = 2400;
 // 齒比參考一般 6 速手排大客車（最高檔直接傳動、後軸比約 4.9、22.5 吋輪胎）
 export const GEAR_TOP = { 1: 14, 2: 24, 3: 36, 4: 52, 5: 74, 6: 98, R: 12 };          // 2400 rpm 時的時速

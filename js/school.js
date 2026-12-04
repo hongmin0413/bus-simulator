@@ -350,13 +350,6 @@ const W_AO = 2.14 /* 2026-12-02 使用者：照空拍圖這段路寬約 3.9（1.
     const a0 = Math.atan2(A[1] - Cc[1], A[0] - Cc[0]); let da = Math.atan2(B[1] - Cc[1], B[0] - Cc[0]) - a0; while (da > PI) da -= 2 * PI; while (da < -PI) da += 2 * PI;
     const tg = [[A[0] - u[0] * 20, A[1] - u[1] * 20], ...Array.from({ length: 25 }, (_, k) => [Cc[0] + SB_RF * Math.cos(a0 + da * k / 24), Cc[1] + SB_RF * Math.sin(a0 + da * k / 24)]), [B[0] + v[0] * 30, B[1] + v[1] * 30]];
     SB_EDGE = { so, ja, raw: E.slice(0, ja + 1), pts: [A, ...tg.slice(1, -1), B, Q] }; }   // 白線與柏油在這一段改用圓角的點（見畫邊線的地方）
-  { /* 2026-12-02 使用者（疊圖畫紅線只是其中一段，目標是一個順的圓弧）：南端迴轉外圈整個改成一個圓弧，同時跟進來的斜邊外線（L1）、回去那條直路的外線（x = xL2，圓弧結束時剛好切在它上面）相切；彎道尖端（z 最小處）在 TIP。原本是斜線接半徑 13.3 的圓、再慢慢縮回直線（尖端不夠外、半徑漸小不像圓） */
-    const O = [24.05, -103.09], TIP = -117.0, ow = (k) => { const p = so[k], w = RW.get(p), m = [-Math.cos(p[2]), Math.sin(p[2])]; return [p[0] + m[0] * w, p[1] + m[1] * w]; };
-    const P1 = ow(48), P2 = ow(57), dl = Math.hypot(P2[0] - P1[0], P2[1] - P1[1]), d1 = [(P2[0] - P1[0]) / dl, (P2[1] - P1[1]) / dl];
-    let n1 = [-d1[1], d1[0]]; if ((O[0] - P1[0]) * n1[0] + (O[1] - P1[1]) * n1[1] < 0) n1 = [-n1[0], -n1[1]];
-    const xL2 = ow(so.length - 1)[0], R = (TIP - P1[1] - (P1[0] - xL2) * n1[0] / n1[1]) / ((1 - n1[0]) / n1[1] - 1), cz = P1[1] + (R - (xL2 + R - P1[0]) * n1[0]) / n1[1], C = [xL2 + R, cz], phiA = Math.atan2(-n1[1], -n1[0]);
-    const OUT_C = -30 * PI / 180, OUT_HW = 60 * PI / 180, OUT_IN = 0.8;   /* 2026-12-02 使用者圈 1：左上到頂那邊感覺比較寬，往內。中心 −30°、±60°（尖端 −90° 不動），最多往內 0.8 */   /* 2026-12-02 使用者畫的綠線：外圈上緣（左上到頂）再往內約 0.6，圓弧感；兩端用餘弦收回，圓弧與斜邊相切處不動 */
-    for (let k = 52; k < so.length; k++) { const p = so[k], m = [-Math.cos(p[2]), Math.sin(p[2])], bq = m[0] * (p[0] - C[0]) + m[1] * (p[1] - C[1]), cq = (p[0] - C[0]) ** 2 + (p[1] - C[1]) ** 2 - R * R, disc = bq * bq - cq; if (disc < 0) continue; const t = -bq + Math.sqrt(disc), phi = Math.atan2(p[1] + m[1] * t - C[1], p[0] + m[0] * t - C[0]); if (phi <= phiA && phi > -PI + 1e-6) { let tt = t, ph = phi; for (let it = 0; it < 3; it++) { const u = (ph - OUT_C) / OUT_HW, R2 = R - (Math.abs(u) < 1 ? OUT_IN * 0.5 * (1 + Math.cos(PI * u)) : 0), d2 = bq * bq - (cq + R * R - R2 * R2); if (d2 < 0) break; tt = -bq + Math.sqrt(d2); ph = Math.atan2(p[1] + m[1] * tt - C[1], p[0] + m[0] * tt - C[0]); } RW.set(p, tt); } else if (k < 80) { const dn = m[0] * n1[0] + m[1] * n1[1]; if (Math.abs(dn) > 1e-6) RW.set(p, ((P1[0] - p[0]) * n1[0] + (P1[1] - p[1]) * n1[1]) / dn); } } }   /* 圓弧開始之前（還在斜邊上）的點照斜邊外線 L1 */
   { /* 2026-12-02 使用者：南端下緣（迴轉左下）太窄，內圈往內一點。內線半徑從 −100° 起照一條平順的曲線縮（8.86 → 約 7.4，一路平順往內不來回），路寬從 4.1 加到約 4.9，最後 10 點收回去接直路；原本是 8.86 之後逐漸縮、沒有一定的形狀 */
     const O = [24.05, -103.09], n = so.length, AN = [[-60, 8.86], [-75, 8.86], [-90, 8.5], [-100, 8.2], [-110, 7.85], [-120, 7.5], [-130, 7.2], [-140, 6.97], [-150, 6.9], [-160, 6.92], [-172.3, 7.0], [-180, 7.05], [-190, 7.1]];   /* 使用者畫的綠線（2026-12-02）：內圈左下往內，最深約 6.85（−150°），再慢慢回到直路的內線；Catmull-Rom 內插 */
     const rin = (th) => { let i = 1; while (i < AN.length - 2 && th < AN[i + 1][0]) i++; const [a0, r0] = AN[i - 1], [a1, r1] = AN[i], [a2, r2] = AN[i + 1], [a3, r3] = AN[i + 2], u = (th - a1) / (a2 - a1), m1 = (r2 - r0) / (a2 - a0) * (a2 - a1), m2 = (r3 - r1) / (a3 - a1) * (a2 - a1), u2 = u * u, u3 = u2 * u; return (2 * u3 - 3 * u2 + 1) * r1 + (u3 - 2 * u2 + u) * m1 + (-2 * u3 + 3 * u2) * r2 + (u3 - u2) * m2; };
@@ -381,6 +374,81 @@ const W_AO = 2.14 /* 2026-12-02 使用者：照空拍圖這段路寬約 3.9（1.
     PIECES.north.forEach((p, k) => RW.set(p, RW.get(p) + OUT_N * ease(Math.min(1, cn[k] / tot / 0.3, (tot - cn[k]) / tot / 0.3))));   /* 2026-12-01 使用者：行人穿越道那邊（西邊那條路）的寬度調回原本，只留迴轉外側往外；出迴轉前 30% 收回 */
   }
 }
+// 南端內線按原始衛星圖的場地座標描點；兩端外線按彎道與直線的銜接擬合。
+{
+  const applyWidths = (road, widths, delta) => {
+    const d = [0];
+    for (let k = 1; k < road.length; k++) d.push(d[k - 1] + Math.hypot(road[k][0] - road[k - 1][0], road[k][1] - road[k - 1][1]));
+    road.forEach((p, k) => {
+      let total = 0, sum = 0;
+      for (let j = Math.max(0, k - 16); j <= Math.min(road.length - 1, k + 16); j++) {
+        const w = Math.max(0, 1 - Math.abs(d[k] - d[j]) / 1.6) ** 2;
+        sum += w * delta[j]; total += w;
+      }
+      const merge = ease(Math.min(1, d[k] / 5, (d.at(-1) - d[k]) / 5));
+      widths.set(p, widths.get(p) + sum / total * merge);
+    });
+  };
+  const fit = (road, widths, side, anchors) => {
+    const curve = new THREE.SplineCurve(anchors.map(([x, z]) => new THREE.Vector2(x, z))).getPoints((anchors.length - 1) * 12);
+    const delta = road.map((p) => {
+      const nx = side * Math.cos(p[2]), nz = -side * Math.sin(p[2]), original = widths.get(p);
+      let best = Infinity, width = original;
+      for (let k = 0; k < curve.length - 1; k++) {
+        const a = curve[k], b = curve[k + 1], dx = b.x - a.x, dz = b.y - a.y, den = nx * dz - nz * dx;
+        if (Math.abs(den) < 1e-8) continue;
+        const ax = a.x - p[0], az = a.y - p[1], t = (ax * dz - az * dx) / den, u = (ax * nz - az * nx) / den;
+        if (u < 0 || u > 1 || t < -1 || Math.abs(t - original) >= best) continue;
+        const f = k + u;
+        const blend = ease(Math.min(1, f / 24, (curve.length - 1 - f) / 24));
+        best = Math.abs(t - original);
+        width = original + (t - original) * blend;
+      }
+      return width - original;
+    });
+    applyWidths(road, widths, delta);
+  };
+  fit(PIECES.south, LW, 1, [[17.7,-75.4],[20.3,-79.9],[23.9,-84.7],[27.3,-89.2],[30.4,-93.5],[32.5,-97.8],[33.1,-101.6],[32.5,-105.6],[30.6,-109],[27.9,-111.1],[24.7,-112.1],[21.9,-111.6],[19.1,-109.2],[17.3,-105.5],[16.7,-101.4],[16.6,-96.9]]);
+  // 南端外線以一段橢圓弧同時與上方斜線及下方直線相切。
+  const { pts, ja } = SB_EDGE;
+  const [qx, qz] = pts.at(-1), [bx, bz] = pts.at(-2);
+  const d = Math.hypot(qx - bx, qz - bz), dx = (qx - bx) / d, dz = (qz - bz) / d;
+  const nx = dz, nz = -dx;   // 從斜線指向圓心的法線
+  const lowerX = PIECES.b1[0][0] - RW.get(PIECES.b1[0]);
+  const tipZ = -116.9, upperX = 37.6;
+  const rx = (upperX - lowerX) / 2, cx = lowerX + rx;
+  // 由斜線的法向距離解出橫軸半徑，同時約束尖端與上下緣的位置。
+  const base = (cx - qx) * nx + (tipZ - qz) * nz;
+  const rz = ((rx * nx) ** 2 - base ** 2) / (2 * base * nz), cz = tipZ + rz;
+  const entryZ = cz - rz ** 2 * nz / Math.hypot(rx * nx, rz * nz);
+  for (const p of PIECES.south.slice(ja)) {
+    const ox = -Math.cos(p[2]), oz = Math.sin(p[2]);
+    if (p[2] < PI) {
+      const w = ((qx - p[0]) * nx + (qz - p[1]) * nz) / (ox * nx + oz * nz);
+      if (p[1] + w * oz >= entryZ) { RW.set(p, w); continue; }
+    }
+    if (p[2] > 1.5 * PI) {
+      const w = (lowerX - p[0]) / ox;
+      if (p[1] + w * oz >= cz) { RW.set(p, w); continue; }
+    }
+    const px = (p[0] - cx) / rx, pz = (p[1] - cz) / rz;
+    const vx = ox / rx, vz = oz / rz, aa = vx * vx + vz * vz, dot = px * vx + pz * vz;
+    RW.set(p, (-dot + Math.sqrt(Math.max(0, dot * dot - aa * (px * px + pz * pz - 1)))) / aa);
+  }
+  const width = (p) => LW.get(p) + RW.get(p);
+  // 北端兩條線沿同一個圓心偏移。正弦三次方在兩端的斜率為零，
+  // 因此迴轉中段可一起往外移，接到上下方直線時仍保持相切。
+  const north = PIECES.north, start = north[0], end = north.at(-1);
+  const inWidth = width(start), outWidth = width(end), r0 = RW.get(start), r1 = RW.get(end);
+  for (const p of north) {
+    const t = (p[2] - start[2]) / (end[2] - start[2]), join = ease(t);
+    const total = inWidth + (outWidth - inWidth) * join;
+    const outside = r0 + (r1 - r0) * join + 0.60 * Math.sin(PI * t) ** 3;
+    RW.set(p, outside);
+    LW.set(p, total - outside);
+  }
+}
+
 { /* 2026-12-01 使用者：起點要在左右白線的正中間（外側加寬後中線不在兩條白線中間）。寬度算完才知道，所以在這裡把起點往兩條白線中間挪 */
   const p = PIECES.a1.reduce((b, q) => (Math.abs(q[1] - START.z) < Math.abs(b[1] - START.z) ? q : b)), d = ((LW.get(p) ?? H) - (RW.get(p) ?? H)) / 2;
   START.x += d * Math.cos(p[2]); }
@@ -1142,6 +1210,21 @@ export function schoolBlocked(wx, wz, h) {
 
 // 四個車輪 [左右, 前後, 半個胎寬]。後軸是雙輪，一組約 0.6 公尺寬
 const WHEEL = [[-0.95, 0, 0.25], [0.95, 0, 0.25], [-1.03, 0, 0.17], [1.03, 0, 0.17]];   /* 2026-12-01 跟車子模型的輪距一致（後雙胎中心 ±0.95、半寬 0.24；前輪 ±1.03） */   // 前輪的前後位置（軸距）每次判定時再填
+
+// FSD 在車庫前預看一小段，沿用考驗的輪距、輪胎及壓線判定。
+export function garagePathBlocked(wx, wz, h) {
+  if (schoolBlocked(wx, wz, h)) return true;
+  const x = wx - OX, z = wz - OZ, fx = Math.sin(h), fz = Math.cos(h);
+  return WHEEL.some(([lx, , radius], k) => {
+    const lz = k < 2 ? 0 : dims.wb, px = x + lx * fz + lz * fx, pz = z - lx * fx + lz * fz, reach = radius + 0.08;
+    return [pipes.garage, pipes.white].some(({ box, segs }) =>
+      px >= box[0] - reach && px <= box[2] + reach && pz >= box[1] - reach && pz <= box[3] + reach &&
+      segs.some((seg) =>
+        px >= Math.min(seg[0], seg[2]) - reach && px <= Math.max(seg[0], seg[2]) + reach &&
+        pz >= Math.min(seg[1], seg[3]) - reach && pz <= Math.max(seg[1], seg[3]) + reach &&
+        distSeg(px, pz, seg) < reach));
+  });
+}
 const wheels = [[0, 0], [0, 0], [0, 0], [0, 0]];
 function distSeg(px, pz, s) {
   const dx = s[2] - s[0], dz = s[3] - s[1], t = clamp(((px - s[0]) * dx + (pz - s[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);

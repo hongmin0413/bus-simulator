@@ -9,7 +9,9 @@ export const SHAPES = {
   car: { hl: 2.15, hw: 0.95, r: 0.5, y0: 0.15, y1: 1.45, prof: [[-2.15, -1.4, 1.0], [0.9, 2.15, 0.95]], parts: [[1.03, 0.76, 0.08, 0.98, 1.16], [-1.03, 0.76, 0.08, 0.98, 1.16]] },
   taxi: { hl: 2.2, hw: 0.95, r: 0.5, y0: 0.15, y1: 1.75, prof: [[-2.2, -1.4, 1.0], [0.9, 2.2, 0.95]], parts: [[1.03, 0.76, 0.08, 0.98, 1.16], [-1.03, 0.76, 0.08, 0.98, 1.16]] },
   truck: { hl: 2.6, hw: 1.0, r: 0.3, y0: 0.15, y1: 2.05, prof: [[-2.6, 0.95, 1.25]], parts: [[1.08, 2.28, 0.08, 1.42, 1.58], [-1.08, 2.28, 0.08, 1.42, 1.58]] },
-  scooter: { hl: 0.95, hw: 0.35, r: 0.3, y0: 0, y1: 2.0, parts: [] },
+  // 機車分兩層（2026-12-04 使用者：後照鏡跟機車還有空隙也算撞到）：車身與騎士到肩膀 1.62 公尺是整個寬度；再上面只有安全帽（寬 0.34、1.65～1.99，用突出物表示）。
+  // 以前中段整個 0.7 公尺寬都算到 1.96 公尺高，公車後照鏡（離地 1.85 以上）離安全帽還有 8～18 公分就判定相撞
+  scooter: { hl: 0.95, hw: 0.35, r: 0.3, y0: 0, y1: 1.99, prof: [[-0.95, -0.5, 1.15], [-0.5, 0.95, 1.62]], parts: [[0.36, 0.603, 0.04, 1.53, 1.61], [-0.36, 0.603, 0.04, 1.53, 1.61], [0, -0.12, 0.18, 1.62, 1.99]] },
   ped: { hl: 0.22, hw: 0.22, r: 0.22, y0: 0, y1: 1.7, parts: [] },
 };
 // 物體在本地前後位置 lz 的車頂高度
@@ -21,7 +23,7 @@ function topAt(s, lz) {
 const busCache = {};
 export function busShape(zr, zf) {
   const k = zr + ',' + zf;
-  if (!busCache[k]) { const mid = (zr + zf) / 2; busCache[k] = { hl: (zf - zr) / 2, hw: 1.25, r: 0.35, y0: 0.3, y1: 3.4, parts: [[1.58, zf + 0.03 - mid, 0.045, 1.83, 2.4, 0.1], [-1.58, zf + 0.38 - mid, 0.045, 1.9, 2.42, 0.1], [-1.47, zf + 0.33 - mid, 0.1, 1.62, 1.98], [-1.42, zf + 0.12 - mid, 0.08, 2.28, 2.44]] }; }   // 左鏡（鏡殼 1.85～2.31）、右鏡、右鏡下面的圓鏡、右鏡往前伸的撐桿
+  if (!busCache[k]) { const mid = (zr + zf) / 2; busCache[k] = { hl: (zf - zr) / 2, hw: 1.25, r: 0.35, y0: 0.3, y1: 3.4, parts: [[1.58, zf + 0.02 - mid, 0.04, 1.85, 2.31, 0.1], [-1.58, zf + 0.39 - mid, 0.04, 1.92, 2.38, 0.1], [-1.47, zf + 0.33 - mid, 0.1, 1.62, 1.98], [-1.42, zf + 0.12 - mid, 0.08, 2.28, 2.44]] }; }   // 左鏡（鏡殼 1.85～2.31）、右鏡、右鏡下面的圓鏡、右鏡往前伸的撐桿
   return busCache[k];
 }
 SHAPES.bus = busShape(-3.3, 8.7);
@@ -37,14 +39,17 @@ function segDist2(px, pz, ax, az, bx, bz) {
   const qx = ax + dx * t - px, qz = az + dz * t - pz;
   return qx * qx + qz * qz;
 }
-function overlap(P, Q) {   // 兩個凸四邊形有沒有重疊（分離軸）
+function penetration(P, Q) {   // 分離軸上的最小重疊深度
+  let depth = Infinity;
   for (const S of [P, Q]) for (let i = 0; i < 4; i++) {
     const j = (i + 1) % 4, nx = -(S[j * 2 + 1] - S[i * 2 + 1]), nz = S[j * 2] - S[i * 2];
     let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
     for (let k = 0; k < 4; k++) { const a = P[k * 2] * nx + P[k * 2 + 1] * nz, b = Q[k * 2] * nx + Q[k * 2 + 1] * nz; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
-    if (a1 < b0 || b1 < a0) return false;
+    if (a1 < b0 || b1 < a0) return -1;
+    const len = Math.hypot(nx, nz);
+    if (len > 0) depth = Math.min(depth, Math.min(a1 - b0, b1 - a0) / len);
   }
-  return true;
+  return depth;
 }
 // 點到圓角長方形的距離（負的表示在裡面）；ya～yb 給了的話，只算那個位置的車身高度範圍跟 ya～yb 有重疊的（不然回傳 Infinity）
 function pointGap(o, px, pz, ya, yb) {
@@ -63,7 +68,8 @@ export function gap(A, B) {
   let g = Infinity;
   if (a.y0 < b.y1 && b.y0 < a.y1) {
     const P = corners(A.x, A.z, A.fx, A.fz, a.hl - a.r, a.hw - a.r, tA), Q = corners(B.x, B.z, B.fx, B.fz, b.hl - b.r, b.hw - b.r, tB);
-    if (overlap(P, Q)) g = -0.1;
+    const depth = penetration(P, Q);
+    if (depth >= 0) g = -depth - a.r - b.r;
     else {
       let d2 = Infinity;
       for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) { const j = (k + 1) % 4; d2 = Math.min(d2, segDist2(P[i * 2], P[i * 2 + 1], Q[k * 2], Q[k * 2 + 1], Q[j * 2], Q[j * 2 + 1]), segDist2(Q[i * 2], Q[i * 2 + 1], P[k * 2], P[k * 2 + 1], P[j * 2], P[j * 2 + 1])); }
@@ -73,6 +79,14 @@ export function gap(A, B) {
   for (const [X, Y] of [[A, B], [B, A]]) for (const [lx, lz, r, ya, yb, hx = 0] of X.s.parts) {   // 突出物（後照鏡）碰對方的車身：只有那個位置的車身夠高才算
     if (ya >= Y.s.y1 || yb <= Y.s.y0) continue;
     for (let t = -hx; t <= hx + 1e-6; t += hx || 1) { const px = lx + t; g = Math.min(g, pointGap(Y, X.x + X.fx * lz + X.fz * px, X.z + X.fz * lz - X.fx * px, ya, yb) - r); }   // 短棒取兩端與中間三點
+  }
+  // 突出物對突出物（公車後照鏡對機車安全帽、兩台車的後照鏡）：高度範圍有重疊才算
+  for (const [lx, lz, r, ya, yb, hx = 0] of a.parts) for (const [mx, mz, q, yc, yd, kx = 0] of b.parts) {
+    if (ya >= yd || yc >= yb) continue;
+    for (let t = -hx; t <= hx + 1e-6; t += hx || 1) {
+      const px = A.x + A.fx * lz + A.fz * (lx + t), pz = A.z + A.fz * lz - A.fx * (lx + t);
+      for (let u = -kx; u <= kx + 1e-6; u += kx || 1) g = Math.min(g, Math.hypot(px - (B.x + B.fx * mz + B.fz * (mx + u)), pz - (B.z + B.fz * mz - B.fx * (mx + u))) - r - q);
+    }
   }
   return g;
 }

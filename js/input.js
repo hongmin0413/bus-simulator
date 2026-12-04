@@ -10,6 +10,7 @@ import { setHorn } from './audio.js';
 
 // ───────── 旋轉手機 = 方向盤 ─────────
 // 用重力在螢幕平面上的方向算出手機被轉了幾度，不受手機前後仰角影響
+const manual = () => app.running && !app.paused && !app.fsdRunning;
 const tiltAngle = () => -Math.atan2(tilt.ux * tilt.sign, tilt.uy * tilt.sign);
 export function calibrate(silent) {
   if (!tilt.active) { if (!silent) toast('沒有傾斜感應器'); return; }
@@ -19,7 +20,7 @@ export function calibrate(silent) {
 }
 function onMotion(e) {
   const g = e.accelerationIncludingGravity;
-  if (!g || g.x == null) return;
+  if (!g || !Number.isFinite(g.x) || !Number.isFinite(g.y)) return;
   const th = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * Math.PI / 180;
   const ux = g.x * Math.cos(th) - g.y * Math.sin(th), uy = g.x * Math.sin(th) + g.y * Math.cos(th);
   if (Math.hypot(ux, uy) < 2.5) return; // 手機幾乎平放時不更新
@@ -42,6 +43,7 @@ const PEDAL = { KeyW: 'gas', ArrowUp: 'gas', KeyS: 'brake', ArrowDown: 'brake', 
 const HOLD = { KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right' };
 const cycleCam = () => { app.camMode = (app.camMode + 1) % 2; };   // 0 駕駛座、1 車外（車外視角的角度與遠近會記住，切回來還在原位）
 addEventListener('keydown', (e) => {
+  if (!manual() && (PEDAL[e.code] || HOLD[e.code] || /^(Space|Enter|Digit[1-6]|Key[RFN]|Backspace)$/.test(e.code))) { e.preventDefault(); return; }
   if (PEDAL[e.code]) { held[PEDAL[e.code]] = true; byKey[PEDAL[e.code]] = true; e.preventDefault(); return; }
   if (HOLD[e.code]) { input[HOLD[e.code]] = true; e.preventDefault(); return; }
   if (e.code === 'KeyG') { if (app.running && !app.paused) setHorn(true); return; }   // 喇叭：按住才響
@@ -57,7 +59,7 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyR') { if (eng.gear !== 'N' && eng.gear !== 'R') { if (!canShift('N')) { shift('N'); return; } shift('N'); } shift('R'); }   // 鍵盤：在別的檔位按 R 自動先回空檔再進 R（2026-12-03 使用者：鍵盤一個一個按很麻煩）；拖曳排檔桿照舊要先回空檔
   else if (e.code === 'KeyN') shift('N');
   else if (e.code === 'KeyF') toggleDoors();
-  else if (e.code === 'KeyC') cycleCam();
+  else if (e.code === 'KeyV') cycleCam();
   else if (e.code === 'Backspace') resetBus();
   else if (e.code === 'KeyX') toggleWiper();
   else if (e.code === 'KeyM') { app.muted = !app.muted; toast(app.muted ? '靜音' : '開聲音'); }
@@ -68,13 +70,21 @@ addEventListener('keyup', (e) => {
   if (e.code === 'KeyG') setHorn(false);
   if (e.code === 'Enter') ignition(false);
 });
-addEventListener('blur', () => { held.gas = held.brake = held.clutch = false; input.left = input.right = false; setHorn(false); });
+const resetListeners = [];
+export function resetDrivingInput(preserve = false) {
+  for (const name of Object.keys(held)) held[name] = byKey[name] = false;
+  input.left = input.right = input.clutchSlow = false;
+  if (!preserve) { input.drag = null; input.gas = input.brake = input.clutch = 0; }
+  resetListeners.forEach((fn) => fn());
+}
+addEventListener('blur', () => { resetDrivingInput(app.fsdRunning); ignition(false); setHorn(false); });
 
 // 鍵盤踩踏板：按住越久踩越深，放開後慢慢回彈（每秒變化量：[踩下, 放開]）
 // 離合器只在這裡設定目標，實際的快踩與慢放由 engine.js 依轉速處理
 const held = { gas: false, brake: false, clutch: false }, byKey = { gas: false, brake: false, clutch: false };
 const KEY_RATE = { gas: [2, 2.5], brake: [1.3, 3] };   // 油門約 0.5 秒踩到底、煞車約 0.8 秒
 export function updateKeys(dt) {
+  if (app.fsdRunning) return;
   for (const name of ['gas', 'brake']) {
     if (!byKey[name]) continue;
     const [down, up] = KEY_RATE[name];
@@ -109,8 +119,8 @@ document.addEventListener('dblclick', (e) => e.preventDefault());
 }
 
 // ───────── 觸控踏板：按得越靠上踩得越深 ─────────
-function bindPedal(id, name, min) {
-  const el = $(id);
+function bindPedal(elementId, name, min) {
+  const el = $(elementId);
   const set = (e) => {
     const r = el.getBoundingClientRect();
     const depth = clamp((1 - (e.clientY - r.top) / r.height) * 1.12, 0, 1); // 最上面一小段就算踩到底
@@ -118,9 +128,11 @@ function bindPedal(id, name, min) {
     byKey[name] = false;
     if (name === 'clutch') input.clutchSlow = false;
   };
-  el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); set(e); });
-  el.addEventListener('pointermove', (e) => { if (el.hasPointerCapture(e.pointerId)) set(e); });
-  for (const ev of ['pointerup', 'pointercancel']) el.addEventListener(ev, () => { input[name] = 0; });
+  let id = null;
+  resetListeners.push(() => { id = null; });
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!manual() || id !== null) return; id = e.pointerId; el.setPointerCapture(id); set(e); });
+  el.addEventListener('pointermove', (e) => { if (manual() && e.pointerId === id) set(e); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, (e) => { if (e.pointerId !== id) return; id = null; if (manual()) input[name] = 0; });
 }
 // 三個踏板都從 0 開始：第一下按在哪裡就是多深，按在最下面幾乎沒踩
 bindPedal('gas', 'gas', 0);
@@ -147,7 +159,7 @@ bindPedal('clutch', 'clutch', 0);
   const draw = () => {
     app.knob.x = knob.x; app.knob.y = knob.y; app.knob.drag = knob.id !== null;   // 給 3D 的排檔桿與司機的右手用：手指在拖的時候桿子就跟著動、手就在桿子上（使用者）
     knobEl.style.left = (knob.x + 0.5) * 25 + '%';
-    knobEl.style.top = 50 + knob.y * 33 + '%';
+    knobEl.style.setProperty('--knobY', knob.y);
   };
   // 放手後排檔桿不會停在半路：在檔位上就卡進定位；空檔則像真車一樣被彈簧拉回正中（3、4 檔那一排）
   const settle = () => {
@@ -157,9 +169,10 @@ bindPedal('clutch', 'clutch', 0);
     draw();
   };
   onGear(() => { if (knob.id === null) settle(); });
+  resetListeners.push(() => { knob.id = null; knob.warned = false; knobEl.classList.remove('drag'); settle(); });
   gate.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    if (knob.id !== null) return;
+    if (!manual() || knob.id !== null) return;
     gate.setPointerCapture(e.pointerId);
     knob.id = e.pointerId; knob.px = e.clientX; knob.py = e.clientY;
     knob.tx = knob.x; knob.ty = knob.y; knob.col = Math.round(knob.x);
@@ -167,7 +180,7 @@ bindPedal('clutch', 'clutch', 0);
     knobEl.classList.add('drag');
   });
   gate.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== knob.id) return;
+    if (!manual() || e.pointerId !== knob.id) return;
     const r = gate.getBoundingClientRect();
     let nx = knob.tx + (e.clientX - knob.px) / (r.width / 4);
     if (!knob.rOpen && nx < R_STOP) {
@@ -194,7 +207,7 @@ bindPedal('clutch', 'clutch', 0);
       }
       else if (canShift(want)) { shift(want); knob.tx = knob.col; }   // 入檔：以手指現在的位置重新對準這一排
       else {
-        if (!knob.warned) { shift(want); knob.warned = true; }   // 只提示一次：打齒聲與原因
+        if (!knob.warned) { shift(want); knob.warned = true; }   // 只提示一次擋檔原因
         y = Math.sign(y) * STOP;                                  // 被擋住：只能離開中間一點點
       }
     }
@@ -203,7 +216,7 @@ bindPedal('clutch', 'clutch', 0);
     knob.y = y;
     draw();
   });
-  for (const ev of ['pointerup', 'pointercancel']) gate.addEventListener(ev, (e) => {
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) gate.addEventListener(ev, (e) => {
     if (e.pointerId !== knob.id) return;
     knob.id = null; knob.warned = false;
     knobEl.classList.remove('drag');
@@ -226,8 +239,8 @@ document.querySelectorAll('#signals [data-sig]').forEach((b) => tap(b, () => set
   for (const ev of ['pointerup', 'pointercancel']) b.addEventListener(ev, () => { app.reach.hold = false; app.reach.t = Math.min(app.reach.t, 0.2); setHorn(false); b.classList.remove('on'); });
 }
 tap($('hazard'), toggleHazard, 'R', 'hazard');
-tap($('hand'), toggleHand, 'L', 'hand');
-tap($('doorBtn'), toggleDoors, 'R', 'door');
+tap($('hand'), () => { if (manual()) toggleHand(); }, 'L', 'hand');
+tap($('doorBtn'), () => { if (manual()) toggleDoors(); }, 'R', 'door');
 tap($('wiperBtn'), toggleWiper, 'R', 'wiper');
 tap($('camBtn'), cycleCam);
 // 轉頭（看人行道的行人）：點一下就自動轉到一定角度、停一下再轉回來（不用按住）；再點一次同一邊就提早轉回來。鍵盤 Z 看左、V 看右。車子照常開
@@ -240,7 +253,7 @@ tap($('camBtn'), cycleCam);
     timer = setTimeout(() => { app.look = 0; }, 600);   // 轉到定位（約 0.25 秒）後只停約 0.35 秒就轉回（使用者：停頓再短一點）
   };
   for (const [id, dir] of [['lookL', 1], ['lookR', -1]]) $(id).addEventListener('pointerdown', (e) => { e.preventDefault(); if (app.running && !app.paused) look(dir); });
-  addEventListener('keydown', (e) => { if (e.repeat || !app.running || app.paused) return; if (e.code === 'KeyZ') look(1); else if (e.code === 'KeyV') look(-1); });
+  addEventListener('keydown', (e) => { if (e.repeat || !app.running || app.paused) return; if (e.code === 'KeyZ') look(1); else if (e.code === 'KeyC') look(-1); });
   addEventListener('blur', () => { clearTimeout(timer); app.look = 0; });
 }
 tap($('calBtn'), () => calibrate(false));
@@ -252,6 +265,7 @@ tap($('calBtn'), () => calibrate(false));
   let id = null;
   b.addEventListener('pointerdown', (e) => {
     e.preventDefault();
+    if (!manual()) return;
     id = e.pointerId;
     reach('R', 'ign', 1.0); app.reach.hold = true; app.reach.dir = eng.on ? -1 : 1;   // 引擎是開著的就是往回轉熄火，熄火的就往前轉發動
     try { b.setPointerCapture(id); } catch { /* 非必要 */ }
@@ -266,13 +280,15 @@ tap($('calBtn'), () => calibrate(false));
   const zoom = (k) => { app.orbit.dist = clamp(app.orbit.dist * k, 9, 34); };   // 最遠到看得見整個路口左右，再遠車子太小沒有意義
   const spread = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   let sx = 0, id = null, pinch = 0;
+  resetListeners.push(() => { id = null; pts.clear(); app.orbit.drag = false; });
   cv.addEventListener('pointerdown', (e) => {
-    if (!app.running) return;
+    if (!app.running || app.paused) return;
+    cv.setPointerCapture(e.pointerId);
     if (app.camMode === 1) {
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       app.orbit.drag = true;
       if (pts.size === 2) pinch = spread();
-    } else if (!tilt.active && id === null) { id = e.pointerId; sx = e.clientX; input.drag = 0; }
+    } else if (manual() && !tilt.active && id === null) { id = e.pointerId; sx = e.clientX; input.drag = 0; }
   });
   cv.addEventListener('pointermove', (e) => {
     const p = pts.get(e.pointerId);
@@ -283,9 +299,9 @@ tap($('calBtn'), () => calibrate(false));
       }
       p.x = e.clientX; p.y = e.clientY;
       if (pts.size === 2) { const s = spread(); if (pinch > 0 && s > 0) zoom(pinch / s); pinch = s; }
-    } else if (e.pointerId === id) input.drag = clamp((e.clientX - sx) / 110, -1, 1);
+    } else if (manual() && e.pointerId === id) input.drag = clamp((e.clientX - sx) / 110, -1, 1);
   });
-  for (const ev of ['pointerup', 'pointercancel']) cv.addEventListener(ev, (e) => {
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) cv.addEventListener(ev, (e) => {
     pts.delete(e.pointerId);
     if (!pts.size) app.orbit.drag = false;
     if (e.pointerId === id) { id = null; input.drag = null; }

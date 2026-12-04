@@ -2,7 +2,7 @@
 import { dims, N, CELL, XWALK, ownRoad, crossRoad, cornerR, curbBack, warp, warpH, rand, pick } from './config.js';
 import { THREE, scene, lambert, walkLeft, boxGeo } from './world.js';
 import { bg, app } from './state.js';
-import { act } from './traffic.js';
+import { act, cars } from './traffic.js';
 import { SHAPES, busShape, body, gap } from './collide.js';
 
 export const peds = [];   // { x, z, walking, ... }（格子座標）；walking = 正在馬路上
@@ -12,8 +12,8 @@ const COLORS = [0xe57373, 0x64b5f6, 0xffd54f, 0x81c784, 0xba68c8, 0xff8a65, 0x4d
 const SKINS = [0xf1c9a5, 0xe0b48f, 0xc98f6a, 0x9d6b47], HAIRS = [0x1b1612, 0x2a2018, 0x4a3524, 0x8a8a8a, 0x111111], PANTS = [0x2b3a55, 0x3a3a3f, 0x4a4338, 0x23282f];
 // 行人（不用太精致、該有的有）：軀幹、頭、頭髮、兩隻眼睛、兩條腿、兩隻手；走路時手腳前後擺（四肢是以髖、肩為軸的長方塊）。每個零件一個 InstancedMesh，顏色各自隨機
 const part = (geo, n, col = 0xffffff) => { const m = new THREE.InstancedMesh(geo, lambert(col), n); m.frustumCulled = false; m.count = 0; scene.add(m); return m; };
-const limbGeo = (w, h, d) => boxGeo([[w, h, d, 0, -h / 2, 0, 0xffffff, w * 0.45]]);   // 軸在頂端；圓角方塊（使用者：行人要有點圓弧）
-const torsoM = part(boxGeo([[0.44, 0.6, 0.25, 0, 0, 0, 0xffffff, 0.09]]), MAX), headM = part(new THREE.SphereGeometry(0.15, 10, 8), MAX), hairM = part(new THREE.SphereGeometry(0.162, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.42), MAX),
+const limbGeo = (w, h, d) => boxGeo([[w, h, d, 0, -h / 2, 0, 0xffffff, w * 0.45]], 1);   // 軸在頂端；圓角方塊（使用者：行人要有點圓弧）。2026-12-04 效能：行人一次上百個，圓角只切一刀（每塊 300 降到 108 個三角形）
+const torsoM = part(boxGeo([[0.44, 0.6, 0.25, 0, 0, 0, 0xffffff, 0.09]], 1), MAX), headM = part(new THREE.SphereGeometry(0.15, 10, 8), MAX), hairM = part(new THREE.SphereGeometry(0.162, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.42), MAX),
   eyeM = part(new THREE.SphereGeometry(0.02, 8, 6), MAX * 2, 0x14100c), legM = part(limbGeo(0.17, 0.66, 0.17), MAX * 2), armM = part(limbGeo(0.11, 0.54, 0.11), MAX * 2);
 const bodies = torsoM, heads = headM;
 const dummy = new THREE.Object3D(), tmpColor = new THREE.Color(), tmp = {};
@@ -54,7 +54,7 @@ export function resetPeds(count, rng = 220) {
   range = rng;
   const groups = new Map();   // 同一條斑馬線的人
   const n = Math.min(count, MAX);
-  for (let k = 0; k < n; k++) {
+  for (let tries = 0; tries < n * 8 && peds.length < n; tries++) {
     const i = 1 + Math.floor(rand(0, N - 1)), j = 1 + Math.floor(rand(0, N - 1));
     const u = pick([{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }]);   // 斑馬線在路口的哪一側
     // 斑馬線橫越的是沿 u 方向的那條路：half 是那條路的半寬，斑馬線中心離路口中心 c
@@ -70,13 +70,18 @@ export function resetPeds(count, rng = 220) {
       s: side * edge, dir: -side, walking: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
     };
     place(p);
+    if (Math.hypot(p.x - bg.x, p.z - bg.z) < 8 ||
+        peds.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < PED_D + 0.1) ||
+        cars.some((c) => Math.abs(c.x - p.x) < c.len / 2 + 2 && Math.abs(c.z - p.z) < c.len / 2 + 2 &&
+          gap(body(SHAPES.ped, p.x, p.z, 0), body(SHAPES[c.kind], c.x, c.z, c.h)) < 1.25)) continue;
+    const k = peds.length;
     const shirt = pick(COLORS), skin = pick(SKINS), pants = pick(PANTS);
     torsoM.setColorAt(k, tmpColor.set(shirt)); headM.setColorAt(k, tmpColor.set(skin)); hairM.setColorAt(k, tmpColor.set(pick(HAIRS)));
     for (const q of [0, 1]) { legM.setColorAt(k * 2 + q, tmpColor.set(pants)); armM.setColorAt(k * 2 + q, tmpColor.set(shirt)); }
     p.ph = rand(0, 6.28);
     peds.push(p); grp.push(p);
   }
-  torsoM.count = headM.count = hairM.count = n; legM.count = armM.count = eyeM.count = n * 2;
+  torsoM.count = headM.count = hairM.count = peds.length; legM.count = armM.count = eyeM.count = peds.length * 2;
   for (const m of [torsoM, headM, hairM, legM, armM]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
   updatePeds(0);
 }

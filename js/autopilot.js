@@ -1,8 +1,25 @@
 // 自動駕駛（目前只有測試用，掛在主控台的 __sim.ap；之後要做成遊戲功能）：沿一串場地座標的點走，前進或倒車
 // 不經過引擎：每格直接設車速，只用 input.drag 轉向（純追蹤）。用法與限制見 .agents/memory/reference-autopilot.md
-import { dims, rpmPerMs } from './config.js';
+import { clamp, dims, rpmPerMs } from './config.js';
 import { setGear } from './engine.js';
+import { resetDrivingInput } from './input.js';
+import { toast } from './ui.js';
 import * as M from './school.js';
+
+// 找距離最近、行進方向相符的路段，避免接手時追到彎道另一側。
+function entryIndex(points, x, z, h, dir, from, tolerance, alignment) {
+  const fx = Math.sin(h) * dir, fz = Math.cos(h) * dir;
+  let idx = -1, best = tolerance;
+  for (let k = from; k < points.length - 1; k++) {
+    const [px, pz] = points[k], dx = points[k + 1][0] - px, dz = points[k + 1][1] - pz;
+    const length = Math.hypot(dx, dz);
+    if (length < 1e-6 || dx * fx + dz * fz < length * alignment) continue;
+    const t = clamp(((x - px) * dx + (z - pz) * dz) / (length * length), 0, 1);
+    const gap = Math.hypot(x - px - dx * t, z - pz - dz * t);
+    if (gap < best) { best = gap; idx = k; }
+  }
+  return idx;
+}
 
 export function installAutopilot(s) {
   const PI = Math.PI;
@@ -16,26 +33,62 @@ export function installAutopilot(s) {
     pace: 0,   // 每格等幾毫秒：16 就是真實時間（每秒 60 格），0 是直接算完
     fsdOn: false, fsdStop: false,
     // FSD 按鈕：從目前進行到的項目開始自動開（照真實時間）；再按一次就關掉，把車交還給玩家
-    resetFsd() { this.gen = (this.gen || 0) + 1; this.timeScale = 1; this.fsdOn = false; this.fsdStop = false; this.fsdSave = null; this.fsdResume = null; this.fsdSkip = 0; this.stage = 0; this.stepNo = 0; this.curStep = 0; this.curLen = 0; this.curIdx = 0; this.gearOverride = null; this.shiftT = 0; this.noGas = false; this.pace = 0; this.clk = 0; this.lastDir = 0; s.app.fsdRunning = false; s.app.fsdPause = false; window.__apOwnT = 0; s.input.drag = null; s.input.gas = 0; s.input.brake = 0; s.input.clutch = 0; document.getElementById('fsdBtn')?.classList.remove('on'); { const sp = document.getElementById('fsdSpd'); if (sp) sp.hidden = true; } },   // 換關卡時全部歸零：舊的這一輪由 gen 讓它在下一個檢查點結束（不再動遊戲狀態），畫面與輸入這裡先清乾淨
+    resetFsd() { this.gen = (this.gen || 0) + 1; this.timeScale = 1; this.fsdOn = false; this.fsdStop = false; this.fsdSave = null; this.fsdResume = null; this.fsdSkip = 0; this.stage = 0; this.stepNo = 0; this.curStep = 0; this.curLen = 0; this.curIdx = 0; this.activePath = null; this.gearOverride = null; this.shiftT = 0; this.noGas = false; this.pace = 0; this.clk = 0; this.lastDir = 0; s.app.fsdRunning = false; s.app.fsdPause = false; window.__apOwnT = 0; s.input.drag = null; s.input.gas = 0; s.input.brake = 0; s.input.clutch = 0; document.getElementById('fsdBtn')?.classList.remove('on'); { const sp = document.getElementById('fsdSpd'); if (sp) sp.hidden = true; } },   // 換關卡時全部歸零：舊的這一輪由 gen 讓它在下一個檢查點結束（不再動遊戲狀態），畫面與輸入這裡先清乾淨
     fsdToggle() { if (this.fsdOn) { if (this.fsdStop) this.stopT = 9999; else { this.fsdStop = true; this.stopT = 0; } return; } this.fsdRun(); },   // 已經在煞車停下來的時候再按一次：立刻交還（使用者：FSD 有時候關不掉）
     stopT: 0,
     async fsdRun() {
-      const btn = document.getElementById('fsdBtn'); if (!s.app.running || s.app.paused || s.school.done) return;
-      s.app.fsdRunning = true; this.stage = 0; this.curStep = 0; this.curLen = 0; this.curIdx = 0; this.fsdSkip = 0; this.lastT = s.school.time; this.fsdOn = true; this.fsdStop = false;   /* 先清掉上一次的進度（不然在起步階段就暫停，存到的是舊的項目與動作編號，繼續後整段被略過只會直走） */ this.pace = 1; btn.classList.add('on'); { this.timeScale = 1; const sp = document.getElementById('fsdSpd'); if (sp) { sp.hidden = false; sp.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.s === '1')); } }   // 每次開啟都回到 1 倍（使用者） this.gearOverride = null; this.out = []; this.hits = []; this.lastDir = 0; this.shiftT = 0;
+      const btn = document.getElementById('fsdBtn'); if (!s.app.running || !s.app.school || s.app.paused || s.school.done || this.runGen !== undefined) return;
+      resetDrivingInput(); this.activePath = null;
+      s.app.fsdRunning = true; this.stage = 0; this.curStep = 0; this.curLen = 0; this.curIdx = 0; this.fsdSkip = 0; this.lastT = s.school.time; this.fsdOn = true; this.fsdStop = false;   /* 先清掉上一次的進度（不然在起步階段就暫停，存到的是舊的項目與動作編號，繼續後整段被略過只會直走） */ this.pace = 1; btn.classList.add('on'); { this.timeScale = 1; const sp = document.getElementById('fsdSpd'); if (sp) { sp.hidden = false; sp.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.s === '1')); } }   // 每次開啟都回到 1 倍（使用者）
+      this.gearOverride = null; this.noGas = false; this.out = []; this.hits = []; this.lastDir = 0; this.shiftT = 0;
       this.runGen = this.gen = this.gen || 0; let aborted = false;   // 換關卡（resetFsd）時 gen 加一，舊的這一輪在下一次 steps 就丟 fsd-abort 結束，不會接著在新關卡裡亂開（使用者：開著 FSD 換關卡會有問題）
       try {
         const c = s.school.cur, stages = ['runS', 'runPark', 'runAlley', 'runGarage', 'runSouthGear', 'runFinish'];
         let st = c === 0 ? 0 : c <= 3 ? c : c <= 8 ? 4 : 5, skip = 0;
-        const sv = this.fsdSave; this.fsdResume = null; if (sv && sv.cur === c && sv.time <= s.school.time) { st = sv.stage; skip = sv.step; this.fsdResume = { len: sv.len, idx: sv.idx, stage: sv.stage, step: sv.step }; }   // 暫停後項目沒變：接著上次停的那個動作繼續（不然從這個項目的開頭）
+        const sv = this.fsdSave;
+        this.fsdResume = null;
+        if (sv && sv.cur === c) {
+          const { x, z, h, path } = sv, b = s.bus;
+          const displacement = Math.hypot(b.x - x, b.z - z), alignment = Math.cos(b.h - h);
+          if (sv.blocked && path?.parking && displacement < 0.2 && alignment > 0.99) throw 'garage-align';
+          const moved = sv.blocked || displacement > 0.35 || alignment < 0.985;
+          let idx = sv.idx;
+          if (moved) {
+            const rx = b.x - s.OX + Math.sin(b.h) * (path?.off ?? 0);
+            const rz = b.z - s.OZ + Math.cos(b.h) * (path?.off ?? 0);
+            idx = path ? entryIndex(path.points, rx, rz, b.h, path.dir, path.parking ? 0 : Math.max(0, sv.idx - 24),
+              path.parking ? 0.8 : 1.7, path.parking ? 0.88 : 0.82) : -1;
+            if (idx < 0) {
+              if (path?.parking) throw 'garage-align';
+              toast('離開示範路線，請回到原路線再開啟 FSD', 'bad'); return;
+            }
+          }
+          st = sv.stage; skip = sv.step; this.fsdResume = { ...sv, idx, moved };
+        }   // 暫停後項目沒變：接著上次停的那個動作繼續（不然從這個項目的開頭）
         this.fsdSave = null; if (!this.fsdResume) this.lpDec = undefined;   // 暫停後繼續沿用先前「有沒有在紅綠燈停」的決定
-        if (st === 0 && skip === 0 && Math.abs(s.bus.v) < 0.05) {   // 還沒起步（什麼都沒做也要能開）：發動、放手煞車、先打左燈等一下再起步（起駛前一定要打方向燈）
+        if ((!sv || !sv.path && sv.stage === 0 && sv.step === 0) && c === 0 && Math.abs(s.bus.v) < 0.05 && Math.hypot(s.bus.x - s.OX - M.START.x, s.bus.z - s.OZ - M.START.z) < 0.5) {   // 還沒起步（什麼都沒做也要能開）：發動、放手煞車、先打左燈等一下再起步（起駛前一定要打方向燈）
           if (!s.eng.on) { s.eng.on = true; s.eng.rpm = 600; }
           s.bus.hand = false; s.input.clutch = 1; s.input.gas = 0; s.input.brake = 0; await this.steps(10); this.sig('L'); await this.steps(30); s.bus.v = 0.6; await this.steps(40);
         }
         for (let q = st; q < stages.length; q++) { this.stage = q; this.stepNo = 0; this.curStep = 0; this.fsdSkip = q === st ? skip : 0; await this[stages[q]](); }
-      } catch (e) { if (e === 'fsd-abort') aborted = true; else if (e !== 'fsd-stop') throw e; else { s.app.fsdPause = true; if (Math.abs(s.bus.pitch) > 0.03) s.bus.hand = true; this.fsdSave = { stage: this.stage, step: this.curStep, cur: s.school.cur, time: s.school.time, len: this.curLen, idx: this.curIdx }; } }
+      } catch (e) {
+        if (e === 'fsd-abort') aborted = true;
+        else if (e === 'fsd-stop' || e === 'fsd-blocked' || e === 'garage-align') {
+          const b = s.bus, blocked = e !== 'fsd-stop';
+          s.app.fsdPause = true;
+          if (blocked) {
+            b.v = 0;
+            b.hand = true;
+            const garage = e === 'garage-align' || this.activePath?.parking;
+            toast(garage ? 'FSD 已停車。請手動拉直車身，回到入庫路線再開啟' : 'FSD 無法通過，已停車。請手動移到有空間的位置', 'bad');
+          } else if (Math.abs(b.pitch) > 0.03) b.hand = true;
+          if (this.activePath || e === 'fsd-stop') {
+            this.fsdSave = { stage: this.stage, step: this.curStep, cur: s.school.cur, len: this.curLen, idx: this.curIdx, path: this.activePath, x: b.x, z: b.z, h: b.h, blocked };
+          }
+        } else throw e;
+      }
       finally { if (aborted) { this.runGen = undefined; return; }   // 被換關卡中止的：不要動新關卡的狀態
-        this.runGen = undefined; s.app.fsdRunning = false; this.fsdOn = false; this.fsdSkip = 0; this.pace = 0; this.gearOverride = null; btn.classList.remove('on'); { const sp = document.getElementById('fsdSpd'); if (sp) sp.hidden = true; this.timeScale = 1; } window.__apOwnT = 0; s.input.drag = null; s.input.gas = 0; s.input.brake = 0; { const g = s.eng.gear, vv = Math.abs(s.bus.v); if (vv < 0.5) s.bus.v = 0; s.input.clutch = g !== 'N' && g !== 'R' && Math.abs(s.bus.v) * rpmPerMs(g) < 700 ? 1 : 0; } }   // 還在慢慢滑的話也踩著離合器（放開的話車一慢下來、轉速掉到怠速以下就熄火；使用者：FSD 在曲線停住時會熄火）   // 太慢的話離合器先踩著（放開會熄火），夠快就放開（不要一直踩著）   // 交還給玩家：車還在動就先踩著煞車
+        this.runGen = undefined; s.app.fsdRunning = false; this.fsdOn = false; this.fsdSkip = 0; this.pace = 0; this.gearOverride = null; btn.classList.remove('on'); { const sp = document.getElementById('fsdSpd'); if (sp) sp.hidden = true; this.timeScale = 1; } window.__apOwnT = 0; s.input.drag = null; s.input.gas = 0; s.input.brake = 0; { const g = s.eng.gear, vv = Math.abs(s.bus.v); if (vv < 0.5) s.bus.v = 0; s.input.clutch = g !== 'N' && Math.abs(s.bus.v) * rpmPerMs(g) < 700 ? 1 : 0; } }   // 還在慢慢滑的話也踩著離合器（放開的話車一慢下來、轉速掉到怠速以下就熄火；使用者：FSD 在曲線停住時會熄火）   // 太慢的話離合器先踩著（放開會熄火），夠快就放開（不要一直踩著）   // 交還給玩家：車還在動就先踩著煞車
     },
     chk() { if (this.runGen !== undefined && this.runGen !== this.gen) throw 'fsd-abort'; },   // 換過關卡（resetFsd）了：舊的這一輪在任何會動到遊戲狀態的地方之前都要先檢查，一發現就結束
     async steps(n) {
@@ -67,7 +120,7 @@ export function installAutopilot(s) {
     // 設定離合器、油門、檔位（換檔時先踩離合器、入檔、再放開），引擎轉速由引擎自己算（檔位與車速對得上，轉速就合理）
     gearOverride: null, noGas: false,   // 要強制用某個檔位（換檔測試、坡道）；null 是依車速自動選
     shiftT: 0, shiftTo: null,
-    hud(dir, speed) {
+    hud(dir, speed, throttle = true) {
       this.chk();
       const b = s.bus, e = s.eng, i = s.input, v = Math.abs(b.v);
       if (!e.on) { e.on = true; e.rpm = 700; }   // 萬一熄火就重新發動（不讓示範中斷）
@@ -82,17 +135,17 @@ export function installAutopilot(s) {
       } else {
         if (this.shiftT === 0 && i.brake === 1 && !this.braking) i.brake = 0;
         { const tg = v < 0.35 ? 1 : v < 1.2 ? 0.5 : 0; i.clutch += Math.max(v >= 1.3 ? -0.03 : -0.006, Math.min(0.15, tg - i.clutch));   /* 2026-12-02 使用者：不需要踩離合器的地方不要踩。車速到 1.3 m/s（1 檔約 800 轉）以上離合器就不用再半踩，快一點抬起來（原本一律 −0.006，起步後要 2 秒多才放完，直線上看起來一直踩著） */ if (i.clutch < 0.005) i.clutch = 0; }   // 起步先踩著、離合器慢慢放（每格最多抬 0.006，約 2.8 秒從踩到底抬到底，踏板看得出來在慢慢抬；要踩下去時才快）；離合器還踩著（> 0.3）時不踩油門，只有換檔以外要等離合器抬到咬合點才給油（使用者：踩油門時不會同時踩離合器）
-        i.gas = i.clutch > 0.3 ? 0 : Math.max(0.15, Math.min(0.7, 0.14 + 0.1 * v + 0.12 * Math.max(0, speed - v)));
+        i.gas = !throttle || i.clutch > 0.3 ? 0 : Math.max(0.15, Math.min(0.7, 0.14 + 0.1 * v + 0.12 * Math.max(0, speed - v)));
         if (dir > 0 && b.pitch < -0.03) i.gas = 0;   // 下坡不踩油門（使用者）
         if (this.noGas && v > 0.8) i.gas = 0;   // 換到 3 檔之後、上坡起步放開離合器之後都不用再踩油門（使用者）
       }
     },
     idle(n) { const k = this.stepNo++; if (k < this.fsdSkip) return Promise.resolve(); this.curStep = k; return this.steps(n); },
-    async waitGreen() { const k = this.stepNo++; if (k < this.fsdSkip) return; this.curStep = k; for (let q = 0; q < 6000 && !(s.school.light === 'g' && s.school.lightSec >= 8); q++) { this.chk(); s.input.brake = 1; await this.steps(10); } },
+    async waitGreen() { const k = this.stepNo++; if (k < this.fsdSkip) return; this.curStep = k; s.input.clutch = 1; s.input.gas = 0; for (let q = 0; q < 6000 && !(s.school.light === 'g' && s.school.lightSec >= 8); q++) { this.chk(); s.input.brake = 1; await this.steps(10); } },
     southD: 0, timeScale: 1, lastT: 0, curLen: 0, curIdx: 0, fsdResume: null, stepNo: 0, fsdSkip: 0, curStep: 0, fsdSave: null, stage: 0,
     cont: true,   // 連續開：每一段走完不煞車停下來（使用者：各項目中間不要暫停）；只有換方向（前進↔倒車）與項目要求停妥時才煞車
     lastDir: 0,
-    async follow(path, dir = 1, speed = 1.5, Ld = 3, off = 0, maxSteps = 6000, until = null, cbs = null) {   // cbs：[[點, 函式]]，追蹤點過了那一點就呼叫一次（例如中途打燈，不用把路線切成兩段；2026-12-02）   // until：追蹤點過了這一點就結束（路線後面照樣拿來看前方，方向盤不會在分段的地方先回正再猛打；2026-12-02）
+    async follow(path, dir = 1, speed = 1.5, Ld = 3, off = 0, maxSteps = 6000, until = null, cbs = null, { throttle = true, parking = false } = {}) {   // cbs：[[點, 函式]]，追蹤點過了那一點就呼叫一次（例如中途打燈，不用把路線切成兩段；2026-12-02）   // until：追蹤點過了這一點就結束（路線後面照樣拿來看前方，方向盤不會在分段的地方先回正再猛打；2026-12-02）
       const stepK = this.stepNo++;   // 每一個動作（follow、wait、idle、waitGreen）編一個號，FSD 暫停後照編號接著做：前面的略過、停住的那一個從車子目前的位置重做
       if (stepK < this.fsdSkip) { this.lastDir = dir; return; }
       this.curStep = stepK;
@@ -100,13 +153,23 @@ export function installAutopilot(s) {
       this.curDir = dir; if (rs) this.lastDir = dir;   // 從暫停點接著走：方向沒變，不用再停一次（不然會在曲線進退中間多停一次被扣分）
       if (this.cont && this.lastDir && this.lastDir !== dir) await this._wait(45);   // 前進換倒車（或反過來）一定要先停   /* 2026-12-02 停下來時方向盤維持原來的角度（原本先回正，路邊停車駛出時方向盤回正再往左打；使用者：出來直接到那個位置） */
       this.lastDir = dir;
-      this.chk(); const P = this.dense(path); let idx = 0, n = 0;
+      this.chk();
+      const P = rs?.path?.points ?? this.dense(path);
+      let idx = 0, n = 0, bestGap = Infinity, lastProgress = 0, progressIdx = -1;
+      this.activePath = { points: P, off, dir, parking };
       {   // 起點：車子如果已經在路線前段的某處（例如停在坡上再起步），從最近的點開始追，不然永遠追不到、走不完
         const b0 = s.bus, rx = b0.x - s.OX + Math.sin(b0.h) * off, rz = b0.z - s.OZ + Math.cos(b0.h) * off;
         if (rs && rs.len === P.length) idx = Math.max(0, rs.idx - 2);   // 路線一樣：從暫停時追到的那個點接著追
+        else if (this.fsdOn && parking) {
+          const entry = entryIndex(P, rx, rz, b0.h, dir, 0, 0.8, 0.88);
+          this.curLen = P.length; this.curIdx = idx;
+          if (entry < 0) throw 'garage-align';
+          idx = entry;
+        }
         else { let best = 1e9; for (let k = 0; k < Math.max(2, Math.floor(P.length * 0.3)); k++) { const d = Math.hypot(P[k][0] - rx, P[k][1] - rz); if (d < best) { best = d; idx = k; } } }
       }
-      this.curLen = P.length;
+      this.curLen = P.length; this.curIdx = idx;
+      if (this.fsdOn) s.bus.hand = false;
       while (n++ < maxSteps) {
         this.curIdx = idx;
         const b = s.bus, fx = Math.sin(b.h), fz = Math.cos(b.h), x = b.x - s.OX + fx * off, z = b.z - s.OZ + fz * off;
@@ -122,13 +185,27 @@ export function installAutopilot(s) {
         if (idx === P.length - 1 && (d < 0.5 || (dx * fx + dz * fz) * dir < 0.3)) break;
         const l = dx * fz - dz * fx, delta = Math.atan(2 * dims.wb * (-l) / (d * d));
         s.input.drag = Math.sign(delta) * Math.min(1, (Math.abs(delta) * (1 + speed * 0.045) / 0.85) ** (1 / 1.15));
+        if (this.fsdOn) {
+          if (idx !== progressIdx || d < bestGap - 0.12) { progressIdx = idx; bestGap = d; lastProgress = n; }
+          if (n - lastProgress > 165) throw 'fsd-blocked';
+          if (parking && (n === 1 || n % 4 === 0)) {
+            // 使用目前方向盤到目標之間的轉角，預看約 15 公分的行程。
+            const steer = b.steerFrac + clamp(s.input.drag - b.steerFrac, -0.36, 0.36);
+            const travel = dir * 0.15;
+            const yaw = b.h - travel * Math.tan(Math.sign(steer) * Math.abs(steer) ** 1.15 * 0.85) / dims.wb;
+            if (M.garagePathBlocked(b.x + Math.sin(yaw) * travel, b.z + Math.cos(yaw) * travel, yaw)) throw 'fsd-blocked';
+          }
+        }
         { const vn = Math.abs(b.v); if (this.fsdStop) b.v = dir * Math.max(0, vn - 0.03); else if (this.shiftT <= 0) b.v = dir * (vn > speed ? Math.max(speed, vn - 0.05) : Math.min(speed, Math.max(vn, 0.5) + 0.03)); }   // 車速慢慢加、慢慢減（不是瞬間跳到目標）
-        this.hud(dir, speed); const before = s.school.log.length; await this.steps(1);
+        this.hud(dir, speed, throttle); const before = s.school.log.length; await this.steps(1);
+        if (this.fsdOn && b.obstructed) throw 'fsd-blocked';
         if (s.school.log.length > before) this.hits.push([s.school.log.at(-1).text, +(b.x - s.OX).toFixed(1), +(b.z - s.OZ).toFixed(1)]);
       }
+      if (this.fsdOn && n > maxSteps) throw 'fsd-blocked';
+      this.activePath = null;
       if (!this.cont) { s.input.brake = 1; s.bus.v = 0; s.input.drag = 0; await this.steps(50); s.input.brake = 0; }
     },
-    bxA: 8, bxS: 4, bxLd: 4, parkLd: 6, alleyLd: 4, garageLd: 1.0, garDz: 0, garR: 5, garN: 0, outR: 4.3, outN: 0, revDx: 0.6, alleyDx: -0.3, alleyDz: 0.8, sRd: 0, sX0: 0, sRevLz: 0.6, sRevX: 14,   // 第一關倒退出來往右靠多少、曲巷出口往右靠多少（公尺）
+    bxA: 8, bxS: 4, bxLd: 4, parkLd: 6, alleyLd: 4, garageLd: 1.0, garDz: 0, garR: 5, garN: 0, outR: 4.65, outN: 0.25, revDx: 0.6, alleyDx: -0.3, alleyDz: 0.8, sRd: 0, sX0: 0, sRevLz: 0.6, sRevX: 14,   // 第一關倒退出來往右靠多少、曲巷出口往右靠多少（公尺）
     // 沿車道中線走的路線，離某一邊白線不到 need 公尺的地方往另一邊挪（2026-12-01 曲線進退入口下面的安全島往車道伸、教練車加長後，沿中線走車身右側會擦到）
     // 沿車道中線的路線改成走兩條白線的正中間（2026-12-01 南端內線往車道收、外線平移之後，中線不在兩條白線中間）
     mid(path, wOf = () => 1) { const C = M.CENTER, L = M.LAYOUT; const sh = path.map(([x, z]) => { const c = C.reduce((b, q) => ((q[0] - x) ** 2 + (q[1] - z) ** 2 < (b[0] - x) ** 2 + (b[1] - z) ** 2 ? q : b)), d = ((L.LW.get(c) ?? 1.75) - (L.RW.get(c) ?? 1.75)) / 2; return [Math.cos(c[2]) * d, -Math.sin(c[2]) * d]; });
@@ -232,12 +309,17 @@ export function installAutopilot(s) {
       this.sig('R');   // 倒車進去之前要打右燈
       // 2026-12-01 照車庫位置與車長算（原本座標照舊車道與 9.2 公尺的車寫死）：從車道中線（後軸）倒車、半徑 GR 轉 90 度進車庫，停在車尾離後牆 0.3
       const GR = this.garR, xs = L.XA2, xe = g.x1 - 0.2 + dims.zr;   // 車尾離後牆 0.3，車頭才在白線內 0.75 以上（判定 nosePast）
-      await this.follow([[xs, gz - GR - 1 - this.garDz], [xs, gz - GR + this.garN], ...A([xs + GR, gz - GR + this.garN], GR, PI, PI / 2), [xs + GR + 1, gz + this.garN * 0.5], [xe + 0.15, gz]], -1, 1.2, this.garageLd, 0); await this.wait(60); this.mark('garage-in');   /* 終點多給 0.15（試過 0.3 會退到黑管正上方）：追蹤到終點前會早一點停（2026-12-02 車庫縮短 0.25 後車頭差一點過不了白線） */   // 車頭要退到過了車庫口的白線（車庫長 10.5、車長 9.2，後面只剩一點點空間） this.mark('garage-in');
+      await this.follow([[xs, gz - GR - 1 - this.garDz], [xs, gz - GR + this.garN], ...A([xs + GR, gz - GR + this.garN], GR, PI, PI / 2), [xs + GR + 1, gz + this.garN * 0.5], [xe + 0.15, gz]], -1, 1.2, this.garageLd, 0, 6000, null, null, { parking: true }); await this.wait(60); this.mark('garage-in');   /* 終點多給 0.15（試過 0.3 會退到黑管正上方）：追蹤到終點前會早一點停（2026-12-02 車庫縮短 0.25 後車頭差一點過不了白線） */   // 車頭要退到過了車庫口的白線（車庫長 10.5、車長 9.2，後面只剩一點點空間） this.mark('garage-in');
     },
     async runGarageOut() {
       const { L, A } = this.P, g = L.GARAGE, gz = (g.z0 + g.z1) / 2;
       const xa = L.XA2, OR = this.outR, xe = g.x1 - 0.2 + dims.zr, gn = gz + this.outN;
-      this.sig('R'); await this.follow([[xe, gz], [xe - 2, gn], [xa + OR, gn], ...A([xa + OR, gn - OR], OR, PI / 2, PI), [xa + 0.2, gn - OR - 2], [xa, gn - OR - 4], [xa, gz - OR - 6], [xa, gz - OR - 9]], 1, 1.5, 3, 0);   /* garDz：倒車入庫前多往前開幾公尺再倒（2026-12-02 使用者：再往前一點才轉彎，輪子不會壓到口子的黑管） */   /* 多直走 3 公尺擺正再接南端（2026-12-02 接頭會急打） */ this.mark('garage-out');   // 往前開到離車庫口遠一點再轉（使用者：太早轉會碰到右邊黑管） this.mark('garage-out');
+      // 一檔用怠速出庫，出門後再轉。保留出彎的直線，把車身擺正再接南端。
+      this.sig('R');
+      await this.follow([[xe, gz], [xe - 2, gn], [xa + OR, gn], ...A([xa + OR, gn - OR], OR, PI / 2, PI),
+        [xa + 0.2, gn - OR - 2], [xa, gn - OR - 4], [xa, gz - OR - 6], [xa, gz - OR - 9]],
+        1, 1.0, 2.8, 0, 6000, null, null, { throttle: false, parking: true });
+      this.mark('garage-out');
     },
     // 南端右彎與半圓 → 直線換檔（連續換兩個檔位）→ 狹橋 → 紅綠燈
     async runSouthGear() {

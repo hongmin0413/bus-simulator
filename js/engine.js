@@ -68,16 +68,16 @@ export const canShift = (g) => app.running && !shiftBlock(g);
 export function shift(g) {
   if (!app.running || g === eng.gear) return;
   const why = shiftBlock(g);
-  if (why) { toast(why, 'bad'); sfx.grind(); return; }
+  if (why) { toast(why, 'bad'); return; }
   setGear(g);
   sfx.shift();
 }
 
 // 推進引擎與離合器，回傳引擎經離合器傳到車輪的加速度 (m/s²)
 export function updateEngine(dt) {
-  eng.thr += clamp(input.gas - eng.thr, -6 * dt, 4 * dt);
+  eng.thr += clamp((input.gas - eng.thr) * Math.min(1, dt * 8), -6 * dt, 4 * dt);
   const g = eng.gear, dir = g === 'R' ? -1 : 1;
-  if (input.clutchSlow) {
+  if (input.clutchSlow && !app.fsdRunning) {
     // 鍵盤：按下約 0.2 秒踩到底；放開時自動幫忙做半離合——
     // 還沒接合前放得快，進入接合區後看轉速差慢慢放，引擎快被拖熄火就先停住不放，轉速接上了再整個放開
     let down = 3;
@@ -92,7 +92,7 @@ export function updateEngine(dt) {
     // 等放開煞車車子開始走，再繼續放完。這是坡道起步的正常做法，不踩煞車車會先往下滑
     const uphill = g === '1' && bus.pitch > 0.02;
     const canStart = (g === '1' || g === '2' || g === 'R') && (uphill || (!bus.hand && input.brake < 0.1));
-    const assist = eng.on && g !== 'N' && (moving ? !bus.hand : canStart);
+    const assist = eng.on && !bus.obstructed && g !== 'N' && (moving ? !bus.hand : canStart);
     if (assist && eng.clutch <= CLUTCH_BITE + 0.02 && eng.clutch > CLUTCH_BITE - CLUTCH_RANGE) {
       const slip = Math.abs(eng.rpm - wheelRpm);
       down = slip < 80 ? 2 : eng.rpm < 570 ? 0 : 0.3;
@@ -116,8 +116,8 @@ export function updateEngine(dt) {
     if (eng.on) {
       // 大型柴油引擎的扭力：1000~1500 rpm 最大，往上越轉越沒力，所以該在 1700 rpm 左右升檔
       const curve = clamp(rpm < 1000 ? 0.65 + 0.35 * (rpm - 300) / 700 : rpm > 1500 ? 1 - (rpm - 1500) / 900 * 0.5 : 1, 0, 1);
-      // 油門踏板不是線性的：柴油引擎踩一半就有大約七成半的力，後半段才是慢慢加到滿
-      const gas = rpm > REDLINE ? 0 : (1 - (1 - eng.thr) ** 2) * curve;
+      // 淺踩時漸進給力，踏板到底才用完整的扭力曲線。
+      const gas = rpm > REDLINE ? 0 : eng.thr * (1 + 0.5 * (1 - eng.thr)) * curve;
       // 怠速控制：轉速一低於怠速就補油，補到上限為止。所以在平路上不踩油門、離合器放開，
       // 不管幾檔車都會維持怠速前進（真實的柴油大客車就是這樣）；爬坡、起步太急、或拖到上限還不夠時才會熄火
       const idleGov = clamp((IDLE + 10 - rpm) / 60, 0, 1) * lowTorque(rpm);

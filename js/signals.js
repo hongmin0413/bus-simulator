@@ -1,7 +1,9 @@
 // 手煞車、方向燈、雙黃燈
 import { bus, app } from './state.js';
-import { angDiff } from './config.js';
+import { angDiff, SIGNAL_PERIOD } from './config.js';
 import { sfx } from './audio.js';
+
+const BLINK_INTERVAL = SIGNAL_PERIOD / 2;
 
 let prevH = 0, blinkT = 0, turned = false, swing = 0, peak = 0, swingMax = 0, straightT = 0;   // peak：轉彎中方向盤往打燈那一側最大轉到多少   // swing：打燈之後，車頭往打燈那一側累積轉了多少（弧度）
 
@@ -12,13 +14,14 @@ export const lampOn = (side) => bus.blink && (bus.hazard || bus.signal === side)
 
 function restart() {
   blinkT = 0;
+  const wasOn = bus.blink;
   bus.blink = bus.hazard || !!bus.signal;
-  if (bus.blink) sfx.tick(true);
+  if (bus.blink !== wasOn) sfx.tick(bus.blink);
 }
 export function toggleHand() {
   if (!app.running) return;
   bus.hand = !bus.hand;
-  if (bus.hand) sfx.air(0.7, 0.2);   // 拉起手煞車：彈簧煞車氣室把氣排掉，很大的一聲「噗嘶——」   // 放開時的洩氣聲由 bus.js 處理
+  sfx.parkingBrake(bus.hand);   // 拉起手煞車是彈簧煞車氣室排氣，放開時只有較短的閥門聲。
 }
 export function setSignal(side) {
   if (!app.running) return;
@@ -56,7 +59,11 @@ export function updateSignals(dt) {
     }
   }
   prevH = bus.h;
-  if (!bus.hazard && !bus.signal) { bus.blink = false; return; }
+  if (!bus.hazard && !bus.signal) {
+    if (bus.blink) sfx.tick(false);
+    bus.blink = false;
+    return;
+  }
   blinkT += dt;
-  if (blinkT >= 0.38) { blinkT = 0; bus.blink = !bus.blink; sfx.tick(bus.blink); }
+  if (blinkT >= BLINK_INTERVAL) { blinkT -= BLINK_INTERVAL; bus.blink = !bus.blink; sfx.tick(bus.blink); }
 }

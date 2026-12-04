@@ -8,8 +8,11 @@ import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, winMatIn, mir
 // 原點在後軸中心。區域 +z 為車頭，+x 為左側（駕駛座），-x 為右側（車門）。zr / zf 是車尾與車頭的 z 座標
 export const CITY = { zr: -3.3, zf: 8.7, wb: 6, sign: '2 市區環線', paint: 0xf4f4f0, stripe: 0xf4f4f0, band: 0xee7a22, skirt: 0xee7a22, citySeat: 0x2f55a0 };   // 座椅藍色（使用者給的低地板公車車內照片：一般座椅藍、優先座紅）   // 橘色柴油款（使用者：有些 307 比較橘）：白車頂與白色細帶，窗下與裙邊是大片橘色   // 市區公車照台北客運 307 的外觀：白底、下半橘色飄帶（stripe）、淺灰裙邊（使用者；照片在 .agents/memory/images/driving-school/307公車）
 export const SCHOOL_BUS = { zr: -2.9, zf: 7.3, wb: 5.0,   /* 2026-12-01 加長：照片上的教練車是 36 人座、總重 13.5 噸的甲類大客車，約 10～10.5 公尺；原本 9.2（−2.6～6.6、軸距 4.4） */ sign: '駕訓班', paint: 0xe3a41a, band: 0xe3a41a, skirt: 0x0f7f6a, stripes: true, oneDoor: true };
-// 左右後照鏡的拍攝點與瞄準點（view.js 的 HUD 後照鏡用；座標規則見 view.js 的 local：z ≥ 0 從車頭算、z < 0 從車尾算）。車上鏡子模型的角度也照它算
-export const MIR_VIEW = { L: { pos: [1.95, 2.08, 9.6], look: [1.92, -3.9, -18.3] }, R: { pos: [-1.95, 2.15, 9.8], look: [-1.92, -3.9, -18.3] } };
+// 對照教練車的鏡面：路面占大半、天空在上緣，車身沿內側收進去。
+const SIDE_MIRROR_VIEW = {
+  L: { direction: [0.071, -0.345, -1], fov: 46 },
+  R: { direction: [-0.043, -0.385, -1], fov: 48 },
+};
 export const WIPER_REST = -1.45, WIPER_SWEEP = 1.75;
 export const PEDAL_REST = 0.8, PEDAL_TRAVEL = 0.35;   // 踏板沒踩時往前斜的角度、踩到底再往前倒多少（弧度）   // 雨刷橫躺的角度、一次擺多少（弧度）
 const TRIM = 0x2b3038, DARK = 0x14171c, RIM = 0x3a4049, GREY = 0x6b727c, YELLOW = 0xf2c200, ARCH = 0x101317, WINDOW = 0x1a2733, PLATE = 0xf5f5f5;
@@ -146,14 +149,18 @@ export function buildBus(spec, opts = {}) {
         // 行李區是放行李的平台，人不站上去（頭會頂到車頂；使用者）：那 4 個站位改站在行李區旁邊的走道地板上（前段走道多排幾排，見下面）
       }
     }
-    // ② 面對左右的博愛座（紅色、橫向靠牆，兩側各兩個）＋它們後面的白色擋板（擋板垂直於走道方向、在博愛座旁邊，上緣不鏽鋼扶手；使用者）
+    // ② 橫向博愛座朝走道，右側中門前有三座。後方博愛座的前緣左右各設一塊隔板。
     for (const sx of [1, -1]) {
-      for (const z of [4.55, 3.95]) {
+      for (const z of sx < 0 ? [4.95, 4.40, 3.85] : [4.55, 3.95]) {
         E.push([SW, 0.1, 0.5, sx * 0.97, FL + 0.05, z, RED, 0.04], [0.08, 0.42, 0.5, sx * 1.12, FL + 0.3, z, RED, 0.04]);
         fp('side', sx > 0 ? 0.74 : -1.2, sx > 0 ? 1.2 : -0.74, z - 0.25, z + 0.25);
         seatPos.push([sx * 0.93, z, FL, -sx]);   // 前面的博愛座也可以坐，朝走道
       }
-      E.push([0.45, 0.8, 0.03, sx * 0.965, FL + 0.45, 3.62, PAN, 0.012], [0.45, 0.035, 0.035, sx * 0.965, FL + 0.87, 3.62, STEEL, 0.017]);   // 2026-12-03 使用者：擋板寬改一半（0.45，只擋到博愛座的深度 x 0.74～1.19）、高 0.8（下緣仍離地 5 公分），上緣扶手跟著降   /* 2026-12-01 地板降 0.2 後擋板藏到車窗下緣後面、車外看不到，加高 0.2 回原本離地高度（使用者） */
+      const panelWidth = 0.46 + SW, panelZ = TIERS[0].z + 0.29;
+      const panelX = sx * 0.73;
+      E.push([panelWidth, 0.48, 0.035, panelX, FL + 0.265, panelZ, PAN, 0.014],
+        [panelWidth, 0.035, 0.045, panelX, FL + 0.52, panelZ, STEEL, 0.016]);
+      fp('part', panelX - panelWidth / 2, panelX + panelWidth / 2, panelZ - 0.0225, panelZ + 0.0225);
     }
     E.push([0.9, 0.012, 1.3, 0.62, FL + 0.007, L(2.6), YEL, 0.004]);   // 輪椅區黃色地板
     // ③ 後方階層：每一行一層（薄地板蓋在後輪拱上面，底下是空的不擋輪洞）；每一層交界就是一階：兩側白色前面板、走道中間深藍灰色立面（寬 0.54），前緣黃色
@@ -245,9 +252,9 @@ export function buildBus(spec, opts = {}) {
   // 車頂：冷氣機與逃生口
   E.push([1.8, 0.14, 3.2, 0, 3.42, L(1.4), 0xe8ecef, 0.06, 'y-'], [0.8, 0.06, 0.8, 0, 3.38, L(5.6), 0xdfe5e8]);
   // 後照鏡位置照使用者給的教練車照片（images/driving-school/bus/1）：
-  const mirrors = {};   // 鏡面（面向車尾）：玩家那台由 view.js 換成即時畫面，別台用靜態反射
+  const mirrors = {}, mirrorViews = {};   // 鏡面（面向車尾）：玩家那台由 view.js 換成即時畫面，別台用靜態反射
   // 鏡組往前突出（使用者）：撐桿是一條圓滑的曲線（不是直角），從車頭前角往外再往前彎過去，鏡子吊在末端；
-  // 左右不對稱（左邊駕駛側的撐桿比較高、伸得比較遠），HUD 後照鏡的拍攝點就是這些鏡子的實際位置（view.js 的 MIRRORS）
+  // 左右不對稱（左邊駕駛側的撐桿比較高、伸得比較遠），HUD 後照鏡直接使用車外鏡面的位置與觀看方向
   const mirGrp = new THREE.Group(), MIR = []; ext.add(mirGrp);   // 後照鏡整組（支架、鏡殼、鏡面）：第一視角不畫（HUD 已經有後照鏡），車外視角與別人看才畫
   const armMat = lambert(0x14171c);
   const arm = (pts, rad = 0.045) => { const tb = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'centripetal'), 18, rad, 8, false), armMat); mirGrp.add(tb); };
@@ -256,10 +263,12 @@ export function buildBus(spec, opts = {}) {
   // 鏡子（鏡殼＋鏡面）轉到真的會照出 HUD 後照鏡那個畫面的角度：鏡面法線 = 「往駕駛眼睛」與「往鏡中看到的方向」的角平分線（2026-12-03 使用者：外面的後照鏡要轉成跟視野一樣的角度）
   const EYE = new THREE.Vector3(0.8, 2.3 - CDROP, zf - 1.35);   // 駕駛眼睛（view.js 第一視角）
   const mirrorUnit = (k, x, y, z) => {
-    const v = MIR_VIEW[k], ofs = (q) => q + (q >= 0 ? zf - 9 : zr + 3);
-    const see = new THREE.Vector3(v.look[0] - v.pos[0], v.look[1] - v.pos[1], ofs(v.look[2]) - ofs(v.pos[2])).normalize();
-    const n = EYE.clone().sub(new THREE.Vector3(x, y, z)).normalize().add(see).normalize();
-    const g = new THREE.Group(); g.position.set(x, y, z); g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), n); mirGrp.add(g);
+    const { direction, fov } = SIDE_MIRROR_VIEW[k], see = new THREE.Vector3(...direction).normalize();
+    const center = new THREE.Vector3(x, y, z);
+    const n = EYE.clone().sub(center).normalize().add(see).normalize();
+    const g = new THREE.Group(); g.position.copy(center); g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), n); mirGrp.add(g);
+    const pos = center.clone().addScaledVector(n, 0.042);
+    mirrorViews[k] = { pos, look: pos.clone().addScaledVector(see, 24), fov };
     g.add(new THREE.Mesh(boxGeo([[0.28, 0.46, 0.08, 0, 0, 0, DARK, 0.04, 'y+']]), vcMat));
     const mg = new THREE.Mesh(mirrorGeo(0.26, 0.42, 0.035), mirrorStatic); mg.position.set(0, 0, -0.042); mg.rotation.y = Math.PI; mg.scale.x = -1; g.add(mg); mirrors[k] = mg;
   };
@@ -611,5 +620,5 @@ export function buildBus(spec, opts = {}) {
   const eyeY = 2.3 - CDROP;   /* 市區公車 1.8：駕駛在墊高的平台上（2026-12-01 試過跟著地板降到 1.6，前面板擋到視線） */   // 第一視角的眼睛高度：低地板的市區公車比教練車低 0.5（使用者），駕駛艙內裝（儀表台、玻璃）一起降
   if (!spec.oneDoor) cabin.position.y = eyeY - 2.3;
   const zfOut = zf;
-  return { layout: FP, checkLayout, mesh, ext, doorRoot, cabin, brakeMat, reverseMat, sigMat, doorMeshes, frontWheels, wipers, steeringWheel, extWheel, pedals, pax, setPax, mirrors, zf: zfOut, animDriver, setSign: drawSign, eyeY, cabGrp, extPivot };
+  return { layout: FP, checkLayout, mesh, ext, doorRoot, cabin, brakeMat, reverseMat, sigMat, doorMeshes, frontWheels, wipers, steeringWheel, extWheel, pedals, pax, setPax, mirrors, mirrorViews, zf: zfOut, animDriver, setSign: drawSign, eyeY, cabGrp, extPivot };
 }

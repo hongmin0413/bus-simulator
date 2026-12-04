@@ -21,7 +21,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/style.css">
 <!-- 預先同時下載所有模組：不然要一層一層（main → world → three.js…）依序下載，連線慢時載入很久 -->
-<link rel="modulepreload" href="lib/three.module.js">
+<link rel="modulepreload" href="lib/three.module.min.js">
 <link rel="modulepreload" href="js/boot.js">
 <link rel="modulepreload" href="js/main.js">
 <link rel="modulepreload" href="js/config.js">
@@ -43,32 +43,32 @@
 <link rel="modulepreload" href="js/ui.js">
 </head>
 <body>
+<svg class="iconDefs" width="0" height="0" aria-hidden="true">
+  <symbol id="icon-camera" viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="icon-calibration" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><path d="M3.2 10.5h5.6M15.2 10.5h5.6M12 14.2V21"/></symbol>
+  <symbol id="icon-fullscreen" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+</svg>
 <canvas id="c"></canvas>
 
 <div id="hud" hidden><div id="hudIn">
   <div id="top">
-    <!-- 左鏡：FSD 與倍速鈕貼在它下方（只有駕訓班有） -->
+    <!-- 左後照鏡 -->
     <div id="leftCol">
       <div class="mirror" id="mirL"></div>
-      <div id="viewBtns">
-        <button id="fsdBtn" hidden title="切換自動駕駛">FSD</button>
-        <div id="fsdSpd" hidden><button data-s="1" class="on" title="自動駕駛速度 1 倍">1×</button><button data-s="2" title="自動駕駛速度 2 倍">2×</button><button data-s="4" title="自動駕駛速度 4 倍">4×</button></div>
-      </div>
     </div>
     <div id="info">
       <div class="panel" id="stats">
         <span><i id="moneyIco">💰</i> <b id="money">$0</b></span>
-        <span id="paxBox">👥 <b id="pax">0/65</b></span>
       </div>
       <!-- 系統按鈕：暫停、全螢幕 -->
       <div id="sysBtns">
         <button id="pauseBtn" aria-label="暫停" title="暫停">II</button>
-        <button class="fsToggle" aria-label="切換全螢幕" title="切換全螢幕"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        <button class="fsToggle" aria-label="切換全螢幕" title="切換全螢幕"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-fullscreen"/></svg></button>
       </div>
       <!-- 視角、校正：暫停鈕下面一排，都是圖示 -->
       <div id="viewRow">
-        <button id="camBtn" aria-label="視角" title="視角"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
-        <button id="calBtn" aria-label="校正方向盤" title="校正方向盤"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><path d="M3.2 10.5h5.6M15.2 10.5h5.6M12 14.2V21"/></svg></button>
+        <button id="camBtn" aria-label="視角" title="視角"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-camera"/></svg></button>
+        <button id="calBtn" aria-label="校正方向盤" title="校正方向盤"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-calibration"/></svg></button>
       </div>
     </div>
     <div id="mid">
@@ -80,7 +80,7 @@
           <div class="sub"><span id="stopTimer">0:00</span></div>
         </div>
       </div>
-      <!-- 提示與訊息：下一站面板下方：小螢幕撐滿資訊欄與地圖之間，大螢幕置中 -->
+      <!-- 提示與訊息在下一站面板下方置中 -->
       <div id="msgs">
         <div class="panel" id="turn" hidden></div>
         <div class="panel" id="hint"></div>
@@ -91,7 +91,7 @@
     <!-- 圓鏡，下面是行車視野輔助畫面（倒車時才顯示車後；下緣跟右後照鏡下緣對齊） -->
     <div id="rightCol">
       <div class="mirror round" id="mirC"></div>
-      <div id="monitor" hidden><span id="monitorTxt">後方</span></div>
+      <div id="monitor" hidden></div>
     </div>
     <div class="mirror" id="mirR"></div>
   </div>
@@ -138,7 +138,11 @@
   </div>
   <!-- 右手：拖曳式排檔在上（上排 1 3 5、中間橫槽是空檔、下排 R 2 4 6），煞車、油門在下 -->
   <div id="right">
-    <div id="rightTop">
+    <div id="shiftRow">
+      <div id="viewBtns">
+        <button id="fsdBtn" hidden title="切換自動駕駛">FSD</button>
+        <div id="fsdSpd" hidden><button data-s="1" class="on" title="自動駕駛速度 1 倍">1×</button><button data-s="2" title="自動駕駛速度 2 倍">2×</button><button data-s="4" title="自動駕駛速度 4 倍">4×</button></div>
+      </div>
       <div id="shifter">
         <span></span><span data-gear="1">1</span><span data-gear="3">3</span><span data-gear="5">5</span>
         <span data-gear="R">R</span><span data-gear="2">2</span><span data-gear="4">4</span><span data-gear="6">6</span>
@@ -170,25 +174,44 @@
   <div class="card">
     <div id="helpHead"><h1>操作說明</h1><button id="helpClose">關閉</button></div>
     <ul>
-      <li><b>方向盤</b>：手機橫拿，像方向盤一樣左右轉。轉歪了按「校正」。</li>
+      <li><b>方向盤</b>：手機橫拿，像方向盤一樣左右轉。方向盤偏了就扶正手機，點左上 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="校正方向盤"><use href="#icon-calibration"/></svg>。未啟用傾斜感應時，可左右拖曳畫面轉向。</li>
       <li><b>發動</b>：左手離合器踩到底，按住「發動」約一秒，引擎點著再放手。車停住時再按一次是熄火。</li>
-      <li><b>起步</b>：踩離合器，右手把排檔桿拖進 1 檔，按「P」放開手煞車，離合器慢慢放，同時補油門。停車前要先踩離合器，不然會熄火。</li>
+      <li><b>起步</b>：踩離合器，拖排檔桿進 1 或 2 檔，按「P」放開手煞車，離合器慢慢放，同時補油門。停車前要先踩離合器，不然會熄火。</li>
       <li><b>換檔</b>：離合器踩到底才推得進檔。拖到中間是空檔；R 檔要在空檔往左多推一點才進得去。</li>
-      <li><b>方向燈</b>：轉彎、變換車道、進站（右燈）、出站（左燈）前要打，不然扣錢。</li>
-      <li><b>到站</b>：停進黃色停靠區，按「車門」上下客，上完再按一次關門。跑完一圈就結算。</li>
-      <li><b>交通規則</b>：靠右行駛。闖紅燈、超速、逆向、沒禮讓行人、碰撞都會扣錢。</li>
+      <li><b>方向燈</b>：轉彎與變換車道前按 ◀ 或 ▶。進站打右燈，出站起步打左燈。</li>
+      <li><b>到站</b>：停進白線標示的公車停靠區，按「車門」讓乘客上下車。等上下車完，再按一次關門。</li>
+      <li><b>回總站</b>：末站下客後，在前方路口左轉，再從黃網線左轉進總站。打雙黃燈，倒進中間車位，換 N 檔、拉手煞車、熄火後結算。</li>
+      <li><b>交通規則</b>：紅燈時車頭要停在停止線前，駛入機車停等區會扣錢。綠燈和黃燈時駛入停等區不扣這項。左轉讓對向直行車，出總站和通過無號誌路口時先禮讓來車。闖紅燈、超速、逆向、未禮讓行人及碰撞都會扣錢。</li>
       <li><b>駕訓班</b>：依序過 11 個項目，100 分起算、70 分及格。壓黃色壓管、壓白線、熄火、沒打方向燈會扣分。</li>
-      <li><b>其他</b>：「視角」切換駕駛座與車外（車外可拖曳、捏合）。倒車時自動顯示車後畫面。手煞車、發動鈕上面的轉頭鈕點一下，會自動轉頭看左邊、右邊再轉回來（鍵盤 Z、V），車子照常開。左上「II」是暫停。駕訓班有「FSD」鈕：從目前的項目開始自動駕駛，再按一次關掉、換你開。</li>
+      <li><b>其他</b>：點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="切換視角"><use href="#icon-camera"/></svg> 切換駕駛座與車外。車外可拖曳轉動、用兩指捏合縮放。倒車時自動顯示車後畫面。手煞車、發動鈕上面的轉頭鈕點一下，會自動轉頭看左邊、右邊再轉回來（鍵盤 Z、C），車子照常開。左上「II」暫停，點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="切換全螢幕"><use href="#icon-fullscreen"/></svg> 切換全螢幕。駕訓班有「FSD」鈕：從目前的項目開始自動駕駛，再按一次關掉、換你開。</li>
     </ul>
-    <p class="kb">鍵盤：W 油門・S 煞車・Shift 離合器・A D 方向・按住 Shift 再按住 Enter 發動・1–6 / R / N 檔位（在其他檔按 R 會自動先回 N）・空白鍵 手煞車・Q E 方向燈・H 雙黃燈・G 喇叭・F 車門・X 雨刷・C 視角・Backspace 回上一站・M 靜音・P 暫停</p>
+    <p class="kb">鍵盤：W 油門・S 煞車・Shift 離合器・A D 方向・按住 Shift 再按住 Enter 發動・1–6 / R / N 檔位（在其他檔按 R 會自動先回 N）・空白鍵 手煞車・Q E 方向燈・H 雙黃燈・G 喇叭・F 車門・X 雨刷・Z 向左看・C 向右看・V 切換視角・Backspace 回上一站／駕訓班回本項起點・M 靜音・P 暫停</p>
   </div>
 </div>
 <div id="menu" hidden>
-  <div class="card small">
+  <div class="card small" id="menuCard">
     <div id="menuHead"><h1 id="menuTitle">暫停</h1><span id="menuHeadBtns"><button id="mHelp">操作說明</button> <button class="fsToggle" id="fsMenu" data-label>全螢幕</button></span></div>
-    <div id="result" hidden><div id="resStars"></div><p id="resText"></p><ul id="resList"></ul></div>
+    <div id="result" hidden>
+      <div id="resTop">
+        <div id="resStars"></div>
+        <div id="resTotal"></div>
+      </div>
+      <p id="resText"></p>
+      <ul id="resList"></ul>
+      <div id="resGrid">
+        <div class="resBox">
+          <h2>營運表現</h2>
+          <div id="resOps" class="resList"></div>
+        </div>
+        <div class="resBox">
+          <h2>違規與扣款</h2>
+          <div id="resPenalties" class="resList"></div>
+        </div>
+      </div>
+    </div>
     <div id="menuBtns">
       <button id="mResume" class="main">繼續</button>
+      <button id="mNext" class="main" hidden>下一關</button>
       <button id="mRestart">重新開始</button>
       <button id="mLevels">選擇關卡</button>
       <button id="mSens">轉向靈敏度：中</button>

@@ -11,6 +11,7 @@ const { execFileSync, exec } = require('child_process');
 const ROOT = __dirname;
 const HTTP_PORT = Number(process.env.PORT) || 8765;
 const HTTPS_PORT = Number(process.env.HTTPS_PORT) || 8766;
+const development = process.env.NODE_ENV === 'development';
 const CERT_DIR = path.join(ROOT, '.cert');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -29,6 +30,9 @@ function handler(req, res) {
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('404 找不到檔案'); return; }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': rel.startsWith('/lib/') ? 'public, max-age=86400' : 'no-store' });   // Three.js 一百多萬位元組、不會改，讓瀏覽器快取；其餘檔案每次重抓，改了程式重整就生效
+    if (development && file === path.join(ROOT, 'index.html')) {
+      data = data.toString('utf8').replace('</head>', '  <meta name="bus-simulator-env" content="development">\n</head>');
+    }
     res.end(data);
   });
 }

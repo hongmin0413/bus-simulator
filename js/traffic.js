@@ -1,6 +1,6 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在格子座標上移動，畫的時候才轉成世界座標
 import { dims, N, CELL, EDGE, ownRoad, crossRoad, stopDist, warp, warpH, clamp, rand, pick, angDiff, rightOf, leftOf, inGrid, hasLight, hasTurnBox, DEPOT } from './config.js';
-import { THREE, scene, boxGeo, vcMat, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelBoxes, wheelGeo, basic, lightState, stops, turnBox, OBSTACLES } from './world.js';
+import { THREE, scene, boxGeo, vcMat, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelBoxes, wheelGeo, basic, lightState, stops, turnBox, OBSTACLES, lodStops } from './world.js';
 import { app, bg, wiperAng } from './state.js';
 import { peds } from './peds.js';
 import { SHAPES, busShape, body, gap } from './collide.js';
@@ -113,8 +113,8 @@ export function buildMesh(kind, flashing) {   // export：測試時在主控台�
   const K = KINDS[kind], hl = K.len / 2, hw = K.w / 2;
   const paint = kind === 'scooter' ? pick(SCOOTER_COLORS) : kind === 'taxi' ? 0xf7c600 : kind === 'truck' ? 0x1e5aa8 : pick(CAR_COLORS);
   const extra = kind === 'scooter' ? Math.floor(rand(0, 4)) : 0;
-  const geo = cached(kind + paint + extra, () => {
-    if (kind === 'scooter') return boxGeo([
+  const shape = (mk) => {
+    if (kind === 'scooter') return mk([
       [0.5, 0.55, 1.5, 0, 0.6, 0, paint, 0.18],                               // 車身
       [0.16, 0.3, 1.4, 0, 0.5, 0, DARK, 0.06], [0.08, 0.52, 0.08, 0, 1.1, 0.66, DARK, 0.035], [0.66, 0.05, 0.05, 0, 1.36, 0.66, DARK, 0.025],   // 前叉與把手（讓兩邊的後照鏡柱子與騎士的手有地方接，不再浮在半空）
                                      // 前後輪之間的踏板與底盤
@@ -125,7 +125,7 @@ export function buildMesh(kind, flashing) {   // export：測試時在主控台�
       [0.2, 0.1, 0.08, 0, 0.8, -0.74, TAIL, 0.04], [0.2, 0.14, 0.09, 0, 0.98, 0.76, 0xf3f0dc, 0.06],      // 尾燈、單顆頭燈（機車沒有倒車燈）
       ...[1, -1].flatMap((sx) => [[0.03, 0.2, 0.03, sx * 0.2, 1.46, 0.64, DARK, 0.012], [0.16, 0.03, 0.03, sx * 0.27, 1.55, 0.63, DARK, 0.012], [0.17, 0.12, 0.03, sx * 0.36, 1.57, 0.62, DARK, 0.05]]),   // 後照鏡：從把手往上、再往外伸出去（鏡子比把手握把還外面、也更高，正常機車的後照鏡會突出來；使用者）   // 後照鏡的支架與鏡殼
           ]);
-    if (kind === 'truck') return boxGeo([
+    if (kind === 'truck') return mk([
       [1.9, 0.75, 1.5, 0, 0.85, 1.75, paint, 0.2, 'z-,y+'], [1.9, 0.15, 1.0, 0, 1.95, 1.5, paint, 0.07, 'y-'], [1.9, 0.65, 0.1, 0, 1.55, 1.05, paint],   /* 車頂往後縮到 z 2.0（車頭上半是斜的）；原本前面兩根直柱拿掉（側框就是斜的 A 柱） */   // 車頭（駕駛艙是空的，擋風玻璃另外用透明的）
       ...[1, -1].flatMap((sx) => [[0.02, 0.75, 0.03, sx * 0.955, 0.85, 1.05, 0x0c0d0f], [0.02, 0.75, 0.03, sx * 0.955, 0.85, 2.3, 0x0c0d0f], [0.03, 0.04, 0.2, sx * 0.96, 1.0, 1.7, 0x9aa0a6], [0.14, 0.1, 0.08, sx * 1.08, 1.5, 2.28, 0x14171c, 0.03], [0.14, 0.04, 0.05, sx * 0.99, 1.47, 2.28, 0x14171c]]),   // 車門縫、門把、後照鏡（加一小段撐桿接到車門）
       ...seatAt(0.45, 1.3, 1.5, 0x3b5b8c), ...dashBoard(0, 1.42, 2.08, 1.7), ...carWheel(0.45, 1.6, 1.82, 1.0),   /* 車頭上半改斜後，座位、儀表台、方向盤往後挪，不會穿出擋風玻璃 */
@@ -136,7 +136,7 @@ export function buildMesh(kind, flashing) {   // export：測試時在主控台�
       [0.28, 0.14, 0.08, 0.55, 0.62, -hl + 0.02, 0xcfd2d6, 0.04], [0.28, 0.14, 0.08, -0.55, 0.62, -hl + 0.02, 0xcfd2d6, 0.04],   // 倒車燈（白色，在尾燈內側）
       [0.32, 0.18, 0.09, 0.75, 0.95, 2.5, 0xf3f0dc, 0.045], [0.32, 0.18, 0.09, -0.75, 0.95, 2.5, 0xf3f0dc, 0.045],   // 頭燈
     ]);
-    return boxGeo([
+    return mk([
       // 轎車：引擎蓋與行李廂是實心的，中間乘客艙是空的（地板低、窗下是薄門板），玻璃另外用透明的，看得到裡面的人（使用者：都是轎車，地板不用太高）
       [1.9, 0.6, hl - 0.85, 0, 0.72, (hl + 0.85) / 2, paint, 0.2, 'z-'], [1.9, 0.6, hl - 1.35, 0, 0.72, -(hl + 1.35) / 2, paint, 0.2, 'z+'], [1.9, 0.1, 2.2, 0, 0.5, -0.25], [0.05, 0.5, 2.2, 0.925, 0.77, -0.25, paint], [0.05, 0.5, 2.2, -0.925, 0.77, -0.25, paint],   /* 車頂、柱子、車窗在 sedanTop()（圓弧的） */
       [1.5, 0.36, 0.08, 0, 1.2, -0.98, 0x1c2128],   /* 後座椅背後面的隔板：不可以高過後擋玻璃（圓弧車頂之後原本的高度會從玻璃穿出去） */ ...dashBoard(0, 1.1, 0.68, 1.6),
@@ -151,8 +151,11 @@ export function buildMesh(kind, flashing) {   // export：測試時在主控台�
       [0.4, 0.14, 0.08, 0.62, 0.85, hl - 0.02, 0xf3f0dc, 0.04], [0.4, 0.14, 0.08, -0.62, 0.85, hl - 0.02, 0xf3f0dc, 0.04],   // 頭燈（車頭上緣）
       ...(kind === 'taxi' ? [[0.5, 0.18, 0.25, 0, 1.64, -0.4, 0xf5f5f5, 0.04]] : []),   // 車頂燈
     ]);
-  });
+  };
+  // 2026-12-04 效能：車身有近、遠兩種細節。圓角方塊一台車上萬個三角形，遠處（LOD_D 以外）換成直角方塊的版本，看起來幾乎一樣
+  const key = kind + paint + extra, geo = cached(key, () => shape(boxGeo)), lo = cached('lo' + key, () => shape((p) => boxGeo(p, 0)));
   const m = new THREE.Mesh(geo, vcMat);
+  m.userData.lod = [geo, lo];
   {   // 圓形輪子（外側加淺色輪圈）
     const wh = cached('wh' + kind, () => kind === 'scooter' ? wheelGeo([[0.26, 0.14, 0, 0.26, 0.9, 0x0c0d0f], [0.26, 0.14, 0, 0.26, -0.9, 0x0c0d0f], [0.15, 0.17, 0, 0.26, 0.9, 0xc9ced6], [0.15, 0.17, 0, 0.26, -0.9, 0xc9ced6]]) : kind === 'truck' ? wheelGeo([[0.8, 0.26, 0.88, 0.34, 1.6], [0.8, 0.26, -0.88, 0.34, 1.6], [0.8, 0.26, 0.88, 0.34, -1.5], [0.8, 0.26, -0.88, 0.34, -1.5]].map(([r, w, x, y, z]) => [0.34, w, x, y, z, 0x0c0d0f]).concat([[0.88, 1.6], [-0.88, 1.6], [0.88, -1.5], [-0.88, -1.5]].map(([x, z]) => [0.21, 0.28, x + Math.sign(x) * 0.01, 0.34, z, 0xc9ced6]))) : wheelGeo([[0.86, 1.35], [-0.86, 1.35], [0.86, -1.35], [-0.86, -1.35]].flatMap(([x, z]) => [[0.31, 0.24, x, 0.31, z, 0x0c0d0f], [0.19, 0.26, x + Math.sign(x) * 0.005, 0.31, z, 0xc9ced6]])));
     m.add(new THREE.Mesh(wh, vcMat));
@@ -201,6 +204,13 @@ export function buildMesh(kind, flashing) {   // export：測試時在主控台�
   return m;
 }
 const tmp = {};
+// 依離公車的距離換車身細節（refreshActive 每 0.2 秒呼叫）
+const LOD_D = 45;
+function setLod(c, d) {
+  const l = c.mesh.userData.lod; if (!l) return;
+  const g = l[d < (c.mesh.geometry === l[0] ? LOD_D + 5 : LOD_D) ? 0 : 1];
+  if (c.mesh.geometry !== g) c.mesh.geometry = g;
+}
 function syncMesh(c) {
   warp(c.x, c.z, tmp);
   c.mesh.position.set(tmp.x, 0, tmp.z);
@@ -299,8 +309,15 @@ export function spawnCar(kind = 'car') {
     const off = laneOff(c, road, c.lane);
     const r = rightOf(d), t = rand(crossRoad(d, i, j).half + 12, CELL - stopDist(d, i + d.x, j + d.z, false) - 8);
     const x = i * CELL + d.x * t + r.x * off, z = j * CELL + d.z * t + r.z * off;
+    const gate = DEPOT.box;
+    if (d.x === 1 && j === DEPOT.j && x + c.len / 2 > gate.left && x - c.len / 2 < gate.right) continue;
     if (Math.hypot(x - bg.x, z - bg.z) < 45) continue;
-    if (cars.some((o) => Math.hypot(o.x - x, o.z - z) < (K.len + o.len) / 2 + 4)) continue;
+    if (cars.some((o) => {
+      const dx = o.x - x, dz = o.z - z, along = dx * d.x + dz * d.z;
+      const lateral = dx * r.x + dz * r.z;
+      return Math.abs(lateral) < (c.w + o.w) / 2 + 1.5 && Math.abs(along) < (c.len + o.len) / 2 + (along > 0 ? 12 : 8);
+    })) continue;
+    if (peds.some((p) => Math.hypot(p.x - x, p.z - z) < K.len / 2 + 3)) continue;
     Object.assign(c, { x, z, h: Math.atan2(d.x, d.z), v: rand(4, 9), vmax: rand(K.vmax[0], K.vmax[1]), d, off, ni: i + d.x, nj: j + d.z, mesh: buildMesh(kind) });
     scene.add(c.mesh);
     targetExit(c);
@@ -340,10 +357,12 @@ function spawnParked() {
 function refreshActive() {
   act.length = 0;
   for (const c of cars) {
-    const on = Math.hypot(c.x - bg.x, c.z - bg.z) < (c.active ? range + 30 : range);
+    const d = Math.hypot(c.x - bg.x, c.z - bg.z), on = d < (c.active ? range + 30 : range);
     if (on !== c.active) { c.active = on; c.mesh.visible = on; }
+    if (on) setLod(c, d);
     if (on) act.push(c);
   }
+  lodStops(bg.x, bg.z);
 }
 
 // 清掉所有車輛，依關卡設定重新產生
@@ -431,7 +450,8 @@ export function updateCars(dt) {
   if ((actT -= dt) <= 0) { actT = 0.2; refreshActive(); }   // 效能：誰在範圍內每 0.2 秒重算一次就好（450 台車每格都算距離太浪費）
   flasher.color.setHex(app.time % 0.9 < 0.45 ? 0xffb000 : 0x6a4a00);
   const wa = wiperAng();
-  for (const c of act) { c.fx = Math.sin(c.h); c.fz = Math.cos(c.h); const w = c.mesh.userData.wipers;  }   // 先算好朝向，下面兩兩比對時不用重算
+  const gate = DEPOT.box, depotStopping = lightState(DEPOT.i + 1, DEPOT.j, 0) !== 'g';
+  for (const c of act) { c.fx = Math.sin(c.h); c.fz = Math.cos(c.h); }   // 先算好朝向，下面兩兩比對時不用重算
   for (const c of act) {
     if (c.parked) continue;
     const ud = c.mesh.userData;
@@ -453,15 +473,34 @@ export function updateCars(dt) {
     if (mustStop || (c.phase === 0 && c.yieldT > 0)) want = arrived ? 0 : Math.min(want, Math.sqrt(7 * Math.max(dist - 1.5, 0)));
     else if (c.phase === 0 && dist < 14) want = Math.min(want, c.turn ? 5.5 : 8);   // 要轉彎的先慢下來
 
-    // 快到路口時換到該走的車道（左轉靠內、右轉靠外），旁邊有空位才切；離路口太近還沒換成就直接切
+    // 快到路口時換到該走的車道（左轉靠內、右轉靠外），旁邊有空位才切。
     if (c.phase === 0 && c.wantLane !== c.lane && dist < c.changeAt) {
       const road = ownRoad(c.d, c.ni, c.nj), off = laneOff(c, road, c.wantLane);
-      if (dist < 16 || laneClear(c, off)) {
+      if (laneClear(c, off)) {
         c.lcSig = c.wantLane < c.lane ? 'L' : 'R'; c.lcT = 2.5;   // 變換車道時打 2.5 秒方向燈
         c.lane = c.wantLane; c.off = off;
         const r = rightOf(c.d);
         c.tx = c.ni * CELL - c.d.x * c.back + r.x * off; c.tz = c.nj * CELL - c.d.z * c.back + r.z * off;
       }
+    }
+
+    // 紅燈車隊前方要有空間容納整台車，才能駛進總站前的黃網線。
+    const gateGap = gate.left - c.x - c.len / 2 - 0.6;
+    let waitGate = false;
+    if (depotStopping && c.d.x === 1 && c.ni === DEPOT.i + 1 && c.nj === DEPOT.j &&
+        c.z >= gate.north && c.z <= gate.south && gateGap >= -0.6 && gateGap < 25) {
+      const required = gate.right + c.len + 2.6;
+      for (const o of act) {
+        if (o === c || o.x <= c.x || o.x - o.len / 2 >= required ||
+            o.x + o.len / 2 <= gate.left || Math.abs(o.z - c.z) >= (o.w + c.w) / 2 + 0.15) continue;
+        waitGate = true;
+        break;
+      }
+      if (!waitGate) {
+        const clearance = busAhead(c.x, c.z, fx, fz, c.w / 2 + 0.25);
+        waitGate = clearance >= 0 && c.x + clearance < required;
+      }
+      if (waitGate) want = Math.min(want, Math.sqrt(7 * Math.max(0, gateGap)));
     }
 
     // 前方有同向車輛就減速。只看橫向真的會重疊的車，所以機車能從汽車旁邊鑽到前面（紅燈時一路鑽進機車停等區）
@@ -484,10 +523,22 @@ export function updateCars(dt) {
     }
     // 公車是一個 12 × 2.5 公尺的長方形障礙：不管從哪個方向來（跟在後面、橫向穿越、對向轉彎），
     // 只要照現在的方向開下去會撞上車身就減速停下來。外側車道夠寬，公車靠左一點走，機車還是能從右邊過去
+    let busPass = null;
+    if (c.kind === 'scooter' && c.phase === 0 && c.d.x * bg.fx + c.d.z * bg.fz > 0.9) {
+      const r = rightOf(c.d), dx = bg.x - c.x, dz = bg.z - c.z, along = dx * c.d.x + dz * c.d.z;
+      const road = ownRoad(c.d, c.ni, c.nj), lateral = dx * r.x + dz * r.z, width = 1.78 + c.w / 2 + 0.35;
+      if (along > -9 && along < 15 && Math.abs(lateral) < 4) {
+        const off = (c.x - c.ni * CELL) * r.x + (c.z - c.nj * CELL) * r.z;
+        const candidates = [off + lateral - width, off + lateral + width].sort((a, b) => Math.abs(a - off) - Math.abs(b - off));
+        busPass = candidates.find((target) => target >= c.w / 2 + 0.15 && target <= road.half - EDGE - c.w / 2 &&
+          laneClear(c, target) && gapAt(c, c.x + r.x * (target - off) + c.d.x * 2, c.z + r.z * (target - off) + c.d.z * 2, Math.atan2(c.d.x, c.d.z)) > 0.15) ?? null;
+        if (busPass !== null) want = Math.min(want, 2.5);
+      }
+    }
     const hit = busAhead(c.x, c.z, fx, fz, c.w / 2 + 0.25);
     if (hit >= 0) {
       const gap = hit - c.len / 2;
-      if (gap < look + 3) want = Math.min(want, Math.max(0, gap - 2.4) * 1.2);
+      if (gap < look + 3) want = Math.min(want, Math.max(busPass === null ? 0 : 0.75, (gap - 2.4) * 1.2));
     }
     // 禮讓正在過馬路的行人
     for (const p of peds) {
@@ -512,7 +563,7 @@ export function updateCars(dt) {
     let ax = c.tx, az = c.tz;
     if (c.phase === 0) {
       const rX = -c.d.z, rZ = c.d.x;
-      let eff = c.off;
+      let eff = busPass ?? c.off;
       for (const p of parked) {
         if (p.d.x !== c.d.x || p.d.z !== c.d.z) continue;
         const px = p.x - c.x, pz = p.z - c.z, f = px * c.d.x + pz * c.d.z;
@@ -521,7 +572,7 @@ export function updateCars(dt) {
         break;
       }
       const nx = c.ni * CELL + rX * eff, nz = c.nj * CELL + rZ * eff;
-      const al = Math.min((c.x - nx) * c.d.x + (c.z - nz) * c.d.z + 8, -c.back);
+      const al = Math.min((c.x - nx) * c.d.x + (c.z - nz) * c.d.z + (busPass === null ? 8 : 3.5), -c.back);
       ax = nx + c.d.x * al; az = nz + c.d.z * al;
     }
 
@@ -537,19 +588,36 @@ export function updateCars(dt) {
     ud.L.visible = bl && (sig === 'L' || !!c.crash);   // 只有互卡（小擦撞）停在路上的車打雙閃（2026-12-03 使用者）
     ud.R.visible = bl && (sig === 'R' || !!c.crash);   // 一定要是 true／false：c.crash 沒設時是 undefined，three.js 只有 visible === false 才不畫，以前所有車的方向燈都一直亮著（看起來全部在打雙閃）
 
-    c.waiting = mustStop || c.react > 0;   // 等紅燈或起步反應中不算卡住
+    c.waiting = mustStop || waitGate || c.react > 0;   // 等紅燈或起步反應中不算卡住
     // 兩台互相擋住（都在等對方）超過 2 秒：編號大的那台倒車退開一點（1.2 秒），另一台就過得去（真的駕駛也會這樣喬）
     if (c.backT > 0) { c.backT -= dt; want = -1.2; }
     else if (c.blockT > 2 && c.blockBy && (c.blockBy.parked || (c.blockBy.blockBy === c && c.id > c.blockBy.id))) { c.backT = 1.2; c.blockT = 0; }   // 卡在違停車後面也一樣退一點再繞
     c.v += clamp(want - c.v, -9 * dt, c.acc * dt);
     const turn = c.v > 0 ? (c.v / (c.kind === 'scooter' ? 1.6 : 3.5)) * dt : 0;   // 倒車退開時不轉向；機車轉得比汽車急（繞違停車、鑽車縫）
-    c.h += clamp(angDiff(Math.atan2(ax - c.x, az - c.z), c.h), -turn, turn);
     const ox = c.x, oz = c.z, oh = c.h;
+    c.h += clamp(angDiff(Math.atan2(ax - c.x, az - c.z), c.h), -turn, turn);
     c.x += Math.sin(c.h) * c.v * dt;
     c.z += Math.cos(c.h) * c.v * dt;
     // 下一步會撞到別的車、行人或公車（原本沒有重疊）：留在原地等；號誌桿則被推開
     let blk = null;
-    if (Math.abs(c.v) > 0.05) { const gn = gapAt(c, c.x, c.z, c.h), who = blocker, wp = blockPed; if (gn < 0.1 && gn < gapAt(c, ox, oz, oh) - 1e-4) { c.x = ox; c.z = oz; c.h = oh; c.v = 0; blk = who || true; if (wp && !c.crash) { c.crash = true; c.okT = 0; STATS.crashes++; } } }   /* 碰到行人（讓行沒來得及、貼上去才停）也打雙閃（2026-12-03 使用者） */
+    if (Math.abs(c.v) > 1e-5) {
+      const gn = gapAt(c, c.x, c.z, c.h), who = blocker, wp = blockPed;
+      const previous = gapAt(c, ox, oz, oh);
+      if (gn < (busPass === null ? 0.1 : 0.015) && gn < previous - 1e-4) {
+        c.x = ox; c.z = oz; c.h = oh; c.v = 0; blk = who || true;
+        if (busPass !== null && !who && !wp) {
+          // 左右間隙很小時，先以步行速度把機車挪離公車，再正常轉向。
+          const r = rightOf(c.d), off = (ox - c.ni * CELL) * r.x + (oz - c.nj * CELL) * r.z;
+          const shift = clamp(busPass - off, -0.65 * dt, 0.65 * dt);
+          const x = ox + shift * r.x, z = oz + shift * r.z;
+          if (gapAt(c, x, z, oh) > previous + 1e-4 && !OBSTACLES.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + 0.75)) {
+            c.x = x; c.z = z; blk = null;
+          }
+        }
+        // 碰到行人（讓行沒來得及、貼上去才停）也打雙閃。
+        if (wp && !c.crash) { c.crash = true; c.okT = 0; STATS.crashes++; }
+      }
+    }
     if (blk && blk !== true && !(c.backT > 0)) { c.blockT = (c.blockT || 0) + dt; c.blockBy = blk; STATS.blocks++; } else if (c.v > 0.5) { c.blockT = 0; c.blockBy = null; if (c.crash && (c.okT = (c.okT || 0) + dt) > 1) c.crash = c.okT = 0; }   // 只算被別台車擋住（被公車、行人擋住是正常的等待）
     if (c.blockT > 3 && !c.crash && !c.blockBy.parked && Math.cos(c.h - c.blockBy.h) < 0.85) {   /* 同方向排在後面只是在等，不算；方向不同（路口裡橫向、對向轉彎）卡住才算小擦撞 */ c.crash = true; c.okT = 0; STATS.crashes++; }   // 下一步會碰到（而且比現在更近）就停在原地等；以前「本來就重疊」時照樣往前走，會穿過去（使用者：不能再有穿過去）
     pushOutOfPoles(c);

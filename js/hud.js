@@ -1,5 +1,5 @@
 // 儀表、提示文字與小地圖
-import { N, CELL, WORLD, ROAD_V, ROAD_H, CAP, LIMIT_KMH, fmt, CLUTCH_BITE, SHIFT_UP, SHIFT_DOWN, warp, clamp, $ } from './config.js';
+import { N, CELL, WORLD, ROAD_V, ROAD_H, LIMIT_KMH, fmt, CLUTCH_BITE, SHIFT_UP, SHIFT_DOWN, warp, clamp, $ } from './config.js';
 import { stops, ROUTE_NODES, roundRect } from './world.js';
 import { bus, bg, eng, game, zone, input, busCenter } from './state.js';
 import { dims, DEPOT, angDiff } from './config.js';
@@ -112,7 +112,16 @@ function drawMap(nav) {
     return;
   }
   // 路線顏色跟站牌一樣：已走過的是灰色、到下一站的是黃色、之後的是亮綠色
-  if (route.length > 1) {
+  if (game.final && stops.length) {
+    const lastStop = stops[stops.length - 1];
+    g.strokeStyle = '#ffd54a'; g.lineWidth = 3.5; g.lineJoin = 'round'; g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(...P(lastStop.x, lastStop.z));
+    g.lineTo(...P(CELL, DEPOT.j * CELL));
+    g.lineTo(...P(DEPOT.xc, DEPOT.j * CELL));
+    g.lineTo(...P(DEPOT.cx, DEPOT.cz));
+    g.stroke();
+  } else if (route.length > 1) {
     const here = nearest(bg.x, bg.z), stop = stops[game.next], ns = stop ? nearest(stop.x, stop.z) : here, last = route.length - 1;
     const to = ns >= here ? ns : last;   // 下一站在後面（剛跑完一圈）時，黃色畫到路線尾端
     g.lineWidth = 3.5; g.lineCap = 'round'; g.lineJoin = 'round';
@@ -127,7 +136,7 @@ function drawMap(nav) {
   if (nav) { const [x, z] = P(nav.node[0] * CELL, nav.node[1] * CELL); g.strokeStyle = '#ff9a2e'; g.lineWidth = 3.5; g.beginPath(); g.arc(x, z, 9 + 2 * Math.sin(app.time * 6), 0, 7); g.stroke(); }
   // 站牌：下一站是黃點加白框（大小都一樣）、還沒到的站是亮綠點、已經過的站是暗灰點
   stops.forEach((s, n) => {
-    const on = n === game.next, [x, z] = P(s.x, s.z);
+    const on = !game.final && n === game.next, [x, z] = P(s.x, s.z);
     g.fillStyle = on ? '#ffd54a' : n > game.next ? '#2bff9a' : '#b4bcc8';
     g.beginPath(); g.arc(x, z, 6, 0, 7); g.fill();
     g.strokeStyle = on ? '#fff' : '#10141c'; g.lineWidth = on ? 2 : 2; g.stroke();
@@ -151,33 +160,34 @@ export function resetHud() { drawBase(); }
 // 轉彎提示：公車在路線的哪一段、這一段盡頭的路口要往哪轉、還有多遠。
 // 從上一站所在的路段開始，到下一站所在的路段為止，找出公車現在在哪一段（公車離那一段路線 30 公尺內、還沒開完）；
 // 下一站就在這一段前方的話，先到站，不提示轉彎。回傳 { side: 'L' | 'R', dist, node } 或 null
-function navInfo(fin) {
-  const n = ROUTE_NODES.length, st = fin ? { leg: n - 1 } : stops[game.next];   // fin：最後一站下完客回總站，目標是路線最後一段（開回路口 (1,1)，那一段的提示由下面的 depText 負責）
+function navInfo() {
+  const n = ROUTE_NODES.length, st = stops[game.next];
   if (!n || !st) return null;
   const prev = stops[(game.next + stops.length - 1) % stops.length];
   // 出總站去第一站時，上一站（最後一站）那一路段早就開完了，從第一站所在的路段開始找（不然開過路口後還在最後一路段的範圍內，會提示「右轉 0 公尺」）
-  const from = fin ? stops[stops.length - 1].leg : game.next === 0 ? st.leg : prev.leg;
+  const from = game.next === 0 ? st.leg : prev.leg;
   for (let c = 0, leg = from; c <= (st.leg - from + n) % n; c++, leg = (leg + 1) % n) {
     const a = ROUTE_NODES[leg], b = ROUTE_NODES[(leg + 1) % n], c2 = ROUTE_NODES[(leg + 2) % n];
     const dx = Math.sign(b[0] - a[0]), dz = Math.sign(b[1] - a[1]), len = Math.hypot(b[0] - a[0], b[1] - a[1]) * CELL;
     const rx = bg.x - a[0] * CELL, rz = bg.z - a[1] * CELL, t = rx * dx + rz * dz, off = Math.abs(rx * -dz + rz * dx);
     if (off > 30 || t < -15 || t > len - 6) continue;
-    if (fin && leg === st.leg) return null;
-    if (!fin && leg === st.leg && (st.x - a[0] * CELL) * dx + (st.z - a[1] * CELL) * dz > t - 5) return null;
+    if (leg === st.leg && (st.x - a[0] * CELL) * dx + (st.z - a[1] * CELL) * dz > t - 5) return null;
     const cross = dx * Math.sign(c2[1] - b[1]) - dz * Math.sign(c2[0] - b[0]);
     return cross ? { side: cross < 0 ? 'L' : 'R', dist: Math.max(0, len - t - 8), node: b } : null;
   }
   return null;
 }
 
-// 回總站階段：開到總站前面那條路（往東車道、已經過了 (0,1) 路口）才算到了，這時才提示打雙黃燈與倒車入庫
-const nearDepot = () => bg.z > DEPOT.j * CELL - 12 && bg.x > -10 && bg.x < DEPOT.xc + DEPOT.hw + 30;
+// 回總站走西向車道，在黃網線左轉進站。
+const nearDepot = () => Math.abs(bg.z - DEPOT.j * CELL) < 16 && Math.abs(bg.x - DEPOT.xc) < 24;
 
 let frameNo = 0;
 export function updateHud() {
   const sc = app.school ? schoolInfo() : null;
-  const s = sc ? null : stops[game.next], kmh = Math.round(Math.abs(bus.v) * 3.6);
   cls('stats', 'school', !!sc);
+  cls('stats', 'wideValue', !sc && Math.abs(game.money) >= 1000);
+  const inDepot = !sc && game.final && DEPOT.contains(bus.x, bus.z);
+  const s = sc ? null : stops[game.next], kmh = Math.round(Math.abs(bus.v) * 3.6);
   // 要去的地方：下一站，或駕訓班的下一個項目（tx, tz：相對於公車的位置；fx, fz：公車的朝向）
   let tx, tz, fx = bg.fx, fz = bg.fz;
   if (sc) {
@@ -194,16 +204,14 @@ export function updateHud() {
     tx = DEPOT.cx - bg.x; tz = DEPOT.cz - bg.z;
     text('moneyIco', '💰');
     text('money', '$' + fmt(game.money));
-    text('pax', `${game.onboard.length}/${CAP}`);
     text('stopNo', '終點');
     text('stopName', '總站');
-    text('stopTimer', nearDepot() ? '倒車入庫' : '開回總站');   // 還沒開到總站前不提倒車入庫（使用者）
+    text('stopTimer', inDepot ? '倒車入庫' : '開回總站');   // 還沒開到總站前不提倒車入庫（使用者）
     cls('stopTimer', 'late', false);
   } else {
     tx = s.x - bg.x; tz = s.z - bg.z;
     text('moneyIco', '💰');
     text('money', '$' + fmt(game.money));
-    text('pax', `${game.onboard.length}/${CAP}`);
     text('stopNo', `第 ${game.next + 1}/${stops.length} 站`);   // 上面寫第幾站／全部站數，下面只寫站名（跟駕訓班一樣，站名才不會被切掉）
     text('stopName', s.name);
     const t = Math.ceil(Math.abs(game.timeLeft)), late = game.timeLeft < 0;
@@ -244,7 +252,7 @@ export function updateHud() {
 
   // 目標名稱旁的三角形固定朝上，不再隨車頭方向轉（使用者：已經有轉彎提示了，不需要）
 
-  const nav = sc ? null : navInfo(game.final);
+  const nav = sc || game.final ? null : navInfo();
   // 從總站出發到第一站之前的提示：還在總站裡要「出庫後右轉」，上了路就「直行過路口」（第一站在路口 (1,1) 之後；之後的轉彎照原本的提示）
   let depText = '';
   if (!sc && !game.final && game.next === 0 && game.served === 0 && ROUTE_NODES.length) {
@@ -252,15 +260,14 @@ export function updateHud() {
     if (bg.z > DEPOT.z0 + 1 && bg.z < DEPOT.z0 + DEPOT.D + 2 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2) depText = '出庫後右轉';
     else if (toNode > 12 && Math.abs(bg.z - nj * CELL) < 30) depText = '直行' + Math.round(toNode / 10) * 10 + '公尺過路口';   // 直行的距離是要開的長度，維持「直行X公尺」（使用者）；轉彎才是「X公尺後左轉」
   }
-  // 最後一站之後回總站（總站在街廓 (0,1) 北邊、馬路南側，只有往東那一側的車道開得進去，進去是右轉，不用橫越對向車道與雙黃線）：
-  // 最後一站在路口 (1,1) 與 (1,2) 之間往北開 → 直行過 (1,1)、在 (1,0) 左轉往西、(0,0) 左轉往南、(0,1) 左轉往東（開在往東車道）→ 右轉進總站，進去後倒車入庫
   if (!sc && game.final) {
-    const nz = DEPOT.j * CELL, left = DEPOT.xc - DEPOT.hw, r10 = (v) => Math.round(v / 10) * 10;
-    if (bg.z > DEPOT.z0 + 1 && bg.z < DEPOT.z0 + DEPOT.D + 2 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2) depText = '倒車入庫車尾對準中間那格';
-    else if (Math.abs(bg.x - CELL) < 30 && bg.z > 12 && bg.z < 175) depText = r10(bg.z) + '公尺後左轉';                      // 沿路口 (1,*) 那條路往北，到 (1,0) 左轉
-    else if (Math.abs(bg.z) < 30 && bg.x > 12 && bg.x < CELL + 15) depText = r10(bg.x) + '公尺後左轉';                     // 沿第 0 排往西，到 (0,0) 左轉
-    else if (Math.abs(bg.x) < 30 && bg.z > -15 && bg.z < nz - 8) depText = r10(nz - bg.z) + '公尺後左轉';                   // 沿第 0 條路往南，到 (0,1) 左轉
-    else if (Math.abs(bg.z - nz) < 30 && bg.x < DEPOT.xc + DEPOT.hw + 30) { const d = left - bg.x; depText = d > 10 ? r10(d) + '公尺後總站在右邊' : '右轉進總站'; }   // 往東開，總站在右邊：先右轉切進去、左轉、再倒車入庫，不佔馬路車道（使用者）
+    const nz = DEPOT.j * CELL, r10 = (v) => Math.max(10, Math.round(v / 10) * 10);
+    if (inDepot) depText = '倒車入庫，車尾對準中間那格';
+    else if (Math.abs(bg.x - CELL) < 24 && bg.z > nz + 12) depText = r10(bg.z - nz - 8) + '公尺後左轉';
+    else if (Math.abs(bg.z - nz) < 24) {
+      const d = bg.x - DEPOT.xc;
+      depText = d > 14 ? r10(d) + '公尺後總站在左邊' : '從黃網線左轉進總站';
+    }
   }
   const showTurn = !!depText || (!!nav && nav.dist < 100 && Math.round(nav.dist / 10) > 0);   // 剩 100 公尺才提示轉彎
   if ($('turn').hidden === showTurn) $('turn').hidden = !showTurn;
@@ -273,14 +280,15 @@ export function updateHud() {
   else if (!eng.on) hint = eng.clutch >= CLUTCH_BITE ? '按住「發動」到引擎點著' : '踩離合器到底，按住「發動」';
   else if (bus.doors) hint = sv && !sv.done ? '乘客上下車中…' : '按「車門」關門';
   else if (sc) hint = bus.hand && (eng.gear !== 'N' || !still) ? '放開手煞車（P）' : sc.hint;
-  else if (game.final) hint = !nearDepot() ? '' : !(bg.z > DEPOT.z0 + 1 && bg.z < DEPOT.z0 + DEPOT.D + 2 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2) ? (bus.signal === 'R' ? '右轉進總站' : '打右燈，右轉進總站') : !bus.hazard ? '打雙黃燈，左轉後倒車入庫' : '左轉後倒車入庫到中間那格';   // 進總站前打右燈右轉；進去之後、要倒車前才打雙黃燈提醒別的車（使用者：打雙黃燈就沒有打右燈的意義了）
+  else if (game.final) hint = inDepot ? (bus.hazard ? '轉好車頭後，倒車入庫到中間那格' : '打雙黃燈，準備倒車入庫')
+    : nearDepot() ? (signalOn('L') ? '禮讓來車，左轉進總站' : '打左燈，準備進總站') : '';
   else if (waitingDepart() && !signalOn('L')) hint = '出站先打左燈';
   else if (zone.inZone) hint = still ? '按「車門」開門' : '請停在停靠區內';
   else if (zone.dist < 45 && zone.along < 0 && !still && !signalOn('R')) hint = '進站先打右燈';
   else if (zone.dist < 12 && still) hint = '對準黃色停靠區';
   else if (bus.hand && (eng.gear !== 'N' || !still)) hint = '放開手煞車（P）';
   else if (still && game.served === 0 && game.onboard.length === 0) {
-    hint = eng.gear === 'N' ? '踩離合器，拖排檔桿進 1 檔' : eng.clutch > 0.3 ? '慢放離合器，補油門' : '';
+    hint = eng.gear === 'N' ? '踩離合器，拖排檔桿進 1 或 2 檔' : eng.clutch > 0.3 ? '慢放離合器，補油門' : '';
   }
   text('hint', hint);
   {   // 轉頭鈕只有駕駛座視角有用，車外視角直接隱藏（並回正）

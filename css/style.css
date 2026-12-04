@@ -13,27 +13,33 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
   position: fixed; inset: 0; pointer-events: none;
   padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
 }
-#hudIn { position: relative; width: 100%; height: 100%; }
+#hudIn { position: relative; width: 100%; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 /* 面板不用背景模糊：底下的 3D 畫面每一格都在變，模糊會讓手機的顯示晶片一直滿載、發燙 */
 .panel { background: rgba(14, 20, 30, .78); border: 1px solid rgba(255,255,255,.12); border-radius: 10px; }
 
 /* ── 上排：左鏡｜資訊｜下一站｜小地圖｜圓鏡｜右鏡 ── */
-#hudIn { --mh: min(17vw, 190px); --mw: calc(var(--mh) * 0.62); --cd: calc(var(--mh) * 0.5); --monH: calc(var(--mh) - var(--cd) - 6px); --monW: calc(var(--monH) * 2.2); }   /* 右上：圓鏡（直徑 --cd）下面接視野輔助（高 --monH、寬 2.2 倍），兩個加起來跟右後照鏡一樣高（2026-12-03 使用者） */   /* --mh：左右後照鏡高度，寬是高的 0.62（直的，跟車外的後照鏡一樣，2026-12-03 使用者）；--cd：圓鏡直徑（後方輔助視野的高度也用它） */
-#top { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: flex-start; gap: 6px; }
-.mirror { flex: none; width: var(--mw); height: var(--mh); border: 3px solid #14171c; border-radius: 9px; box-shadow: 0 2px 8px rgba(0,0,0,.5), inset 0 0 10px rgba(0,0,0,.35); }
+#hudIn { --mw: clamp(48px, 10.3vw, 100px); --controlHeight: 35px; --dashButtonHeight: 28px; --dashButtonFont: 12px; --dashButtonRadius: 8px; --topGap: 6px; --infoGap: 4px; --buttonGap: 3px; --monitorRadius: 8px; --monitorGap: 5px; --shiftWidth: min(148px, 27vw); --cd: clamp(39px, min(9vw, 21vh), 66px); --monW: calc(var(--shiftWidth) - var(--mw) - var(--topGap)); }
+#top { position: relative; grid-row: 1; display: grid; grid-template-columns: var(--mw) max-content minmax(0, 1fr) var(--cd) var(--cd) var(--mw); align-items: start; gap: var(--topGap); }
+.mirror { flex: none; width: var(--mw); height: auto; align-self: stretch; border: 3px solid #14171c; border-radius: 9px; box-shadow: 0 2px 8px rgba(0,0,0,.5), inset 0 0 10px rgba(0,0,0,.35); }
+#mirR { grid-column: 6; }
 .mirror.round { width: var(--cd); height: auto; aspect-ratio: 1; align-self: flex-start; border-radius: 50%; }
-#rightCol { position: relative; flex: none; width: var(--cd); height: var(--mh); }   /* 欄寬就是圓鏡寬；視野輔助靠右貼底、往左伸到地圖正下方（地圖不用移動，2026-12-03 使用者） */
-/* FSD 貼在左鏡下方，不佔高度 */
-#leftCol { position: relative; flex: none; width: var(--mw); height: var(--mh); }
+#rightCol { grid-column: 5; position: relative; width: var(--cd); align-self: stretch; }   /* 倒車畫面下緣和右鏡對齊。 */
+#leftCol { grid-column: 1; position: relative; flex: none; width: var(--mw); align-self: stretch; }
 #leftCol .mirror { position: absolute; inset: 0; width: auto; height: auto; }
-#info { flex: none; display: flex; flex-direction: column; gap: 4px; }
-#stats { padding: 3px 6px; display: flex; flex-direction: column; align-items: flex-end; text-align: right; gap: 1px; font-size: 12px; line-height: 1.35; white-space: nowrap; }
-#stats b { font-variant-numeric: tabular-nums; }
-#stats > span { align-self: stretch; display: flex; justify-content: space-between; gap: 6px; }   /* 圖示靠左、數字靠右 */
-#moneyIco { font-style: normal; }
-/* 駕訓班：顯示分數，沒有乘客數 */
-#stats.school #paxBox { display: none; }
-#mid { flex: 1; min-width: 0; height: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; }   /* height 0：下面的提示不撐高這一排（左右鏡的高度跟資訊欄對齊）；下一站面板置中，提示在它下面 */   /* height 0：下面的提示不撐高這一排（左右鏡的高度跟資訊欄對齊） */
+#info { grid-column: 2; flex: none; display: flex; flex-direction: column; gap: var(--infoGap); }
+#stats { height: var(--controlHeight); width: calc(var(--controlHeight) * 2 + var(--buttonGap)); padding: 0 6px; display: grid; align-items: center; text-align: right; font-size: clamp(14px, calc(var(--controlHeight) * 0.41), 22px); line-height: 1.25; white-space: nowrap; }
+#stats b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#stats > span { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 4px; }   /* 圖示靠左、數字靠右 */
+#moneyIco { flex: none; font-size: 0.8em; font-style: normal; }
+#stats.wideValue > span { gap: 2px; }
+#stats.wideValue #moneyIco { font-size: 0.78em; }
+#stats.wideValue b { font-size: 0.84em; }
+@media (max-height: 519px) {
+  #stats.school { padding-inline: 2px 10px; }
+  #stats.school > span { gap: 1px; }
+  #stats.school #moneyIco { font-size: 0.67em; }
+}
+#mid { grid-column: 3; flex: 1; min-width: 0; height: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; }   /* height 0：下面的提示不撐高這一排（左右鏡的高度跟資訊欄對齊）；下一站面板置中，提示在它下面 */   /* height 0：下面的提示不撐高這一排（左右鏡的高度跟資訊欄對齊） */
 #nextstop { max-width: 100%; min-width: min(100%, 118px); padding: 4px 8px 4px 4px; display: flex; align-items: center; gap: 3px; white-space: nowrap; }
 #nextstop > div:last-child { min-width: 0; }
 #stopName, #nextstop .sub { overflow: hidden; text-overflow: ellipsis; }
@@ -42,25 +48,32 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #stopName { font-size: 15px; font-weight: 700; line-height: 1.15; }
 #nextstop .sub { font-size: 11.5px; opacity: .85; font-variant-numeric: tabular-nums; }
 #stopTimer.late { color: #ff6b6b; }
-#map { flex: none; width: var(--cd); height: var(--cd); border-radius: 10px; }   /* 跟圓鏡一樣大：下面要留給視野輔助 */
+#map { grid-column: 4; flex: none; width: var(--cd); height: var(--cd); border-radius: 10px; }   /* 跟圓鏡一樣大：下面要留給視野輔助 */
 
-/* FSD 與三個倍速鈕（只有駕訓班）：左後照鏡正下方。倍速鈕只在 FSD 開著才出現，做大一點（使用者：尤其小螢幕） */
-#viewBtns { position: absolute; left: 0; top: calc(100% + 14px); pointer-events: auto; }
-#viewBtns #fsdBtn { width: 44px; height: 28px; font-size: 12px; font-weight: 700; border-radius: 8px;   /* 大小跟儀表上方的喇叭、雨刷鈕一樣（使用者） */ border: 1px solid rgba(255,255,255,.25); background: rgba(14, 20, 30, .72); color: #fff; padding: 0; touch-action: none; }
+/* 小螢幕的 FSD 對齊排檔上緣，大螢幕放在左後照鏡下方。 */
+#viewBtns { position: absolute; left: 0; top: 0; }
+#leftCol #viewBtns { top: calc(100% + var(--topGap)); }
+#viewBtns button { pointer-events: auto; }
+#viewBtns #fsdBtn { width: var(--dashButtonWidth, 44px); height: var(--dashButtonHeight); font-size: var(--dashButtonFont); font-weight: 700; border-radius: var(--dashButtonRadius); border: 1px solid rgba(255,255,255,.3); background: rgba(14, 20, 30, .7); color: #fff; padding: 0; touch-action: none; }
 #viewBtns #fsdBtn.on { background: #1f8f4e; border-color: #2bff7a; color: #fff; }
 #viewBtns #fsdSpd { position: absolute; left: 0; top: calc(100% + 4px); display: flex; gap: 5px; }
 #viewBtns #fsdSpd[hidden] { display: none; }
-#viewBtns #fsdSpd button { width: 30px; height: 30px; min-width: 0; flex: none; padding: 0; border-radius: 50%; font-size: 12px; font-weight: 700; background: rgba(28, 32, 40, .85); border: 1px solid rgba(255, 255, 255, .3); color: #9aa3ad; touch-action: none; }   /* 沒選的：深灰、灰字 */
+#viewBtns #fsdSpd button { width: var(--dashButtonHeight); height: var(--dashButtonHeight); min-width: 0; flex: none; padding: 0; border-radius: 50%; font-size: var(--dashButtonFont); font-weight: 700; background: rgba(28, 32, 40, .85); border: 1px solid rgba(255, 255, 255, .3); color: #9aa3ad; touch-action: none; }   /* 沒選的：深灰、灰字 */
 #viewBtns #fsdSpd button.on { background: #2bff7a; border: 2px solid #fff; color: #04210f; box-shadow: 0 0 8px rgba(43, 255, 122, .9); }   /* 選到的：亮綠底、白框、深色字、發光（使用者：兩種顏色太像分不出來） */
-/* 提示與訊息：左邊讓開左鏡與中間那一欄（148px）、右邊讓開排檔（208px），太長就換行 */
-#msgs { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 5px; }   /* 提示與訊息：在資訊欄與小地圖之間置中，提示框寬 400px（小螢幕撐滿這個區塊），文字靠左（使用者） */
+/* 矮螢幕的倍率鈕排在 FSD 右邊，讓下方離合器保持可按。 */
+@media (max-height: 320px) {
+  #viewBtns { display: flex; align-items: center; gap: 4px; }
+  #viewBtns #fsdBtn { flex: none; }
+  #viewBtns #fsdSpd { position: static; gap: 3px; }
+}
+/* 提示與訊息在下一站面板下方置中。 */
+#msgs { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 5px; }
 /* 行車視野輔助畫面：畫面內容由 view.js 另外拍一張貼上來，這裡只是外框與標示 */
-#monitor { position: absolute; right: 0; bottom: 0; width: var(--monW); height: var(--monH); border: 3px solid #14171c; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
-#monitor span { position: absolute; left: 4px; top: 3px; padding: 0 5px; border-radius: 4px; background: rgba(0,0,0,.6); color: #ffd54a; font-size: 10px; font-weight: 700; }
-#hint { align-self: center; width: min(100%, 400px); padding: 4px 12px; font-size: 13px; font-weight: 600; color: #ffe082; text-align: left; text-wrap: pretty; line-height: 1.35; }
+#monitor { position: absolute; right: 0; bottom: 0; width: var(--monW); height: min(calc(var(--cd) * 0.88), calc(100% - var(--cd) - var(--monitorGap))); overflow: hidden; border: 3px solid #14171c; border-radius: var(--monitorRadius); box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+#hint { align-self: center; width: min(78%, 320px); padding: 4px 12px; font-size: 13px; font-weight: 600; color: #ffe082; text-align: left; text-wrap: pretty; line-height: 1.35; }
 #hint:empty { display: none; }
 /* 轉彎提示：路線上快到要轉彎的路口時顯示 */
-#turn { align-self: center; width: min(100%, 400px); text-align: center; padding: 3px 8px; font-size: 15px; font-weight: 800; color: #ffd54a; border-color: rgba(255,213,74,.6); }   /* 轉彎提示的寬度跟下面的提示一樣（使用者）；太長就換行 */
+#turn { align-self: center; width: min(78%, 320px); text-align: center; padding: 3px 8px; font-size: 15px; font-weight: 800; color: #ffd54a; border-color: rgba(255,213,74,.6); }   /* 轉彎提示的寬度跟下面的提示一樣（使用者）；太長就換行 */
 #toasts { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .toast { padding: 4px 13px; border-radius: 999px; font-size: 13.5px; font-weight: 600; white-space: nowrap; background: rgba(30, 40, 55, .92); animation: pop 2.8s forwards; }
 .toast.good { background: rgba(26, 127, 75, .94); }
@@ -109,31 +122,33 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 
 /* ── 左手：離合器。右手：排檔在上，煞車油門在下 ── */
 /* 這兩個外框本身不接收觸控，只有裡面的按鈕與踏板接收：外框是矩形，空白的角落會蓋到中下的手煞車與發動鈕，把觸控吃掉 */
-#left, #right { position: absolute; bottom: 0; display: flex; gap: 8px; pointer-events: none; }
+#left, #right { display: flex; gap: 8px; pointer-events: none; }
+#left { position: absolute; bottom: 0; }
 #signals button, .pedal, #shifter, .look { pointer-events: auto; }
 /* 轉頭鈕：左邊在手煞車上面、右邊在發動鈕上面（跟儀表上方那排同高），按住才轉頭 */
-.look { position: absolute; top: 0; width: var(--side); height: 28px; padding: 0; display: grid; place-items: center; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: rgba(14, 20, 30, .6); color: #cfd6de; touch-action: none; }
+.look { position: absolute; top: 0; width: var(--dashButtonWidth, 44px); height: var(--dashButtonHeight); padding: 0; display: grid; place-items: center; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: rgba(14, 20, 30, .6); color: #cfd6de; touch-action: none; }
 .look.on { background: rgba(80, 160, 255, .55); border-color: #7fd4ff; color: #fff; }
-#lookR { right: 0; } #lookL { right: 0; top: -32px; }   /* 向左看疊在向右看上面，都在發動鈕上面（使用者） */
+#lookR { right: 0; } #lookL { right: 0; top: calc(-4px - var(--dashButtonHeight)); }   /* 向左看疊在向右看上面，都在發動鈕上面（使用者） */
 .look svg { width: 18px; height: 18px; }
 #left { left: 0; flex-direction: column; align-items: flex-start; }
 #leftRow { display: flex; gap: 8px; align-items: flex-end; }
 /* 方向燈：在儀表上方那排的最左邊（喇叭左邊），上面是左、下面是右 */
-#signals { flex: 1; min-width: 0; height: 28px; display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; }   /* 高度跟旁邊的喇叭一樣，兩顆疊起來往上長出去，不撐高那一排 */
-#signals button { flex: none; width: 100%; height: 28px; border-radius: 8px; border: 1px solid rgba(255,255,255,.25); background: rgba(14, 20, 30, .6); color: #8a8f98; font-size: 14px; touch-action: none; padding: 0; }
+#signals { min-width: 0; height: var(--dashButtonHeight); display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; }   /* 高度跟旁邊的喇叭一樣，兩顆疊起來往上長出去，不撐高那一排 */
+#signals button { flex: none; width: 100%; height: var(--dashButtonHeight); border-radius: 8px; border: 1px solid rgba(255,255,255,.25); background: rgba(14, 20, 30, .6); color: #8a8f98; font-size: 14px; touch-action: none; padding: 0; }
 #signals button.on { color: #2bff7a; border-color: #2bff7a; background: rgba(30, 110, 60, .55); }
 /* 儀表上方的指示燈與雙黃燈開關 */
-#lamps { display: flex; align-items: center; gap: 7px; margin: 0 calc(var(--side) + 7px); }   /* 上排的左右邊跟中間的儀表板對齊（不含兩側的手煞車、發動鈕） */
-#hazard { pointer-events: auto; flex: 1; min-width: 0; width: auto; height: 28px; border-radius: 8px; border: 1px solid rgba(255, 90, 90, .7); background: rgba(60, 14, 14, .7); color: #ff6b6b; font-size: 15px; touch-action: none; padding: 0; }
+#lamps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; gap: 7px; margin: 0 calc(var(--side) + 7px); }   /* 上排的左右邊跟中間的儀表板對齊（不含兩側的手煞車、發動鈕） */
+#hazard { pointer-events: auto; min-width: 0; height: var(--dashButtonHeight); border-radius: 8px; border: 1px solid rgba(255, 90, 90, .7); background: rgba(60, 14, 14, .7); color: #ff6b6b; font-size: 15px; touch-action: none; padding: 0; }
 /* 喇叭（按住才響）、車門、雨刷：都在儀表正上方。這一排做得矮一點，上面的提示訊息才不容易被蓋到 */
-#horn, #doorBtn, #wiperBtn { pointer-events: auto; flex: 1; min-width: 0; width: auto; height: 28px; border-radius: 8px; border: 1px solid rgba(255,255,255,.3); background: rgba(14, 20, 30, .7); color: #fff; font-size: 12px; font-weight: 700; touch-action: none; padding: 0; }
+#horn, #doorBtn, #wiperBtn { pointer-events: auto; min-width: 0; height: var(--dashButtonHeight); border-radius: var(--dashButtonRadius); border: 1px solid rgba(255,255,255,.3); background: rgba(14, 20, 30, .7); color: #fff; font-size: var(--dashButtonFont); font-weight: 700; touch-action: none; padding: 0; }
 #horn.on, #doorBtn:active { background: rgba(80, 160, 255, .65); }
 #doorBtn.on { border-color: #ff5a5a; background: rgba(176, 42, 42, .75); }   /* 車門開著 */
 #wiperBtn.on { border-color: #7fd4ff; color: #7fd4ff; background: rgba(30, 80, 120, .6); }
 #hazard.on { border-color: #ff5a5a; }
 #hazard.lit { background: #d42a2a; color: #fff; }
-#right { right: 0; flex-direction: column; align-items: flex-end; }
-#pedals { display: flex; gap: 8px; align-items: flex-end; }
+#right { position: relative; grid-row: 2; flex-direction: column; justify-content: flex-end; align-items: flex-end; margin-top: 8px; }
+#pedals { min-height: 0; display: flex; gap: 8px; align-items: flex-end; }
+#pedals .pedal { max-height: 100%; }
 .pedal {
   width: 66px; border-radius: 12px; border: 1px solid rgba(255,255,255,.28); background: rgba(14, 20, 30, .6);
   color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: end center; padding-bottom: 7px;
@@ -150,19 +165,22 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 /* 大客車的煞車踏板又寬又大，油門則是細長的一片 */
 #brake { width: 84px; height: min(29vh, 112px); } #brake i { background: rgba(255, 90, 90, .5); }
 #gas { width: 56px; height: min(32vh, 124px); } #gas i { background: rgba(80, 220, 140, .5); }
-#rightTop { display: flex; gap: 8px; align-items: stretch; }
+#shiftRow { position: relative; display: flex; justify-content: flex-end; width: 100%; height: min(26vh, 120px); min-height: min(44px, 22vh); }
+@media (max-height: 265px) {
+  #clutch { height: 32vh; }
+}
 /* 拖曳式排檔：H 型排檔槽，圓鈕是排檔桿頭 */
-#shifter { position: relative; width: min(148px, 27vw);   /* 跟下面煞車加油門（84 + 8 + 56）同寬 */ height: min(26vh, 120px); display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: 1fr 1fr; align-content: space-between; border-radius: 12px; background: rgba(14, 20, 30, .6); border: 1px solid rgba(255,255,255,.2); touch-action: none; }
-#shifter > span { display: grid; place-items: center; font-size: clamp(10px, 3.2vh, 15px); line-height: 1; font-weight: 800; color: rgba(255,255,255,.55); pointer-events: none; }
+#shifter { position: relative; width: var(--shiftWidth);   /* 跟下面煞車加油門（84 + 8 + 56）同寬 */ height: 100%; --gearFont: clamp(10px, 3.2vh, 15px); --slotInset: max(17%, calc(var(--gearFont) + 6px)); display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: 1fr 1fr; align-content: space-between; border-radius: 12px; background: rgba(14, 20, 30, .6); border: 1px solid rgba(255,255,255,.2); touch-action: none; }
+#shifter > span { display: grid; place-items: center; font-size: var(--gearFont); line-height: 1; font-weight: 800; color: rgba(255,255,255,.55); pointer-events: none; }
 #shifter > span:nth-child(-n+4) { align-self: start; padding-top: 2px; }
 #shifter > span:nth-child(n+5) { align-self: end; padding-bottom: 2px; }
 #shifter > span.cur { color: #7fd4ff; }
 #shifter > span[data-gear="R"] { color: #ff8a8a; }
 .slot { position: absolute; background: #05080c;   /* 不透明：半透明的槽重疊處會比較黑，看起來像一段一段斷掉（使用者） */ border-radius: 5px; pointer-events: none; }
 .slot.h { left: calc(12.5% - 5px); right: calc(12.5% - 5px);   /* 兩端各多 5px，圓角才會被直槽蓋住，接合處不留缺口 */ top: calc(50% - 5px); height: 10px; }
-.slot.v0, .slot.v1, .slot.v2, .slot.v3 { width: 10px; margin-left: -5px; top: 17%; bottom: 17%; }
+.slot.v0, .slot.v1, .slot.v2, .slot.v3 { width: 10px; margin-left: -5px; top: var(--slotInset); bottom: var(--slotInset); }
 .slot.v0 { left: 12.5%; top: 50%; } .slot.v1 { left: 37.5%; } .slot.v2 { left: 62.5%; } .slot.v3 { left: 87.5%; }
-#knob { position: absolute; width: min(38px, 8.5vh); height: min(38px, 8.5vh); aspect-ratio: 1; margin: calc(min(38px, 8.5vh) / -2) 0 0 calc(min(38px, 8.5vh) / -2); border-radius: 50%; background: radial-gradient(circle at 35% 30%, #6a7482, #1b2029 70%); border: 2px solid #9aa4b2; box-shadow: 0 2px 6px rgba(0,0,0,.6); pointer-events: none; transition: left .09s, top .09s; }
+#knob { position: absolute; top: calc(50% + var(--knobY, 0) * (50% - var(--slotInset))); width: min(38px, 8.5vh); height: min(38px, 8.5vh); aspect-ratio: 1; margin: calc(min(38px, 8.5vh) / -2) 0 0 calc(min(38px, 8.5vh) / -2); border-radius: 50%; background: radial-gradient(circle at 35% 30%, #6a7482, #1b2029 70%); border: 2px solid #9aa4b2; box-shadow: 0 2px 6px rgba(0,0,0,.6); pointer-events: none; transition: left .09s, top .09s; }
 #knob.drag { border-color: #7fd4ff; transition: none; }
 
 /* ── 開始畫面 ── */
@@ -196,6 +214,8 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #startTip { font-size: 12.5px !important; margin-bottom: 8px !important; opacity: .75 !important; }
 /* 操作說明視窗 */
 #help { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; padding: 10px; background: rgba(8, 12, 18, .86); }
+.iconDefs { position: absolute; }
+#help .helpIcon { width: 1.25em; height: 1.25em; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 #help .card { max-height: 100%; overflow: auto; padding: 12px 18px; }
 #helpHead { position: sticky; top: -12px; display: flex; align-items: center; gap: 8px; margin: -12px -18px 6px; padding: 10px 18px 8px; background: #18202c; }
 #helpHead h1 { margin: 0; flex: 1; font-size: 19px; }
@@ -212,9 +232,8 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 @media (min-height: 420px) { #levels button { padding: 10px 11px; } #levels .nm { font-size: 16px; } #levels .ds { -webkit-line-clamp: 4; } }
 #levelCancel { width: 100%; margin-top: 7px; padding: 10px; font-size: 15px; font-weight: 700; border: 1px solid #2f8cff; border-radius: 10px; background: #2f8cff; color: #fff; }
 /* 暫停鈕與暫停／結算選單 */
-#sysBtns, #viewRow { display: flex; gap: 3px; pointer-events: auto; }
-#sysBtns button, #viewRow button { flex: 1; min-width: 26px; height: 30px; font-size: 10.5px; font-weight: 700; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: rgba(14, 20, 30, .72); color: #fff; padding: 0; touch-action: none; display: grid; place-items: center; }
-#viewRow button { flex: 0 0 calc(50% - 1.5px); }   /* 沒有校正鈕（電腦）時，視角鈕不拉長：跟有兩顆時一樣寬、靠左，右邊空一個校正的位置 */
+#sysBtns, #viewRow { display: flex; gap: var(--buttonGap); pointer-events: auto; }
+#sysBtns button, #viewRow button { flex: none; width: var(--controlHeight); height: var(--controlHeight); font-size: 10.5px; font-weight: 700; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); background: rgba(14, 20, 30, .72); color: #fff; padding: 0; touch-action: none; display: grid; place-items: center; }
 /* 切換全螢幕：開始畫面右上角、遊戲中暫停鈕旁邊各一個。瀏覽器不支援全螢幕時整個隱藏 */
 .nofs .fsToggle { display: none !important; }
 .notouch #calBtn { display: none; }
@@ -225,12 +244,32 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 /* 暫停與結算選單一樣高，垂直置中時標題列與全螢幕鈕才會在同一個位置 */
 #menu .card.small { min-height: 286px; display: flex; flex-direction: column; }
 #menu .card.small #menuBtns { margin-top: auto; padding-top: 10px; }
+.card.small.result { max-width: 620px; padding: 10px 14px; }
+.card.small.result h1 { font-size: 17px; margin-bottom: 2px; }
 #menuBtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 #menuBtns button { padding: 11px 6px; font-size: 15px; font-weight: 700; border: 1px solid rgba(255,255,255,.2); border-radius: 10px; background: #223046; color: #fff; }
+.card.small.result #menuBtns { display: flex; gap: 8px; margin-top: 8px; }
+.card.small.result #menuBtns button { flex: 1; padding: 8px 6px; font-size: 14px; }
 #menuBtns button.main { grid-column: span 2; background: #2f8cff; border-color: #2f8cff; font-size: 17px; }
+.card.small.result #menuBtns button.main { font-size: 14px; }
 #mSens, #mSound { grid-column: span 2; }
-#resStars { font-size: 34px; color: #ffd54a; letter-spacing: 4px; }
-#resText { margin: 4px 0 0; }
+#resTop { display: flex; align-items: baseline; justify-content: center; gap: 12px; flex-wrap: wrap; }
+#resStars { font-size: 24px; color: #ffd54a; letter-spacing: 3px; line-height: 1.05; }
+#resTotal { font-size: 20px; font-weight: 800; color: #67e88c; }
+#resTotal.neg { color: #ff6b6b; }
+#resText { margin: 1px 0 6px; font-size: 12.5px; opacity: .85; }
+#resGrid { display: grid; grid-template-columns: 1fr; gap: 8px; text-align: left; }
+@media (min-width: 520px) { #resGrid { grid-template-columns: 1fr 1fr; } }
+.resBox { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.09); border-radius: 10px; padding: 6px 10px; }
+.resBox h2 { margin: 0 0 4px; font-size: 12px; color: #7fd4ff; letter-spacing: .5px; }
+.resList { display: flex; flex-direction: column; gap: 2px; font-size: 12px; max-height: 120px; overflow-y: auto; }
+.resRow { display: flex; justify-content: space-between; gap: 8px; line-height: 1.35; }
+.resRow .lbl { opacity: .82; }
+.resRow .val { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.resRow .val.good { color: #67e88c; }
+.resRow .val.bad { color: #ff6b6b; }
+.resRow.sub { border-top: 1px solid rgba(255,255,255,.12); margin-top: 2px; padding-top: 3px; }
+.resClean { color: #67e88c; font-weight: 700; padding: 6px 0; }
 /* 駕訓班的扣分清單 */
 #resList { margin: 8px 0 0; padding: 0; list-style: none; max-height: 30vh; overflow: auto; font-size: 13px; line-height: 1.6; text-align: left; }
 #resList:empty { display: none; }
@@ -238,11 +277,9 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 button, [role="button"], .pedal, #shifter, #shifter *, #knob, #signals [data-sig], select, summary, label, .fsToggle { cursor: pointer; }
 /* 大螢幕（高度 520px 以上）：按鈕放大（使用者：大螢幕可以大一些）；手機橫放（高度小）維持原本大小 */
 @media (min-height: 520px) {
-  #viewBtns #fsdBtn { width: 64px; height: 40px; font-size: 15px; border-radius: 12px; }
-  #viewBtns #fsdSpd button { width: 38px; height: 38px; font-size: 14px; }
-  #signals { height: 38px; }
-  #signals button { height: 38px; font-size: 17px; border-radius: 10px; }
-  #sysBtns button, #viewRow button { height: 40px; min-width: 40px; font-size: 14px; border-radius: 13px; }
+  #hudIn { --cd: clamp(39px, min(9vw, 21vh), 88px); --shiftWidth: min(218px, 27vw); --controlHeight: 42px; --dashButtonHeight: 44px; --dashButtonFont: 15px; --dashButtonRadius: 10px; }
+  #signals button { font-size: 17px; border-radius: 10px; }
+  #sysBtns button, #viewRow button { font-size: 14px; border-radius: 13px; }
   /* 第幾項／第幾站、站名、用時與下面的提示、轉彎提示、訊息：大螢幕字放大（使用者） */
   #nextstop { padding: 6px 12px 6px 6px; min-width: min(100%, 160px); }
   #arrow { font-size: 28px; width: 30px; }
@@ -260,12 +297,38 @@ button, [role="button"], .pedal, #shifter, #shifter *, #knob, #signals [data-sig
   #center { left: calc(50% - 54px); --side: 64px; }   /* 手煞車、發動鈕也跟著變寬（上排左右邊會跟著儀表板對齊） */
   #hand b, #ign b { width: 36px; height: 36px; font-size: 20px; }
   #hand, #ign { font-size: 13px; }
-  #shifter { width: min(218px, 27vw); height: min(26vh, 170px); }   /* 跟下面煞車加油門（128 + 8 + 82）同寬 */
-  #shifter > span { font-size: clamp(10px, 3.2vh, 20px); }
+  #shiftRow { height: min(26vh, 170px); }   /* 跟下面煞車加油門（128 + 8 + 82）同寬 */
+  #shifter { --gearFont: clamp(10px, 3.2vh, 20px); }
   #knob { width: min(52px, 8.5vh); height: min(52px, 8.5vh); margin: calc(min(52px, 8.5vh) / -2) 0 0 calc(min(52px, 8.5vh) / -2); }
-  #stats { font-size: 17px; padding: 5px 9px; gap: 3px; }   /* 分數（市區是金額與載客數）也放大（使用者） */
-  #horn, #doorBtn, #wiperBtn { height: 38px; font-size: 15px; border-radius: 10px; }   /* 儀表上方那排：方向燈、喇叭、雙黃燈、雨刷、車門一樣大（使用者：方向燈要跟這排一樣大，放大會超出儀表板，所以這排縮小） */
-  .look { height: 38px; }
-  #lookL { top: -42px; }
-  #hazard { height: 38px; font-size: 18px; border-radius: 10px; }
+  #hazard { font-size: 18px; border-radius: 10px; }
+}
+
+/* 寬螢幕以上排 640×315 的尺寸比例放大。 */
+@media (min-width: 860px) and (min-height: 520px) {
+  #hudIn {
+    --controlHeight: 52px;
+    --mw: calc(var(--controlHeight) * 66 / 35);
+    --cd: calc(var(--controlHeight) * 57.6 / 35);
+    --topGap: calc(var(--controlHeight) * 6 / 35);
+    --infoGap: calc(var(--controlHeight) * 4 / 35);
+    --buttonGap: calc(var(--controlHeight) * 3 / 35);
+    --monitorRadius: 12px;
+    --monitorGap: calc(var(--controlHeight) * 5 / 35);
+    --shiftWidth: calc(var(--controlHeight) * 148 / 35);
+  }
+  #sysBtns button, #viewRow button { font-size: 16px; }
+  #sysBtns svg { width: 27px; height: 27px; }
+  #viewRow svg { width: 30px; height: 30px; }
+}
+
+/* 很窄的橫放畫面為中間控制項留空間，倍率鈕仍維持完整直徑。 */
+@media (max-width: 520px) and (max-height: 519px) {
+  #hudIn { --shiftWidth: 106px; }
+  #center { left: calc(50% - 22px); }
+  #clutch { width: 62px; }
+  #brake { width: 60px; }
+  #gas { width: 38px; }
+}
+@media (max-width: 520px) and (max-height: 320px) {
+  #viewBtns, #viewBtns #fsdSpd { gap: 0; }
 }
