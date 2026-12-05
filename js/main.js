@@ -1,5 +1,5 @@
 // 進入點：關卡選單、暫停選單、主迴圈
-import { CELL, EDGE, ROAD_V, ROAD_H, $, fmt, DEPOT, dims } from './config.js';
+import { CELL, EDGE, ROAD_V, ROAD_H, $, DEPOT, dims } from './config.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
 import { renderer, scene, updateLights, beam, stops, ROUTE_NODES, buildRoute, setCityVisible } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, START, OX, OZ } from './school.js';
@@ -9,11 +9,11 @@ import { cars, resetTraffic, updateCars } from './traffic.js';
 import { setNextStop, updateService, toggleDoors } from './service.js';
 import { updateHud, resetHud } from './hud.js';
 import { resetRules } from './rules.js';
-import { layout, render } from './view.js';
+import { layout, render, invalidateMirrors } from './view.js';
 import { initAudio, updateAudio, setAudioPaused, setHorn } from './audio.js';
 import { enableTilt, updateKeys, resetDrivingInput } from './input.js';
 import { toggleHand, setSignal, toggleHazard } from './signals.js';
-import { LEVELS } from './levels.js';
+import { LEVELS, levelButtons } from './levels.js';
 import { peds, resetPeds, updatePeds } from './peds.js';
 
 // ───────── 紀錄與設定（存在這支手機的瀏覽器裡）─────────
@@ -24,7 +24,11 @@ const store = {
 // 最佳紀錄以關卡名稱為索引（以前是用第幾關，中間插入新關卡會對不上，所以把舊紀錄搬過來）
 const best = store.get('bus-best2', null) ?? (() => {
   const old = store.get('bus-best', {}), out = {};
-  ['新手練習', '市區環線', '下班尖峰'].forEach((name, n) => { if (old[n]) out[name] = old[n]; });
+  const legacyOrder = ['practice', 'city', 'rush'];
+  levelButtons.forEach((button, n) => {
+    const rec = old[legacyOrder.indexOf(button.dataset.level)];
+    if (rec) out[LEVELS[n].name] = rec;
+  });
   return out;
 })();
 const SENS_NAME = ['低', '中', '高'];
@@ -32,7 +36,6 @@ app.sens = [0, 1, 2].includes(store.get('bus-sens', 1)) ? store.get('bus-sens', 
 // 每秒最多 60 格、解析度上限 1.5 倍：很多手機螢幕是 90／120 Hz，不限制的話顯示晶片會一直全速運轉、發燙
 // 2026-12-04 效能：暫停、選單畫面每秒只畫 10 格（解析度曾試降到 1.25，使用者要求維持 1.5）
 const FPS = 60, IDLE_FPS = 10;
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 app.muted = store.get('bus-muted', false) === true;
 const stars = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
 
@@ -47,7 +50,7 @@ function loadLevel(n) {
   setCityVisible(!app.school);
   setSchoolVisible(app.school);
   buildRoute(L);
-  Object.assign(game, { money: 0, served: 0, onboard: [], service: null, timeMul: L.timeMul, lapDone: false, started: false, final: false, finalT: 0, stats: emptyStats(stops.length) });
+  Object.assign(game, { score: 0, serviced: new Set(), served: 0, onboard: [], service: null, timeMul: L.timeMul, lapDone: false, failPop: false, started: false, final: false, finalT: 0, stats: emptyStats(stops.length) });
   Object.assign(bus, { doors: false, doorT: 0, jolt: 0, drivePitch: 0, roll: 0, brakeP: 0, wiper: false, wiperT: 0, steerFrac: 0, hand: true, signal: null, hazard: false, blink: false });
   Object.assign(eng, { clutch: 0, rpm: 0, on: false, thr: 0, crank: 0, lug: 0, tq: 0, stalls: 0 });   // 開場引擎是熄火的，要踩離合器按「發動」
   resetDrivingInput();
@@ -73,21 +76,17 @@ function loadLevel(n) {
   setGear('N');
   syncBusMesh();
   resetHud();
+  invalidateMirrors();
 }
 
-function renderLevels() {
-  const box = $('levels');
-  box.textContent = '';
-  LEVELS.forEach((L, n) => {
-    const b = document.createElement('button');
-    const rec = best[L.name];
-    const add = (cls, text) => { const e = document.createElement('span'); e.className = cls; e.textContent = text; b.appendChild(e); };
-    add('nm', `${n + 1}. ${L.name}`);
-    add('ds', L.desc);
-    if (L.school) add('rc', rec ? `最佳 ${rec.score} 分` : '尚未完成　70 分及格');   // 駕訓班只看分數，不給星
-    else add('rc', rec ? `${stars(rec.stars)}　最佳 $${fmt(rec.money)}` : `尚未完成　三星目標 $${fmt(L.goal)}`);
-    b.addEventListener('click', () => startLevel(n));
-    box.appendChild(b);
+function updateLevelRecords() {
+  levelButtons.forEach((button, n) => {
+    const L = LEVELS[n], rec = best[L.name];
+    const target = button.querySelector('.level-target'), record = button.querySelector('.level-record');
+    target.hidden = !!rec;
+    record.hidden = !rec;
+    if (rec) record.textContent = L.school ? `最佳 ${rec.score} 分`
+      : `${stars(rec.stars)}　最佳 ${rec.score ?? rec.money} 分`;
   });
 }
 
@@ -109,7 +108,10 @@ async function goFull() {
 let startId = 0;
 async function startLevel(n) {
   initAudio();
-  if (!tiltReady) { tiltReady = true; await enableTilt(); }
+  const tiltPermission = tiltReady ? null : enableTilt();
+  tiltReady = true;
+  const fullscreen = wantFull ? goFull() : null;
+  await tiltPermission;
   loadLevel(n);
   // 每次開始（含重新開始）都回到駕駛座視角，車外視角也回到正後方
   app.camMode = 0; app.look = app.lookV = 0;
@@ -121,7 +123,7 @@ async function startLevel(n) {
   $('fsdBtn').hidden = !app.school;   // FSD（自動駕駛）按鈕只有駕訓班關卡有
   $('fsdBtn').classList.remove('on'); $('fsdSpd').hidden = true;
   layout();   // 後照鏡的位置要在 HUD 顯示之後重算（HUD 隱藏時量到的大小是 0，鏡子會被關掉）
-  if (wantFull) await goFull();
+  await fullscreen;
   tilt.needCal = true;   // 以現在拿手機的角度當作方向盤正中（一開始車是停著、方向盤本來就是正的）
   tilt.autoCal = true;   // 之後一直校正到玩家第一次踩踏板或車子動了為止（bus.js 關掉）
   const id = ++startId;
@@ -129,7 +131,7 @@ async function startLevel(n) {
   app.paused = false;
   app.running = true;
   setAudioPaused(false);
-  last = performance.now(); due = 0;
+  resetFrameClock();
 }
 
 // ───────── 暫停與結算選單 ─────────
@@ -148,13 +150,14 @@ function openMenu(mode, cont = false) {
   $('result').hidden = !result;
   $('mSens').textContent = '轉向靈敏度：' + SENS_NAME[app.sens];
   $('mSound').textContent = '聲音：' + (app.muted ? '關' : '開');
+  syncFullscreenLabel();
   $('menu').hidden = false;
 }
 function closeMenu() {
   $('menu').hidden = true;
   app.paused = false;
   setAudioPaused(false);
-  last = performance.now(); due = 0;
+  resetFrameClock();
   if (wantFull) goFull();
 }
 function addResRow(box, label, val, cls = '') {
@@ -174,7 +177,7 @@ function fmtTime(sec) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 function showResult(cont = false) {
-  const L = LEVELS[app.level], earned = game.money, st = game.stats;
+  const L = LEVELS[app.level], earned = game.score, st = game.stats;
   $('resList').textContent = '';
   $('resGrid').hidden = $('resTotal').hidden = app.school;
   if (app.school) {
@@ -194,22 +197,23 @@ function showResult(cont = false) {
   }
   const n = earned >= L.goal ? 3 : earned >= L.goal * 0.6 ? 2 : earned > 0 ? 1 : 0;
   const old = best[L.name];
-  const record = !old || earned > old.money;
-  if (record) { best[L.name] = { money: earned, stars: n }; store.set('bus-best2', best); }
+  const oldScore = old?.score ?? old?.money;
+  const record = oldScore === undefined || earned > oldScore;
+  if (record) { best[L.name] = { score: earned, stars: n }; store.set('bus-best2', best); }
   $('resStars').textContent = stars(n);
   $('resText').style.cssText = '';
-  $('resTotal').textContent = `${earned >= 0 ? '' : '−'}$${fmt(Math.abs(earned))}`;
+  $('resTotal').textContent = `${earned >= 0 ? '' : '−'}${Math.abs(earned)} 分`;
   $('resTotal').classList.toggle('neg', earned < 0);
-  $('resText').textContent = `三星目標 $${fmt(L.goal)}${record ? '　★ 新紀錄！' : `　最佳 $${fmt(old.money)}`}`;
+  $('resText').textContent = `三星目標 ${L.goal} 分${record ? '　★ 新紀錄！' : `　最佳 ${oldScore} 分`}`;
 
   const ops = $('resOps');
   ops.textContent = '';
   addResRow(ops, '行駛時間', fmtTime(st.time));
   addResRow(ops, '載客人數', `${st.boarded} 人`);
-  addResRow(ops, '車資收入', `+$${st.fare}`, 'good');
-  addResRow(ops, `準點到站（${st.onTime}/${st.stopsTotal}）`, `+$${st.onTime * 30}`, st.onTime ? 'good' : '');
-  addResRow(ops, `完美停靠（${st.perfect}/${st.stopsTotal}）`, `+$${st.perfect * 20}`, st.perfect ? 'good' : '');
-  addResRow(ops, '完成一圈', `+$${st.lapBonus}`, 'good');
+  addResRow(ops, '載客服務', `+${st.passengerPoints} 分`, 'good');
+  addResRow(ops, `準點到站（${st.onTime}/${st.stopsTotal}）`, `+${st.onTime * 30} 分`, st.onTime ? 'good' : '');
+  addResRow(ops, `完美停靠（${st.perfect}/${st.stopsTotal}）`, `+${st.perfect * 20} 分`, st.perfect ? 'good' : '');
+  addResRow(ops, '完成一圈', `+${st.lapBonus} 分`, 'good');
   addResRow(ops, '熄火次數', `${eng.stalls} 次`, eng.stalls ? 'bad' : 'good');
 
   const pen = $('resPenalties');
@@ -222,9 +226,9 @@ function showResult(cont = false) {
     pen.appendChild(clean);
   } else {
     for (const [label, info] of items) {
-      addResRow(pen, `${label} ×${info.count}`, `−$${info.amount}`, 'bad');
+      addResRow(pen, `${label} ×${info.count}`, `−${info.amount} 分`, 'bad');
     }
-    addResRow(pen, '扣款合計', `−$${st.penaltyTotal}`, 'sub bad');
+    addResRow(pen, '扣分合計', `−${st.penaltyTotal} 分`, 'sub bad');
   }
   openMenu('result');
 }
@@ -237,7 +241,7 @@ $('mRestart').addEventListener('click', () => startLevel(app.level));
 $('mLevels').addEventListener('click', () => {
   $('menu').hidden = true;
   $('hud').hidden = true;
-  renderLevels();
+  updateLevelRecords();
   $('levelCancel').hidden = false;
   $('start').classList.remove('hide');
 });
@@ -248,20 +252,14 @@ $('levelCancel').addEventListener('click', () => {
   $('menu').hidden = false;
   layout();
 });
-// 開始畫面與暫停選單的「操作說明」：另外跳出一個視窗
-const openHelp = () => { $('help').hidden = false; $('help').querySelector('.card').scrollTop = 0; };
-$('helpBtn').addEventListener('click', openHelp);
-$('mHelp').addEventListener('click', openHelp);   // 暫停選單也有，一樣另外跳出視窗
-$('helpClose').addEventListener('click', () => { $('help').hidden = true; });
-$('help').addEventListener('click', (e) => { if (e.target === $('help')) $('help').hidden = true; });
-// 切換全螢幕的按鈕（每個畫面各一個）
+function syncFullscreenLabel() {
+  $('fsMenu').textContent = document.fullscreenElement ? '退出全螢幕' : '全螢幕';
+}
 function toggleFull() {
   if (document.fullscreenElement) { wantFull = false; document.exitFullscreen().catch(() => {}); }
   else { wantFull = true; goFull(); }
 }
 document.querySelectorAll('.fsToggle').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); toggleFull(); }));
-// 瀏覽器規定全螢幕要由點擊觸發，所以開啟網頁後第一次點畫面時就進全螢幕
-document.addEventListener('click', () => { if (wantFull) goFull(); }, { once: true });
 $('mSound').addEventListener('click', () => {
   app.muted = !app.muted;
   store.set('bus-muted', app.muted);
@@ -279,7 +277,7 @@ addEventListener('keydown', (e) => {
 // 退出全螢幕或切到別的 App 時自動暫停；按「繼續」會再進全螢幕
 document.addEventListener('fullscreenchange', () => {
   const on = !!document.fullscreenElement;
-  document.querySelectorAll('.fsToggle[data-label]').forEach((b) => { b.textContent = on ? '退出全螢幕' : '全螢幕'; });
+  syncFullscreenLabel();
   layout();
   if (on) wasFull = true;
   else if (wasFull && wantFull && app.running && !app.paused) openMenu('pause');   // 不是自己按鈕退出的（例如按返回鍵）才暫停
@@ -320,22 +318,39 @@ if (development) {
   });
 }
 
-let last = performance.now(), due = 0;
+const SIM_STEP = 1 / 60, MAX_STEPS = 6;
+let last = performance.now(), due = 0, simTime = 0;
+function resetFrameClock() {
+  last = performance.now();
+  due = simTime = 0;
+}
 function frame(now) {
   requestAnimationFrame(frame);
   // 限制每秒格數：用「下一格的預定時間」判斷，90 Hz 螢幕也能穩定 60 格（以前算距上一格的間隔，90 Hz 會變成每兩次刷新才畫一格、只剩 45 格）
   const idle = !app.running || app.paused, interval = 1000 / (idle ? IDLE_FPS : FPS);
   if (now < due - 2) return;
   due = Math.max(due + interval, now);
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const elapsed = Math.max(0, (now - last) / 1000);
+  const dt = Math.min(0.05, elapsed);
   last = now;
   if (app.running && !app.paused) {
-    if (!(performance.now() - (window.__apOwnT || 0) < 300) && !app.fsdRunning) tick(dt);   // 自動駕駛慢速示範時由它自己推進模擬，主迴圈不再重複推（不然會變兩倍速、路線走歪）
+    // FSD／測試自行步進，交還控制時清掉累積時間。
+    if (app.fsdRunning || now - (window.__apOwnT || -Infinity) < 300) {
+      simTime = 0;
+    } else {
+      simTime = Math.min(simTime + elapsed, MAX_STEPS * SIM_STEP);
+      while (simTime + 1e-9 >= SIM_STEP) {
+        tick(SIM_STEP);
+        simTime -= SIM_STEP;
+        if (game.lapDone || game.failPop) break;
+      }
+    }
     updateHud();
     updateAudio(dt);
     if (game.lapDone) { game.lapDone = false; showResult(); }
     else if (game.failPop) { game.failPop = false; if (!school.done) showResult(true); }
   }
+  if (idle) simTime = 0;
   updateLights();
   beam.material.opacity = 0.16 + 0.08 * Math.sin(now / 300);
   render(dt);
@@ -353,8 +368,8 @@ function frame(now) {
 
 loadLevel(LEVELS.findIndex((L) => !L.school));   // 選單後面先放一個城市的場景當背景（第 1 關是駕訓班，背景還是用城市）
 layout();
-renderLevels();
-$('loading').hidden = true;
+updateLevelRecords();
+levelButtons.forEach((button, n) => button.addEventListener('click', () => startLevel(n)));
 performance.mark('app-ready');
 dispatchEvent(new Event('app-ready'));   // boot.js：拿掉「載入中…」，關卡可以按了   // 量測用：載入中…消失的時間點（performance.getEntriesByName('app-ready')）
 requestAnimationFrame(frame);
@@ -365,7 +380,7 @@ import('./autopilot.js').then((m) => { m.installAutopilot(window.__sim); $('fsdB
 window.__sim = {
   bus, bg, eng, game, zone, input, tilt, app, stops, cars, peds, shift, startEngine, toggleDoors, toggleHand, setSignal, toggleHazard,
   LEVELS, loadLevel, startLevel, openMenu, closeMenu, school, OX, OZ,
-  step(n) { for (let k = 0; k < n; k++) tick(1 / 60); },
+  step(n) { simTime = 0; for (let k = 0; k < n; k++) tick(SIM_STEP); },
   // 測試用的自動駕駛：沿著目前這條路走，保持離中線 lat 公尺（右側為正）。每格呼叫一次再 step(1)；路是彎的，不轉方向盤會撞上人行道
   hold(lat) {
     const v = Math.abs(bg.fx) < Math.abs(bg.fz), d = v ? { x: 0, z: Math.sign(bg.fz) } : { x: Math.sign(bg.fx), z: 0 };

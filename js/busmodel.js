@@ -1,6 +1,6 @@
 // 公車車身模型（駕訓班教練車與市區公車共用；也給場地裡停著的別台大客車用）
 import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, winMatIn, mirrorStatic, mirrorGeo, prismGeo, sitter, person, seatOnly, eyes } from './world.js';
-
+import { busShape, capsule, rect as collisionRect } from './collide.js';
 
 // 兩台車：城市關卡的 12 公尺市區公車，與駕訓班關卡專用的教練車。各自一個 rig，換關卡時切換（setBusModel）
 // 城市公車取甲類大客車（12 公尺級市區公車）常見的數值：長 12、寬 2.5、高約 3.5（含車頂冷氣）、軸距 6、前懸 2.7、後懸 3.3 公尺
@@ -256,8 +256,52 @@ export function buildBus(spec, opts = {}) {
   // 鏡組往前突出（使用者）：撐桿是一條圓滑的曲線（不是直角），從車頭前角往外再往前彎過去，鏡子吊在末端；
   // 左右不對稱（左邊駕駛側的撐桿比較高、伸得比較遠），HUD 後照鏡直接使用車外鏡面的位置與觀看方向
   const mirGrp = new THREE.Group(), MIR = []; ext.add(mirGrp);   // 後照鏡整組（支架、鏡殼、鏡面）：第一視角不畫（HUD 已經有後照鏡），車外視角與別人看才畫
-  const armMat = lambert(0x14171c);
-  const arm = (pts, rad = 0.045) => { const tb = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'centripetal'), 18, rad, 8, false), armMat); mirGrp.add(tb); };
+  const armMat = lambert(0x14171c), profile = busShape(zr, zf);
+  const mid = (zr + zf) / 2, buildCollision = profile.length === profile.base;
+  // 用鏡殼實際網格切水平帶，保留鏡面角度及高度差。
+  const addMirrorCollision = (mesh, group) => {
+    if (!buildCollision) return;
+    mesh.updateMatrix(); group.updateMatrix();
+    const matrix = new THREE.Matrix4().multiplyMatrices(group.matrix, mesh.matrix);
+    const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(group.quaternion);
+    const angle = Math.atan2(-axis.z, axis.x), s = Math.sin(angle), c = Math.cos(angle);
+    const geo = mesh.geometry, pos = geo.attributes.position;
+    const points = Array.from({ length: pos.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(matrix));
+    const bottom = Math.min(...points.map((p) => p.y)), top = Math.max(...points.map((p) => p.y));
+    const count = geo.index?.count ?? points.length;
+    const point = (i) => points[geo.index ? geo.index.getX(i) : i];
+    const slices = Math.ceil((top - bottom) / 0.07);
+    for (let i = 0; i < slices; i++) {
+      const y0 = bottom + i * (top - bottom) / slices, y1 = bottom + (i + 1) * (top - bottom) / slices;
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      const add = (x, z) => {
+        const u = x * c - (z - mid) * s, v = x * s + (z - mid) * c;
+        x0 = Math.min(x0, u); x1 = Math.max(x1, u);
+        z0 = Math.min(z0, v); z1 = Math.max(z1, v);
+      };
+      for (let j = 0; j < count; j += 3) for (let k = 0; k < 3; k++) {
+        const a = point(j + k), b = point(j + (k + 1) % 3);
+        if (a.y >= y0 && a.y <= y1) add(a.x, a.z);
+        for (const y of [y0, y1]) if ((a.y < y && b.y > y) || (b.y < y && a.y > y)) {
+          const f = (y - a.y) / (b.y - a.y);
+          add(a.x + (b.x - a.x) * f, a.z + (b.z - a.z) * f);
+        }
+      }
+      const u = (x0 + x1) / 2, v = (z0 + z1) / 2;
+      if (Number.isFinite(u)) profile.push(collisionRect((x1 - x0) / 2, Math.max(0.002, (z1 - z0) / 2), 0, y0, y1,
+        u * c + v * s, -u * s + v * c, angle));
+    }
+  };
+  const arm = (pts, rad = 0.045) => {
+    const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'centripetal');
+    mirGrp.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 18, rad, 8, false), armMat));
+    if (!buildCollision) return;
+    const samples = curve.getPoints(6);
+    for (let i = 1; i < samples.length; i++) {
+      const a = samples[i - 1], b = samples[i];
+      profile.push(capsule(a.x, a.z - mid, b.x, b.z - mid, rad, Math.min(a.y, b.y) - rad, Math.max(a.y, b.y) + rad));
+    }
+  };
   const LX = 1.58, LZ = zf - 0.02, LY = 2.08;   // 左邊（駕駛側）鏡子：在車頭左前角、駕駛旁邊那扇窗的前緣外面（使用者圈在照片上的位置），駕駛可以把手伸出窗戶直接調整，往外突出約 0.4 公尺（鏡子外緣離車身約 0.45 公尺；原本 0.75，使用者說橫向太多）
   arm([[1.2, 2.3, zf - 0.04], [1.34, 2.33, zf + 0.0], [LX - 0.1, 2.33, LZ + 0.05], [LX - 0.02, 2.22, LZ + 0.05]], 0.045);   // 支架末端斜斜插進鏡殼上半部（原本只貼在鏡殼頂面，某些角度看起來浮著）   // 支架從左前 A 柱（x 1.2、z 車頭 -0.04）伸出去，不穿過側窗（使用者：不能從窗戶出去）
   // 鏡子（鏡殼＋鏡面）轉到真的會照出 HUD 後照鏡那個畫面的角度：鏡面法線 = 「往駕駛眼睛」與「往鏡中看到的方向」的角平分線（2026-12-03 使用者：外面的後照鏡要轉成跟視野一樣的角度）
@@ -269,7 +313,9 @@ export function buildBus(spec, opts = {}) {
     const g = new THREE.Group(); g.position.copy(center); g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), n); mirGrp.add(g);
     const pos = center.clone().addScaledVector(n, 0.042);
     mirrorViews[k] = { pos, look: pos.clone().addScaledVector(see, 24), fov };
-    g.add(new THREE.Mesh(boxGeo([[0.28, 0.46, 0.08, 0, 0, 0, DARK, 0.04, 'y+']]), vcMat));
+    const shell = new THREE.Mesh(boxGeo([[0.28, 0.46, 0.08, 0, 0, 0, DARK, 0.04, 'y+']]), vcMat);
+    g.add(shell);
+    addMirrorCollision(shell, g);
     const mg = new THREE.Mesh(mirrorGeo(0.26, 0.42, 0.035), mirrorStatic); mg.position.set(0, 0, -0.042); mg.rotation.y = Math.PI; mg.scale.x = -1; g.add(mg); mirrors[k] = mg;
   };
   mirrorUnit('L', LX, LY, LZ + 0.05);
@@ -283,6 +329,7 @@ export function buildBus(spec, opts = {}) {
   mirrorUnit('R', RX, RY, RZ);
   { const rg = new THREE.Group(); rg.position.set(CX, CY, CZ); rg.rotation.copy(CROT); mirGrp.add(rg);   // 整組（框＋鏡面）一起轉，鏡面法線朝向 HUD 圓鏡拍攝的方向（往車身、往下、略朝車尾）
     const rim = new THREE.Mesh(new THREE.CircleGeometry(0.17, 28), basic(0x14171c, { side: THREE.DoubleSide })); rim.position.set(0, 0, 0.002); rg.add(rim);
+    addMirrorCollision(rim, rg);
     const rm = new THREE.Mesh(mirrorGeo(0.28, 0.28, 0.03, true), basic(0xffffff, { map: mirrorStatic.map, side: THREE.DoubleSide })); rm.position.set(0, 0, -0.01); rm.rotation.y = Math.PI; rm.scale.x = -1; rg.add(rm); mirrors.C = rm; }   // 圓鏡鏡面；玩家那台由 view.js 換成即時畫面
   mirGrp.add(new THREE.Mesh(boxGeo(MIR), vcMat));
   const cv = document.createElement('canvas');

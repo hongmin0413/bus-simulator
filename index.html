@@ -17,8 +17,8 @@
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="https://hongmin0413.github.io/bus-simulator/">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest?v=2">
+<link rel="icon" href="icon.svg?v=2" type="image/svg+xml">
 <link rel="stylesheet" href="css/style.css">
 <!-- 預先同時下載所有模組：不然要一層一層（main → world → three.js…）依序下載，連線慢時載入很久 -->
 <link rel="modulepreload" href="lib/three.module.min.js">
@@ -58,7 +58,7 @@
     </div>
     <div id="info">
       <div class="panel" id="stats">
-        <span><i id="moneyIco">💰</i> <b id="money">$0</b></span>
+        <span><span id="scoreIcon" aria-hidden="true">📝</span><b id="money">0 分</b></span>
       </div>
       <!-- 系統按鈕：暫停、全螢幕 -->
       <div id="sysBtns">
@@ -161,11 +161,31 @@
   <div class="card">
     <div id="startHead">
       <h1>大客車模擬器</h1>
+      <p id="loading" role="status">載入中…</p>
       <button id="helpBtn">操作說明</button>
-      <button class="fsToggle" id="fsStart" data-label>全螢幕</button>
     </div>
-    <p id="startTip">選一個關卡開始。載客關卡依序停靠各站，跑完一圈結算；駕訓班是封閉場地的考驗項目練習。</p>
-    <div id="levelsWrap"><div id="levels"></div><p id="loading" hidden></p></div>
+    <div id="levels" class="busy">
+      <button type="button" data-level="school" disabled>
+        <span class="nm">駕訓班</span>
+        <span class="ds">在封閉場地練習曲線進退、路邊停車、倒車入庫及上坡起步等考驗。</span>
+        <span class="rc"><span class="level-target">尚未完成　70 分及格</span><span class="level-record" hidden></span></span>
+      </button>
+      <button type="button" data-level="practice" disabled>
+        <span class="nm">新手練習</span>
+        <span class="ds">小環線，車少、時間寬裕。先把起步和換檔練熟。</span>
+        <span class="rc"><span class="level-target">尚未完成　三星目標 <span class="level-goal">400</span> 分</span><span class="level-record" hidden></span></span>
+      </button>
+      <button type="button" data-level="city" disabled>
+        <span class="nm">市區環線</span>
+        <span class="ds">一般市區環線，一般車流，機車鑽車縫、路邊有違停，中間會經過一段巷道。</span>
+        <span class="rc"><span class="level-target">尚未完成　三星目標 <span class="level-goal">720</span> 分</span><span class="level-record" hidden></span></span>
+      </button>
+      <button type="button" data-level="rush" disabled>
+        <span class="nm">下班尖峰</span>
+        <span class="ds">大環線，汽機車與行人爆量，時間很趕。</span>
+        <span class="rc"><span class="level-target">尚未完成　三星目標 <span class="level-goal">1150</span> 分</span><span class="level-record" hidden></span></span>
+      </button>
+    </div>
     <button id="levelCancel" hidden>取消，回到暫停選單</button>
   </div>
 </div>
@@ -181,11 +201,11 @@
       <li><b>方向燈</b>：轉彎與變換車道前按 ◀ 或 ▶。進站打右燈，出站起步打左燈。</li>
       <li><b>到站</b>：停進白線標示的公車停靠區，按「車門」讓乘客上下車。等上下車完，再按一次關門。</li>
       <li><b>回總站</b>：末站下客後，在前方路口左轉，再從黃網線左轉進總站。打雙黃燈，倒進中間車位，換 N 檔、拉手煞車、熄火後結算。</li>
-      <li><b>交通規則</b>：紅燈時車頭要停在停止線前，駛入機車停等區會扣錢。綠燈和黃燈時駛入停等區不扣這項。左轉讓對向直行車，出總站和通過無號誌路口時先禮讓來車。闖紅燈、超速、逆向、未禮讓行人及碰撞都會扣錢。</li>
+      <li><b>交通規則</b>：紅燈時車頭要停在停止線前，駛入機車停等區會扣分。綠燈和黃燈時駛入停等區不扣這項。左轉讓對向直行車，出總站和通過無號誌路口時先禮讓來車。闖紅燈、超速、逆向、未禮讓行人及碰撞都會扣分。</li>
       <li><b>駕訓班</b>：依序過 11 個項目，100 分起算、70 分及格。壓黃色壓管、壓白線、熄火、沒打方向燈會扣分。</li>
       <li><b>其他</b>：點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="切換視角"><use href="#icon-camera"/></svg> 切換駕駛座與車外。車外可拖曳轉動、用兩指捏合縮放。倒車時自動顯示車後畫面。手煞車、發動鈕上面的轉頭鈕點一下，會自動轉頭看左邊、右邊再轉回來（鍵盤 Z、C），車子照常開。左上「II」暫停，點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="切換全螢幕"><use href="#icon-fullscreen"/></svg> 切換全螢幕。駕訓班有「FSD」鈕：從目前的項目開始自動駕駛，再按一次關掉、換你開。</li>
     </ul>
-    <p class="kb">鍵盤：W 油門・S 煞車・Shift 離合器・A D 方向・按住 Shift 再按住 Enter 發動・1–6 / R / N 檔位（在其他檔按 R 會自動先回 N）・空白鍵 手煞車・Q E 方向燈・H 雙黃燈・G 喇叭・F 車門・X 雨刷・Z 向左看・C 向右看・V 切換視角・Backspace 回上一站／駕訓班回本項起點・M 靜音・P 暫停</p>
+    <p class="kb">鍵盤：W 油門・S 煞車・Shift 離合器・A D 方向・按住 Shift 再按住 Enter 發動・1–6 / R / N 檔位・空白鍵 手煞車・Q E 方向燈・H 雙黃燈・G 喇叭・F 車門・X 雨刷・Z 向左看・C 向右看・V 切換視角・M 靜音・P 暫停</p>
   </div>
 </div>
 <div id="menu" hidden>
@@ -204,7 +224,7 @@
           <div id="resOps" class="resList"></div>
         </div>
         <div class="resBox">
-          <h2>違規與扣款</h2>
+          <h2>違規與扣分</h2>
           <div id="resPenalties" class="resList"></div>
         </div>
       </div>

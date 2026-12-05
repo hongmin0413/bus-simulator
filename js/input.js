@@ -3,7 +3,7 @@ import { clamp, $ } from './config.js';
 import { input, tilt, app, bus } from './state.js';
 import { shift, canShift, onGear, ignition } from './engine.js';
 import { eng } from './state.js';
-import { toggleDoors, resetBus } from './service.js';
+import { toggleDoors } from './service.js';
 import { toast } from './ui.js';
 import { toggleHand, setSignal, toggleHazard } from './signals.js';
 import { setHorn } from './audio.js';
@@ -41,57 +41,139 @@ addEventListener('orientationchange', () => { tilt.needCal = true; });
 // ───────── 鍵盤 ─────────
 const PEDAL = { KeyW: 'gas', ArrowUp: 'gas', KeyS: 'brake', ArrowDown: 'brake', ShiftLeft: 'clutch', ShiftRight: 'clutch' };
 const HOLD = { KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right' };
+const drivingKeys = new Set(), touchPedals = new Set();
+const IGNITION_KEYS = new Set(['Enter', 'NumpadEnter']);
+const heldIgnitionKeys = new Set();
+let keyboardHorn = false, pointerHorn = false;
+const syncHorn = () => setHorn(keyboardHorn || pointerHorn);
 const cycleCam = () => { app.camMode = (app.camMode + 1) % 2; };   // 0 駕駛座、1 車外（車外視角的角度與遠近會記住，切回來還在原位）
+// Windows 同時按住左右 Shift 時常只送一次放開事件，另一個 Shift 會一直留在按住清單（2026-12-05 使用者：放開後離合器還踩著）。
+// 用 shiftKey 補掉漏送的放開事件。Windows 的數字鍵轉為導覽鍵時，會先暫時放開 Shift，再於數字鍵放開後還原。
+const keyOf = (e) => e.code || (e.key === 'Shift' ? (e.location === 2 ? 'ShiftRight' : 'ShiftLeft') : '');
+const shiftHeld = () => drivingKeys.has('ShiftLeft') || drivingKeys.has('ShiftRight');
+const numpadDigits = new Set();
+let numpadMasksShift = false, shiftReleaseTimer = 0;
+
+function clearShift() {
+  clearTimeout(shiftReleaseTimer);
+  numpadMasksShift = false;
+  drivingKeys.delete('ShiftLeft');
+  drivingKeys.delete('ShiftRight');
+}
+function deferShiftRelease() {
+  clearTimeout(shiftReleaseTimer);
+  shiftReleaseTimer = setTimeout(clearShift, 40);
+}
+function syncShift(e, code) {
+  const shiftKey = code === 'ShiftLeft' || code === 'ShiftRight';
+  const digit = /^Numpad[0-9]$/.test(code), down = e.type === 'keydown';
+  if (digit) {
+    if (down) numpadDigits.add(code);
+    else numpadDigits.delete(code);
+  }
+  if (e.shiftKey || (shiftKey && down)) {
+    clearTimeout(shiftReleaseTimer);
+    numpadMasksShift = false;
+    if (shiftKey && !down) drivingKeys.delete(code);
+  } else if (digit) {
+    if (down && shiftHeld() && e.key !== code.at(-1)) {
+      // 剛收到暫時的 Shift 放開事件，數字鍵仍按住時先維持離合器。
+      clearTimeout(shiftReleaseTimer);
+      numpadMasksShift = true;
+    } else if (!down && numpadMasksShift && !numpadDigits.size) {
+      deferShiftRelease();
+    } else if (down) clearShift();
+  } else if (shiftKey && !down && shiftHeld()) {
+    deferShiftRelease();
+  } else if (!numpadMasksShift) clearShift();
+}
 addEventListener('keydown', (e) => {
-  if (!manual() && (PEDAL[e.code] || HOLD[e.code] || /^(Space|Enter|Digit[1-6]|Key[RFN]|Backspace)$/.test(e.code))) { e.preventDefault(); return; }
-  if (PEDAL[e.code]) { held[PEDAL[e.code]] = true; byKey[PEDAL[e.code]] = true; e.preventDefault(); return; }
-  if (HOLD[e.code]) { input[HOLD[e.code]] = true; e.preventDefault(); return; }
-  if (e.code === 'KeyG') { if (app.running && !app.paused) setHorn(true); return; }   // 喇叭：按住才響
-  if (e.code === 'Space') e.preventDefault();
+  const code = keyOf(e);
+  syncShift(e, code);
+  const gearKey = /^(?:Digit|Numpad)([1-6])$/.exec(code);
+  const ignitionKey = IGNITION_KEYS.has(code);
+  if (!manual() && (PEDAL[code] || HOLD[code] || ignitionKey || gearKey || /^(Space|Key[RFN])$/.test(code))) {
+    e.preventDefault();
+    return;
+  }
+  if (ignitionKey) {
+    e.preventDefault();
+    if (!e.repeat && !heldIgnitionKeys.has(code)) {
+      if (!heldIgnitionKeys.size) ignition(true);
+      heldIgnitionKeys.add(code);
+    }
+    return;
+  }
+  if (PEDAL[code] || HOLD[code]) {
+    if (!e.repeat) {
+      drivingKeys.add(code);
+      if (PEDAL[code]) byKey[PEDAL[code]] = true;
+    }
+    e.preventDefault();
+    return;
+  }
+  if (e.code === 'KeyG') { if (!e.repeat && app.running && !app.paused) { keyboardHorn = true; syncHorn(); } return; }   // 喇叭：按住才響
+  if (code === 'Space' || gearKey) e.preventDefault();
   if (e.repeat || !app.running) return;
   if (e.code === 'Space') toggleHand();
   else if (e.code === 'KeyQ') setSignal('L');
   else if (e.code === 'KeyE') setSignal('R');
   else if (e.code === 'KeyH') toggleHazard();
-  else if (e.code === 'Enter') ignition(true);
-  const m = /^Digit([1-6])$/.exec(e.code);
-  if (m) shift(m[1]);
+  else if (gearKey) shift(gearKey[1]);
   else if (e.code === 'KeyR') { if (eng.gear !== 'N' && eng.gear !== 'R') { if (!canShift('N')) { shift('N'); return; } shift('N'); } shift('R'); }   // 鍵盤：在別的檔位按 R 自動先回空檔再進 R（2026-12-03 使用者：鍵盤一個一個按很麻煩）；拖曳排檔桿照舊要先回空檔
   else if (e.code === 'KeyN') shift('N');
   else if (e.code === 'KeyF') toggleDoors();
   else if (e.code === 'KeyV') cycleCam();
-  else if (e.code === 'Backspace') resetBus();
   else if (e.code === 'KeyX') toggleWiper();
   else if (e.code === 'KeyM') { app.muted = !app.muted; toast(app.muted ? '靜音' : '開聲音'); }
 });
 addEventListener('keyup', (e) => {
-  if (PEDAL[e.code]) held[PEDAL[e.code]] = false;
-  if (HOLD[e.code]) input[HOLD[e.code]] = false;
-  if (e.code === 'KeyG') setHorn(false);
-  if (e.code === 'Enter') ignition(false);
+  const code = keyOf(e);
+  if (code !== 'ShiftLeft' && code !== 'ShiftRight') drivingKeys.delete(code);
+  syncShift(e, code);
+  if (e.code === 'KeyG') { keyboardHorn = false; syncHorn(); }
+  if (heldIgnitionKeys.delete(code) && !heldIgnitionKeys.size) ignition(false);
 });
 const resetListeners = [];
 export function resetDrivingInput(preserve = false) {
-  for (const name of Object.keys(held)) held[name] = byKey[name] = false;
+  drivingKeys.clear();
+  numpadDigits.clear();
+  clearShift();
+  if (heldIgnitionKeys.size) {
+    heldIgnitionKeys.clear();
+    ignition(false);
+  }
+  touchPedals.clear();
+  keyboardHorn = false;
+  for (const name of Object.keys(byKey)) byKey[name] = false;
   input.left = input.right = input.clutchSlow = false;
   if (!preserve) { input.drag = null; input.gas = input.brake = input.clutch = 0; }
   resetListeners.forEach((fn) => fn());
+  syncHorn();
 }
 addEventListener('blur', () => { resetDrivingInput(app.fsdRunning); ignition(false); setHorn(false); });
 
 // 鍵盤踩踏板：按住越久踩越深，放開後慢慢回彈（每秒變化量：[踩下, 放開]）
 // 離合器只在這裡設定目標，實際的快踩與慢放由 engine.js 依轉速處理
-const held = { gas: false, brake: false, clutch: false }, byKey = { gas: false, brake: false, clutch: false };
+const byKey = { gas: false, brake: false, clutch: false };
 const KEY_RATE = { gas: [2, 2.5], brake: [1.3, 3] };   // 油門約 0.5 秒踩到底、煞車約 0.8 秒
 export function updateKeys(dt) {
   if (app.fsdRunning) return;
-  for (const name of ['gas', 'brake']) {
-    if (!byKey[name]) continue;
+  const gas = drivingKeys.has('KeyW') || drivingKeys.has('ArrowUp');
+  const brake = drivingKeys.has('KeyS') || drivingKeys.has('ArrowDown');
+  input.left = drivingKeys.has('KeyA') || drivingKeys.has('ArrowLeft');
+  input.right = drivingKeys.has('KeyD') || drivingKeys.has('ArrowRight');
+  for (const [name, held] of [['gas', gas], ['brake', brake]]) {
+    if (!byKey[name] || touchPedals.has(name)) continue;
     const [down, up] = KEY_RATE[name];
-    input[name] = clamp(input[name] + (held[name] ? down : -up) * dt, 0, 1);
-    if (!held[name] && input[name] === 0) byKey[name] = false;
+    input[name] = clamp(input[name] + (held ? down : -up) * dt, 0, 1);
+    if (!held && input[name] === 0) byKey[name] = false;
   }
-  if (byKey.clutch) { input.clutch = held.clutch ? 1 : 0; input.clutchSlow = true; }
+  if (byKey.clutch && !touchPedals.has('clutch')) {
+    input.clutch = Number(shiftHeld());
+    input.clutchSlow = true;
+    if (input.clutch === 0) byKey.clutch = false;
+  }
 }
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -125,14 +207,13 @@ function bindPedal(elementId, name, min) {
     const r = el.getBoundingClientRect();
     const depth = clamp((1 - (e.clientY - r.top) / r.height) * 1.12, 0, 1); // 最上面一小段就算踩到底
     input[name] = min + (1 - min) * depth;
-    byKey[name] = false;
     if (name === 'clutch') input.clutchSlow = false;
   };
   let id = null;
   resetListeners.push(() => { id = null; });
-  el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!manual() || id !== null) return; id = e.pointerId; el.setPointerCapture(id); set(e); });
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!manual() || id !== null) return; id = e.pointerId; touchPedals.add(name); el.setPointerCapture(id); set(e); });
   el.addEventListener('pointermove', (e) => { if (manual() && e.pointerId === id) set(e); });
-  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, (e) => { if (e.pointerId !== id) return; id = null; if (manual()) input[name] = 0; });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, (e) => { if (e.pointerId !== id) return; id = null; touchPedals.delete(name); if (manual()) input[name] = 0; });
 }
 // 三個踏板都從 0 開始：第一下按在哪裡就是多深，按在最下面幾乎沒踩
 bindPedal('gas', 'gas', 0);
@@ -235,8 +316,40 @@ document.querySelectorAll('#signals [data-sig]').forEach((b) => tap(b, () => set
 // 喇叭：按住才響，手指放開就停（跟發動鈕一樣，不把滑出按鈕當成放開）
 {
   const b = $('horn');
-  b.addEventListener('pointerdown', (e) => { e.preventDefault(); if (app.running && !app.paused) { reach('R', 'horn', 0.6); app.reach.hold = true; setHorn(true); b.classList.add('on'); } });
-  for (const ev of ['pointerup', 'pointercancel']) b.addEventListener(ev, () => { app.reach.hold = false; app.reach.t = Math.min(app.reach.t, 0.2); setHorn(false); b.classList.remove('on'); });
+  let id = null, touchId = null, cancelled = false;
+  const release = () => {
+    if (id === null) return;
+    id = touchId = null; cancelled = pointerHorn = false;
+    if (app.reach.key === 'horn') {
+      app.reach.hold = false;
+      app.reach.t = Math.min(app.reach.t, 0.2);
+    }
+    syncHorn();
+    b.classList.remove('on');
+  };
+  resetListeners.push(release);
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (!app.running || app.paused || (id !== null && !cancelled)) return;
+    id = e.pointerId; touchId = null; cancelled = false;
+    reach('R', 'horn', 0.6);
+    app.reach.hold = pointerHorn = true;
+    syncHorn();
+    b.classList.add('on');
+    try { b.setPointerCapture(id); } catch { /* 全頁 pointerup 仍可放開 */ }
+  });
+  addEventListener('pointerup', (e) => { if (e.pointerId === id) release(); });
+  b.addEventListener('touchstart', (e) => {
+    if (id !== null && touchId === null) touchId = e.changedTouches[0]?.identifier ?? null;
+  });
+  const ended = (e) => touchId === null ? cancelled && e.touches.length === 0
+    : Array.from(e.changedTouches).some((touch) => touch.identifier === touchId);
+  addEventListener('touchend', (e) => { if (ended(e)) release(); });
+  addEventListener('pointercancel', (e) => {
+    if (e.pointerId !== id) return;
+    if (e.pointerType === 'touch') cancelled = true; else release();
+  });
+  addEventListener('touchcancel', (e) => { if (ended(e)) release(); });
 }
 tap($('hazard'), toggleHazard, 'R', 'hazard');
 tap($('hand'), () => { if (manual()) toggleHand(); }, 'L', 'hand');

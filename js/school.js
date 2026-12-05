@@ -1109,8 +1109,6 @@ export const ITEMS = ['曲線進退', '路邊停車', '曲巷調頭', '倒車入
 const SPT = PIECES.south.reduce((m, p) => (p[1] < m[1] ? p : m)), NPT = PIECES.north.reduce((m, p) => (p[1] > m[1] ? p : m));
 // 各項目的位置（指示箭頭與小地圖用）
 const TARGET = [W(S.x0, S.z), [PARK.x0 + 2, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx, ALLEY.z], [GARAGE.x0 + 4, GZ], [RB_END[0], RB_END[1]], [SPT[0], SPT[1]], [XB1, GEAR.z0], [XB1, BRIDGE.z0], [XB1, LIGHT_Z], [XB2, RAMP.up0 + 9], [NPT[0], NPT[1]], [XA1, RAIL.stop], [XA1, XWALK.stop], [XA1, FINISH]];
-// 按 Backspace 回到這一項的起點（後軸位置與朝向）
-const RESET = [[START.x, START.z, START.h], [XA2, PARK.z1 + 16, PI], [XA2, PARK.z0 - 2, PI], [XA2, ALLEY.z - 8, PI], [XA2, GZ0 - 10, PI], RB_END, [XB1, SEND[1] + 2, 0], [XB1, BRIDGE.z0 - 8, 0], [XB1, LIGHT_Z - 14, 0], [XB2, RAMP.up0 - 7, 0], [XB2, RAMP.dn1 + 6, 0], [XA1, RAIL.stop + 10, PI], [XA1, XWALK.stop + 10, PI], [XA1, START.z, PI]];
 {
   const LABEL = [W(S.x0 + 3, S.z + 6), [PARK.x1 + 3.5, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx - 7, ALLEY.z + 7], [GARAGE.x0 + 6, GARAGE.z0 - 3.5], [RB_END[0] + 6, RB_END[1]], [SPT[0], SPT[1] - 6], [XB1 - 5, GEAR.z0 + 6], [XB1 - 5, BRIDGE.z0], [XB1 - 5, LIGHT_Z - 4], [XB2 - 5, RAMP.up0], [NPT[0], NPT[1] + 6], [XA1 + 6, RAIL.stop + 2], [XA1 + 6, XWALK.stop + 2], [XA1 + 6, FINISH + 4]];
   ITEMS.forEach((name, k) => {
@@ -1443,13 +1441,6 @@ export function updateSchool(dt) {
     if (key !== lightShown) { lightShown = key; const g = lightCv.getContext('2d'); g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, 64, 64); if (school.lightSec > 0) { g.fillStyle = '#' + LAMP_OFF[1].toString(16).padStart(6, '0'); g.beginPath(); g.arc(32, 32, 31, 0, 7); g.fill(); drawLedRound(g, String(school.lightSec), school.light === 'r' ? '#ff4030' : '#00e8a8'); } lightTex.needsUpdate = true; } }
   const on = 'ryg'.indexOf(school.light), ON = LAMP_ON, OFF = LAMP_OFF;
   lampMats.forEach((m, k) => m.color.setHex(k === on ? ON[k] : OFF[k]));
-}
-
-// 回到目前這一項的起點（鍵盤 Backspace；卡住時用）。回傳後軸的世界座標與朝向
-export function schoolResetPose() {
-  const [x, z, h] = RESET[Math.min(school.cur, RESET.length - 1)];
-  st.s = 0; st.parked = false; st.armN = st.armS = false; st.rev = 0; st.zones = {}; st.bendT = null; st.itemT = app.time;
-  return { x: x + OX, z: z + OZ, h };
 }
 
 // 目前這一項的名稱、目標位置（場地座標）與操作提示

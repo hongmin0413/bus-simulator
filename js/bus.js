@@ -4,7 +4,7 @@ import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, perso
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
 import { cars } from './traffic.js';
-import { addMoney } from './ui.js';
+import { addPoints } from './ui.js';
 import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
 import { peds } from './peds.js';
@@ -88,7 +88,7 @@ function depotWallHit(x, z, h) {
 const blocked = (x, z, h) => { const p = curbPen(x, z, h); return p > 1e-4 && p > curbPen(bus.x, bus.z, bus.h) + 1e-4; };
 // 輪子壓上路緣：路緣石只有約 20 公分高，大客車的輪子爬得上去，真實不會被擋住，但算違規（2026-12-03 使用者：照真實改）。
 // 以前輪子中心要在路緣內 0.15 公尺，超過就跟撞牆一樣擋住，右轉的起轉時機只有幾公尺能過、轉進巷道幾乎轉不過去。
-// 現在輪子中心越過路緣線（輪胎有一半在路緣上）就算壓上：頓一下、扣錢（每次壓上只扣一次，四輪都回到路面 1 秒後才重新算）。總站裡面不算
+// 現在輪子中心越過路緣線（輪胎有一半在路緣上）就算壓上：頓一下、扣分（每次壓上只扣一次，四輪都回到路面 1 秒後才重新算）。總站裡面不算
 const onCurb = [false, false, false, false], wheelY = [0, 0, 0, 0];   // wheelY：各輪底下的高度（壓上路緣時 0.2，爬上去要一點時間）
 let curbFined = false, curbClearT = 0;
 export function resetBusContacts() {
@@ -107,7 +107,7 @@ function checkCurb(dt) {
     onCurb[k] = on; any = any || on;
     wheelY[k] += clamp((on ? 0.2 : 0) - wheelY[k], -dt * (0.45 + Math.abs(bus.v) * 0.5), dt * (0.45 + Math.abs(bus.v) * 0.5));
   });
-  if (any) { curbClearT = 0; if (!curbFined) { curbFined = true; addMoney(-20, '壓到路緣石'); } }
+  if (any) { curbClearT = 0; if (!curbFined) { curbFined = true; addPoints(-20, '壓到路緣石'); } }
   else if ((curbClearT += dt) > 1) curbFined = false;
 }
 
@@ -115,38 +115,39 @@ function checkCurb(dt) {
 // 只有「移過去之後碰到、而且比現在更靠近」才算，所以已經貼著的時候往外開得走（不會卡死），往裡面開就擋住——不會穿過去
 const tmpG = {};
 let coachList = null;   // 駕訓班停著的大客車（格子座標），第一次用到才換算
-const coachCars = () => coachList ??= COACHES.map((c) => { const u = unwarp(c.x, c.z); SHAPES.coach ??= busShape(SCHOOL_BUS.zr, SCHOOL_BUS.zf); return { kind: 'coach', parked: true, x: u.x, z: u.z, h: unwarpH(u.x, u.z, c.h) }; });
+const coachCars = () => coachList ??= COACHES.map((c) => ({ kind: 'coach', parked: true, ...c }));
 const bldShape = (b) => (b.shape ??= { hl: b.hl, hw: b.hw, r: 0, y0: 0, y1: 99, parts: [] });
 function bodyHit(x, z, h) {
-  const tol = 0.03 * Math.hypot(x - bus.x, z - bus.z) + 1e-4;   // 沿著旁邊的東西開（空隙幾乎不變）不算更靠近；格子座標換算與彎路會讓空隙有一點點雜訊，以前會卡住（使用者：行人在左右兩側就動不了）。
-  // 只容許很小的雜訊（約 2 度以內的斜角）：原本容許移動距離的 30%，斜斜靠過去（17 度以內）整個穿進去也不算撞（2026-12-03 使用者：後照鏡撞進別台公車沒事）
-  const worse = (g, g0) => g < 0 && (g < g0 - tol || (g < -0.03 && g < g0 - 1e-4));   // 已經重疊 3 公分以上：再靠近一點點都擋
-  unwarp(x + Math.sin(h) * dims.mid, z + Math.cos(h) * dims.mid, tmpG);
-  const S = busShape(dims.zr, dims.zf), N = body(S, tmpG.x, tmpG.z, unwarpH(tmpG.x, tmpG.z, h)), O = body(S, bg.x, bg.z, bg.h);
+  const worse = (g, g0) => g < 0 && (g0 >= 0 || g < g0 - 1e-5);
+  const S = busShape(dims.zr, dims.zf);
+  const N = body(S, x + Math.sin(h) * dims.mid, z + Math.cos(h) * dims.mid, h, bus.y);
+  const O = body(S, bus.x + Math.sin(bus.h) * dims.mid, bus.z + Math.cos(bus.h) * dims.mid, bus.h, bus.y);
   for (const car of app.school ? coachCars() : cars) {
-    if (Math.abs(car.x - bg.x) > 20 || Math.abs(car.z - bg.z) > 20) continue;
-    const B = body(SHAPES[car.kind], car.x, car.z, car.h), g = gap(N, B);
+    const school = app.school, cx = school ? car.x : car.mesh.position.x, cz = school ? car.z : car.mesh.position.z;
+    if (Math.abs(cx - O.x) > 16 || Math.abs(cz - O.z) > 16) continue;
+    const heading = school ? car.h : car.mesh.rotation.y;
+    const center = car.kind === 'bus' ? (CITY.zr + CITY.zf) / 2 : 0;
+    const B = body(school ? S : SHAPES[car.kind], cx + Math.sin(heading) * center, cz + Math.cos(heading) * center, heading);
+    const g = gap(N, B, 0);
     if (g < 0 && worse(g, gap(O, B))) return { text: car.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car };
   }
   for (const p of OBSTACLES) {
     if (Math.abs(p.x - bg.x) > 10 || Math.abs(p.z - bg.z) > 10) continue;
-    const g = postGap(N, p.x, p.z, p.r);
-    if (g < 0 && worse(g, postGap(O, p.x, p.z, p.r))) return { text: '撞到柱子' };
+    const w = warp(p.x, p.z, tmpG), g = postGap(N, w.x, w.z, p.r);
+    if (g < 0 && worse(g, postGap(O, w.x, w.z, p.r))) return { text: '撞到柱子' };
   }
   if (!app.school) {
     // 樓的碰撞框與畫面使用同一組世界座標與朝向。
-    const next = body(S, x + Math.sin(h) * dims.mid, z + Math.cos(h) * dims.mid, h);
-    const prev = body(S, bus.x + Math.sin(bus.h) * dims.mid, bus.z + Math.cos(bus.h) * dims.mid, bus.h);
     for (const b of BUILDINGS) {
       const reach = Math.max(b.hw, b.hl) * Math.SQRT2 + 10;
       if (Math.abs(b.wx - x) > reach || Math.abs(b.wz - z) > reach) continue;
-      const B = b.collision ??= body(bldShape(b), b.wx, b.wz, b.heading), g = gap(next, B);
-      if (g < 0 && worse(g, gap(prev, B))) return { text: '撞到建築' };
+      const B = b.collision ??= body(bldShape(b), b.wx, b.wz, b.heading), g = gap(N, B, 0);
+      if (g < 0 && worse(g, gap(O, B))) return { text: '撞到建築' };
     }
   }
   for (const p of peds) {
     if (Math.abs(p.x - bg.x) > 10 || Math.abs(p.z - bg.z) > 10) continue;
-    const B = body(SHAPES.ped, p.x, p.z, 0), g = gap(N, B);
+    const w = warp(p.x, p.z, tmpG), B = body(SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), Math.abs(p.s) > p.half ? 0.2 : 0), g = gap(N, B, 0);
     if (g < 0 && worse(g, gap(O, B))) return { ped: p };
   }
   return null;
@@ -162,7 +163,7 @@ function crash(text) {
   bus.obstructed = true;
   if (bus.impact < 0.1 && hard) bus.impact = Math.min(7, Math.abs(bus.v) * 2);
   bus.v = 0;
-  if (hard && hitCooldown <= 0) { if (app.school) schoolCrash(); else addMoney(-50, text); sfx.thump(0.5); hitCooldown = 1.5; }
+  if (hard && hitCooldown <= 0) { if (app.school) schoolCrash(); else addPoints(-50, text); sfx.thump(0.5); hitCooldown = 1.5; }
 }
 
 export function updateBus(dt) {
@@ -193,7 +194,7 @@ export function updateBus(dt) {
   const hand = bus.hand, brk = bus.brakeP;
   const v0 = bus.v;
   const engA = updateEngine(dt);
-  // 手煞車只作用在後軸（開門不會自動煞車，開著門起步另外扣錢，見 rules.js）：行進間拉起的減速度比腳煞車小，車停住後才鎖得住引擎的推力
+  // 手煞車只作用在後軸（開門不會自動煞車，開著門起步另外扣分，見 rules.js）：行進間拉起的減速度比腳煞車小，車停住後才鎖得住引擎的推力
   // 煞車的力道是固定的，車越重減速越慢；輪胎抓地力有上限，所以空車踩到八成多就到頂（6 m/s²），載滿時踩到底約 5.3
   const load = loadFactor();
   const pedalBrake = brk * (1 - 0.55 * (1 - brk) ** 2);
@@ -232,18 +233,30 @@ export function updateBus(dt) {
   let hit = null, wall = false, safeX = bus.x, safeZ = bus.z, safeH = bus.h;
   if (moving) {
     const steps = app.school ? 1 : Math.ceil(Math.max(Math.hypot(nx - bus.x, nz - bus.z), Math.abs(nh - bus.h) * dims.zf) / 0.19);
-    for (let k = 1; k <= steps; k++) {
-      const t = k / steps, x = bus.x + (nx - bus.x) * t, z = bus.z + (nz - bus.z) * t, h = bus.h + (nh - bus.h) * t;
-      wall = app.school ? schoolBlocked(x, z, h) : blocked(x, z, h) || depotWallHit(x, z, h);
-      if (wall || (hit = bodyHit(x, z, h))) break;
+    const tryPose = (t) => {
+      const x = bus.x + (nx - bus.x) * t, z = bus.z + (nz - bus.z) * t, h = bus.h + (nh - bus.h) * t;
+      const nextWall = app.school ? schoolBlocked(x, z, h) : blocked(x, z, h) || depotWallHit(x, z, h);
+      const nextHit = nextWall ? null : bodyHit(x, z, h);
+      if (nextWall || nextHit) { wall = nextWall; hit = nextHit; return false; }
       safeX = x; safeZ = z; safeH = h;
+      return true;
+    };
+    for (let k = 1; k <= steps; k++) {
+      if (tryPose(k / steps)) continue;
+      // 在最後安全點與碰撞點之間逼近接觸，低幀率或高速時也保留可見間隙的精度。
+      let low = (k - 1) / steps, high = k / steps;
+      for (let j = 0; j < 5; j++) {
+        const mid = (low + high) / 2;
+        if (tryPose(mid)) low = mid; else high = mid;
+      }
+      break;
     }
   }
   bus.x = safeX; bus.z = safeZ; bus.h = safeH;
   if (wall) crash('撞到圍牆');
   else if (hit && hit.ped) {   // 撞到行人：車停住（不會穿過去），重罰
     bus.v = 0; bus.obstructed = true;
-    if (pedCool <= 0) { addMoney(-200, '撞到行人'); sfx.thump(0.5); pedCool = 4; }
+    if (pedCool <= 0) { addPoints(-200, '撞到行人'); sfx.thump(0.5); pedCool = 4; }
   } else if (hit) { if (hit.car && !hit.car.parked) hit.car.v = 0; crash(hit.text); }
   else if (moving) bus.obstructed = false;
   bus.impact = (bus.impact || 0) * Math.exp(-dt * 10);
@@ -260,7 +273,7 @@ export function updateBus(dt) {
     const rx = p.x - bg.x, rz = p.z - bg.z;
     const lz = rx * fx + rz * fz, lx = -rx * fz + rz * fx;
     if (pedCool <= 0 && bus.v > 1.5 && lz > dims.zf - dims.mid && lz < dims.zf - dims.mid + 3.5 && Math.abs(lx) < 2.4) {
-      addMoney(-60, '未禮讓行人');
+      addPoints(-60, '未禮讓行人');
       pedCool = 4;
     }
   }

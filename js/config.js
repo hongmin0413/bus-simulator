@@ -119,8 +119,6 @@ export const rpmPerMs = (g) => REDLINE / (GEAR_TOP[g] / 3.6);
 export const CLUTCH_BITE = 0.75;   // 踏板深度低於此值開始接合
 export const CLUTCH_RANGE = 0.5;   // 從開始接合到完全接合的踏板行程
 
-// 金額與分數：三位一撇
-export const fmt = (n) => Math.round(n).toLocaleString('en-US');
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];

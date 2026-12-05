@@ -9,6 +9,9 @@
 - 改前改後比畫面：城市是 Math.random 隨機產生的，要先用 `Page.addScriptToEvaluateOnNewDocument` 換成固定種子的亂數，兩邊的建築才會一樣（車流仍會不同）。原版用 `git worktree add --detach <暫存路徑> HEAD`，在那裡以 `PORT=8775 HTTPS_PORT=8776 node server.js` 開，測完關掉並 `git worktree remove`。
 - 開發模式：使用者的 8765 通常不是開發模式（沒有 `__DEBUG__`）。不要動它，另外用 `NODE_ENV=development PORT=8785 HTTPS_PORT=8786 node server.js` 開一個，測完關掉。`__DEBUG__.fps` 在自動化分頁永遠約 1（rAF 每秒約 1.5 格），不能當流暢度；位置與物件數可信。
 - 第一視角畫面是否跟車內同步：把車內頂點用 `camera` 投影到螢幕，比較不同姿態（路上、單側上人行道、前或後輪上去）下的像素位移；鏡頭若真的固定在車內，位移應為 0。
+- 模擬手機瀏海／挖孔的安全區：Playwright 開 CDP session，`Emulation.setSafeAreaInsetsOverride({ insets: { left: 32, right: 0, top: 0, bottom: 0 } })`，`env(safe-area-inset-*)` 就會生效；測完送空的 insets 還原。
+- 碰撞判定對模型網格的比對（2026-12-05）：用二分法把車推到 `collide.gap` 剛好為 0 的位置，取公車 `rig.mesh`（**車門在 `rig.doorRoot`，不在 `rig.ext` 底下，只取 ext 會漏掉車門、在門口量出假的間隙**）與車 `mesh` 的三角形（忽略 y<0.06 的假影子），只取兩者包圍盒重疊區（各外擴 0.5 公尺）內的三角形做頂點到三角形距離，並用三角形包圍盒距離剪枝。**不要不剪枝整批算**：公車外殼約 21 萬個三角形，曾讓分頁卡死數分鐘，只能從工作管理員砍 renderer。距離 0 時再往外二分找模型剛分開的位置，差值就是穿入深度。要找出是哪裡凸出：從四面與斜角對模型打水平射線（每 0.1 公尺），把命中點當極小的形狀，用 `collide.gap` 算它在碰撞形狀外面多遠，依高度與位置彙整。公車要用 `rig.mesh` 換到車身座標（反矩陣），碰撞形狀中心在 `(zr + zf) / 2`。
+- 實體鍵盤的怪行為合成事件測不到：Windows 同時按住左右 Shift 可能只送一次 keyup。右側數字鍵與 Shift 一起按時，可能先送 `keyup ShiftLeft`，再送 `keydown Numpad2`（`key: 'ArrowDown'`、`shiftKey: false`），最後數字鍵放開才補回 Shift down。用 `dispatchEvent(new KeyboardEvent(...))` 重現整段，並在數字鍵按住期間推進 `__sim.step(n)`，確認離合器維持踩到底。
 - 碰撞形狀對實際模型：機車等模型用 `traffic.buildMesh` 擺到同位置，用頂點到三角形的距離算實際間隙，跟 `collide.gap` 比。公車外殼含地上的假影子平面，y 約 0.02 的最近點是影子，要忽略。
 - 量效能：`await import('/js/world.js')` 拿到同一個 renderer（同網址同一份模組），`renderer.info.autoReset = false` 後連續呼叫 view.js 的 `render` 量每格繪製次數與三角形數；`renderer.info.memory` 連續換幾輪關卡看幾何與貼圖數有沒有一直漲（新車色第一次出現會小幅增加，屬正常）。
 
@@ -50,6 +53,7 @@
 
 ## 測不到的項目
 - 手指實際的手感、旋轉手機、聲音、手機溫度與流暢度。回報時要明講。
+- Chrome 的鏡面回歸在獨立分頁的關卡選單執行 `(await import('./tests/rendering.js')).run()`。每次先留舊畫面，再把首格和強制重拍比對，要求新舊像素確實有差異。讀像素的時間不可用作 GPU 效能資料。
 
 ## 衛星圖疊圖
 - 2026-12-02 簡單做法：以 `俯視圖/satellite-rotated.jpg`（2700×560，已轉好、格線已畫在圖上）當底，用 `LAYOUT.lists` 的 ASPHALT（洋紅半透明）、WHITE、YELLOW 三角形畫上去，遊戲座標到像素：x = 1379 + z×10、y = 379 − (x−20)×10（10 像素＝1 公尺）。不用再套轉角。使用者在貼圖上畫標記時，用圖裡已知的兩條線（例如換檔起終點 45 公尺）量像素比例，比自己估準；標記在衛星圖（沒疊我們的線）上時誤差大，要在疊圖上對照我們的線再確認。

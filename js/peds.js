@@ -1,8 +1,8 @@
 // 行人：在有紅綠燈的路口走斑馬線過馬路。行人號誌是綠燈、而且剩下的時間夠走完才會起步
 import { dims, N, CELL, XWALK, ownRoad, crossRoad, cornerR, curbBack, warp, warpH, rand, pick } from './config.js';
 import { THREE, scene, lambert, walkLeft, boxGeo } from './world.js';
-import { bg, app } from './state.js';
-import { act, cars } from './traffic.js';
+import { bg, bus, app } from './state.js';
+import { cars, carsNear, carBody, roadBody } from './traffic.js';
 import { SHAPES, busShape, body, gap } from './collide.js';
 
 export const peds = [];   // { x, z, walking, ... }（格子座標）；walking = 正在馬路上
@@ -26,7 +26,7 @@ function place(p) {
 // 行人跟行人也不能撞在一起（2026-12-03 使用者）：只跟同一條斑馬線上的人比（p.grp，通常幾個人）。
 // 同方向、前面有人就停下來跟著；迎面來的人或站在路邊等的人擋住時，往旁邊（斑馬線寬度內）讓開再走
 const PED_D = 0.5;
-function pedBlocked(p, ns, dt) {
+function pedBlocked(p, ns) {
   const nx = p.cx + p.ux * p.off + p.px * ns, nz = p.cz + p.uz * p.off + p.pz * ns;
   for (const q of p.grp) {
     if (q === p) continue;
@@ -41,11 +41,15 @@ function pedBlocked(p, ns, dt) {
   return false;
 }
 // 往前走一步會不會碰到車（公車或路上的車）：會的話站在原地等它開走（使用者：大客車停在斑馬線上時行人直接穿過去，應該停下來等）
-function stepBlocked(p, ns) {
-  const nx = p.cx + p.ux * p.off + p.px * ns, nz = p.cz + p.uz * p.off + p.pz * ns, A = body(SHAPES.ped, nx, nz, 0), O = body(SHAPES.ped, p.x, p.z, 0);
-  const near = (B) => { const g = gap(A, B); return g < 0.15 && g < gap(O, B); };
-  if (!app.school && Math.abs(bg.x - nx) < 12 && Math.abs(bg.z - nz) < 12 && near(body(busShape(dims.zr, dims.zf), bg.x, bg.z, bg.h))) return true;
-  for (const c of act) if (Math.abs(c.x - nx) < 6 && Math.abs(c.z - nz) < 6 && near(body(SHAPES[c.kind], c.x, c.z, c.h))) return true;
+function stepBlocked(p, ns, off) {
+  const nx = p.cx + p.ux * off + p.px * ns, nz = p.cz + p.uz * off + p.pz * ns;
+  const heading = Math.atan2(p.px * p.dir, p.pz * p.dir);
+  const A = roadBody(SHAPES.ped, nx, nz, heading, Math.abs(ns) > p.half ? 0.2 : 0);
+  const O = roadBody(SHAPES.ped, p.x, p.z, heading, Math.abs(p.s) > p.half ? 0.2 : 0);
+  const near = (B) => { const g = gap(A, B, 0.08); return g < 0.08 && g < gap(O, B) - 1e-5; };
+  if (!app.school && Math.abs(bg.x - nx) < 12 && Math.abs(bg.z - nz) < 12 &&
+      near(body(busShape(dims.zr, dims.zf), bus.x + Math.sin(bus.h) * dims.mid, bus.z + Math.cos(bus.h) * dims.mid, bus.h, bus.y))) return true;
+  for (const c of carsNear(nx, nz, 8)) if (near(carBody(c))) return true;
   return false;
 }
 
@@ -93,8 +97,10 @@ export function updatePeds(dt) {
     let halt = false;
     if (p.walking) {
       const ns = p.s + p.dir * p.speed * dt;
-      if (p.off !== p.offT) { const m = 1.2 * dt; p.off = Math.abs(p.offT - p.off) <= m ? p.offT : p.off + Math.sign(p.offT - p.off) * m; }   // 往旁邊讓
-      if (dt > 0 && (stepBlocked(p, ns) || pedBlocked(p, ns, dt))) halt = true; else p.s = ns;
+      const m = 1.2 * dt, side = p.offT - p.off;
+      const off = Math.abs(side) <= m ? p.offT : p.off + Math.sign(side) * m;
+      if (off !== p.off && !stepBlocked(p, p.s, off)) { p.off = off; place(p); }   // 側移也先檢查，不能跨進停住的車
+      if (dt > 0 && (stepBlocked(p, ns, p.off) || pedBlocked(p, ns))) halt = true; else p.s = ns;
       if (p.s * p.dir >= p.edge) { p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p.wait = rand(4, 25); }
     } else {
       p.wait -= dt;

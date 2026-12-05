@@ -1,5 +1,5 @@
 // 儀表、提示文字與小地圖
-import { N, CELL, WORLD, ROAD_V, ROAD_H, LIMIT_KMH, fmt, CLUTCH_BITE, SHIFT_UP, SHIFT_DOWN, warp, clamp, $ } from './config.js';
+import { N, CELL, WORLD, ROAD_V, ROAD_H, LIMIT_KMH, CLUTCH_BITE, SHIFT_UP, SHIFT_DOWN, warp, clamp, $ } from './config.js';
 import { stops, ROUTE_NODES, roundRect } from './world.js';
 import { bus, bg, eng, game, zone, input, busCenter } from './state.js';
 import { dims, DEPOT, angDiff } from './config.js';
@@ -184,8 +184,7 @@ const nearDepot = () => Math.abs(bg.z - DEPOT.j * CELL) < 16 && Math.abs(bg.x - 
 let frameNo = 0;
 export function updateHud() {
   const sc = app.school ? schoolInfo() : null;
-  cls('stats', 'school', !!sc);
-  cls('stats', 'wideValue', !sc && Math.abs(game.money) >= 1000);
+  cls('stats', 'wideValue', !sc && String(game.score).length >= 4);
   const inDepot = !sc && game.final && DEPOT.contains(bus.x, bus.z);
   const s = sc ? null : stops[game.next], kmh = Math.round(Math.abs(bus.v) * 3.6);
   // 要去的地方：下一站，或駕訓班的下一個項目（tx, tz：相對於公車的位置；fx, fz：公車的朝向）
@@ -193,7 +192,6 @@ export function updateHud() {
   if (sc) {
     fx = Math.sin(bus.h); fz = Math.cos(bus.h);
     tx = sc.target[0] - (bus.x - OX + fx * dims.mid); tz = sc.target[1] - (bus.z - OZ + fz * dims.mid);
-    text('moneyIco', '📝');
     text('money', Math.max(0, school.score) + ' 分');
     text('stopNo', `第 ${sc.n}/${sc.total} 項`);   // 上面寫第幾項／全部項目，下面只寫項目名稱（使用者：字才不會被切掉）
     text('stopName', sc.name);
@@ -202,16 +200,14 @@ export function updateHud() {
     cls('stopTimer', 'late', false);
   } else if (game.final) {   // 最後一站下完客：回總站倒車入庫
     tx = DEPOT.cx - bg.x; tz = DEPOT.cz - bg.z;
-    text('moneyIco', '💰');
-    text('money', '$' + fmt(game.money));
+    text('money', game.score + ' 分');
     text('stopNo', '終點');
     text('stopName', '總站');
     text('stopTimer', inDepot ? '倒車入庫' : '開回總站');   // 還沒開到總站前不提倒車入庫（使用者）
     cls('stopTimer', 'late', false);
   } else {
     tx = s.x - bg.x; tz = s.z - bg.z;
-    text('moneyIco', '💰');
-    text('money', '$' + fmt(game.money));
+    text('money', game.score + ' 分');
     text('stopNo', `第 ${game.next + 1}/${stops.length} 站`);   // 上面寫第幾站／全部站數，下面只寫站名（跟駕訓班一樣，站名才不會被切掉）
     text('stopName', s.name);
     const t = Math.ceil(Math.abs(game.timeLeft)), late = game.timeLeft < 0;

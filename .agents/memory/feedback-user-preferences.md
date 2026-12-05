@@ -8,10 +8,16 @@
 - 使用者不開 IDE，也沒有裝 Android Studio、Unity 等工具；要執行的東西都要能在根目錄點兩下啟動。
 - 回報時要明講哪些沒測到（觸控手感、旋轉手機、聲音只能由使用者在手機實測）。
 
+## GitHub Issues
+
+- 本專案的工單在 [bus-simulator Issues](https://github.com/hongmin0413/bus-simulator/issues/)。
+- 使用者說「處理 #X~#Y」時，從這個專案讀取並處理該範圍內的所有 Issue，含首尾兩張。
+
 ## git 與分支（2026-11-29 使用者交代）
 - **commit 一定要等使用者說「commit」才做**（之前特殊情況下改完直接 commit，之後不要了）。
 - **不要 push**，push 要使用者開口（推到 `main` 會更新線上版）。
 - **任何 commit（一般 commit、squash merge 到 main 都一樣）之前，先把工作日誌與需要的記憶（如 project-status.md）改好，寫成已提交、有要 push 就直接寫已 push（squash 另寫合併、刪分支），跟程式一起放進同一個 commit**，不要 commit／push 完才補寫、留下沒 commit 的檔案（2026-12-03 squash 時、2026-12-04 一般 commit 後都被使用者指出）。記憶裡不要寫該 commit 自己的 hash（commit 前還不知道）。
+- **squash merge 到 main 之後、同一批工作的後續小修改（改 commit 訊息、補 README、圖示版本參數等），一律 amend 進那個 squash commit 再 force-with-lease 重推 main，不要另開 commit**（2026-12-05 使用者：全部合在那個 squash commit，不要分開 commit）。
 - 進行較大批次的修改時，先建新分支再改。
 - 現況與分支見 project-status.md。
 

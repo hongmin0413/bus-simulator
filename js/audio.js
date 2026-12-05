@@ -275,10 +275,10 @@ export function updateAudio(dt) {
 
   // 掛入或退出倒車時淡出另一組蜂鳴，連已經開始的那聲也一起切換。
   const reversing = reverseAlarmOn();
-  if (reversing !== (beepT !== null)) {
-    set(turnAlertGain.gain, reversing ? 0 : 1, 0.004);
-    set(reverseAlertGain.gain, reversing ? 1 : 0, 0.004);
-  }
+  // 倒車警報裝在車外、朝外響，駕駛座聽到的再減半（2026-12-05 使用者：車內太大聲）
+  const toggled = reversing !== (beepT !== null);
+  if (toggled) set(turnAlertGain.gain, reversing ? 0 : 1, 0.004);
+  set(reverseAlertGain.gain, reversing ? (inside ? 0.5 : 1) : 0, toggled ? 0.004 : 0.1);
   if (reversing) {
     beepT = beepT === null ? 0 : beepT - dt;
     if (beepT <= 1e-8) {
@@ -380,7 +380,7 @@ export const sfx = {
   // 車外轉彎警報跟方向燈同步。車內聽到經車廂衰減的蜂鳴。
   tick(on) {
     if (!on || reverseAlarmOn()) return;
-    const gain = app.camMode === 0 ? 0.48 : 1;
+    const gain = app.camMode === 0 ? 0.24 : 1;   // 駕駛座：儀表旁的蜂鳴器，聽得到但不刺耳（2026-12-05 使用者：太大聲，0.48 → 0.24）
     tone('triangle', TURN_ALERT_HZ, TURN_ALERT_HZ, ALERT_BEEP_DURATION, 0.44 * gain, {
       attack: 0.008, hold: 0.16, dest: turnAlertGain,
     });

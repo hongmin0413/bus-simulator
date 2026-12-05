@@ -1,98 +1,161 @@
-// 碰撞形狀（全部在格子座標的平面上算）：每個物體是一個「圓角長方形」（照實際的長寬，四個角是圓弧，不是整塊方形），有高度範圍；
-// 後照鏡這種突出物另外用小圓表示，各自有離地高度——只有高度碰得到的東西才算（例如大客車的後照鏡離地 2 公尺，從轎車頭上過去不算撞到）。
-// 使用者：所有東西都要做成物體感、不能做成完全方形（不然還沒碰到就算撞到），也不能再穿過去。
-// 形狀：hl 半長、hw 半寬、r 圓角半徑、y0～y1 高度範圍；prof：前後不同段的車頂高度 [lz 從, lz 到, 頂高]（車頭引擎蓋、貨車貨斗比較低）；
-// parts：突出物（後照鏡）[左右 lx（+ 是左邊）, 前後 lz（相對車身中心）, 半徑, 下緣高度, 上緣高度, 左右半長 hx]：hx 有給就是一條左右向的短棒（鏡殼是 28 公分寬、8 公分厚的扁長方形，用圓的話前後會多出 10 公分，還沒碰到就算撞，2026-12-03 使用者）。
-// 後照鏡只跟「那個位置、那個高度真的有東西」的對方相撞：2026-12-03 使用者：車頭還沒碰到就算撞，像是後照鏡垂直往下也算——
-// 以前鏡子只用一個高度點、對方整台車用同一個最高點（貨車 2.4，其實貨斗欄板只有 1.25），鏡子半徑 0.2 也比鏡殼大（鏡殼 0.28 × 0.08）
-export const SHAPES = {
-  car: { hl: 2.15, hw: 0.95, r: 0.5, y0: 0.15, y1: 1.45, prof: [[-2.15, -1.4, 1.0], [0.9, 2.15, 0.95]], parts: [[1.03, 0.76, 0.08, 0.98, 1.16], [-1.03, 0.76, 0.08, 0.98, 1.16]] },
-  taxi: { hl: 2.2, hw: 0.95, r: 0.5, y0: 0.15, y1: 1.75, prof: [[-2.2, -1.4, 1.0], [0.9, 2.2, 0.95]], parts: [[1.03, 0.76, 0.08, 0.98, 1.16], [-1.03, 0.76, 0.08, 0.98, 1.16]] },
-  truck: { hl: 2.6, hw: 1.0, r: 0.3, y0: 0.15, y1: 2.05, prof: [[-2.6, 0.95, 1.25]], parts: [[1.08, 2.28, 0.08, 1.42, 1.58], [-1.08, 2.28, 0.08, 1.42, 1.58]] },
-  // 機車分兩層（2026-12-04 使用者：後照鏡跟機車還有空隙也算撞到）：車身與騎士到肩膀 1.62 公尺是整個寬度；再上面只有安全帽（寬 0.34、1.65～1.99，用突出物表示）。
-  // 以前中段整個 0.7 公尺寬都算到 1.96 公尺高，公車後照鏡（離地 1.85 以上）離安全帽還有 8～18 公分就判定相撞
-  scooter: { hl: 0.95, hw: 0.35, r: 0.3, y0: 0, y1: 1.99, prof: [[-0.95, -0.5, 1.15], [-0.5, 0.95, 1.62]], parts: [[0.36, 0.603, 0.04, 1.53, 1.61], [-0.36, 0.603, 0.04, 1.53, 1.61], [0, -0.12, 0.18, 1.62, 1.99]] },
-  ped: { hl: 0.22, hw: 0.22, r: 0.22, y0: 0, y1: 1.7, parts: [] },
-};
-// 物體在本地前後位置 lz 的車頂高度
-function topAt(s, lz) {
-  if (s.prof) for (const [a, b, y] of s.prof) if (lz >= a && lz <= b) return y;
-  return s.y1;
+// 車身與突出物各自用有高度範圍的圓角矩形。座標與朝向由呼叫端提供。
+export const rect = (hw, hl, r, y0, y1, lx = 0, lz = 0, angle = 0) => ({
+  hw, hl, r, y0, y1, lx, lz, sin: Math.sin(angle), cos: Math.cos(angle),
+  reach: Math.hypot(hw - r, hl - r) + r,
+});
+const circle = (r, y0, y1, x = 0, z = 0) => rect(r, r, r, y0, y1, x, z);
+// x、z 是膠囊兩端的圓心，可用在斜放的鏡殼及支架。
+export function capsule(ax, az, bx, bz, r, y0, y1) {
+  return rect(r, Math.hypot(bx - ax, bz - az) / 2 + r, r, y0, y1,
+    (ax + bx) / 2, (az + bz) / 2, Math.atan2(bx - ax, bz - az));
 }
-// 大客車（市區公車、總站停的公車、駕訓班教練車）：長寬照車型，車身四角圓弧 0.35；左右後照鏡在車頭兩側（車身模型 busmodel.js 的 LX/RX、LZ/RZ），鏡殼約 0.2 公尺、離地約 2.1 公尺
-const busCache = {};
+const sides = (make) => [-1, 1].map(make);
+// 尺寸依模型外形用射線取樣後對齊（2026-12-05）：圓角改小，車廂加寬加長，模型不會先陷進去才判定碰撞
+const sedan = (hl) => [
+  rect(1.0, hl + 0.03, 0.09, 0.28, 0.48),
+  rect(0.99, hl + 0.02, 0.12, 0.42, 1.02),
+  rect(0.88, 1.22, 0.08, 1.02, 1.25, 0, -0.3),
+  rect(0.88, 0.92, 0.08, 1.25, 1.53, 0, -0.3),
+  ...sides((s) => rect(0.07, 0.04, 0.03, 1.02, 1.12, s * 1.08, 0.8)),
+];
+export const SHAPES = {
+  car: sedan(2.15),
+  taxi: [...sedan(2.2), rect(0.25, 0.125, 0.04, 1.55, 1.73, 0, -0.4)],
+  truck: [
+    rect(1.03, 2.64, 0.05, 0.3, 0.8),
+    rect(0.99, 0.78, 0.06, 0.48, 1.225, 0, 1.77),
+    rect(0.98, 1.75, 0.035, 0.75, 1.24, 0, -0.8),
+    rect(0.96, 0.78, 0.06, 1.225, 1.45, 0, 1.75),   /* 車頭是斜的：越高越短 */
+    rect(0.96, 0.7, 0.06, 1.45, 1.68, 0, 1.68),
+    rect(0.96, 0.57, 0.06, 1.68, 2.025, 0, 1.56),
+    ...sides((s) => rect(0.07, 0.04, 0.03, 1.45, 1.55, s * 1.08, 2.28)),
+  ],
+  scooter: [
+    rect(0.085, 1.15, 0.075, 0.07, 0.42),
+    rect(0.085, 1.06, 0.075, 0.42, 0.52),   /* 輪胎上緣比較靠內 */
+    rect(0.25, 0.75, 0.18, 0.325, 0.875),
+    rect(0.3, 0.06, 0.03, 0.6, 0.875, 0, -0.76),   /* 後貨架與尾燈 */
+    rect(0.25, 0.21, 0.14, 0.875, 1.625, 0, -0.15),
+    rect(0.25, 0.38, 0.08, 0.875, 1.31, 0, 0.43),   /* 前擋與龍頭柱 */
+    rect(0.24, 0.07, 0.03, 1.39, 1.6, 0, 0.6),   /* 大燈與儀表蓋 */
+    rect(0.33, 0.05, 0.025, 1.31, 1.39, 0, 0.66),
+    ...sides((s) => rect(0.046, 0.39, 0.04, 1.335, 1.425, s * 0.24, 0.2)),
+    ...sides((s) => rect(0.085, 0.017, 0.015, 1.51, 1.63, s * 0.36, 0.62)),
+    circle(0.18, 1.65, 1.99, 0, -0.12),
+  ],
+  ped: [
+    rect(0.22, 0.13, 0.09, 0.66, 1.31),
+    ...sides((s) => rect(0.055, 0.21, 0.05, 0.76, 1.28, 0.3 * s)),
+    circle(0.17, 1.28, 1.62),
+    rect(0.19, 0.29, 0.09, 0, 0.66),
+  ],
+};
+const busCache = new Map();
 export function busShape(zr, zf) {
-  const k = zr + ',' + zf;
-  if (!busCache[k]) { const mid = (zr + zf) / 2; busCache[k] = { hl: (zf - zr) / 2, hw: 1.25, r: 0.35, y0: 0.3, y1: 3.4, parts: [[1.58, zf + 0.02 - mid, 0.04, 1.85, 2.31, 0.1], [-1.58, zf + 0.39 - mid, 0.04, 1.92, 2.38, 0.1], [-1.47, zf + 0.33 - mid, 0.1, 1.62, 1.98], [-1.42, zf + 0.12 - mid, 0.08, 2.28, 2.44]] }; }   // 左鏡（鏡殼 1.85～2.31）、右鏡、右鏡下面的圓鏡、右鏡往前伸的撐桿
-  return busCache[k];
+  const key = zr + ',' + zf;
+  if (!busCache.has(key)) {
+    // 車身方角（模型轉角幾乎是直角，原本 0.26 的圓角讓車角先陷進去 10 公分以上）；下半部車角、前後保險桿比車身凸出一點
+    const hl = (zf - zr) / 2, parts = [
+      rect(1.27, hl + 0.04, 0.04, 0.3, 3.4),
+      rect(1.285, hl + 0.04, 0.03, 0.3, 1.1),
+      rect(1.1, hl + 0.12, 0.04, 0.45, 1.6, 0, 0.015),   /* 保險桿從 0.45 起，下面是凹進去的 */
+    ];
+    parts.base = parts.length;   // 後面 busmodel.js 會接上後照鏡的碰撞形狀
+    busCache.set(key, parts);
+  }
+  return busCache.get(key);
 }
 SHAPES.bus = busShape(-3.3, 8.7);
 
-const tA = [0, 0, 0, 0, 0, 0, 0, 0], tB = [0, 0, 0, 0, 0, 0, 0, 0];
-function corners(x, z, fx, fz, cl, cw, out) {   // 核心長方形（扣掉圓角）的四個角，依序繞一圈
-  let k = 0;
-  for (const [a, b] of [[1, 1], [1, -1], [-1, -1], [-1, 1]]) { out[k++] = x + fx * cl * a + fz * cw * b; out[k++] = z + fz * cl * a - fx * cw * b; }
+const boundsByShape = new WeakMap();
+function boundsOf(parts) {
+  const cached = boundsByShape.get(parts);
+  if (cached?.count === parts.length) return cached.bounds;
+  let hw = 0, hl = 0;
+  for (const p of parts) {
+    const w = p.hw - p.r, l = p.hl - p.r, c = Math.abs(p.cos), s = Math.abs(p.sin);
+    hw = Math.max(hw, Math.abs(p.lx) + w * c + l * s + p.r);
+    hl = Math.max(hl, Math.abs(p.lz) + l * c + w * s + p.r);
+  }
+  const bounds = { hw, hl, r: 0 };
+  boundsByShape.set(parts, { count: parts.length, bounds });
+  return bounds;
+}
+export function body(shape, x, z, h, y = 0) {
+  const parts = Array.isArray(shape) ? shape : [rect(shape.hw, shape.hl, shape.r, shape.y0, shape.y1)];
+  return { x, z, y, fx: Math.sin(h), fz: Math.cos(h), parts, bounds: boundsOf(parts) };
+}
+function place(o, p, out) {
+  out.x = o.x + o.fz * p.lx + o.fx * p.lz;
+  out.z = o.z - o.fx * p.lx + o.fz * p.lz;
+  out.fx = o.fx * p.cos + o.fz * p.sin;
+  out.fz = o.fz * p.cos - o.fx * p.sin;
   return out;
 }
+const poseA = {}, poseB = {};
+const P = new Float64Array(8), Q = new Float64Array(8);
+function corners(o, p, out) {
+  const cl = p.hl - p.r, cw = p.hw - p.r;
+  const fx = o.fx * cl, fz = o.fz * cl, rx = o.fz * cw, rz = -o.fx * cw;
+  out[0] = o.x + fx + rx; out[1] = o.z + fz + rz;
+  out[2] = o.x + fx - rx; out[3] = o.z + fz - rz;
+  out[4] = o.x - fx - rx; out[5] = o.z - fz - rz;
+  out[6] = o.x - fx + rx; out[7] = o.z - fz + rz;
+}
 function segDist2(px, pz, ax, az, bx, bz) {
-  const dx = bx - ax, dz = bz - az, l = dx * dx + dz * dz, t = l > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l)) : 0;
-  const qx = ax + dx * t - px, qz = az + dz * t - pz;
-  return qx * qx + qz * qz;
+  const dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2)) : 0;
+  return (ax + dx * t - px) ** 2 + (az + dz * t - pz) ** 2;
 }
-function penetration(P, Q) {   // 分離軸上的最小重疊深度
-  let depth = Infinity;
-  for (const S of [P, Q]) for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4, nx = -(S[j * 2 + 1] - S[i * 2 + 1]), nz = S[j * 2] - S[i * 2];
-    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
-    for (let k = 0; k < 4; k++) { const a = P[k * 2] * nx + P[k * 2 + 1] * nz, b = Q[k * 2] * nx + Q[k * 2 + 1] * nz; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
-    if (a1 < b0 || b1 < a0) return -1;
-    const len = Math.hypot(nx, nz);
-    if (len > 0) depth = Math.min(depth, Math.min(a1 - b0, b1 - a0) / len);
-  }
-  return depth;
+function projectionGap(A, a, B, b, nx, nz) {
+  const extent = (o, p) => Math.abs(o.fx * nx + o.fz * nz) * (p.hl - p.r)
+    + Math.abs(o.fz * nx - o.fx * nz) * (p.hw - p.r);
+  return Math.abs((B.x - A.x) * nx + (B.z - A.z) * nz) - extent(A, a) - extent(B, b);
 }
-// 點到圓角長方形的距離（負的表示在裡面）；ya～yb 給了的話，只算那個位置的車身高度範圍跟 ya～yb 有重疊的（不然回傳 Infinity）
-function pointGap(o, px, pz, ya, yb) {
-  const s = o.s, rx = px - o.x, rz = pz - o.z, lz = rx * o.fx + rz * o.fz, lx = -rx * o.fz + rz * o.fx;
-  if (ya !== undefined && (yb <= s.y0 || ya >= topAt(s, Math.max(-s.hl, Math.min(s.hl, lz))))) return Infinity;
-  const dx = Math.abs(lx) - (s.hw - s.r), dz = Math.abs(lz) - (s.hl - s.r);
-  return (dx > 0 || dz > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) : Math.max(dx, dz)) - s.r;
+function rectGap(A, a, B, b) {
+  const horizontal = Math.max(projectionGap(A, a, B, b, A.fx, A.fz), projectionGap(A, a, B, b, A.fz, -A.fx));
+  const vertical = Math.max(projectionGap(A, a, B, b, B.fx, B.fz), projectionGap(A, a, B, b, B.fz, -B.fx));
+  const sep = Math.max(horizontal, vertical);
+  if (sep <= 0) return sep - a.r - b.r;
+  corners(A, a, P);
+  corners(B, b, Q);
+  let d2 = Infinity;
+  for (let i = 0; i < 8; i += 2) for (let j = 0; j < 8; j += 2) {
+    const k = (j + 2) % 8;
+    d2 = Math.min(d2, segDist2(P[i], P[i + 1], Q[j], Q[j + 1], Q[k], Q[k + 1]),
+      segDist2(Q[i], Q[i + 1], P[j], P[j + 1], P[k], P[k + 1]));
+  }
+  return Math.sqrt(d2) - a.r - b.r;
 }
-// 物體的位置：x, z 是車身中心（格子座標），h 是朝向
-export const body = (s, x, z, h) => ({ s, x, z, fx: Math.sin(h), fz: Math.cos(h) });
-// 兩個物體之間的空隙（公尺）：0 以下就是碰到了
-export function gap(A, B) {
-  const a = A.s, b = B.s;
-  const dx = B.x - A.x, dz = B.z - A.z, reach = a.hl + a.hw + b.hl + b.hw + 1;
-  if (dx > reach || dx < -reach || dz > reach || dz < -reach) return reach;
-  let g = Infinity;
-  if (a.y0 < b.y1 && b.y0 < a.y1) {
-    const P = corners(A.x, A.z, A.fx, A.fz, a.hl - a.r, a.hw - a.r, tA), Q = corners(B.x, B.z, B.fx, B.fz, b.hl - b.r, b.hw - b.r, tB);
-    const depth = penetration(P, Q);
-    if (depth >= 0) g = -depth - a.r - b.r;
-    else {
-      let d2 = Infinity;
-      for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) { const j = (k + 1) % 4; d2 = Math.min(d2, segDist2(P[i * 2], P[i * 2 + 1], Q[k * 2], Q[k * 2 + 1], Q[j * 2], Q[j * 2 + 1]), segDist2(Q[i * 2], Q[i * 2 + 1], P[k * 2], P[k * 2 + 1], P[j * 2], P[j * 2 + 1])); }
-      g = Math.sqrt(d2) - a.r - b.r;
-    }
-  }
-  for (const [X, Y] of [[A, B], [B, A]]) for (const [lx, lz, r, ya, yb, hx = 0] of X.s.parts) {   // 突出物（後照鏡）碰對方的車身：只有那個位置的車身夠高才算
-    if (ya >= Y.s.y1 || yb <= Y.s.y0) continue;
-    for (let t = -hx; t <= hx + 1e-6; t += hx || 1) { const px = lx + t; g = Math.min(g, pointGap(Y, X.x + X.fx * lz + X.fz * px, X.z + X.fz * lz - X.fx * px, ya, yb) - r); }   // 短棒取兩端與中間三點
-  }
-  // 突出物對突出物（公車後照鏡對機車安全帽、兩台車的後照鏡）：高度範圍有重疊才算
-  for (const [lx, lz, r, ya, yb, hx = 0] of a.parts) for (const [mx, mz, q, yc, yd, kx = 0] of b.parts) {
-    if (ya >= yd || yc >= yb) continue;
-    for (let t = -hx; t <= hx + 1e-6; t += hx || 1) {
-      const px = A.x + A.fx * lz + A.fz * (lx + t), pz = A.z + A.fz * lz - A.fx * (lx + t);
-      for (let u = -kx; u <= kx + 1e-6; u += kx || 1) g = Math.min(g, Math.hypot(px - (B.x + B.fx * mz + B.fz * (mx + u)), pz - (B.z + B.fz * mz - B.fx * (mx + u))) - r - q);
+// 兩物體在高度有重疊處的最小水平間隙（公尺）。負值代表重疊。
+export function gap(A, B, limit = Infinity) {
+  if (limit < Infinity && (projectionGap(A, A.bounds, B, B.bounds, A.fx, A.fz) >= limit ||
+      projectionGap(A, A.bounds, B, B.bounds, A.fz, -A.fx) >= limit ||
+      projectionGap(A, A.bounds, B, B.bounds, B.fx, B.fz) >= limit ||
+      projectionGap(A, A.bounds, B, B.bounds, B.fz, -B.fx) >= limit)) return limit;
+  let g = limit;
+  for (const a of A.parts) {
+    const ap = place(A, a, poseA);
+    for (const b of B.parts) {
+      if (A.y + a.y0 >= B.y + b.y1 || B.y + b.y0 >= A.y + a.y1) continue;
+      const bp = place(B, b, poseB);
+      const lower = Math.hypot(bp.x - ap.x, bp.z - ap.z) - a.reach - b.reach;
+      // 外接圓只用來跳過不可能成為最小間隙的配對。
+      if (lower >= Math.max(0, g)) continue;
+      g = Math.min(g, rectGap(ap, a, bp, b));
     }
   }
   return g;
 }
-// 圓柱（號誌桿、柱子）：半徑 r、從地面立到很高，所以後照鏡也會碰到
+// 號誌桿與柱子從地面立到高處，車身及鏡殼都可能碰到。
 export function postGap(A, px, pz, r) {
-  let g = pointGap(A, px, pz) - r;
-  for (const [lx, lz, pr, , , hx = 0] of A.s.parts) for (let t = -hx; t <= hx + 1e-6; t += hx || 1) g = Math.min(g, Math.hypot(A.x + A.fx * lz + A.fz * (lx + t) - px, A.z + A.fz * lz - A.fx * (lx + t) - pz) - pr - r);
+  let g = Infinity;
+  for (const a of A.parts) {
+    const p = place(A, a, poseA), dx = px - p.x, dz = pz - p.z;
+    const u = Math.abs(dx * p.fz - dz * p.fx) - (a.hw - a.r);
+    const v = Math.abs(dx * p.fx + dz * p.fz) - (a.hl - a.r);
+    const d = u > 0 || v > 0 ? Math.hypot(Math.max(0, u), Math.max(0, v)) : Math.max(u, v);
+    g = Math.min(g, d - a.r - r);
+  }
   return g;
 }

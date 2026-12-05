@@ -19,4 +19,5 @@
 - 版本庫已整理成可直接發布：Three.js 放在 `lib/three.module.min.js`（r160 壓縮版）、所有路徑都是相對路徑、根目錄有 `.nojekyll`（不經 Jekyll 處理）、`manifest.webmanifest` 與 `icon.svg`（讓手機能「加到主畫面」全螢幕開啟）。
 - 開啟方式：GitHub 版本庫 Settings → Pages → Source 選 Deploy from a branch → `main`、`/ (root)`。免費帳號的版本庫要是公開的才能用 Pages。
 - 線上版有正式 HTTPS，不需要自簽憑證，也不用開電腦。推到 `main` 後約一兩分鐘更新；手機若還是舊版，重新整理或清快取。
+- 圖示快取：沒有 service worker，但分頁圖示與主畫面圖示會被瀏覽器快取很久。改 `icon.svg` 時，要把 `index.html`（manifest 與 icon 兩個連結）和 `manifest.webmanifest`（icons 的 src）裡的 `?v=` 數字一起加 1（2026-12-05 起是 v=2）。Android 已加到主畫面的圖示要等 Chrome 重新檢查 manifest 才換；iPhone 主畫面不讀 SVG 與 manifest 圖示，要刪掉重加。
 - 尚未驗證：使用者是否已開啟 Pages、線上版實際能否載入。

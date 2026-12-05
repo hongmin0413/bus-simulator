@@ -12,12 +12,12 @@ export const bg = { x: 0, z: 0, h: 0, fx: 0, fz: 1 };
 // clutch: 踏板深度 0(放開)~1(踩到底)；crank: 啟動馬達還要轉幾秒（> 0 表示正在發動）
 // tq: 離合器正在傳遞的扭力大小（變速箱有沒有在出力）
 export function emptyStats(stopsTotal = 0) {
-  return { time: 0, boarded: 0, fare: 0, perfect: 0, onTime: 0, lapBonus: 0, stopsTotal, penalties: {}, penaltyTotal: 0 };
+  return { time: 0, boarded: 0, passengerPoints: 0, perfect: 0, onTime: 0, lapBonus: 0, stopsTotal, penalties: {}, penaltyTotal: 0 };
 }
 // lug: 半離合把引擎轉速拖到怠速以下的程度 0～1（車身會抖）；stalls: 熄火了幾次
 export const eng = { gear: 'N', clutch: 0, rpm: IDLE, on: true, thr: 0, crank: 0, tq: 0, lug: 0, stalls: 0 };
 // started: 引擎發動過、手煞車也放開過之後才開始算到站時限；timeMul: 關卡的到站時限倍率；lapDone: 剛跑完一圈（main.js 看到後顯示結算）
-export const game = { money: 0, served: 0, next: 0, timeLeft: 0, onboard: [], service: null, timeMul: 1, lapDone: false, bell: false, started: false, final: false, finalT: 0, stats: emptyStats() };   // bell: 這一站有人按了下車鈴
+export const game = { score: 0, serviced: new Set(), served: 0, next: 0, timeLeft: 0, onboard: [], service: null, timeMul: 1, lapDone: false, bell: false, started: false, final: false, finalT: 0, stats: emptyStats() };   // bell: 這一站有人按了下車鈴
 export const zone = { inZone: false, along: 0, lat: 0, dist: 0 };
 export const input = { gas: 0, brake: 0, clutch: 0, clutchSlow: false, left: false, right: false, drag: null };
 export const tilt = { active: false, sign: 1, zero: 0, raw: 0, val: 0, ux: 0, uy: 0, needCal: true, autoCal: false };

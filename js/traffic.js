@@ -1,9 +1,9 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在格子座標上移動，畫的時候才轉成世界座標
 import { dims, N, CELL, EDGE, ownRoad, crossRoad, stopDist, warp, warpH, clamp, rand, pick, angDiff, rightOf, leftOf, inGrid, hasLight, hasTurnBox, DEPOT } from './config.js';
 import { THREE, scene, boxGeo, vcMat, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelBoxes, wheelGeo, basic, lightState, stops, turnBox, OBSTACLES, lodStops } from './world.js';
-import { app, bg, wiperAng } from './state.js';
+import { app, bg, bus, wiperAng } from './state.js';
 import { peds } from './peds.js';
-import { SHAPES, busShape, body, gap } from './collide.js';
+import { SHAPES, busShape, body, gap, postGap } from './collide.js';
 
 export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長），公車碰撞判定會用到；parked = true 是違停車
 const parked = [];        // cars 裡違停的那幾台
@@ -307,7 +307,9 @@ export function spawnCar(kind = 'car') {
     const road = ownRoad(d, i, j);
     const c = { id: ++carId, kind, w: K.w, len: K.len, acc: K.acc * rand(0.85, 1.15), pref: pick(SCOOTER_PREF), lane: Math.floor(rand(0, road.n)), still: 0, react: 0, lcT: 0 };
     const off = laneOff(c, road, c.lane);
-    const r = rightOf(d), t = rand(crossRoad(d, i, j).half + 12, CELL - stopDist(d, i + d.x, j + d.z, false) - 8);
+    const r = rightOf(d), start = crossRoad(d, i, j).half + 12, end = CELL - stopDist(d, i + d.x, j + d.z, false) - 8;
+    if (end <= start) continue;
+    const t = rand(start, end);
     const x = i * CELL + d.x * t + r.x * off, z = j * CELL + d.z * t + r.z * off;
     const gate = DEPOT.box;
     if (d.x === 1 && j === DEPOT.j && x + c.len / 2 > gate.left && x - c.len / 2 < gate.right) continue;
@@ -317,13 +319,16 @@ export function spawnCar(kind = 'car') {
       const lateral = dx * r.x + dz * r.z;
       return Math.abs(lateral) < (c.w + o.w) / 2 + 1.5 && Math.abs(along) < (c.len + o.len) / 2 + (along > 0 ? 12 : 8);
     })) continue;
+    const h = Math.atan2(d.x, d.z), A = roadBody(SHAPES[kind], x, z, h);
+    if (cars.some((o) => Math.abs(o.x - x) < 13 && Math.abs(o.z - z) < 13 && gap(A, carBody(o)) < 0.8)) continue;
     if (peds.some((p) => Math.hypot(p.x - x, p.z - z) < K.len / 2 + 3)) continue;
-    Object.assign(c, { x, z, h: Math.atan2(d.x, d.z), v: rand(4, 9), vmax: rand(K.vmax[0], K.vmax[1]), d, off, ni: i + d.x, nj: j + d.z, mesh: buildMesh(kind) });
+    if (OBSTACLES.some((p) => Math.abs(p.x - x) < 5 && Math.abs(p.z - z) < 5 && poleGap(A, p) < 0.4)) continue;
+    Object.assign(c, { x, z, h, v: rand(4, 9), vmax: rand(K.vmax[0], K.vmax[1]), d, off, ni: i + d.x, nj: j + d.z, mesh: buildMesh(kind) });
     scene.add(c.mesh);
     targetExit(c);
     syncMesh(c);
     cars.push(c);
-    return;
+    return c;
   }
 }
 
@@ -337,13 +342,17 @@ function spawnParked() {
     const road = ownRoad(d, i, j);
     if (road.n < 2) continue;
     const off = road.half - EDGE - 0.15 - K.w / 2;
-    const r = rightOf(d), t = rand(crossRoad(d, i, j).half + 26, CELL - stopDist(d, i + d.x, j + d.z, false) - 22);
+    const r = rightOf(d), start = crossRoad(d, i, j).half + 26, end = CELL - stopDist(d, i + d.x, j + d.z, false) - 22;
+    if (end <= start) continue;
+    const t = rand(start, end);
     const x = i * CELL + d.x * t + r.x * off, z = j * CELL + d.z * t + r.z * off;
     if (Math.hypot(x - bg.x, z - bg.z) < 40) continue;
     if (Math.hypot(x - DEPOT.xc, z - DEPOT.z0) < 40) continue;   // 總站出口前面不放違停車（不然一開場就被擋住）
     if (stops.some((s) => s.d.x === d.x && s.d.z === d.z && Math.hypot(s.x - x, s.z - z) < 34)) continue;
     if (parked.some((o) => Math.hypot(o.x - x, o.z - z) < 30)) continue;
     const h = Math.atan2(d.x, d.z);
+    const A = roadBody(SHAPES[kind], x, z, h);
+    if (OBSTACLES.some((p) => Math.abs(p.x - x) < 5 && Math.abs(p.z - z) < 5 && poleGap(A, p) < 0.4)) continue;
     const c = { kind, parked: true, w: K.w, len: K.len, x, z, h, v: 0, d, off, fx: Math.sin(h), fz: Math.cos(h), mesh: buildMesh(kind, true) };
     scene.add(c.mesh);
     syncMesh(c);
@@ -379,40 +388,72 @@ export function resetTraffic(level) {
   refreshActive();
 }
 
-// ── 碰撞：每台車是照實際長寬的圓角長方形加後照鏡（collide.js），行人、號誌桿、公車也是物體。號誌桿的推開還是用下面幾個圓近似。
-// 原則：盡量不要相撞（前面的減速、讓行走判斷已經在 updateCars 裡）；萬一下一步會撞上，就停在原地等有空間再走（使用者：真的過不去就停下來等）。
-const SHAPE = { car: { r: 1.0, o: [-1.2, 0, 1.2] }, taxi: { r: 1.0, o: [-1.2, 0, 1.2] }, truck: { r: 1.1, o: [-1.7, 0, 1.7] }, scooter: { r: 0.45, o: [-0.6, 0.6] }, bus: { r: 1.35, o: [-4.5, -1.5, 1.5, 4.5] } };
-// 跟周圍的車、行人、玩家的公車之間最小的空隙（公尺）。形狀是照實際長寬的圓角長方形加後照鏡（collide.js）
-let blocker = null, blockPed = null;   // gapAt 最近的那個東西（車子記在 blocker，行人記在 blockPed）
-function gapAt(c, x, z, h) {
-  const A = body(SHAPES[c.kind], x, z, h);
-  let g = Infinity; blocker = null; blockPed = null;
-  for (const o of act) {
-    if (o === c) continue;
-    const ddx = o.x - x, ddz = o.z - z;
-    if (ddx > 10 || ddx < -10 || ddz > 10 || ddz < -10) continue;
-    const go = gap(A, body(SHAPES[o.kind], o.x, o.z, o.h));
-    if (go < g) { g = go; blocker = o; }
-  }
-  for (const p of peds) {   // 行人（站著等的也算）
-    const ddx = p.x - x, ddz = p.z - z;
-    if (ddx > 4 || ddx < -4 || ddz > 4 || ddz < -4) continue;
-    const gp = gap(A, body(SHAPES.ped, p.x, p.z, 0)); if (gp < g) { g = gp; blocker = null; blockPed = p; }
-  }
-  if (!app.school && Math.abs(bg.x - x) < 16 && Math.abs(bg.z - z) < 16) { const gb = gap(A, body(busShape(dims.zr, dims.zf), bg.x, bg.z, bg.h)); if (gb < g) { g = gb; blocker = null; blockPed = null; } }   // 玩家的公車
-  return g;
+// 路網用格子座標。實際間隙用跟網格相同的世界座標與朝向。
+export function roadBody(shape, x, z, h, y = 0) {
+  const w = warp(x, z);
+  return body(shape, w.x, w.z, warpH(x, z, h), y);
 }
-// 號誌桿是固定的：壓到就把車往外推開（不停車，不然會永遠卡在桿子前）
-function pushOutOfPoles(c) {
-  const S = SHAPE[c.kind], sx = Math.sin(c.h), cz = Math.cos(c.h);
-  for (const p of OBSTACLES) {
-    const ddx = p.x - c.x, ddz = p.z - c.z;
-    if (ddx > 4 || ddx < -4 || ddz > 4 || ddz < -4) continue;
-    for (const a of S.o) {
-      const bx = c.x + sx * a - p.x, bz = c.z + cz * a - p.z, d = Math.hypot(bx, bz), need = S.r + p.r;
-      if (d < need && d > 1e-4) { c.x += bx / d * (need - d); c.z += bz / d * (need - d); }
+export function carBody(c) {
+  if (c.contact?.x === c.x && c.contact.z === c.z && c.contact.h === c.h) return c.contact.body;
+  if (c.kind !== 'bus') {
+    const collider = roadBody(SHAPES[c.kind], c.x, c.z, c.h);
+    c.contact = { x: c.x, z: c.z, h: c.h, body: collider };
+    return collider;
+  }
+  const h = c.mesh.rotation.y, mid = 2.7;
+  return body(SHAPES.bus, c.mesh.position.x + Math.sin(h) * mid, c.mesh.position.z + Math.cos(h) * mid, h);
+}
+const poleGap = (A, p) => {
+  const w = warp(p.x, p.z);
+  return postGap(A, w.x, w.z, p.r);
+};
+const CELL_SIZE = 16;
+const nearbyCars = new Map(), nearbyPeds = new Map(), nearbyPoles = new Map();
+const bucketKey = (i, j) => i * 4096 + j;
+const actorKey = (x, z) => bucketKey(Math.floor(x / CELL_SIZE), Math.floor(z / CELL_SIZE));
+function indexActor(buckets, actor, key = actorKey(actor.x, actor.z)) {
+  if (!buckets.has(key)) buckets.set(key, new Set());
+  buckets.get(key).add(actor);
+}
+function* inArea(buckets, x, z, reach) {
+  for (let i = Math.floor((x - reach) / CELL_SIZE); i <= Math.floor((x + reach) / CELL_SIZE); i++) {
+    for (let j = Math.floor((z - reach) / CELL_SIZE); j <= Math.floor((z + reach) / CELL_SIZE); j++) {
+      const bucket = buckets.get(bucketKey(i, j));
+      if (!bucket) continue;
+      for (const actor of bucket) {
+        if (Math.abs(actor.x - x) <= reach && Math.abs(actor.z - z) <= reach) yield actor;
+      }
     }
   }
+}
+export const carsNear = (x, z, reach) => inArea(nearbyCars, x, z, reach);
+// 位移和原地轉向逐一檢查各物體，避免既有重疊掩蓋另一側的新碰撞。
+let blocker = null, blockPed = null;
+function gapAt(c, x, z, h, previous = null, margin = 0) {
+  const A = roadBody(SHAPES[c.kind], x, z, h);
+  const limit = previous ? margin : 0.2;
+  let best = Infinity; blocker = null; blockPed = null;
+  const check = (distance, oldDistance, car = null, ped = null) => {
+    if (distance >= limit || distance >= best || (previous && (distance >= margin || distance >= oldDistance() - 1e-5))) return;
+    best = distance; blocker = car; blockPed = ped;
+  };
+  for (const o of carsNear(x, z, 11)) {
+    if (o === c) continue;
+    const B = carBody(o);
+    check(gap(A, B, limit), () => gap(previous, B), o);
+  }
+  for (const p of inArea(nearbyPeds, x, z, 4)) {
+    const B = roadBody(SHAPES.ped, p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir), Math.abs(p.s) > p.half ? 0.2 : 0);
+    check(gap(A, B, limit), () => gap(previous, B), null, p);
+  }
+  if (!app.school && Math.abs(bg.x - x) < 16 && Math.abs(bg.z - z) < 16) {
+    const B = body(busShape(dims.zr, dims.zf), bus.x + Math.sin(bus.h) * dims.mid, bus.z + Math.cos(bus.h) * dims.mid, bus.h, bus.y);
+    check(gap(A, B, limit), () => gap(previous, B));
+  }
+  for (const p of inArea(nearbyPoles, x, z, 5)) {
+    check(poleGap(A, p), () => poleGap(previous, p));
+  }
+  return best;
 }
 
 // 從 (x, z) 沿著 (fx, fz) 直直開下去，還要多遠會碰到公車的車身（已經在車身範圍內回傳 0，碰不到回傳 -1）
@@ -448,6 +489,11 @@ export const STATS = { blocks: 0, crashes: 0 };
 let actT = 0;
 export function updateCars(dt) {
   if ((actT -= dt) <= 0) { actT = 0.2; refreshActive(); }   // 效能：誰在範圍內每 0.2 秒重算一次就好（450 台車每格都算距離太浪費）
+  nearbyCars.clear();
+  nearbyPeds.clear();
+  for (const c of cars) indexActor(nearbyCars, c);
+  for (const p of peds) indexActor(nearbyPeds, p);
+  if (nearbyPoles.size === 0) for (const p of OBSTACLES) indexActor(nearbyPoles, p);
   flasher.color.setHex(app.time % 0.9 < 0.45 ? 0xffb000 : 0x6a4a00);
   const wa = wiperAng();
   const gate = DEPOT.box, depotStopping = lightState(DEPOT.i + 1, DEPOT.j, 0) !== 'g';
@@ -591,7 +637,7 @@ export function updateCars(dt) {
     c.waiting = mustStop || waitGate || c.react > 0;   // 等紅燈或起步反應中不算卡住
     // 兩台互相擋住（都在等對方）超過 2 秒：編號大的那台倒車退開一點（1.2 秒），另一台就過得去（真的駕駛也會這樣喬）
     if (c.backT > 0) { c.backT -= dt; want = -1.2; }
-    else if (c.blockT > 2 && c.blockBy && (c.blockBy.parked || (c.blockBy.blockBy === c && c.id > c.blockBy.id))) { c.backT = 1.2; c.blockT = 0; }   // 卡在違停車後面也一樣退一點再繞
+    else if (c.blockT > 2 && c.blockBy && (c.blockBy.parked || (c.blockBy.blockBy === c && c.id > c.blockBy.id))) { c.backT = 1.2; c.blockT = 0; if (!c.backAt) c.backAt = { x: c.x, z: c.z, n: 0 }; c.backAt.n++; }   // 卡在違停車後面也一樣退一點再繞；backAt 記第一次倒退的位置與次數，給 unjam 判斷是不是一直前進後退
     c.v += clamp(want - c.v, -9 * dt, c.acc * dt);
     const turn = c.v > 0 ? (c.v / (c.kind === 'scooter' ? 1.6 : 3.5)) * dt : 0;   // 倒車退開時不轉向；機車轉得比汽車急（繞違停車、鑽車縫）
     const ox = c.x, oz = c.z, oh = c.h;
@@ -601,16 +647,17 @@ export function updateCars(dt) {
     // 下一步會撞到別的車、行人或公車（原本沒有重疊）：留在原地等；號誌桿則被推開
     let blk = null;
     if (Math.abs(c.v) > 1e-5) {
-      const gn = gapAt(c, c.x, c.z, c.h), who = blocker, wp = blockPed;
-      const previous = gapAt(c, ox, oz, oh);
-      if (gn < (busPass === null ? 0.1 : 0.015) && gn < previous - 1e-4) {
+      const previous = roadBody(SHAPES[c.kind], ox, oz, oh);
+      const margin = busPass === null ? 0.05 : 0.015;
+      if (gapAt(c, c.x, c.z, c.h, previous, margin) < margin) {
+        const who = blocker, wp = blockPed;
         c.x = ox; c.z = oz; c.h = oh; c.v = 0; blk = who || true;
         if (busPass !== null && !who && !wp) {
           // 左右間隙很小時，先以步行速度把機車挪離公車，再正常轉向。
           const r = rightOf(c.d), off = (ox - c.ni * CELL) * r.x + (oz - c.nj * CELL) * r.z;
           const shift = clamp(busPass - off, -0.65 * dt, 0.65 * dt);
           const x = ox + shift * r.x, z = oz + shift * r.z;
-          if (gapAt(c, x, z, oh) > previous + 1e-4 && !OBSTACLES.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + 0.75)) {
+          if (Math.abs(shift) > 1e-5 && gapAt(c, x, z, oh, previous, margin) === Infinity) {
             c.x = x; c.z = z; blk = null;
           }
         }
@@ -620,35 +667,49 @@ export function updateCars(dt) {
     }
     if (blk && blk !== true && !(c.backT > 0)) { c.blockT = (c.blockT || 0) + dt; c.blockBy = blk; STATS.blocks++; } else if (c.v > 0.5) { c.blockT = 0; c.blockBy = null; if (c.crash && (c.okT = (c.okT || 0) + dt) > 1) c.crash = c.okT = 0; }   // 只算被別台車擋住（被公車、行人擋住是正常的等待）
     if (c.blockT > 3 && !c.crash && !c.blockBy.parked && Math.cos(c.h - c.blockBy.h) < 0.85) {   /* 同方向排在後面只是在等，不算；方向不同（路口裡橫向、對向轉彎）卡住才算小擦撞 */ c.crash = true; c.okT = 0; STATS.crashes++; }   // 下一步會碰到（而且比現在更近）就停在原地等；以前「本來就重疊」時照樣往前走，會穿過去（使用者：不能再有穿過去）
-    pushOutOfPoles(c);
     if (arrived) {
       if (c.phase === 1) targetExit(c);
-      else if (c.phase === 2) { c.phase = 3; c.v = 0; c.h = Math.atan2(c.nd.x, c.nd.z); }
+      else if (c.phase === 2) { c.phase = 3; c.v = 0; }   // 待轉先停住，綠燈後再按正常轉向進入新車道
       else if (!mustStop) proceed(c, dt);
     }
+    const oldKey = actorKey(ox, oz), key = actorKey(c.x, c.z);
+    if (key !== oldKey) { nearbyCars.get(oldKey).delete(c); indexActor(nearbyCars, c, key); }
+    c.fx = Math.sin(c.h); c.fz = Math.cos(c.h);
     syncMesh(c);
   }
   unjamT += dt;
   if (unjamT > 0.5) { unjamT = 0; unjam(); }
 }
 
-// 清掉卡住或疊在一起的車（使用者：一般關卡要避免車禍造成塞車）：離公車 30 公尺以外、停著不動超過 14 秒（不是等紅燈）、或跟別台車疊在一起的，原地換成別處新生的一台
+// 清掉卡住或疊在一起的車（使用者：一般關卡要避免車禍造成塞車）：
+// 停著不動超過 14 秒（不是等紅燈）、離公車 30 公尺以外的，原地換成別處新生的一台；
+// 車身真的疊在一起（含跟公車疊在一起）連續 1 秒、兩台互相擋住超過 6 秒、或同一帶倒退 3 次還過不去的，不管離公車多近，相關的車全部消失、別處重生（2026-12-05 使用者：機車還是會融合卡住，出現就全部消失再重新產生，不限機車）
 function unjam() {
   const bad = new Set();
+  const busB = app.school ? null : body(busShape(dims.zr, dims.zf), bus.x + Math.sin(bus.h) * dims.mid, bus.z + Math.cos(bus.h) * dims.mid, bus.h, bus.y);
   for (const c of act) {
     if (c.parked) continue;
     c.stuckT = c.v < 0.2 && !c.waiting && c.phase !== 3 ? (c.stuckT || 0) + 0.5 : 0;
     if (c.stuckT > 14 && Math.hypot(c.x - bg.x, c.z - bg.z) > 30) bad.add(c);
-  }
-  for (let i = 0; i < act.length; i++) {
-    const c = act[i]; if (c.parked) continue;
-    for (let j = i + 1; j < act.length; j++) {
-      const o = act[j]; if (o.parked) continue;
-      if (Math.hypot(o.x - c.x, o.z - c.z) < Math.min(1.3, (c.w + o.w) / 2 * 0.7)) { const w = o.id > c.id ? o : c; if (Math.hypot(w.x - bg.x, w.z - bg.z) > 30) bad.add(w); }
+    if (c.backAt && Math.hypot(c.x - c.backAt.x, c.z - c.backAt.z) > 8) c.backAt = null;   // 已經開離那一帶，重新算
+    if (c.backAt?.n >= 3) bad.add(c);   // 同一帶倒退 3 次還過不去（一直前進後退；倒車時速度不是 0，上面停住的計時會一直歸零）：直接消失、別處重生（2026-12-05 使用者）
+    if (c.blockT > 6 && c.blockBy && c.blockBy !== true && !c.blockBy.parked && c.blockBy.blockBy === c) { bad.add(c); bad.add(c.blockBy); }
+    let hit = null;
+    const A = carBody(c);
+    for (const o of carsNear(c.x, c.z, 11)) {
+      if (o === c) continue;
+      if (gap(A, carBody(o), -0.15) < -0.15) { hit = o; break; }
     }
+    if (!hit && busB && Math.abs(bg.x - c.x) < 16 && Math.abs(bg.z - c.z) < 16 && gap(A, busB, -0.15) < -0.15) hit = true;
+    if (hit) {
+      c.ovT = (c.ovBy === hit ? c.ovT || 0 : 0) + 0.5; c.ovBy = hit;
+      if (c.ovT >= 1) { bad.add(c); if (hit !== true && !hit.parked) bad.add(hit); }
+    } else { c.ovT = 0; c.ovBy = null; }
   }
   for (const c of bad) {
+    const replacement = spawnCar(c.kind);
+    if (replacement) indexActor(nearbyCars, replacement);   // 生不出來也照樣移除，不然疊在一起的車會一直留著
+    nearbyCars.get(actorKey(c.x, c.z)).delete(c);
     scene.remove(c.mesh); const k = cars.indexOf(c); if (k >= 0) cars.splice(k, 1); const a = act.indexOf(c); if (a >= 0) act.splice(a, 1);
-    spawnCar(c.kind);
   }
 }

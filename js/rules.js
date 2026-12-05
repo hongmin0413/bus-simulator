@@ -2,7 +2,7 @@
 import { CELL, LIMIT_KMH, ROAD_V, ROAD_H, nodeOf, hasLight, DEPOT, dims, stopDist, hasBox, ownRoad, crossRoad, STOP_LINE, EDGE, unwarp } from './config.js';
 import { lightState } from './world.js';
 import { bus, bg, app, game } from './state.js';
-import { addMoney } from './ui.js';
+import { addPoints } from './ui.js';
 import { schoolTech } from './school.js';
 import { act } from './traffic.js';
 
@@ -19,7 +19,7 @@ let departT = null;     // 在站牌乘客上下車完的時間；之後起步�
 // ── 行車平順度：車上有站著的乘客，頓一下就會站不穩 ──
 // 數值是參考一般說法估的：公車平常的加減速約 1～1.5 m/s²，超過 2.5～3 站著的人就抓不住
 let hardT = 0, comfortCool = 0, prevV = 0, prevA = 0;
-// hit：這一格有沒有發生碰撞（碰撞另外扣錢，不算在這裡）。判斷用的是 bus.jolt：平滑過（約 0.1 秒）的加減速度
+// hit：這一格有沒有發生碰撞（碰撞另外扣分，不算在這裡）。判斷用的是 bus.jolt：平滑過（約 0.1 秒）的加減速度
 export function updateComfort(dt, hit) {
   comfortCool -= dt;
   const a = bus.jolt, v = bus.v;
@@ -32,7 +32,7 @@ export function updateComfort(dt, hit) {
     if (hardT > 0.5) why = a < 0 ? '急煞' : '急加速';
   }
   // 駕訓班沒有乘客：同樣的情況算「其他技術操作不當」，每次扣 2 分
-  if (why && comfortCool <= 0) { if (app.school) schoolTech(why + '（操作不當）'); else addMoney(-10, why); comfortCool = 4; hardT = 0; }
+  if (why && comfortCool <= 0) { if (app.school) schoolTech(why + '（操作不當）'); else addPoints(-10, why); comfortCool = 4; hardT = 0; }
   prevV = v; prevA = a;
 }
 const STOP_JOLT = 2.4, SPIKE = 4.2, HARD = 3;
@@ -45,7 +45,7 @@ export function resetRules() {
 
 // 進站：在停靠區開門時呼叫。靠邊停車前要打右燈（開門前 8 秒內打過就算）
 export function checkArrive() {
-  if (app.time - sigT.R > 8) addMoney(-20, '進站未打方向燈');
+  if (app.time - sigT.R > 8) addPoints(-20, '進站未打方向燈');
 }
 // 出站：在站牌乘客上下車完時呼叫（不是關門時：門開著也能起步）。之後車子一起步就檢查有沒有打左燈
 export function startDepart() { departT = app.time; }
@@ -53,10 +53,10 @@ export const waitingDepart = () => departT !== null;
 // 這一側的方向燈現在是不是亮著（提示用）
 export const signalOn = (side) => bus.signal === side && !bus.hazard;
 
-// 車門沒關就起步（真實的車開著門也開得動，所以不擋，只扣錢）：車子動起來（超過 1 km/h）時車門還開著，每次開門只扣一次。駕訓班也要判，所以獨立出來
+// 車門沒關就起步（真實的車開著門也開得動，所以不擋，只扣分）：車子動起來（超過 1 km/h）時車門還開著，每次開門只扣一次。駕訓班也要判，所以獨立出來
 export function checkDoors() {
   if (!bus.doors) doorFined = false;
-  else if (!doorFined && Math.abs(bus.v) > 0.3) { doorFined = true; if (app.school) schoolTech('車門未關起步'); else addMoney(-50, '車門未關起步'); }
+  else if (!doorFined && Math.abs(bus.v) > 0.3) { doorFined = true; if (app.school) schoolTech('車門未關起步'); else addPoints(-50, '車門未關起步'); }
 }
 
 // 依車頭邊緣判定標線。世界座標先轉回格子，才會跟著彎路。
@@ -82,7 +82,7 @@ function checkApproach(i, j, d) {
     return lat >= (box ? 0.52 : 0.3) && lat <= road.half - EDGE && clearOf(p, d, i, j) < limit;
   });
   if (red && past && !approach.past && !approach.red) {
-    addMoney(-40, '紅燈越過停止線');
+    addPoints(-40, '紅燈越過停止線');
     approach.red = true;
   }
   approach.past = past;
@@ -91,12 +91,12 @@ function checkApproach(i, j, d) {
     return lat >= 0.52 && lat <= road.half - EDGE - 0.35 && dist < limit && dist > edge + STOP_LINE + 0.75;
   });
   if (red && inMoto && !approach.inMoto && !approach.motoFined) {
-    addMoney(-30, '紅燈駛入機車停等區');
+    addPoints(-30, '紅燈駛入機車停等區');
     approach.motoFined = true;
   }
   approach.inMoto = inMoto;
   if (u < edge && u >= edge - 4 && bus.v > 0.1 && !approach.ran) {
-    if (red) addMoney(-100, '闖紅燈');
+    if (red) addPoints(-100, '闖紅燈');
     approach.ran = true;
   }
 }
@@ -133,7 +133,7 @@ function checkYield(i, j, d, lit) {
     if (!(lit ? straight : Math.abs(along) < 0.72 || (leftward && straight))) continue;
     if (o.v < 0.3 && o.phase !== 1) continue;
     if (!crossesTraffic(o, 2 + Math.min(4, bus.v))) continue;
-    addMoney(-50, lit ? '未禮讓對向直行車' : '無號誌路口未禮讓來車');
+    addPoints(-50, lit ? '未禮讓對向直行車' : '無號誌路口未禮讓來車');
     junction.fined = true;
     break;
   }
@@ -143,9 +143,9 @@ export function updateRules(dt) {
   const t = app.time, kmh = Math.abs(bus.v) * 3.6;
   if (bus.signal && !bus.hazard) sigT[bus.signal] = t;   // 開著雙黃燈時別人看不出方向燈，不算
   laneCool -= dt;
-  // 出站起步：車子動起來的時候，從乘客上下車完前 3 秒到現在都沒打過左燈就扣錢
+  // 出站起步：車子動起來的時候，從乘客上下車完前 3 秒到現在都沒打過左燈就扣分
   if (departT !== null && bus.v > 1) {
-    if (sigT.L < departT - 3) addMoney(-20, '出站未打方向燈');
+    if (sigT.L < departT - 3) addPoints(-20, '出站未打方向燈');
     departT = null;
   }
 
@@ -172,14 +172,14 @@ export function updateRules(dt) {
 
   // 超速
   speedingT = kmh > LIMIT_KMH + 6 ? speedingT + dt : 0;
-  if (speedingT > 2) { addMoney(-20, '超速'); speedingT = 0; }
+  if (speedingT > 2) { addPoints(-20, '超速'); speedingT = 0; }
 
   // 總站圍牆內與穿越黃網線時不用判換車道、逆向或雙黃線。
   const lotNearby = Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 8 && bg.z > DEPOT.z0 - 8 && bg.z < DEPOT.z0 + DEPOT.D + 8;
   const lot = lotNearby ? DEPOT.local(bus.x, bus.z) : null;
   const lotX = lot?.[0] ?? Infinity, lotZ = lot?.[1] ?? Infinity;
   const inLot = Math.abs(lotX - DEPOT.xc) < DEPOT.hw && lotZ > DEPOT.z0 && lotZ < DEPOT.z0 + DEPOT.D;
-  if (wasInLot && !inLot && !game.final && bus.v > 0.3 && Math.max(sigT.L, sigT.R) < t - 8) addMoney(-20, '出總站未打方向燈');
+  if (wasInLot && !inLot && !game.final && bus.v > 0.3 && Math.max(sigT.L, sigT.R) < t - 8) addPoints(-20, '出總站未打方向燈');
   if (inLot) {
     depotDeparture = true;
     if (lotZ > DEPOT.wallZ + 9) depotFined = false;
@@ -190,7 +190,7 @@ export function updateRules(dt) {
     for (const o of act) {
       if (o.parked || o.v < 0.3 || Math.abs(o.fx) < 0.7 || o.z < gate.north || o.z > gate.south) continue;
       if (!crossesTraffic(o, 2 + Math.min(4, bus.v))) continue;
-      addMoney(-50, '出總站未禮讓來車');
+      addPoints(-50, '出總站未禮讓來車');
       depotFined = true;
       break;
     }
@@ -207,12 +207,12 @@ export function updateRules(dt) {
   const aligned = (vertical ? Math.abs(bg.fz) : Math.abs(bg.fx)) > 0.8;
   const d = vertical ? { x: 0, z: Math.sign(bg.fz) || 1 } : { x: Math.sign(bg.fx) || 1, z: 0 };
 
-  // 剛離開路口：跟進路口時的方向比，轉了彎卻沒打方向燈就扣錢（進路口前 4 秒內打過就算）
+  // 剛離開路口：跟進路口時的方向比，轉了彎卻沒打方向燈就扣分（進路口前 4 秒內打過就算）
   if (zone) {
     if (aligned) {
       const cross = zone.d.x * d.z - zone.d.z * d.x;   // -1 左轉、+1 右轉、0 直行或迴轉
       const side = cross < 0 ? 'L' : 'R';
-      if (cross !== 0 && bus.v > 0.5 && sigT[side] < zone.t - 4) addMoney(-30, (side === 'L' ? '左轉' : '右轉') + '未打方向燈');
+      if (cross !== 0 && bus.v > 0.5 && sigT[side] < zone.t - 4) addPoints(-30, (side === 'L' ? '左轉' : '右轉') + '未打方向燈');
     }
     zone = null;
   }
@@ -232,17 +232,17 @@ export function updateRules(dt) {
   }
   if (lane !== null && now !== lane && now >= 0 && lane >= 0 && laneCool <= 0) {
     const side = now < lane ? 'L' : 'R';
-    if (t - sigT[side] > 3) { addMoney(-20, '變換車道未打方向燈'); laneCool = 3; }
+    if (t - sigT[side] > 3) { addPoints(-20, '變換車道未打方向燈'); laneCool = 3; }
   }
   lane = now;
 
   // 壓到雙黃線（使用者 2026-11-29）：大道與一般道路中間是雙黃線，左邊的輪子（離車身中心約 1 公尺）壓上去超過 0.4 秒就扣 30，之後 4 秒內不重複扣
   yellowCool -= dt;
-  if (road.n > 1 && !(j === DEPOT.j && !vertical && bg.x > gate.left && bg.x < gate.right) && lat - 1.0 < 0.2) { yellowT += dt; if (yellowT > 0.4 && yellowCool <= 0) { addMoney(-30, '壓到雙黃線'); yellowCool = 4; } } else yellowT = 0;
+  if (road.n > 1 && !(j === DEPOT.j && !vertical && bg.x > gate.left && bg.x < gate.right) && lat - 1.0 < 0.2) { yellowT += dt; if (yellowT > 0.4 && yellowCool <= 0) { addPoints(-30, '壓到雙黃線'); yellowCool = 4; } } else yellowT = 0;
   // 逆向：車身中心越過中線超過 0.3 公尺、持續 1.5 秒（大客車轉彎、閃違停車時短暫壓線不算）
   if (lat < -0.3) {
     wrongT += dt;
-    if (wrongT > 1.5) { addMoney(-60, '逆向行駛'); wrongT = -3; }
+    if (wrongT > 1.5) { addPoints(-60, '逆向行駛'); wrongT = -3; }
   } else if (wrongT > 0) wrongT = 0;
   else wrongT = Math.min(0, wrongT + dt);
 }

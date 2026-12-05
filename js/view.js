@@ -84,21 +84,41 @@ function rrGeo(w, h, r) {
   for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / w + 0.5, pos.getY(i) / h + 0.5);
   return g;
 }
+let viewWidth = 0, viewHeight = 0;
 export function layout() {
   const w = innerWidth, h = innerHeight;
   const fsd = $('viewBtns'), fsdParent = h >= 520 ? $('leftCol') : $('shiftRow');
   if (fsd.parentElement !== fsdParent) fsdParent.append(fsd);
+  // 右側下排可用高度扣掉踏板間距，再依排檔與油門的固定比例換算寬度。
+  const hud = $('hudIn'), right = $('right');
+  const available = right.getBoundingClientRect().height;
+  if (available > 0) {
+    const style = getComputedStyle(right), gap = parseFloat(style.rowGap);
+    const shiftRatio = Number(style.getPropertyValue('--shiftRatio'));
+    const gasRatio = Number(style.getPropertyValue('--gasHeightRatio'));
+    const fit = Math.max(0, (available - gap) / (1 / shiftRatio + gasRatio)) + 'px';
+    if (hud.style.getPropertyValue('--fitShiftWidth') !== fit) hud.style.setProperty('--fitShiftWidth', fit);
+  }
   // 車門按鈕的寬度由儀表那排均分，FSD 和轉頭鈕共用它的實際寬度。
   const doorWidth = $('doorBtn').getBoundingClientRect().width;
-  if (doorWidth > 0) $('hudIn').style.setProperty('--dashButtonWidth', doorWidth + 'px');
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-  ortho.right = w; ortho.top = h;
-  ortho.updateProjectionMatrix();
+  const dashWidth = doorWidth + 'px';
+  if (doorWidth > 0 && hud.style.getPropertyValue('--dashButtonWidth') !== dashWidth) hud.style.setProperty('--dashButtonWidth', dashWidth);
+  const pixelRatio = Math.min(devicePixelRatio, 1.5);
+  if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
+  if (w !== viewWidth || h !== viewHeight) {
+    viewWidth = w; viewHeight = h;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    ortho.right = w; ortho.top = h;
+    ortho.updateProjectionMatrix();
+    invalidateMirrors();
+  }
   for (const m of MIRRORS) {
     const r = m.el.getBoundingClientRect();
-    m.quad.visible = r.width > 0 && r.height > 0;
+    const visible = r.width > 0 && r.height > 0;
+    if (visible !== m.quad.visible) m.dirty = true;
+    m.quad.visible = visible;
     m.quad.position.set(r.left + r.width / 2, h - (r.top + r.height / 2), 0);
     if (!m.round) {   // 鏡面是圓角長方形：圓角約短邊的 16%（真的大客車後照鏡 28 × 46 公分，圓角約 4～5 公分）
       const rad = m.monitor ? Math.min(parseFloat(getComputedStyle(m.el).getPropertyValue('--monitorRadius')), r.height / 2) : Math.round(Math.min(r.width, r.height) * 0.16), key = r.width + 'x' + r.height + 'r' + rad;
@@ -106,53 +126,65 @@ export function layout() {
       m.quad.scale.set(-1, 1, 1);
     } else m.quad.scale.set(-r.width, r.height, 1); // 負值 = 左右翻轉，才是鏡中影像
     if (m.quad.visible) {
-      m.cam.aspect = r.width / r.height;
-      const rh = Math.round(m.res[0] / m.cam.aspect); if (m.rt.height !== rh) m.rt.setSize(m.res[0], rh);   // 拍的畫面比例跟貼的框一樣，才不會被拉扁或拉長
-      m.cam.updateProjectionMatrix();
+      const aspect = r.width / r.height;
+      if (m.cam.aspect !== aspect) {
+        m.cam.aspect = aspect;
+        const rh = Math.max(1, Math.round(m.res[0] / aspect));
+        if (m.rt.height !== rh) m.rt.setSize(m.res[0], rh);
+        m.cam.updateProjectionMatrix();
+        m.dirty = true;
+      }
     }
   }
 }
 addEventListener('resize', layout);
 if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(() => layout()); for (const m of MIRRORS) ro.observe(m.el); ro.observe($('doorBtn')); }   // 左右鏡的高度跟著中間那一欄走，欄位大小變了就要重算
 
-function local(p, out, level) {
-  const fx = Math.sin(bus.h), fz = Math.cos(bus.h);
-  const pz = p[2] + (p[2] >= 0 ? dims.zf - 9 : dims.zr + 3);   // 車頭那一側的位置貼著車頭、車尾那一側貼著車尾
-  // level：瞄準點不跟著車身俯仰（上坡時車頭抬起，看向後方的點會被壓到地面底下，鏡子就變黑）
-  return out.set(bus.x + p[0] * fz + pz * fx, p[1] + bus.y + (level ? 0 : pz * Math.sin(bus.pitch)), bus.z - p[0] * fx + pz * fz);
+const bodyZ = (z) => z + (z >= 0 ? dims.zf - 9 : dims.zr + 3);   // 鏡頭設定的 z：車頭那一側貼著車頭、車尾那一側貼著車尾
+// 倒車畫面的鏡頭：位置跟著車身俯仰
+function local(p, out) {
+  const fx = Math.sin(bus.h), fz = Math.cos(bus.h), pz = bodyZ(p[2]);
+  return out.set(bus.x + p[0] * fz + pz * fx, p[1] + bus.y + pz * Math.sin(bus.pitch), bus.z - p[0] * fx + pz * fz);
 }
 
 const shadows = Object.values(rigs).map((r) => r.ext.getObjectByName('shadow')).filter(Boolean);
 let frameNo = 0;
+export function invalidateMirrors() {
+  frameNo = 0;
+  for (const m of MIRRORS) m.dirty = true;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) invalidateMirrors(); });
 const ORDER = ['mirL', 'mirR', 'mirL', 'mirR', 'mirC'];
 // 現在該顯示哪個輔助畫面：只有打 R 檔時顯示車後
 function monitorMode() {
   return app.running && eng.gear === 'R' ? 'rear' : null;
 }
 export function render(dt) {
+  if (app.camMode !== lastCam) invalidateMirrors();
   updateCamera(dt);
-  // 後照鏡很吃效能（每面鏡子都要把場景再畫一次），所以每格畫面只更新其中一面：左、右、左、右、圓鏡輪流
+  // 每格輪流拍一面，主畫面 60 Hz 時左右各 24 Hz，圓鏡 12 Hz。
   const mode = monitorMode();
   if (mode !== mon.mode) {
     mon.mode = mode;
     mon.el.hidden = !mode;
-    if (mode) mon.cam.fov = MONITOR[mode].fov;
+    if (mode) { mon.cam.fov = MONITOR[mode].fov; mon.cam.updateProjectionMatrix(); mon.dirty = true; }
     layout();   // 畫面出現或消失後，貼圖的位置要重算
   }
   if (app.running) {
     rig.ext.visible = true; rig.cabin.visible = false;
-    if (mode && mon.quad.visible && (frameNo % 2 === 0)) {
+    const frame = frameNo++;
+    if (mode && mon.quad.visible && (mon.dirty || (!app.paused && frame % 2 === 1))) {
       local(MONITOR[mode].pos, mon.cam.position);
       mon.cam.lookAt(local(MONITOR[mode].look, tmpV));
       renderer.setRenderTarget(mon.rt);
       renderer.render(scene, mon.cam);
+      mon.dirty = false;
     }
-    const frame = frameNo++;
-    const turn = frame % 2 === 0 ? ORDER[(frame / 2) % ORDER.length] : null;
+    const turn = ORDER[frame % ORDER.length];
     // 車底的假影子是平面，貼著車身一起俯仰；上坡時它會穿出路面，在鏡子裡變成一大塊黑色，所以鏡子畫面不畫它
     for (const s of shadows) s.visible = false;
     for (const m of MIRRORS) {
-      if (!m.quad.visible || m.id !== turn) continue;
+      if (m.monitor || !m.quad.visible || (!m.dirty && (app.paused || m.id !== turn))) continue;
       const side = rig.mirrorViews[m.keyOnBus];
       if (side) {
         // 側鏡隨車身在坡道上轉動，位置與方向使用鏡殼的同一組座標。
@@ -161,15 +193,19 @@ export function render(dt) {
         m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
         m.cam.lookAt(tmpV.copy(side.look).applyMatrix4(rig.ext.matrixWorld));
       } else {
-        local(m.pos, m.cam.position);
-        m.cam.lookAt(local(m.look, tmpV, true));
+        // 圓鏡跟左右鏡一樣固定在車身上：位置、瞄準點、上方向都用車身座標換算，上下坡時車頭在鏡中的位置不變（2026-12-05 使用者；以前瞄準點維持水平，車頭會在鏡裡上下跑）
+        rig.ext.updateWorldMatrix(true, false);
+        m.cam.position.set(m.pos[0], m.pos[1], bodyZ(m.pos[2])).applyMatrix4(rig.ext.matrixWorld);
+        m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
+        m.cam.lookAt(tmpV.set(m.look[0], m.look[1], bodyZ(m.look[2])).applyMatrix4(rig.ext.matrixWorld));
       }
       // 正在寫入的貼圖不能同時被公車鏡面取樣。
       const glass = rig.mirrors[m.keyOnBus];
       if (glass) glass.visible = false;
       renderer.setRenderTarget(m.rt);
-      renderer.render(scene, m.cam);
-      if (glass) glass.visible = true;
+      try { renderer.render(scene, m.cam); }
+      finally { if (glass) glass.visible = true; }
+      m.dirty = false;
     }
     for (const s of shadows) s.visible = true;
     renderer.setRenderTarget(null);

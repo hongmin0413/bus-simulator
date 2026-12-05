@@ -1,5 +1,5 @@
-// 提示訊息與金額
-import { $, fmt } from './config.js';
+// 提示訊息與市區計分
+import { $ } from './config.js';
 import { game } from './state.js';
 
 export function toast(text, type = '') {
@@ -10,8 +10,8 @@ export function toast(text, type = '') {
   while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
   setTimeout(() => el.remove(), 2800);
 }
-export function addMoney(n, text) {
-  game.money += n;
+export function addPoints(n, text) {
+  game.score += n;
   const s = game.stats;
   if (n < 0) {
     const key = text.endsWith('，乘客站不穩') ? '行車不平順' : text;
@@ -22,5 +22,5 @@ export function addMoney(n, text) {
   } else if (text === '完美停靠') s.perfect++;
   else if (text === '準點到站') s.onTime++;
   else if (text === '完成一圈') s.lapBonus += n;
-  toast(`${text} ${n >= 0 ? '+' : '−'}$${fmt(Math.abs(n))}`, n >= 0 ? 'good' : 'bad');
+  toast(`${text} ${n >= 0 ? '+' : '−'}${Math.abs(n)} 分`, n >= 0 ? 'good' : 'bad');
 }
