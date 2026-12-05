@@ -285,13 +285,19 @@ document.addEventListener('fullscreenchange', () => {
 document.addEventListener('visibilitychange', () => { if (document.hidden && app.running && !app.paused) openMenu('pause'); });
 
 // ───────── 主迴圈 ─────────
-function tick(dt) {
+// world：要不要一起推進車流與行人。主迴圈補多步時只推公車，車流與行人每格畫面算一次（見 frame）
+function tick(dt, world = true) {
   app.time += dt;
   game.stats.time += dt;
   updateKeys(dt);
   updateBus(dt);
   if (app.school) updateSchool(dt);
-  else { updateService(dt); updateCars(dt); updatePeds(dt); }
+  else { updateService(dt); if (world) updateWorld(dt); }
+}
+// 車流與行人：一次最多推 0.05 秒（跟 2026-12-04 以前每格畫面推一次相同），超過就分段
+const WORLD_STEP = 0.05;
+function updateWorld(dt) {
+  for (let n = Math.ceil(dt / WORLD_STEP - 1e-9), k = 0; k < n; k++) { updateCars(dt / n); updatePeds(dt / n); }
 }
 
 const development = !!document.querySelector('meta[name="bus-simulator-env"][content="development"]');
@@ -338,12 +344,17 @@ function frame(now) {
     if (app.fsdRunning || now - (window.__apOwnT || -Infinity) < 300) {
       simTime = 0;
     } else {
+      // 公車固定每步 1/60 秒；車流與行人（下班尖峰 450 台車，最吃 CPU）只在這格畫面最後算一次。
+      // 以前每一步都算車流，手機掉到 30 格時一格要算 2～3 次，越算越慢（2026-12-05 使用者：手機玩第 4 關很卡）
       simTime = Math.min(simTime + elapsed, MAX_STEPS * SIM_STEP);
+      let worldDt = 0;
       while (simTime + 1e-9 >= SIM_STEP) {
-        tick(SIM_STEP);
+        tick(SIM_STEP, false);
         simTime -= SIM_STEP;
+        worldDt += SIM_STEP;
         if (game.lapDone || game.failPop) break;
       }
+      if (worldDt > 0 && !app.school) updateWorld(worldDt);
     }
     updateHud();
     updateAudio(dt);
