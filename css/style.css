@@ -28,12 +28,11 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #leftCol { grid-column: 1; position: relative; flex: none; width: var(--mw); align-self: stretch; }
 #leftCol .mirror { position: absolute; inset: 0; width: auto; height: auto; }
 #info { grid-column: 2; flex: none; display: flex; flex-direction: column; gap: var(--infoGap); }
-#stats { height: var(--controlHeight); width: max(74px, calc(var(--controlHeight) * 2 + var(--buttonGap))); padding: 0 4px; display: grid; align-items: center; text-align: right; font-size: clamp(13px, calc(var(--controlHeight) * 0.41), 22px); line-height: 1.25; white-space: nowrap; }
+#stats { height: var(--controlHeight); width: calc(var(--controlHeight) * 2 + var(--buttonGap));   /* 跟下面兩顆按鈕一樣寬，右緣對齊；分數太長時由 hud.js 的 fitScore 縮小字級（2026-12-07 使用者：1000 分以上右緣沒對齊） */
+  padding: 0 4px; display: grid; align-items: center; text-align: right; font-size: clamp(13px, calc(var(--controlHeight) * 0.41), 22px); line-height: 1.25; white-space: nowrap; }
 #stats b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 #stats > span { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 3px; }
 #scoreIcon { flex: none; font-size: 0.8em; }
-#stats.wideValue { min-width: 82px; }
-#stats.wideValue b { font-size: 0.84em; }
 #mid { grid-column: 3; flex: 1; min-width: 0; height: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; }   /* height 0：下面的提示不撐高這一排（左右鏡的高度跟資訊欄對齊）；下一站面板置中，提示在它下面 */   /* height 0：下面的提示不撐高這一排（左右鏡的高度跟資訊欄對齊） */
 #nextstop { max-width: 100%; min-width: min(100%, 118px); padding: 4px 8px 4px 4px; display: flex; align-items: center; gap: 3px; white-space: nowrap; }
 #nextstop > div:last-child { min-width: 0; }
@@ -223,13 +222,13 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #levels button:active { background: #2f8cff; }
 #levels .nm { font-size: 15px; font-weight: 800; }
 #levels .nm::before { content: counter(level) '. '; }
-#levels .ds { flex: 1; font-size: 11.5px; opacity: .8; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-#levels .rc { font-size: 11.5px; color: #ffd54a; }
+#levels .ds { font-size: 11.5px; opacity: .8; line-height: 1.4; }   /* 說明完整顯示，不截斷（使用者：第三關要能看完整） */
+#levels .rc { margin-top: auto; font-size: 11.5px; color: #ffd54a; }   /* 靠卡片底部 */
 @media (min-width: 760px) {
   #levels { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(170px, 1fr); }
   #levels .rc { white-space: nowrap; }
 }
-@media (min-height: 420px) { #levels button { padding: 10px 11px; } #levels .nm { font-size: 16px; } #levels .ds { -webkit-line-clamp: 4; } }
+@media (min-height: 420px) { #levels button { padding: 10px 11px; } #levels .nm { font-size: 16px; } }
 #levelCancel { width: 100%; margin-top: 7px; padding: 10px; font-size: 15px; font-weight: 700; border: 1px solid #2f8cff; border-radius: 10px; background: #2f8cff; color: #fff; }
 /* 暫停鈕與暫停／結算選單 */
 #sysBtns, #viewRow { display: flex; gap: var(--buttonGap); pointer-events: auto; }
@@ -239,6 +238,8 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 .notouch #calBtn { display: none; }
 .card { position: relative; }
 #pauseBtn { font-size: 15px; font-weight: 900; letter-spacing: 2px; padding-left: 2px !important; }
+#levelLoading { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; background: #0b0f16; color: #ffd54a; font-size: 20px; font-weight: 700; }
+#levelLoading[hidden] { display: none; }
 #menu { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; padding: 14px; background: rgba(8, 12, 18, .84); overflow: auto; }
 .card.small { max-width: 440px; text-align: center; }
 /* 暫停與結算選單一樣高，垂直置中時標題列與全螢幕鈕才會在同一個位置 */
@@ -273,6 +274,21 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 /* 駕訓班的扣分清單 */
 #resList { margin: 8px 0 0; padding: 0; list-style: none; max-height: 30vh; overflow: auto; font-size: 13px; line-height: 1.6; text-align: left; }
 #resList:empty { display: none; }
+/* 手機橫放（高度約 315）：結算卡片（市區與駕訓班）收緊上下間距，不要出現整頁的上下捲動，營運表現七行也不用內部捲軸 */
+@media (max-height: 360px) {
+  #menu:has(#result:not([hidden])) { padding-block: 6px; }
+  #menuCard:has(#result:not([hidden])) { padding-block: 6px; }
+  #menuCard:has(#result:not([hidden])) #menuHead button { padding-block: 4px; }
+  #menu #result { margin-top: 2px; }
+  #resText { margin-bottom: 2px; }
+  #resRecords { margin-bottom: 4px; }
+  #resList { margin-top: 4px; }
+  .resBox { padding: 4px 10px; }
+  .resBox h2 { margin-bottom: 2px; }
+  .resList { gap: 1px; }
+  .resRow { line-height: 1.28; }
+  #menuCard:has(#result:not([hidden])) #menuBtns { margin-top: 6px; padding-top: 0; }
+}
 /* 滑鼠移到按鈕、踏板、排檔上都變成手形 */
 button, [role="button"], .pedal, #shifter, #shifter *, #knob, #signals [data-sig], select, summary, label, .fsToggle { cursor: pointer; }
 /* 大螢幕（高度 520px 以上）：按鈕放大（使用者：大螢幕可以大一些）；手機橫放（高度小）維持原本大小 */
@@ -326,4 +342,12 @@ button, [role="button"], .pedal, #shifter, #shifter *, #knob, #signals [data-sig
 #levels .level-record, #resRecords { display: block; white-space: pre-line; }
 #resRecords { margin: 0 0 6px; font-size: 12px; }
 .record-line { display: block; white-space: normal; }
-.record-line > span { display: inline-block; min-width: 2.25em; }
+.record-line > span:first-child { display: inline-block; min-width: 2.25em; }
+.record-stars { white-space: nowrap; }
+/* 手機橫放時卡片很窄：星星縮小、卡片左右內距收窄，字級跟著卡片寬度縮（cqi），讓「最佳 1234 分 ★★★」留在同一行又不超出卡片 */
+@media (max-width: 700px) {
+  #levels button { padding-inline: 7px; container-type: inline-size; }
+  #levels .record-line { white-space: nowrap; font-size: min(1em, 9.1cqi); }
+  #levels .record-stars { font-size: .8em; letter-spacing: -1px; }
+}
+#fpsBox { position: fixed; top: 2px; left: 50%; transform: translateX(-50%); z-index: 10; padding: 1px 6px; border-radius: 6px; background: rgba(0, 0, 0, .55); color: #9f9; font: 11px/1.4 monospace; pointer-events: none; white-space: pre; text-align: center; }

@@ -12,6 +12,14 @@ import { school, schoolInfo, ROUTE, BOUND, OX, OZ } from './school.js';
 const cache = {};
 function text(id, v) { if (cache[id] !== v) { cache[id] = v; $(id).textContent = v; } }
 function cls(id, name, on) { const k = id + '.' + name; if (cache[k] !== on) { cache[k] = on; $(id).classList.toggle(name, on); } }
+// 分數框寬度固定（跟下面兩顆按鈕對齊），分數位數多放不下時縮小字級；HUD 沒顯示時量不到寬度就跳過
+function fitScore() {
+  const b = $('scoreText');
+  b.style.fontSize = '';
+  if (b.clientWidth && b.scrollWidth > b.clientWidth) b.style.fontSize = `${Math.floor(parseFloat(getComputedStyle(b).fontSize) * b.clientWidth / b.scrollWidth * 10) / 10}px`;
+}
+function setScore(v) { if (cache.scoreText !== v) { text('scoreText', v); fitScore(); } }
+addEventListener('resize', () => { cache.scoreText = null; });   // 畫面大小變了，下一格重新量
 function style(id, prop, v) { const k = id + ':' + prop; if (cache[k] !== v) { cache[k] = v; $(id).style[prop] = v; } }
 
 // ───────── 指針式儀表（半圓形）─────────
@@ -184,7 +192,6 @@ const nearDepot = () => Math.abs(bg.z - DEPOT.j * CELL) < 16 && Math.abs(bg.x - 
 let frameNo = 0;
 export function updateHud() {
   const sc = app.school ? schoolInfo() : null;
-  cls('stats', 'wideValue', !sc && String(game.score).length >= 4);
   const inDepot = !sc && game.final && DEPOT.contains(bus.x, bus.z);
   const s = sc ? null : stops[game.next], kmh = Math.round(Math.abs(bus.v) * 3.6);
   // 要去的地方：下一站，或駕訓班的下一個項目（tx, tz：相對於公車的位置；fx, fz：公車的朝向）
@@ -192,7 +199,7 @@ export function updateHud() {
   if (sc) {
     fx = Math.sin(bus.h); fz = Math.cos(bus.h);
     tx = sc.target[0] - (bus.x - OX + fx * dims.mid); tz = sc.target[1] - (bus.z - OZ + fz * dims.mid);
-    text('money', Math.max(0, school.score) + ' 分');
+    setScore(Math.max(0, school.score) + ' 分');
     text('stopNo', `第 ${sc.n}/${sc.total} 項`);   // 上面寫第幾項／全部項目，下面只寫項目名稱（使用者：字才不會被切掉）
     text('stopName', sc.name);
     const t = Math.floor(school.time);
@@ -200,14 +207,14 @@ export function updateHud() {
     cls('stopTimer', 'late', false);
   } else if (game.final) {   // 最後一站下完客：回總站倒車入庫
     tx = DEPOT.cx - bg.x; tz = DEPOT.cz - bg.z;
-    text('money', game.score + ' 分');
+    setScore(game.score + ' 分');
     text('stopNo', '終點');
     text('stopName', '總站');
     text('stopTimer', inDepot ? '倒車入庫' : '開回總站');   // 還沒開到總站前不提倒車入庫（使用者）
     cls('stopTimer', 'late', false);
   } else {
     tx = s.x - bg.x; tz = s.z - bg.z;
-    text('money', game.score + ' 分');
+    setScore(game.score + ' 分');
     text('stopNo', `第 ${game.next + 1}/${stops.length} 站`);   // 上面寫第幾站／全部站數，下面只寫站名（跟駕訓班一樣，站名才不會被切掉）
     text('stopName', s.name);
     const t = Math.ceil(Math.abs(game.timeLeft)), late = game.timeLeft < 0;

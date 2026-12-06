@@ -27,12 +27,18 @@ const dummy = new THREE.Object3D(), tmpColor = new THREE.Color();
 // items：{ x, y, z, sx, sy, sz, ry, c }，都是世界座標
 // 2026-12-04 效能：依位置切成 CHUNK 公尺見方的幾塊，每塊一個 InstancedMesh、各自用包圍球裁切，鏡頭（特別是只看 150 公尺的後照鏡）看不到的區塊就不畫。
 // 回傳網格陣列；single = true 時不切塊、回傳單一網格（要用索引改某個 instance 的，例如白色標線）
-const CHUNK = 200;
+// 2026-12-07 效能：手機瓶頸在 CPU 提交繪製指令，分塊越小同一種物件拆成越多次繪製。第 4 關每格繪製（主畫面／鏡子）：200 m 282／138、300 m 212／156、400 m 192／141（手機兩項各降 2～3 ms）、600 m 186／110、800 m 153／108。
+// 改成 600 m（使用者選）；分塊越大顯示卡要處理越多看不到的實例，手機 FPS 掉或發熱就退回 400 m
+const CHUNK = 600;
 export function instanced(geo, mat, items, single = false) {
   if (single) return instancedOne(geo, mat, items);
+  return groupByChunk(items).map((g) => { const m = instancedOne(geo, mat, g); m.frustumCulled = true; m.computeBoundingSphere(); return m; });
+}
+// 依位置分塊；回傳的順序與每塊裡的順序跟 instanced() 建出來的網格一致（要改某顆 instance 時用它對照索引）
+function groupByChunk(items) {
   const groups = new Map();
   for (const it of items) { const k = Math.floor(it.x / CHUNK) + ',' + Math.floor(it.z / CHUNK); let g = groups.get(k); if (!g) groups.set(k, g = []); g.push(it); }
-  return [...groups.values()].map((g) => { const m = instancedOne(geo, mat, g); m.frustumCulled = true; m.computeBoundingSphere(); return m; });
+  return [...groups.values()];
 }
 function instancedOne(geo, mat, items) {
   const m = new THREE.InstancedMesh(geo, mat, items.length);
@@ -72,11 +78,13 @@ export function mergeParts(items) {
   out.computeBoundingSphere();
   return out;
 }
-export function mergeStatic(root) {
+// accept：只合併它回傳 true 的網格（例如玩家的公車只併車身上不會動的零件）
+export function mergeStatic(root, accept = null) {
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), M = new THREE.Matrix4(), groups = new Map(), victims = [];
   root.traverse((o) => {
     if (!o.isMesh || o.isInstancedMesh || o === root || Array.isArray(o.material)) return;
+    if (accept && !accept(o)) return;
     for (let p = o; p && p !== root; p = p.parent) if (!p.visible) return;
     const m = o.material, bake = m.isMeshLambertMaterial && !m.map && !m.transparent && m.side === THREE.FrontSide && !m.emissiveMap;
     const key = bake ? 'vc' : m.uuid + '|' + o.renderOrder;
@@ -598,7 +606,7 @@ export const walkLeft = (i, j, axis) => Math.max(0, redLeft(i, j, axis) - 1);
 
 export const LAMP_ON = [0xff1408, 0xffaa00, 0x00f0a8], LAMP_OFF = [0x1e0705, 0x201705, 0x03201a];   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）。沒亮的燈壓暗、亮的燈更飽和，對比大才不會糊（使用者：顏色有點糊）   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）
 export const HOUSING = 0x1e4a3a;   // 號誌外殼是深綠色
-const lampMats = {}, countMats = {}, pedNumMats = {}, pedManMats = {};
+const lampSets = {}, countMats = {}, pedNumMats = {}, pedManMats = {};   // lampSets[群組方向]：[網格, 紅燈索引, 黃燈索引, 綠燈索引]
 const KEYS = ['00', '01', '10', '11'];   // 群組 + 方向
 const digitTex = () => canvasTex(64, 64, null, 2);   // 2 倍解析度：64 像素放大到 1 公尺的燈面上數字邊緣會糊
 // 7 段式 LED 數字（真實的倒數秒數就是這種）：不亮的段用很淡的同色顯示，像真的 LED 面板。g 是 64×64 的畫布，數字置中
@@ -710,10 +718,12 @@ const MAN_RED = manTex('#ff2a2a', null), MAN_GREEN = [0, 1, 2, 3].map((i) => man
   instanced(hoodGeo(0.6, 0.57, 0.19), lambert(HOUSING, { side: THREE.DoubleSide }), pedHoods);   // 深 0.19：4 公分插在外殼裡，露出 15 公分（原本露出 30，使用者：伸太出去，一半就好）
   instanced(new THREE.CircleGeometry(0.54, 28), basic(0x050505), bezels);
   const sphere = new THREE.CircleGeometry(0.48, 28);
-  for (const key in lamps) {
-    lampMats[key] = basic(0x000000);
-    instanced(sphere, lampMats[key], lamps[key]);
-  }
+  /* 2026-12-07 效能：12 種燈（4 組號誌 × 紅黃綠）原本各一個材質、每個分塊各畫一次；改成同一個材質，顏色寫在每顆燈上（instanceColor），
+     每個分塊只畫一次，畫面不變。燈號改變時只改那一組燈的顏色 */
+  const lampItems = [];
+  for (const key in lamps) for (const it of lamps[key]) lampItems.push({ ...it, c: LAMP_OFF[+key[2]], lamp: key });
+  const lampMeshes = instanced(sphere, basic(0xffffff), lampItems), lampGroups = groupByChunk(lampItems);
+  lampMeshes.forEach((m, n) => lampGroups[n].forEach((it, k) => { const set = lampSets[it.lamp.slice(0, 2)] ||= []; (set[+it.lamp[2]] ||= []).push([m, k]); }));
   for (const key of KEYS) {
     countMats[key] = basic(0xffffff, { map: digitTex(), transparent: true });
     pedNumMats[key] = basic(0xffffff, { map: digitTex() });
@@ -729,7 +739,7 @@ const LIGHT_KEYS = ['00', '01', '10', '11'];
 export function updateLights() {   // 每格呼叫；2026-12-04 效能：燈色、小人顏色有變才設（以前每格都重設 12 個材質）
   for (let g = 0; g < 2; g++) for (let a = 0; a < 2; a++) {
     const key = LIGHT_KEYS[g * 2 + a], st = phaseState(g, a), on = 'ryg'.indexOf(st), left = redLeftOf(g, a);
-    if (shown[key + 'l'] !== on) { shown[key + 'l'] = on; for (let k = 0; k < 3; k++) lampMats[key + k].color.setHex(k === on ? LAMP_ON[k] : LAMP_OFF[k]); }
+    if (shown[key + 'l'] !== on) { shown[key + 'l'] = on; for (let k = 0; k < 3; k++) { tmpColor.set(k === on ? LAMP_ON[k] : LAMP_OFF[k]); for (const [m, n] of lampSets[key][k]) { m.setColorAt(n, tmpColor); m.instanceColor.needsUpdate = true; } } }
     // 車用號誌：紅燈倒數
     const cv = st === 'r' ? String(Math.ceil(left)) : '';
     if (shown[key + 'v'] !== cv) { shown[key + 'v'] = cv; drawDigits(countMats[key].map, cv, '#ff4030', true); }

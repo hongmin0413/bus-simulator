@@ -1,7 +1,7 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在格子座標上移動，畫的時候才轉成世界座標
 import { dims, N, CELL, EDGE, ownRoad, crossRoad, stopDist, warp, warpH, clamp, rand, pick, angDiff, rightOf, leftOf, inGrid, hasLight, hasTurnBox, DEPOT } from './config.js';
 import { THREE, scene, boxGeo, vcMat, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelBoxes, wheelGeo, basic, lightState, stops, turnBox, OBSTACLES, lodStops } from './world.js';
-import { app, bg, bus, wiperAng } from './state.js';
+import { app, bg, bus } from './state.js';
 import { peds } from './peds.js';
 import { SHAPES, busShape, body, gap, postGap } from './collide.js';
 
@@ -10,6 +10,8 @@ const parked = [];        // cars 裡違停的那幾台
 // 分區啟用：只有離公車 range 公尺內的車才會移動與繪製，更遠的車原地凍結並隱藏（離開範圍一小段才會凍結，避免邊界閃爍）。
 // 車再多也只有周圍這一圈在耗效能；範圍由關卡的 range 決定（見 levels.js）
 export const act = [];    // 這一格有啟用的車（行人也用它，不用掃全部的車）
+const pendingCars = [];
+let retryTime = 0, retryMisses = 0;   // retryMisses：補車連續失敗次數
 let range = 220, carId = 0, unjamT = 0;
 
 // w / len：車寬、車長；vmax：最高速範圍 (m/s)；acc：一般起步的加速度（市區開車不會全油門）
@@ -180,6 +182,14 @@ export function buildMesh(kind, flashing) {   // export：測試時在主控台�
     const g1 = cached('wiperA' + kind, () => wiperOf(1)), g2 = cached('wiperB' + kind, () => wiperOf(0.82));
     m.userData.wipers = [[0.5, g1, 1.5], [-0.12, g2, 1.47]].map(([x, g, rz]) => { const wp = new THREE.Mesh(g, vcMat); wp.position.set(x, wy, wz); wp.rotation.z = rz; m.add(wp); return wp; });
   }
+  {   // 2026-12-07 效能：輪子、雨刷不會動（只有玩家的公車雨刷會擺），跟車身（都是 vcMat）合併成一個網格；遠近細節各一份，同款同色共用。
+    // 車窗框（雙面材質）、玻璃、後照鏡面、煞車燈與方向燈（會開關）、雙黃燈（會閃）材質不同，照舊分開
+    const statics = m.children.filter((o) => o.material === vcMat);
+    const merge = (body) => mergeParts([[body], ...statics.map((o) => { o.updateMatrix(); return [o.geometry, o.matrix.clone()]; })]);
+    const hi = cached('pk' + key, () => merge(geo)), far = cached('pklo' + key, () => merge(lo));
+    for (const o of statics) m.remove(o);
+    m.geometry = hi; m.userData.lod = [hi, far]; delete m.userData.wipers;
+  }
   if (flashing) {
     {   // 雙黃燈：左右兩個燈各自一顆（跟轎車尾燈、頭燈同位置同大小），車頭車尾共四顆，不是一整條
       const fx = kind === 'truck' ? 0.8 : kind === 'scooter' ? 0.22 : 0.62, fw = kind === 'truck' ? 0.3 : kind === 'scooter' ? 0.14 : 0.4, fy = kind === 'truck' ? 0.5 : kind === 'scooter' ? 0.8 : 0.85;
@@ -298,7 +308,8 @@ function proceed(c, dt) {
   return true;
 }
 
-export function spawnCar(kind = 'car') {
+// minDist：離公車至少幾公尺（格子座標）。補車時傳入啟用範圍，讓新車生在玩家看不到的凍結區
+export function spawnCar(kind = 'car', minDist = 45) {
   const K = KINDS[kind];
   for (let tries = 0; tries < 60; tries++) {
     const i = Math.floor(rand(0, N + 1)), j = Math.floor(rand(0, N + 1));
@@ -313,7 +324,7 @@ export function spawnCar(kind = 'car') {
     const x = i * CELL + d.x * t + r.x * off, z = j * CELL + d.z * t + r.z * off;
     const gate = DEPOT.box;
     if (d.x === 1 && j === DEPOT.j && x + c.len / 2 > gate.left && x - c.len / 2 < gate.right) continue;
-    if (Math.hypot(x - bg.x, z - bg.z) < 45) continue;
+    if (Math.hypot(x - bg.x, z - bg.z) < minDist) continue;
     if (cars.some((o) => {
       const dx = o.x - x, dz = o.z - z, along = dx * d.x + dz * d.z;
       const lateral = dx * r.x + dz * r.z;
@@ -327,7 +338,7 @@ export function spawnCar(kind = 'car') {
     scene.add(c.mesh);
     targetExit(c);
     syncMesh(c);
-    cars.push(c);
+    addTrafficCar(c);
     return c;
   }
 }
@@ -356,7 +367,7 @@ function spawnParked() {
     const c = { kind, parked: true, w: K.w, len: K.len, x, z, h, v: 0, d, off, fx: Math.sin(h), fz: Math.cos(h), mesh: buildMesh(kind, true) };
     scene.add(c.mesh);
     syncMesh(c);
-    cars.push(c);
+    addTrafficCar(c);
     parked.push(c);
     return;
   }
@@ -371,6 +382,14 @@ function refreshActive() {
     if (on) setLod(c, d);
     if (on) act.push(c);
   }
+  // 範圍外凍結的車不會動。範圍內的車被它擋住時一起喚醒，讓它開走，否則後車會一直等到被當成久停清掉
+  for (let k = 0; k < act.length; k++) {
+    const b = act[k].blockBy;
+    if (!b || b === true || b.active || b.parked || !cars.includes(b)) continue;
+    b.active = b.mesh.visible = true;
+    setLod(b, Math.hypot(b.x - bg.x, b.z - bg.z));
+    act.push(b);
+  }
   lodStops(bg.x, bg.z);
 }
 
@@ -378,13 +397,19 @@ function refreshActive() {
 export function resetTraffic(level) {
   for (const c of cars) scene.remove(c.mesh);
   cars.length = 0; parked.length = 0;
+  pendingCars.length = 0; retryTime = retryMisses = 0;
+  STATS.retries = STATS.failures = STATS.removed = 0;
+  trafficTrace.events.length = 0;
+  actT = unjamT = 0; nearbyCars.clear();
   range = level.range ?? 220;
   for (let k = 0; k < level.parked; k++) spawnParked();
   for (let k = 0; k < level.cars; k++) {
     const r = Math.random();
-    spawnCar(r < 0.16 ? 'taxi' : r < 0.3 ? 'truck' : 'car');
+    const kind = r < 0.16 ? 'taxi' : r < 0.3 ? 'truck' : 'car';
+    if (!spawnCar(kind)) pendingCars.push(kind);
   }
-  for (let k = 0; k < level.scooters; k++) spawnCar('scooter');
+  for (let k = 0; k < level.scooters; k++) if (!spawnCar('scooter')) pendingCars.push('scooter');
+  if (!nearbyPoles.size) for (const p of OBSTACLES) indexActor(nearbyPoles, p);
   refreshActive();
 }
 
@@ -426,11 +451,26 @@ function* inArea(buckets, x, z, reach) {
     }
   }
 }
+export function addTrafficCar(c) {
+  c.fx = Math.sin(c.h); c.fz = Math.cos(c.h);
+  cars.push(c);
+  indexActor(nearbyCars, c);
+}
+export function resetPedIndex() {
+  nearbyPeds.clear();
+  for (const p of peds) indexActor(nearbyPeds, p);
+}
+export const pedsNear = (x, z, reach) => inArea(nearbyPeds, x, z, reach);
+export const polesNear = (x, z, reach) => inArea(nearbyPoles, x, z, reach);
+export function movePedIndex(p, x, z) {
+  const old = actorKey(x, z), key = actorKey(p.x, p.z);
+  if (old !== key) { nearbyPeds.get(old)?.delete(p); indexActor(nearbyPeds, p, key); }
+}
 export const carsNear = (x, z, reach) => inArea(nearbyCars, x, z, reach);
 // 位移和原地轉向逐一檢查各物體，避免既有重疊掩蓋另一側的新碰撞。
 let blocker = null, blockPed = null;
 function gapAt(c, x, z, h, previous = null, margin = 0) {
-  const A = roadBody(SHAPES[c.kind], x, z, h);
+  const A = x === c.x && z === c.z && h === c.h ? carBody(c) : roadBody(SHAPES[c.kind], x, z, h);
   const limit = previous ? margin : 0.2;
   let best = Infinity; blocker = null; blockPed = null;
   const check = (distance, oldDistance, car = null, ped = null) => {
@@ -485,21 +525,27 @@ function laneClear(c, off) {
   return true;
 }
 
-export const STATS = { blocks: 0, crashes: 0 };
+// 主控台可開啟最近 64 筆診斷。預設關閉，正常遊玩不配置事件快照。
+export const trafficTrace = {
+  enabled: false, events: [],
+  add(event) { if (this.events.length === 64) this.events.shift(); this.events.push(event); },
+};
+export const STATS = { blocks: 0, crashes: 0, removed: 0, retries: 0, failures: 0,
+  get pending() { return pendingCars.length; } };
 let actT = 0;
-export function updateCars(dt) {
-  if ((actT -= dt) <= 0) { actT = 0.2; refreshActive(); }   // 效能：誰在範圍內每 0.2 秒重算一次就好（450 台車每格都算距離太浪費）
-  nearbyCars.clear();
-  nearbyPeds.clear();
-  for (const c of cars) indexActor(nearbyCars, c);
-  for (const p of peds) indexActor(nearbyPeds, p);
-  if (nearbyPoles.size === 0) for (const p of OBSTACLES) indexActor(nearbyPoles, p);
-  flasher.color.setHex(app.time % 0.9 < 0.45 ? 0xffb000 : 0x6a4a00);
-  const wa = wiperAng();
+export function updateCars(stepDt, farDt = stepDt, first = true) {
+  if (first) {
+    if (actT <= 0) { actT = 0.2; refreshActive(); }   // 效能：誰在範圍內每 0.2 秒重算一次就好（450 台車每格都算距離太浪費）
+    flasher.color.setHex(app.time % 0.9 < 0.45 ? 0xffb000 : 0x6a4a00);
+  }
+  actT -= stepDt;
+
   const gate = DEPOT.box, depotStopping = lightState(DEPOT.i + 1, DEPOT.j, 0) !== 'g';
-  for (const c of act) { c.fx = Math.sin(c.h); c.fz = Math.cos(c.h); }   // 先算好朝向，下面兩兩比對時不用重算
   for (const c of act) {
     if (c.parked) continue;
+    if (first) c.nearBus = Math.abs(c.x - bg.x) < 24 && Math.abs(c.z - bg.z) < 24;
+    const dt = c.nearBus ? stepDt : farDt;
+    if (!dt) continue;
     const ud = c.mesh.userData;
     if (c.phase === 3) {   // 在待轉區等橫向綠燈
       if (lightState(c.ni, c.nj, c.nd.x !== 0 ? 0 : 1) === 'g') enterRoad(c, c.nd, 9);
@@ -522,7 +568,13 @@ export function updateCars(dt) {
     // 快到路口時換到該走的車道（左轉靠內、右轉靠外），旁邊有空位才切。
     if (c.phase === 0 && c.wantLane !== c.lane && dist < c.changeAt) {
       const road = ownRoad(c.d, c.ni, c.nj), off = laneOff(c, road, c.wantLane);
-      if (laneClear(c, off)) {
+      // 一次跨好幾條車道時，途經的每條車道都要有空位（以前只看目標車道，會橫切旁邊並行的車、車頭頂住它的側面互卡）
+      let clear = true;
+      for (let l = c.lane + Math.sign(c.wantLane - c.lane); clear; l += Math.sign(c.wantLane - c.lane)) {
+        clear = laneClear(c, laneOff(c, road, l));
+        if (l === c.wantLane) break;
+      }
+      if (clear) {
         c.lcSig = c.wantLane < c.lane ? 'L' : 'R'; c.lcT = 2.5;   // 變換車道時打 2.5 秒方向燈
         c.lane = c.wantLane; c.off = off;
         const r = rightOf(c.d);
@@ -562,6 +614,9 @@ export function updateCars(dt) {
         want = Math.min(want, Math.max(0, f2 - extF - c.len / 2 - 1.2) * 1.2);
         continue;
       }
+      // 兩台都在路口裡轉彎，前車正被我擋住（例如機車在右轉貨車內側，貨車轉進來被機車車身擋住）：不跟著停下等它，否則兩台互等。
+      // 我繼續走若會碰到它就算受阻，由下面「編號大的倒車退開」解開。前車倒車中不算（那是它在讓我）。只限都在路口裡（放寬到一台在路口外時，長跑測試中「倒退 3 次」的清除變多）
+      if (c.phase === 1 && o.phase === 1 && o.blockBy === c && o.blockT > 0.3 && !(o.backT > 0)) continue;
       if (o.parked && c.phase === 0) continue;   // 違停車不用跟在後面停下來：下面瞄準點會往左偏繞過去（以前跟到它後面 2.6 公尺就停住、再也繞不出去）
       const fwd = rx * fx + rz * fz, gap = (o.len + c.len) / 2 + 2.6;
       if (fwd <= 0 || fwd > gap + look || Math.abs(-rx * fz + rz * fx) > (o.w + c.w) / 2 - 0.1) continue;
@@ -586,14 +641,24 @@ export function updateCars(dt) {
       const gap = hit - c.len / 2;
       if (gap < look + 3) want = Math.min(want, Math.max(busPass === null ? 0 : 0.75, (gap - 2.4) * 1.2));
     }
-    // 禮讓正在過馬路的行人
-    for (const p of peds) {
+    // 依目前速度預留煞停距離，連同煞停期間會走進車道的行人一起判斷。
+    const speed = Math.max(0, c.v), stopTime = speed / 9 + 0.15;
+    const lookPed = c.len / 2 + Math.max(5, speed * stopTime / 2 + 2);
+    let yielding = false, retreat = false;
+    for (const p of inArea(nearbyPeds, c.x, c.z, lookPed + 5)) {
       if (!p.walking) continue;
       const qx = p.x - c.x, qz = p.z - c.z;
-      if (qx > 12 || qx < -12 || qz > 12 || qz < -12) continue;
-      const f = qx * fx + qz * fz;
-      if (f > 0 && f < c.len / 2 + 5 && Math.abs(-qx * fz + qz * fx) < c.w / 2 + 2.2) want = 0;
+      const forward = qx * fx + qz * fz;
+      if (forward <= 0 || forward > lookPed) continue;
+      const side = -qx * fz + qz * fx;
+      const nextSide = side + (-p.px * fz + p.pz * fx) * p.dir * p.speed * stopTime;
+      const width = c.w / 2 + 2.2;
+      if (Math.min(side, nextSide) > width || Math.max(side, nextSide) < -width) continue;
+      yielding = true;
+      // 行人的下一步確實被本車擋住，才朝遠離行人的方向退。倒車同樣走 gapAt。
+      if (p.waitingFor === c && forward < c.len / 2 + 1 && speed < 0.2) retreat = true;
     }
+    if (yielding) want = 0;
 
     // 停了一陣子之後要再起步，會有一點反應時間（綠燈亮了不會整排車同時衝出去）
     if (c.v < 0.15) {
@@ -634,23 +699,33 @@ export function updateCars(dt) {
     ud.L.visible = bl && (sig === 'L' || !!c.crash);   // 只有互卡（小擦撞）停在路上的車打雙閃（2026-12-03 使用者）
     ud.R.visible = bl && (sig === 'R' || !!c.crash);   // 一定要是 true／false：c.crash 沒設時是 undefined，three.js 只有 visible === false 才不畫，以前所有車的方向燈都一直亮著（看起來全部在打雙閃）
 
-    c.waiting = mustStop || waitGate || c.react > 0;   // 等紅燈或起步反應中不算卡住
+    c.waiting = mustStop || waitGate || yielding || c.react > 0;   // 等紅燈或起步反應中不算卡住
     // 兩台互相擋住（都在等對方）超過 2 秒：編號大的那台倒車退開一點（1.2 秒），另一台就過得去（真的駕駛也會這樣喬）
-    if (c.backT > 0) { c.backT -= dt; want = -1.2; }
+    if (yielding) { c.backT = 0; if (retreat) want = -0.8; }
+    else if (c.backT > 0) { c.backT -= dt; want = -1.2; }
     else if (c.blockT > 2 && c.blockBy && (c.blockBy.parked || (c.blockBy.blockBy === c && c.id > c.blockBy.id))) { c.backT = 1.2; c.blockT = 0; if (!c.backAt) c.backAt = { x: c.x, z: c.z, n: 0 }; c.backAt.n++; }   // 卡在違停車後面也一樣退一點再繞；backAt 記第一次倒退的位置與次數，給 unjam 判斷是不是一直前進後退
     c.v += clamp(want - c.v, -9 * dt, c.acc * dt);
     const turn = c.v > 0 ? (c.v / (c.kind === 'scooter' ? 1.6 : 3.5)) * dt : 0;   // 倒車退開時不轉向；機車轉得比汽車急（繞違停車、鑽車縫）
     const ox = c.x, oz = c.z, oh = c.h;
+    const previous = Math.abs(c.v) > 1e-5 ? carBody(c) : null;
     c.h += clamp(angDiff(Math.atan2(ax - c.x, az - c.z), c.h), -turn, turn);
     c.x += Math.sin(c.h) * c.v * dt;
     c.z += Math.cos(c.h) * c.v * dt;
     // 下一步會撞到別的車、行人或公車（原本沒有重疊）：留在原地等；號誌桿則被推開
     let blk = null;
-    if (Math.abs(c.v) > 1e-5) {
-      const previous = roadBody(SHAPES[c.kind], ox, oz, oh);
+    if (previous) {
       const margin = busPass === null ? 0.05 : 0.015;
       if (gapAt(c, c.x, c.z, c.h, previous, margin) < margin) {
         const who = blocker, wp = blockPed;
+        if (trafficTrace.enabled && who && c.traceBlock !== who) {
+          const other = carBody(who);
+          trafficTrace.add({ reason: '阻止車輛接觸', time: app.time, id: c.id, kind: c.kind,
+            from: [ox, oz, oh], proposed: [c.x, c.z, c.h], speed: c.v, phase: c.phase,
+            other: { id: who.id, kind: who.kind, pose: [who.x, who.z, who.h], speed: who.v, phase: who.phase },
+            previousGap: gap(previous, other), proposedGap: gap(carBody(c), other),
+            candidates: [...carsNear(c.x, c.z, 11)].length });
+          c.traceBlock = who;
+        }
         c.x = ox; c.z = oz; c.h = oh; c.v = 0; blk = who || true;
         if (busPass !== null && !who && !wp) {
           // 左右間隙很小時，先以步行速度把機車挪離公車，再正常轉向。
@@ -672,13 +747,32 @@ export function updateCars(dt) {
       else if (c.phase === 2) { c.phase = 3; c.v = 0; }   // 待轉先停住，綠燈後再按正常轉向進入新車道
       else if (!mustStop) proceed(c, dt);
     }
+    if (trafficTrace.enabled && (ox !== c.x || oz !== c.z)) {
+      c.traceBlock = null;
+      c.traceMove = { from: [ox, oz, oh], to: [c.x, c.z, c.h], speed: c.v, phase: c.phase };
+    }
     const oldKey = actorKey(ox, oz), key = actorKey(c.x, c.z);
     if (key !== oldKey) { nearbyCars.get(oldKey).delete(c); indexActor(nearbyCars, c, key); }
-    c.fx = Math.sin(c.h); c.fz = Math.cos(c.h);
-    syncMesh(c);
+    if (oh !== c.h) { c.fx = Math.sin(c.h); c.fz = Math.cos(c.h); }
+    if (ox !== c.x || oz !== c.z || oh !== c.h) syncMesh(c);
   }
-  unjamT += dt;
-  if (unjamT > 0.5) { unjamT = 0; unjam(); }
+  unjamT += stepDt;
+  if (farDt && unjamT > 0.5) { unjamT = 0; unjam(); }
+  retryTime -= stepDt;
+  if (farDt && pendingCars.length && retryTime <= 0) {
+    // 每次先找啟用範圍外（看不到、凍結）的位置；範圍外連續 5 次找不到（範圍涵蓋大半張地圖）才加試 45 m 外
+    const kind = pendingCars.shift();
+    let replacement = spawnCar(kind, range);
+    if (replacement) retryMisses = 0;
+    else if (++retryMisses >= 5) replacement = spawnCar(kind, 45);
+    STATS.retries++;
+    if (replacement) {
+      const distance = Math.hypot(replacement.x - bg.x, replacement.z - bg.z);
+      replacement.active = replacement.mesh.visible = distance < range;
+      if (replacement.active) { act.push(replacement); setLod(replacement, distance); }
+      retryTime = 0.1;
+    } else { pendingCars.push(kind); STATS.failures++; retryTime = 0.5; }
+  }
 }
 
 // 清掉卡住或疊在一起的車（使用者：一般關卡要避免車禍造成塞車）：
@@ -702,14 +796,24 @@ function unjam() {
     }
     if (!hit && busB && Math.abs(bg.x - c.x) < 16 && Math.abs(bg.z - c.z) < 16 && gap(A, busB, -0.15) < -0.15) hit = true;
     if (hit) {
+      if (trafficTrace.enabled && hit !== c.ovBy) {
+        const describe = o => ({ id: o.id, kind: o.kind, pose: [o.x, o.z, o.h], speed: o.v, phase: o.phase, move: o.traceMove });
+        trafficTrace.add({ reason: '車身重疊', time: app.time, car: describe(c),
+          other: hit === true ? { kind: '玩家公車', pose: [bus.x, bus.z, bus.h] } : describe(hit),
+          gap: gap(A, hit === true ? busB : carBody(hit)), candidates: [...carsNear(c.x, c.z, 11)].length });
+      }
       c.ovT = (c.ovBy === hit ? c.ovT || 0 : 0) + 0.5; c.ovBy = hit;
       if (c.ovT >= 1) { bad.add(c); if (hit !== true && !hit.parked) bad.add(hit); }
     } else { c.ovT = 0; c.ovBy = null; }
   }
   for (const c of bad) {
-    const replacement = spawnCar(c.kind);
-    if (replacement) indexActor(nearbyCars, replacement);   // 生不出來也照樣移除，不然疊在一起的車會一直留著
+    const k = cars.indexOf(c);
+    if (k < 0) continue;
+    pendingCars.push(c.kind); STATS.removed++;
     nearbyCars.get(actorKey(c.x, c.z)).delete(c);
-    scene.remove(c.mesh); const k = cars.indexOf(c); if (k >= 0) cars.splice(k, 1); const a = act.indexOf(c); if (a >= 0) act.splice(a, 1);
+    scene.remove(c.mesh);
+    cars.splice(k, 1);
+    const active = act.indexOf(c);
+    if (active >= 0) act.splice(active, 1);
   }
 }

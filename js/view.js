@@ -159,6 +159,8 @@ const ORDER = ['mirL', 'mirR', 'mirL', 'mirR', 'mirC'];
 function monitorMode() {
   return app.running && eng.gear === 'R' ? 'rear' : null;
 }
+// ?fps 手機實測用：本格拍鏡子與主畫面各花多少 JS 時間（提交繪製指令，不含 GPU 實際執行）
+export const renderTime = { mirrors: 0, main: 0 };
 export function render(dt) {
   if (app.camMode !== lastCam) invalidateMirrors();
   updateCamera(dt);
@@ -170,6 +172,7 @@ export function render(dt) {
     if (mode) { mon.cam.fov = MONITOR[mode].fov; mon.cam.updateProjectionMatrix(); mon.dirty = true; }
     layout();   // 畫面出現或消失後，貼圖的位置要重算
   }
+  let t0 = performance.now();
   if (app.running) {
     rig.ext.visible = true; rig.cabin.visible = false;
     const frame = frameNo++;
@@ -210,6 +213,8 @@ export function render(dt) {
     for (const s of shadows) s.visible = true;
     renderer.setRenderTarget(null);
   }
+  const t1 = performance.now();
+  renderTime.mirrors = t1 - t0;
   rig.ext.visible = app.camMode !== 0;
   rig.cabin.visible = app.camMode === 0;
   renderer.autoClear = true;
@@ -219,4 +224,5 @@ export function render(dt) {
     renderer.clearDepth();
     renderer.render(overlay, ortho);
   }
+  renderTime.main = performance.now() - t1;
 }

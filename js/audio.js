@@ -230,7 +230,18 @@ export function setAudioPaused(p) {
   try { if (p) ctx.suspend(); else ctx.resume(); } catch { /* 非必要 */ }
 }
 
-const set = (param, v, tc = 0.04) => param.setTargetAtTime(v, ctx.currentTime, tc);
+// 每格都會呼叫。目標沒變就不重排；要重排時先清掉現在之後的舊排程。
+// 以前每格都直接加一筆 setTargetAtTime，音訊時鐘停住（AudioContext 暫停或尚未啟動）時排程只增不減，
+// 瀏覽器處理參數的時間跟著線性增加：第 4 關模擬 5 分鐘後每格從 2 ms 變成 10 ms（手機玩久變卡）
+const lastTarget = new WeakMap();
+const set = (param, v, tc = 0.04) => {
+  const last = lastTarget.get(param);
+  if (last && last.v === v && last.tc === tc) return;
+  const now = ctx.currentTime;
+  param.cancelScheduledValues(now);
+  param.setTargetAtTime(v, now, tc);
+  if (last) { last.v = v; last.tc = tc; } else lastTarget.set(param, { v, tc });
+};
 const reverseAlarmOn = () => eng.gear === 'R' && eng.on;
 
 export function updateAudio(dt) {

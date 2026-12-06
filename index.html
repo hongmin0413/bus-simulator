@@ -58,7 +58,7 @@
     </div>
     <div id="info">
       <div class="panel" id="stats">
-        <span><span id="scoreIcon" aria-hidden="true">📝</span><b id="money">0 分</b></span>
+        <span><span id="scoreIcon" aria-hidden="true">📝</span><b id="scoreText">0 分</b></span>
       </div>
       <!-- 系統按鈕：暫停、全螢幕 -->
       <div id="sysBtns">
@@ -161,31 +161,10 @@
   <div class="card">
     <div id="startHead">
       <h1>大客車模擬器</h1>
-      <p id="loading" role="status">載入中…</p>
+      <p id="loading" role="status" hidden></p>
       <button id="helpBtn">操作說明</button>
     </div>
-    <div id="levels" class="busy">
-      <button type="button" data-level="school" disabled>
-        <span class="nm">駕訓班</span>
-        <span class="ds">在封閉場地練習曲線進退、路邊停車、倒車入庫及上坡起步等考驗。</span>
-        <span class="rc"><span class="level-target">70 分及格</span><span class="level-record"><span class="record-line"><span>個人</span>：尚未完成</span></span></span>
-      </button>
-      <button type="button" data-level="practice" disabled>
-        <span class="nm">新手練習</span>
-        <span class="ds">小環線，車少、時間寬裕，適合熟悉停靠與載客。</span>
-        <span class="rc"><span class="level-target">三星目標 <span class="level-goal">400</span> 分</span><span class="level-record"><span class="record-line"><span>個人</span>：尚未完成</span></span></span>
-      </button>
-      <button type="button" data-level="city" disabled>
-        <span class="nm">市區環線</span>
-        <span class="ds">一般市區環線，一般車流，機車鑽車縫、路邊有違停，中間會經過一段巷道。</span>
-        <span class="rc"><span class="level-target">三星目標 <span class="level-goal">720</span> 分</span><span class="level-record"><span class="record-line"><span>個人</span>：尚未完成</span></span></span>
-      </button>
-      <button type="button" data-level="rush" disabled>
-        <span class="nm">下班尖峰</span>
-        <span class="ds">大環線，汽機車與行人爆量，時間很趕。</span>
-        <span class="rc"><span class="level-target">三星目標 <span class="level-goal">1150</span> 分</span><span class="level-record"><span class="record-line"><span>個人</span>：尚未完成</span></span></span>
-      </button>
-    </div>
+    <div id="levels" class="busy"></div>   <!-- 卡片由 js/levels.js 產生 -->
     <button id="levelCancel" hidden>取消，回到暫停選單</button>
   </div>
 </div>
@@ -240,6 +219,7 @@
     </div>
   </div>
 </div>
+<div id="levelLoading" role="status">載入中…</div>
 <div id="rotate">請將手機橫放 ↻</div>
 
 <script type="module" src="js/boot.js"></script>

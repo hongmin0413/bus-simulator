@@ -1,9 +1,9 @@
 // 公車模型與行駛物理
 import { dims, clamp, angDiff, offRoad, unwarp, unwarpH, warp, warpH, DEPOT, ROAD_V, ROAD_H, WORLD, N } from './config.js';
-import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops, OBSTACLES, BUILDINGS, mergeStatic } from './world.js';
+import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic } from './world.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
-import { cars } from './traffic.js';
+import { cars, carsNear, polesNear, pedsNear, addTrafficCar } from './traffic.js';
 import { addPoints } from './ui.js';
 import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
@@ -17,21 +17,46 @@ rigs.school.mesh.visible = false;
 // 總站左右兩格停著的別台公車：跟市區公車一樣，但路線牌是空的（沒有號碼、站名），沒有司機。只有一般關卡才放（setupDepot）
 const DEPOT_SLOTS = [-2, -1, 1, 2];   // 中間那格（0）是玩家的，其他四格各停一台
 const depotBase = buildBus({ ...CITY, sign: '' }, { driver: false, noCabin: true });
-depotBase.cabin.parent.remove(depotBase.cabin); mergeStatic(depotBase.mesh);   // 2026-12-02 渲染優化：停著的公車不會動，一台一百多個網格依材質併成幾個（下面四台都是複製這一台）
-const depotRigs = DEPOT_SLOTS.map((_, k) => (k === 0 ? depotBase : { mesh: depotBase.mesh.clone(true) }));   // 只蓋一次，其他台用複製（共用同一份形狀與材質，啟動快、記憶體少）
-for (const r of depotRigs) r.mesh.visible = false;
-export function setupDepot(on) {
-  const mid = (CITY.zr + CITY.zf) / 2;
-  depotRigs.forEach((r, k) => {
-    r.mesh.visible = on;
-    if (!on) return;
-    scene.add(r.mesh);   // resetTraffic 清車輛時會把它們從場景拿掉，要放回去
-    const x = DEPOT.xc + DEPOT_SLOTS[k] * DEPOT.bw, z = DEPOT.cz, w = DEPOT.w(x, z), hh = DEPOT.th() + DEPOT.h;   // 總站是固定的長方形（不跟著城市彎），用 DEPOT.w 轉成世界座標
-    r.mesh.position.set(w[0] - Math.sin(hh) * mid, 0, w[1] - Math.cos(hh) * mid);   // 模型原點在後軸，車身中心在它前方 mid
-    r.mesh.rotation.y = hh;
-    const u = unwarp(w[0], w[1]), gh = unwarpH(u.x, u.z, hh);   // 格子座標要跟玩家的 bg 一致（用世界座標轉回來的）
-    cars.push({ kind: 'bus', parked: true, w: 2.5, len: 12, x: u.x, z: u.z, h: gh, v: 0, d: { x: 0, z: -1 }, off: 0, fx: Math.sin(gh), fz: Math.cos(gh), mesh: r.mesh, active: true });
+depotBase.cabin.parent.remove(depotBase.cabin); mergeStatic(depotBase.mesh);   // 2026-12-02 渲染優化：停著的公車不會動，一台一百多個網格依材質併成幾個（下面四台共用這一台的形狀）
+/* 2026-12-07 效能：四台一樣的公車原本各自複製一份（每台約 16 個網格，每格畫 4×16 次）。改成每個網格一個 InstancedMesh、四個實例：
+   每格只畫約 16 次，形狀與材質共用、不另外複製。四台擺在相鄰車格，啟用範圍幾乎同時進出，共用一個群組切換顯示 */
+scene.remove(depotBase.mesh);
+const depotGroup = new THREE.Group(), depotParts = [];   // [InstancedMesh, 相對於公車原點的矩陣]
+depotGroup.visible = false;
+{
+  depotBase.mesh.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(depotBase.mesh.matrixWorld).invert();
+  depotBase.mesh.traverse((o) => {
+    if (!o.isMesh) return;
+    for (let p = o; p; p = p.parent) if (!p.visible && p !== depotBase.mesh) return;   // 看不到的（例如沒有乘客的乘客網格）不放
+    const im = new THREE.InstancedMesh(o.geometry, o.material, DEPOT_SLOTS.length);
+    im.renderOrder = o.renderOrder;
+    depotParts.push([im, new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)]);
+    depotGroup.add(im);
   });
+}
+// 每台各給一個不畫的定位物件當 mesh：碰撞與粗篩讀它的 position、rotation；車流依距離切換它的 visible 時，四台有任一台啟用就顯示整個群組
+const depotProxies = DEPOT_SLOTS.map(() => {
+  const o = new THREE.Object3D();
+  let shown = true;
+  Object.defineProperty(o, 'visible', { get: () => shown, set: (v) => { shown = v; depotGroup.visible = depotProxies.some((p) => p.visible); } });
+  return o;
+});
+const slotM = new THREE.Matrix4(), partM = new THREE.Matrix4(), slotQ = new THREE.Quaternion(), slotS = new THREE.Vector3(1, 1, 1), slotP = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+export function setupDepot(on) {
+  if (!on) { depotGroup.visible = false; return; }
+  scene.add(depotGroup);   // resetTraffic 清車輛時會把它從場景拿掉，要放回去
+  const mid = (CITY.zr + CITY.zf) / 2;
+  DEPOT_SLOTS.forEach((slot, k) => {
+    const x = DEPOT.xc + slot * DEPOT.bw, z = DEPOT.cz, w = DEPOT.w(x, z), hh = DEPOT.th() + DEPOT.h;   // 總站是固定的長方形（不跟著城市彎），用 DEPOT.w 轉成世界座標
+    slotM.compose(slotP.set(w[0] - Math.sin(hh) * mid, 0, w[1] - Math.cos(hh) * mid), slotQ.setFromAxisAngle(UP, hh), slotS);   // 模型原點在後軸，車身中心在它前方 mid
+    for (const [im, rel] of depotParts) im.setMatrixAt(k, partM.multiplyMatrices(slotM, rel));
+    const proxy = depotProxies[k];
+    proxy.position.copy(slotP); proxy.rotation.y = hh; proxy.visible = true;
+    const u = unwarp(w[0], w[1]), gh = unwarpH(u.x, u.z, hh);   // 格子座標要跟玩家的 bg 一致（用世界座標轉回來的）
+    addTrafficCar({ kind: 'bus', parked: true, w: 2.5, len: 12, x: u.x, z: u.z, h: gh, v: 0, d: { x: 0, z: -1 }, off: 0, fx: Math.sin(gh), fz: Math.cos(gh), mesh: proxy, active: true });
+  });
+  for (const [im] of depotParts) { im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); }
 }
 export let rig = rigs.city;   // 目前使用中的那一台
 // 換關卡時呼叫：切換車身模型與尺寸（尺寸在 config.js 的 dims，物理、鏡頭、判定都讀它）
@@ -122,17 +147,19 @@ function bodyHit(x, z, h) {
   const S = busShape(dims.zr, dims.zf);
   const N = body(S, x + Math.sin(h) * dims.mid, z + Math.cos(h) * dims.mid, h, bus.y);
   const O = body(S, bus.x + Math.sin(bus.h) * dims.mid, bus.z + Math.cos(bus.h) * dims.mid, bus.h, bus.y);
-  for (const car of app.school ? coachCars() : cars) {
+  // 原來的 16 m 粗篩以模型原點為準。再涵蓋總站公車後軸與中心的距離及 warp 偏移。
+  let carHit = null;
+  for (const car of app.school ? coachCars() : carsNear(bg.x, bg.z, 29)) {
     const school = app.school, cx = school ? car.x : car.mesh.position.x, cz = school ? car.z : car.mesh.position.z;
     if (Math.abs(cx - O.x) > 16 || Math.abs(cz - O.z) > 16) continue;
     const heading = school ? car.h : car.mesh.rotation.y;
     const center = car.kind === 'bus' ? (CITY.zr + CITY.zf) / 2 : 0;
     const B = body(school ? S : SHAPES[car.kind], cx + Math.sin(heading) * center, cz + Math.cos(heading) * center, heading);
     const g = gap(N, B, 0);
-    if (g < 0 && worse(g, gap(O, B))) return { text: car.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car };
+    if (g < 0 && worse(g, gap(O, B)) && (!carHit || cars.indexOf(car) < cars.indexOf(carHit))) carHit = car;
   }
-  for (const p of OBSTACLES) {
-    if (Math.abs(p.x - bg.x) > 10 || Math.abs(p.z - bg.z) > 10) continue;
+  if (carHit) return { text: carHit.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car: carHit };
+  for (const p of polesNear(bg.x, bg.z, 10)) {
     const w = warp(p.x, p.z, tmpG), g = postGap(N, w.x, w.z, p.r);
     if (g < 0 && worse(g, postGap(O, w.x, w.z, p.r))) return { text: '撞到柱子' };
   }
@@ -145,12 +172,12 @@ function bodyHit(x, z, h) {
       if (g < 0 && worse(g, gap(O, B))) return { text: '撞到建築' };
     }
   }
-  for (const p of peds) {
-    if (Math.abs(p.x - bg.x) > 10 || Math.abs(p.z - bg.z) > 10) continue;
+  let pedHit = null;
+  for (const p of pedsNear(bg.x, bg.z, 10)) {
     const w = warp(p.x, p.z, tmpG), B = body(SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), Math.abs(p.s) > p.half ? 0.2 : 0), g = gap(N, B, 0);
-    if (g < 0 && worse(g, gap(O, B))) return { ped: p };
+    if (g < 0 && worse(g, gap(O, B)) && (!pedHit || peds.indexOf(p) < peds.indexOf(pedHit))) pedHit = p;
   }
-  return null;
+  return pedHit ? { ped: pedHit } : null;
 }
 
 // 轉向靈敏度（低、中、高）：手機轉幾弧度打到底，約 32、23、16 度

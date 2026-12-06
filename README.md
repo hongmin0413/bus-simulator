@@ -64,7 +64,7 @@
 遊戲使用 HTML、CSS、ES modules 和內附的 Three.js r160（[MIT 授權](lib/three.LICENSE.txt)），無需安裝 npm 套件或建置。GitHub Pages 直接提供靜態檔案，本機伺服器在 [`server.js`](server.js)。
 
 - [`index.html`](index.html) 和 [`css/style.css`](css/style.css) 負責畫面結構與樣式。
-- 關卡選單隨 HTML 顯示，[`js/boot.js`](js/boot.js) 負責載入主程式 [`js/main.js`](js/main.js)。
-- [`js/levels.js`](js/levels.js) 的 `routes` 定義各關的路線、站名、車流與行人數量、候車人潮及到站時限倍率。關卡名稱、說明、順序與三星分數寫在 [`index.html`](index.html) 的關卡卡片，遊戲依卡片的 `data-level` 對應 `routes` 裡同名的設定。
-- 新增或調整關卡：在 [`index.html`](index.html) 的 `#levels` 加一張卡片（`data-level`、名稱 `.nm`、說明 `.ds`、三星分數 `.level-goal`，駕訓班不用），再到 [`js/levels.js`](js/levels.js) 的 `routes` 加同名設定。卡片的順序就是選單與「下一關」的順序；缺少設定或三星分數時，載入會直接報錯。
+- [`js/boot.js`](js/boot.js) 產生關卡選單後載入主程式 [`js/main.js`](js/main.js)。開頁時畫面先顯示「載入中…」，主程式準備好才顯示選單。
+- [`js/levels.js`](js/levels.js) 的 `LEVELS` 定義各關的名稱、說明、三星分數、路線、站名、車流與行人數量、候車人潮及到站時限倍率，並依此產生選單卡片。
+- 新增或調整關卡：只要改 [`js/levels.js`](js/levels.js) 的 `LEVELS`。陣列順序就是選單與「下一關」的順序；`id` 用來存最佳紀錄，改了舊紀錄會對不上。
 - [`tests/rendering.js`](tests/rendering.js) 驗證換關、調整鏡框尺寸、重掛 R 檔的首格像素及鏡面更新次數。啟動本機版後，在獨立測試分頁停留於關卡選單，於開發者工具主控台執行 `(await import('./tests/rendering.js')).run()`。

@@ -1,5 +1,5 @@
 // 公車車身模型（駕訓班教練車與市區公車共用；也給場地裡停著的別台大客車用）
-import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, winMatIn, mirrorStatic, mirrorGeo, prismGeo, sitter, person, seatOnly, eyes } from './world.js';
+import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, winMatIn, mirrorStatic, mirrorGeo, prismGeo, sitter, person, seatOnly, eyes, mergeStatic } from './world.js';
 import { busShape, capsule, rect as collisionRect } from './collide.js';
 
 // 兩台車：城市關卡的 12 公尺市區公車，與駕訓班關卡專用的教練車。各自一個 rig，換關卡時切換（setBusModel）
@@ -661,6 +661,11 @@ export function buildBus(spec, opts = {}) {
       torso.rotation.z = b.steerFrac * -0.08; torso.rotation.x = -Math.max(-0.1, Math.min(0.1, (inp.brake - inp.gas) * 0.1));
     };
   }
+  /* 2026-12-07 效能：車身外面不會動的零件依材質合併（後照鏡每畫一次都會照到自己的車身，原本約 48 次繪製）。
+     只併 ext 底下直接掛的不透明網格與後輪；前輪（轉向）、雨刷、鏡子整組、司機與踏板（cabGrp）、車門、影子、乘客、透明玻璃都不併。
+     燈的材質（煞車、倒車、方向燈）會變色，同材質的併在一起照樣會變 */
+  { const rear = new Set(ext.children.filter((o) => o.isMesh && o.children.length && o.geometry === wheelGeo && !frontWheels.includes(o)));
+    mergeStatic(ext, (o) => !o.material.transparent && o.name !== 'shadow' && ((o.parent === ext && !o.children.length) || rear.has(o) || rear.has(o.parent))); }
   mesh.rotation.order = 'YXZ';   // 先轉朝向，再依坡度抬頭
   (opts.parent ?? scene).add(mesh);
   if (opts.noCabin) cabin.visible = false;

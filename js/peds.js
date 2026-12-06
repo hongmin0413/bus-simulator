@@ -2,7 +2,7 @@
 import { dims, N, CELL, XWALK, ownRoad, crossRoad, cornerR, curbBack, warp, warpH, rand, pick } from './config.js';
 import { THREE, scene, lambert, walkLeft, boxGeo } from './world.js';
 import { bg, bus, app } from './state.js';
-import { cars, carsNear, carBody, roadBody } from './traffic.js';
+import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, carBody, roadBody } from './traffic.js';
 import { SHAPES, busShape, body, gap } from './collide.js';
 
 export const peds = [];   // { x, z, walking, ... }（格子座標）；walking = 正在馬路上
@@ -49,7 +49,7 @@ function stepBlocked(p, ns, off) {
   const near = (B) => { const g = gap(A, B, 0.08); return g < 0.08 && g < gap(O, B) - 1e-5; };
   if (!app.school && Math.abs(bg.x - nx) < 12 && Math.abs(bg.z - nz) < 12 &&
       near(body(busShape(dims.zr, dims.zf), bus.x + Math.sin(bus.h) * dims.mid, bus.z + Math.cos(bus.h) * dims.mid, bus.h, bus.y))) return true;
-  for (const c of carsNear(nx, nz, 8)) if (near(carBody(c))) return true;
+  for (const c of carsNear(nx, nz, 8)) if (near(carBody(c))) return c;
   return false;
 }
 
@@ -87,20 +87,33 @@ export function resetPeds(count, rng = 220) {
   }
   torsoM.count = headM.count = hairM.count = peds.length; legM.count = armM.count = eyeM.count = peds.length * 2;
   for (const m of [torsoM, headM, hairM, legM, armM]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  resetPedIndex();
   updatePeds(0);
 }
 
-export function updatePeds(dt) {
+export function updatePeds(stepDt, farDt = stepDt, first = true) {
   peds.forEach((p, k) => {
+    if (first) p.nearBus = Math.abs(p.x - bg.x) < 24 && Math.abs(p.z - bg.z) < 24;
+    const dt = p.nearBus ? stepDt : farDt;
+    if (!dt && stepDt) return;
+    const oldX = p.x, oldZ = p.z;
     if (dt > 0 && Math.abs(p.x - bg.x) + Math.abs(p.z - bg.z) > range * 1.3) return;
     const was = p.walking;
     let halt = false;
+    const previousBlocker = p.waitingFor;
+    p.waitingFor = null;
     if (p.walking) {
       const ns = p.s + p.dir * p.speed * dt;
       const m = 1.2 * dt, side = p.offT - p.off;
       const off = Math.abs(side) <= m ? p.offT : p.off + Math.sign(side) * m;
       if (off !== p.off && !stepBlocked(p, p.s, off)) { p.off = off; place(p); }   // 側移也先檢查，不能跨進停住的車
-      if (dt > 0 && (stepBlocked(p, ns, p.off) || pedBlocked(p, ns))) halt = true; else p.s = ns;
+      if (dt > 0) p.waitingFor = stepBlocked(p, ns, p.off) || null;
+      const car = p.waitingFor;
+      if (trafficTrace.enabled && car?.kind && previousBlocker !== car) {
+        trafficTrace.add({ time: app.time, reason: '行人下一步受阻', id: car.id, kind: car.kind,
+          car: [car.x, car.z, car.h, car.v], pedestrian: [p.x, p.z, p.dir, p.speed], crossing: [p.i, p.j] });
+      }
+      if (p.waitingFor || (dt > 0 && pedBlocked(p, ns))) halt = true; else p.s = ns;
       if (p.s * p.dir >= p.edge) { p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p.wait = rand(4, 25); }
     } else {
       p.wait -= dt;
@@ -109,6 +122,7 @@ export function updatePeds(dt) {
     if (!was && !p.walking && dt > 0) return;   // 站著等的人不用重算位置
     if (p.walking && !halt) p.ph += dt * p.speed * 4.6;   // 步伐：走得越快擺得越快
     place(p);
+    movePedIndex(p, oldX, oldZ);
     const y = Math.abs(p.s) > p.half ? 0.2 : 0;   // 站在人行道上時高一階
     warp(p.x, p.z, tmp);
     // 面向：往前走的方向（站著等的人面向要走去的那一側）；轉成世界座標的朝向

@@ -1,11 +1,11 @@
 # Memory 索引
 
-最後整理時間：2026-12-05 21:15（只有做「更新各檔現況、整理 worklog」這類整理時才更新，單一檔案的修改時間看檔案本身）
+最後整理時間：2026-12-07 03:02（只有做「更新各檔現況、整理 worklog」這類整理時才更新，單一檔案的修改時間看檔案本身）
 
 | 名稱 | 內容 | md 指向 |
 |---|---|---|
 | worklog | 工作日誌（舊到新，同日合併，列點） | [worklog.md](worklog.md) |
-| project-status | 目前做到哪：分支與進度、市區交通、總站、關卡選單啟動與 HUD、駕訓班現況、尚未實測、待辦與想法 | [project-status.md](project-status.md) |
+| project-status | 目前做到哪：分支與進度、待辦的診斷開關、市區交通、總站、關卡選單啟動與 HUD、駕訓班現況、尚未實測、待辦與想法 | [project-status.md](project-status.md) |
 | feedback-user-preferences | 使用者偏好與工作方式：溝通、GitHub Issues 網址與範圍指令、git／分支規矩、遊戲設計與操作圖示要求、功能要對應真實情況、駕訓班場地工作方式、示範停點 | [feedback-user-preferences.md](feedback-user-preferences.md) |
 | reference-driving-model | 動力、煞車、排檔、離合器、方向燈自動熄滅、平順度扣款與實測數據；調手感前先看 | [reference-driving-model.md](reference-driving-model.md) |
 | reference-world-model | 道路與座標模型：格子座標與世界座標、三種道路規格、路口尺寸；改道路或新增場景物件前先看 | [reference-world-model.md](reference-world-model.md) |
@@ -16,7 +16,8 @@
 | reference-driving-school-level | 駕訓班關卡做法：教練車、架構與座標、判定與扣分、坡道起步、測試方法 | [reference-driving-school-level.md](reference-driving-school-level.md) |
 | reference-autopilot | FSD 自動駕駛：按鈕行為、輸入接管、暫停與手動移動後續接、各段路線、整條重跑驗證、示範方式、追蹤演算法、最佳紀錄分類 | [reference-autopilot.md](reference-autopilot.md) |
 | reference-game-engine-skill | 每次需要時讀取本機 game-engine 技能，並依本專案架構與手機需求調整做法 | [reference-game-engine-skill.md](reference-game-engine-skill.md) |
-| reference-testing-tips | 測試注意事項：`__sim`、開發模式 `__DEBUG__`、手機尺寸與命中測試、鏡面像素回歸、模擬手機安全區、碰撞形狀對模型外形比對、實體鍵盤怪行為、改場地檢查清單、俯視圖畫法、暫存測試工具、換行與改檔陷阱 | [reference-testing-tips.md](reference-testing-tips.md) |
+| reference-traffic-performance | #16 與 #14 基準、碰撞回歸、效能與實機待驗項目 | [reference-traffic-performance.md](reference-traffic-performance.md) |
+| reference-testing-tips | 測試注意事項：`__sim`、開發模式 `__DEBUG__`、手機尺寸與命中測試、鏡面像素回歸、模擬手機安全區、碰撞形狀對模型外形比對、實體鍵盤怪行為、改場地檢查清單、俯視圖畫法、暫存測試工具、換行與改檔陷阱、手機 ?fps 實測、電腦模擬手機效能的環境與校準、渲染改動的驗收流程 | [reference-testing-tips.md](reference-testing-tips.md) |
 | reference-phone-access | 在手機上玩：為什麼要 HTTPS、自簽憑證、連不到時的排查、GitHub Pages、改圖示要加版本參數 | [reference-phone-access.md](reference-phone-access.md) |
 
 其他記憶請依主題分檔（例如 project-*.md、feedback-*.md、reference-*.md），並在此表格新增一列。

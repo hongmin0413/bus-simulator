@@ -2,14 +2,14 @@
 import { CELL, EDGE, ROAD_V, ROAD_H, $, DEPOT, dims } from './config.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
 import { renderer, scene, updateLights, beam, stops, ROUTE_NODES, buildRoute, setCityVisible } from './world.js';
-import { school, resetSchool, updateSchool, setSchoolVisible, START, OX, OZ } from './school.js';
+import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
 import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
 import { cars, resetTraffic, updateCars } from './traffic.js';
 import { setNextStop, updateService, toggleDoors } from './service.js';
 import { updateHud, resetHud } from './hud.js';
 import { resetRules } from './rules.js';
-import { layout, render, invalidateMirrors } from './view.js';
+import { layout, render, invalidateMirrors, renderTime } from './view.js';
 import { initAudio, updateAudio, setAudioPaused, setHorn } from './audio.js';
 import { enableTilt, updateKeys, resetDrivingInput } from './input.js';
 import { toggleHand, setSignal, toggleHazard } from './signals.js';
@@ -39,8 +39,9 @@ const stars = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
 
 // ───────── 關卡 ─────────
 // 載入關卡：重建路線與車流，所有狀態歸零
-function loadLevel(n) {
-  const L = LEVELS[n];
+// background：選單背後的場景。被半透明選單蓋住，不產生車流與行人，點關卡時才依關卡產生（以前會先產生一份、點關卡再整份重做）
+function loadLevel(n, background = false) {
+  const L = LEVELS[n], crowd = background ? { ...L, cars: 0, scooters: 0, parked: 0, peds: 0 } : L;
   app.level = n;
   app.school = !!L.school;
   app.fsdEnabled = !!L.fsdEnabled;
@@ -69,9 +70,9 @@ function loadLevel(n) {
   window.__sim?.ap?.resetFsd?.();   // 自動駕駛的暫停存檔與狀態也要清掉，不然上一次留下來的存檔會讓 FSD 從錯的階段開始
   resetRules(); resetBusContacts();
   resetPeds(0);
-  resetTraffic(L);
+  resetTraffic(crowd);
   setupDepot(!app.school);   // 總站左右兩格的公車（resetTraffic 會清掉所有車，所以每次載入關卡後才放）
-  resetPeds(L.peds, L.range);
+  resetPeds(crowd.peds, L.range);
   if (!app.school) setNextStop(0);
   setGear('N');
   syncBusMesh();
@@ -89,8 +90,13 @@ function renderRecords(box, n) {
     row.className = 'record-line';
     const heading = document.createElement('span');
     heading.textContent = label;
-    const value = rec ? `最佳 ${rec.score} 分${level.school ? '' : ` ${stars(rec.stars)}`}` : '尚未完成';
-    row.append(heading, `：${value}`);
+    row.append(heading, `：${rec ? `最佳 ${rec.score} 分` : '尚未完成'}`);
+    if (rec && !level.school) {   // 星星另外包一層，窄螢幕可縮小，跟分數留在同一行
+      const star = document.createElement('span');
+      star.className = 'record-stars';
+      star.textContent = stars(rec.stars);
+      row.append(' ', star);
+    }
     box.append(row);
   }
 }
@@ -124,14 +130,29 @@ async function goFull() {
   setTimeout(layout, 400); // 進入全螢幕、轉向後版面會再變一次
 }
 
-let startId = 0;
+let startId = 0, levelLoading = false;
 async function startLevel(n) {
+  if (levelLoading) return;   // 載入中再點按鈕不重複進關（含等傾斜權限的時候）
+  levelLoading = true;
   initAudio();
   const tiltPermission = tiltReady ? null : enableTilt();
   tiltReady = true;
   const fullscreen = wantFull ? goFull() : null;
   await tiltPermission;
-  loadLevel(n);
+  // 進關要建車流、行人（第一次進駕訓班還要建場地），手機上要一兩秒：先蓋上「載入中…」並等畫面畫出來，不然看起來像當掉
+  const cover = $('levelLoading');
+  cover.textContent = '載入中…';
+  cover.hidden = false;
+  try {
+    await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+    if (LEVELS[n].school) prepareSchoolScene();
+    loadLevel(n);
+    cover.hidden = true;
+  } catch (error) {
+    cover.textContent = '關卡載入失敗，請重新整理';   // 留著遮罩，不讓玩家進到建一半的關卡
+    console.error(error);
+    return;
+  } finally { levelLoading = false; }
   // 每次開始（含重新開始）都回到駕駛座視角，車外視角也回到正後方
   app.camMode = 0; app.look = app.lookV = 0;
   Object.assign(app.orbit, ORBIT0);
@@ -260,6 +281,8 @@ $('mLevels').addEventListener('click', () => {
   $('menu').hidden = true;
   $('hud').hidden = true;
   updateLevelRecords();
+  // 從結算選單來的，取消回到結算畫面（按錯時成績還看得到）
+  $('levelCancel').textContent = $('result').hidden ? '取消，回到暫停選單' : '取消，回到結算畫面';
   $('levelCancel').hidden = false;
   $('start').classList.remove('hide');
 });
@@ -303,25 +326,48 @@ document.addEventListener('fullscreenchange', () => {
 document.addEventListener('visibilitychange', () => { if (document.hidden && app.running && !app.paused) openMenu('pause'); });
 
 // ───────── 主迴圈 ─────────
-// world：要不要一起推進車流與行人。主迴圈補多步時只推公車，車流與行人每格畫面算一次（見 frame）
-function tick(dt, world = true) {
+function tick(dt) {
   app.time += dt;
   game.stats.time += dt;
   updateKeys(dt);
   updateBus(dt);
   if (app.school) updateSchool(dt);
-  else { updateService(dt); if (world) updateWorld(dt); }
+  else updateService(dt);
 }
-// 車流與行人：一次最多推 0.05 秒（跟 2026-12-04 以前每格畫面推一次相同），超過就分段
-const WORLD_STEP = 0.05;
-function updateWorld(dt) {
-  for (let n = Math.ceil(dt / WORLD_STEP - 1e-9), k = 0; k < n; k++) { updateCars(dt / n); updatePeds(dt / n); }
+// 遠處車流合併最多三步。近車、行人與公車在每次碰撞查詢前都已完成上一步。
+function simulateSteps(count, stopAtResult) {
+  for (let i = 0; i < count;) {
+    const batch = Math.min(3, count - i);
+    for (let j = 1; j <= batch; j++) {
+      tick(SIM_STEP);
+      const stop = stopAtResult && (game.lapDone || game.failPop);
+      if (!app.school) {
+        const farDt = j === batch || stop ? j * SIM_STEP : 0;
+        updateCars(SIM_STEP, farDt, j === 1);
+        updatePeds(SIM_STEP, farDt, j === 1);
+      }
+      i++;
+      if (stop) return i;
+    }
+  }
+  return count;
+}
+
+function advanceFrame(elapsed) {
+  if (!app.running || app.paused || app.fsdRunning) { simTime = 0; return; }
+  simTime = Math.min(simTime + elapsed, MAX_STEPS * SIM_STEP);
+  const steps = Math.floor((simTime + 1e-9) / SIM_STEP);
+  simTime = Math.max(0, simTime - simulateSteps(steps, true) * SIM_STEP);
 }
 
 const development = !!document.querySelector('meta[name="bus-simulator-env"][content="development"]');
 let fps = null;
 let frameCount = 0;
 let sampleStart = null;
+// 手機實測用：網址加 ?fps 時在畫面上方顯示每秒格數與每格 JS 工作時間（含提交繪製指令，不含 GPU 實際執行）
+const fpsBox = new URLSearchParams(location.search).has('fps') ? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'fpsBox' })) : null;
+let workSum = 0, workMax = 0;
+const part = { sim: 0, mirrors: 0, main: 0 };
 
 if (development) {
   // 每次讀取都回傳當下的純資料，方便主控台與 Playwright 驗證。
@@ -354,6 +400,7 @@ function frame(now) {
   const idle = !app.running || app.paused, interval = 1000 / (idle ? IDLE_FPS : FPS);
   if (now < due - 2) return;
   due = Math.max(due + interval, now);
+  const workStart = fpsBox ? performance.now() : 0;
   const elapsed = Math.max(0, (now - last) / 1000);
   const dt = Math.min(0.05, elapsed);
   last = now;
@@ -362,17 +409,9 @@ function frame(now) {
     if (app.fsdRunning || now - (window.__apOwnT || -Infinity) < 300) {
       simTime = 0;
     } else {
-      // 公車固定每步 1/60 秒；車流與行人（下班尖峰 450 台車，最吃 CPU）只在這格畫面最後算一次。
-      // 以前每一步都算車流，手機掉到 30 格時一格要算 2～3 次，越算越慢（2026-12-05 使用者：手機玩第 4 關很卡）
-      simTime = Math.min(simTime + elapsed, MAX_STEPS * SIM_STEP);
-      let worldDt = 0;
-      while (simTime + 1e-9 >= SIM_STEP) {
-        tick(SIM_STEP, false);
-        simTime -= SIM_STEP;
-        worldDt += SIM_STEP;
-        if (game.lapDone || game.failPop) break;
-      }
-      if (worldDt > 0 && !app.school) updateWorld(worldDt);
+      const t = fpsBox ? performance.now() : 0;
+      advanceFrame(elapsed);
+      if (fpsBox) part.sim += performance.now() - t;
     }
     updateHud();
     updateAudio(dt);
@@ -383,11 +422,23 @@ function frame(now) {
   updateLights();
   beam.material.opacity = 0.16 + 0.08 * Math.sin(now / 300);
   render(dt);
-  if (development) {
+  if (fpsBox) {
+    const work = performance.now() - workStart;
+    workSum += work; workMax = Math.max(workMax, work);
+    part.mirrors += renderTime.mirrors; part.main += renderTime.main;
+  }
+  if (development || fpsBox) {
     sampleStart ??= now;
     const elapsed = now - sampleStart;
     if (elapsed >= 1000) {
       fps = Math.round(frameCount * 1000 / elapsed);
+      if (fpsBox) {
+        const avg = (v) => (v / frameCount).toFixed(1);
+        fpsBox.textContent = `${fps} FPS・工作 ${avg(workSum)} ms（最長 ${workMax.toFixed(0)}）
+模擬 ${avg(part.sim)}・鏡子 ${avg(part.mirrors)}・主畫面 ${avg(part.main)}・其他 ${avg(workSum - part.sim - part.mirrors - part.main)}`;
+        part.sim = part.mirrors = part.main = 0;
+      }
+      workSum = workMax = 0;
       frameCount = 0;
       sampleStart = now;
     }
@@ -395,7 +446,7 @@ function frame(now) {
   }
 }
 
-loadLevel(LEVELS.findIndex((L) => !L.school));   // 選單後面先放一個城市的場景當背景（第 1 關是駕訓班，背景還是用城市）
+loadLevel(LEVELS.findIndex((L) => !L.school), true);   // 選單後面先放一個城市的場景當背景（第 1 關是駕訓班，背景還是用城市）
 layout();
 updateLevelRecords();
 levelButtons.forEach((button, n) => button.addEventListener('click', () => startLevel(n)));
@@ -409,7 +460,8 @@ import('./autopilot.js').then((m) => { m.installAutopilot(window.__sim); $('fsdB
 window.__sim = {
   bus, bg, eng, game, zone, input, tilt, app, stops, cars, peds, shift, startEngine, toggleDoors, toggleHand, setSignal, toggleHazard,
   LEVELS, loadLevel, startLevel, openMenu, closeMenu, school, OX, OZ,
-  step(n) { simTime = 0; for (let k = 0; k < n; k++) tick(SIM_STEP); },
+  advanceFrame,
+  step(n) { simTime = 0; for (let k = 0; k < n; k++) simulateSteps(1, false); },
   // 測試用的自動駕駛：沿著目前這條路走，保持離中線 lat 公尺（右側為正）。每格呼叫一次再 step(1)；路是彎的，不轉方向盤會撞上人行道
   hold(lat) {
     const v = Math.abs(bg.fx) < Math.abs(bg.fz), d = v ? { x: 0, z: Math.sign(bg.fz) } : { x: Math.sign(bg.fx), z: 0 };

@@ -551,7 +551,7 @@ const coachRigs = [], COACH_PROTO = new Map();   // COACH_PROTO：每種顏色�
 export function slPast(x, z, h) { const S = LAYOUT.SL; if (!S) return -99; const nx = Math.sin(S.hr), nz = Math.cos(S.hr), fx = Math.sin(h), fz = Math.cos(h); let m = -99; for (const lx of [-1.25, 1.25]) { const px = x + lx * fz + dims.zf * fx - S.p[0], pz = z - lx * fx + dims.zf * fz - S.p[1]; if (Math.abs(px * nz - pz * nx) < 4) m = Math.max(m, px * nx + pz * nz); } return m; }
 const lightCv = document.createElement('canvas'), lightTex = new THREE.CanvasTexture(lightCv); let lightShown = '';   // 紅綠燈旁邊的秒數
 const lampMats = LAMP_OFF.map((c) => basic(c));
-{
+function buildSchoolScene() {
   // 地面：場地內是柏油，外面是草地
   const ground = (x0, z0, x1, z1, color, y) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-PI / 2), lambert(color));
@@ -1130,7 +1130,20 @@ const TARGET = [W(S.x0, S.z), [PARK.x0 + 2, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx,
     group.add(sp);
   });
 }
-export const setSchoolVisible = (on) => { group.visible = on; };
+export let schoolSceneReady = false;
+let sceneError;
+export function prepareSchoolScene() {
+  if (schoolSceneReady) return;
+  if (sceneError) throw sceneError;
+  try {
+    buildSchoolScene();
+    schoolSceneReady = true;
+  } catch (error) { sceneError = error; throw error; }
+}
+export function setSchoolVisible(on) {
+  if (on) prepareSchoolScene();
+  group.visible = on;
+}
 
 // ───────── 考驗狀態 ─────────
 // score: 目前分數；cur: 現在考到第幾項（0 起算）；log: 扣分紀錄；light: 紅綠燈 'g'／'y'／'r'
@@ -1448,7 +1461,7 @@ export function schoolInfo() {
   const cur = Math.min(school.cur, ITEMS.length - 1), z = bus.z - OZ, faz = z + Math.cos(bus.h) * dims.wb;
   let hint = '';
   if (!st.started) hint = '打左燈起步';
-  else if (cur === 0) hint = st.s === 0 ? '打右燈，右轉進曲線進退' : st.s === 1 ? '不碰黃色壓管，倒到出口白線' : bus.signal === 'R' ? '沿原路倒車退出' : '退出時打右燈';
+  else if (cur === 0) hint = st.s === 0 ? '打右燈，右轉進曲線進退' : st.s === 1 ? '不碰黃色壓管，開到出口白線' : bus.signal === 'R' ? '沿原路倒車退出' : '退出時打右燈';
   else if (cur === 1) hint = st.parked ? '打左燈駛出' : z > PARK.z1 + 10 ? '順著左偏往前' : '開過車格，打右燈倒車停進車格';
   else if (cur === 2) hint = !st.armN ? '右轉進巷，到底左轉' : !st.armS ? '倒車到另一頭' : '左轉開出，打右燈右轉';
   else if (cur === 3) hint = st.parked ? '打右燈駛出' : '開過車庫，打右燈倒車入庫';

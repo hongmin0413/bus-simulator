@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CPU 基準（手機校準用）</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0f16; color: #e8eef7; font: 18px/1.6 system-ui, sans-serif; text-align: center; }
+  button { padding: 12px 28px; font-size: 18px; font-weight: 700; border: 0; border-radius: 10px; background: #2f8cff; color: #fff; }
+  #out { margin-top: 16px; font-size: 28px; font-weight: 800; color: #ffd54a; }
+</style>
+</head>
+<body>
+<div>
+  <p>手機校準用：關掉其他 App，按開始後等數字出現，<br>把數字給電腦的 <code>node tests/phone-emulation.cjs calibrate &lt;數字&gt;</code></p>
+  <button id="go">開始</button>
+  <div id="out"></div>
+</div>
+<script type="module">
+import { cpuBench } from './cpu-bench.js';
+const out = document.getElementById('out'), go = document.getElementById('go');
+go.addEventListener('click', () => {
+  go.disabled = true;
+  out.textContent = '計算中…';
+  setTimeout(() => { out.textContent = cpuBench() + ' ms'; go.disabled = false; }, 50);   // 先讓「計算中…」畫出來
+});
+</script>
+</body>
+</html>

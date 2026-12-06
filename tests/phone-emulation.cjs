@@ -1,0 +1,225 @@
+// Node 22：在電腦上模擬手機效能（第 4 關），只能比較改前改後的比例，實際數字仍要用手機開 ?fps 實測。環境條件與限制見 .agents/memory/reference-testing-tips.md「電腦模擬手機效能」。
+// 用法（遊戲伺服器要先開著）：
+//   node tests/phone-emulation.cjs perf [--rates=1,4] [--runs=2]      每個放慢倍數的每格時間（中位數、P95、P99）與 ?fps 分段平均
+//   node tests/phone-emulation.cjs calibrate <手機的基準 ms>           手機先開 tests/cpu-bench.html 按開始得到基準 ms；依這台電腦換算放慢倍數，再用該倍數跑一次第 4 關
+//   node tests/phone-emulation.cjs draws                               主畫面與鏡子每次的繪製次數與來源（與裝置無關）
+// 共用選項：--url=http://127.0.0.1:8765/  --port=9440（CDP 埠；連不上就自己開一個無頭 Chrome，測完關掉）  --chrome=<chrome 執行檔>（也可用環境變數 CHROME）
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const { spawn } = require('node:child_process');
+
+// ── 頁面裡執行的函式（以字串送進頁面，不能用外面的變數） ──
+function beforeLoad(isolate) {
+  let seed = 1614, uuid = 1;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  // isolate：three.js 建物件（generateUUID）另用一組亂數，改模型多建或少建幾何體時，車流照樣相同，改前改後才能比（每次呼叫要看呼叫堆疊，較慢，只給 draws 用）
+  Math.random = !isolate ? random : () => new Error().stack.split('\n').slice(2, 5).some((line) => line.includes('three.module'))
+    ? (uuid = (Math.imul(uuid, 1664525) + 1013904223) >>> 0) / 4294967296 : random();
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = callback => {
+    if (callback.name !== 'frame') return raf(callback);
+    window.testFrame = callback;   // 由腳本自己推進畫面，不靠真實時間
+    return 0;
+  };
+}
+
+async function setup() {
+  const sim = window.__sim;
+  await sim.startLevel(3);   // 第 4 關下班尖峰
+  window.emu = {
+    time: performance.now(),
+    state: await import('./js/state.js'),
+    spots: sim.cars.filter(c => !c.parked).slice(0, 12).map(c => ({ x: c.x, z: c.z, h: c.h })),   // 開局時行駛中的車
+  };
+}
+
+// 每 every 格把公車放到某台車後方 20 m 開，回傳每格時間與 ?fps 第二行的分段平均
+function drive(frames, every) {
+  const sim = window.__sim, emu = window.emu, times = [], lines = [];
+  for (let i = 0; i < frames; i++) {
+    if (i % every === 0) {
+      const c = emu.spots[(i / every) % emu.spots.length];
+      emu.state.placeBusAt(c.x - Math.sin(c.h) * 20, c.z - Math.cos(c.h) * 20, c.h);
+      sim.bus.hand = false;
+      sim.bus.v = 10;
+    }
+    sim.hold(3);
+    const start = performance.now();
+    window.testFrame(emu.time += 16.7);
+    times.push(performance.now() - start);
+    const box = document.getElementById('fpsBox');
+    if (box && i >= 120 && i % 60 === 59) lines.push(box.textContent.split('\n')[1]);
+  }
+  times.sort((a, b) => a - b);
+  const pick = p => +times[Math.ceil(p * times.length) - 1].toFixed(1), parts = {};
+  for (const line of lines) for (const seg of line.split('・')) { const [name, ms] = seg.trim().split(' '); (parts[name] ??= []).push(+ms); }
+  for (const name in parts) parts[name] = +(parts[name].reduce((a, b) => a + b) / parts[name].length).toFixed(1);
+  return { median: pick(0.5), p95: pick(0.95), p99: pick(0.99), parts };
+}
+
+// 包裝 renderBufferDirect 計算每次繪製的來源，主畫面（camera）與鏡子（其他相機）分開
+async function countDraws(frames, every) {
+  const sim = window.__sim;
+  const { renderer, scene, camera } = await import('./js/world.js');
+  const { rigs } = await import('./js/bus.js');
+  const owner = new Map();
+  for (const c of sim.cars) owner.set(c.mesh, c.parked ? '停車' : '車流:' + (c.kind ?? '?'));
+  for (const name in rigs) owner.set(rigs[name].mesh, '玩家公車');
+  const label = (obj, mat) => {
+    for (let p = obj; p && p !== scene; p = p.parent) if (owner.has(p)) return owner.get(p);
+    const kind = mat.type.replace('Mesh', '').replace('Material', '') + (mat.map ? ' 貼圖' : '') + (mat.transparent ? ' 透明' : '');
+    const verts = obj.geometry.attributes.position.count;
+    return (obj.isInstancedMesh ? 'InstancedMesh ' : 'Mesh ') + kind + ' #' + (mat.color?.getHexString?.() ?? '') + ' 頂點' + verts;
+  };
+  const tallies = { main: new Map(), mirror: new Map() }, renders = { main: 0, mirror: 0 };
+  let current = null;
+  const direct = renderer.renderBufferDirect, render = renderer.render;
+  renderer.renderBufferDirect = function (cam, sc, geo, mat, obj, group) {
+    if (current) { const key = label(obj, mat); current.set(key, (current.get(key) ?? 0) + 1); }
+    return direct.call(this, cam, sc, geo, mat, obj, group);
+  };
+  renderer.render = function (sc, cam) {
+    const which = sc !== scene ? null : cam === camera ? 'main' : 'mirror';
+    if (which) renders[which]++;
+    current = which && tallies[which];
+    try { return render.call(this, sc, cam); } finally { current = null; }
+  };
+  try { window.emuDrive(frames, every); } finally { renderer.renderBufferDirect = direct; renderer.render = render; }
+  const out = {};
+  for (const which of ['main', 'mirror']) {
+    const n = Math.max(1, renders[which]), rows = [...tallies[which]].map(([k, v]) => [k, +(v / n).toFixed(1)]).sort((a, b) => b[1] - a[1]);
+    out[which] = { renders: renders[which], perRender: +rows.reduce((a, r) => a + r[1], 0).toFixed(0), top: rows.slice(0, 15) };
+  }
+  return out;
+}
+
+// ── Node 端 ──
+const args = process.argv.slice(2), mode = args[0] ?? 'perf';
+const opt = (name, fallback) => args.find(a => a.startsWith('--' + name + '='))?.split('=').slice(1).join('=') ?? fallback;
+const url = opt('url', 'http://127.0.0.1:8765/'), port = Number(opt('port', 9440)), endpoint = 'http://127.0.0.1:' + port;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function findChrome() {
+  const list = [opt('chrome'), process.env.CHROME,
+    'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'];
+  const found = list.find(p => p && fs.existsSync(p));
+  if (!found) throw Error('找不到 Chrome，請用 --chrome=<路徑> 指定');
+  return found;
+}
+
+// CDP 埠連得上就用現成的 Chrome；連不上就用新的暫存設定檔開一個無頭 Chrome，回傳收尾函式
+async function ensureChrome() {
+  if (await fetch(endpoint + '/json/version').then(r => r.ok, () => false)) return async () => {};
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'bus-phone-emu-'));
+  const child = spawn(findChrome(), ['--headless=new', '--remote-debugging-port=' + port, '--user-data-dir=' + profile, '--no-first-run', '--window-size=960,540', 'about:blank'], { stdio: 'ignore' });
+  for (let i = 0; !await fetch(endpoint + '/json/version').then(r => r.ok, () => false); i++) {
+    if (i > 100) throw Error('無頭 Chrome 沒有在埠 ' + port + ' 啟動');
+    await sleep(100);
+  }
+  return async () => {
+    // 用 CDP 關整個瀏覽器（只砍主程序會留下子程序）
+    try {
+      const { webSocketDebuggerUrl } = await (await fetch(endpoint + '/json/version')).json(), ws = new WebSocket(webSocketDebuggerUrl);
+      await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+      ws.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
+    } catch { child.kill(); }
+    const timer = setTimeout(() => child.kill(), 5000);
+    await new Promise(resolve => child.exitCode !== null ? resolve() : child.once('exit', resolve));
+    clearTimeout(timer);
+    await sleep(500);
+    try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* Chrome 還沒放開檔案就留給系統清 */ }
+  };
+}
+
+async function openGame(isolate = false) {
+  const tab = await (await fetch(endpoint + '/json/new?about:blank', { method: 'PUT' })).json();
+  const socket = new WebSocket(tab.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  let id = 0;
+  const pending = new Map();
+  socket.onmessage = ({ data }) => {
+    const msg = JSON.parse(data), call = pending.get(msg.id);
+    if (!call) return;
+    pending.delete(msg.id);
+    if (msg.error) call.reject(Error(msg.error.message)); else call.resolve(msg.result);
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => { pending.set(++id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params })); });
+  const evaluate = async expression => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  };
+  // 手機橫放：844×390、像素比 2（遊戲本身上限 1.5）
+  await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true, screenOrientation: { type: 'landscapePrimary', angle: 90 } });
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + beforeLoad + ')(' + isolate + ')' });
+  const page = new URL(url);
+  page.searchParams.set('fps', '');
+  await send('Page.navigate', { url: page.href });
+  const deadline = Date.now() + 90000;
+  while (!await evaluate('Boolean(window.testFrame && window.__sim?.ap)')) {
+    if (Date.now() >= deadline) throw Error('等待遊戲就緒逾時');
+    await sleep(100);
+  }
+  await evaluate('(' + setup + ')()');
+  await evaluate('window.emuDrive = ' + drive);   // countDraws 要在頁面裡呼叫同一個行駛方式
+  const close = async () => { await send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {}); socket.close(); await fetch(endpoint + '/json/close/' + tab.id).catch(() => {}); };
+  return { send, evaluate, close };
+}
+
+// tests/cpu-bench.js 的基準（與手機的 tests/cpu-bench.html 同一段計算）
+async function benchAt(game, rate) {
+  await game.send('Emulation.setCPUThrottlingRate', { rate });
+  return game.evaluate('import("./tests/cpu-bench.js").then((m) => m.cpuBench(5))');
+}
+
+async function runAt(game, rate) {
+  await game.send('Emulation.setCPUThrottlingRate', { rate });
+  const benchMs = await benchAt(game, rate);
+  const result = await game.evaluate('(' + drive + ')(900, 150)');
+  return { rate, benchMs, ...result };
+}
+
+async function main() {
+  const stopChrome = await ensureChrome();
+  try {
+    if (mode === 'perf') {
+      const rates = opt('rates', '1,4').split(',').map(Number), runs = Number(opt('runs', 2));
+      for (let run = 1; run <= runs; run++) {
+        const game = await openGame();   // 每輪重新開頁：車流位置受載入時的真實時間影響，多跑幾輪取平均
+        try { for (const rate of rates) console.log(JSON.stringify({ run, ...await runAt(game, rate) })); } finally { await game.close(); }
+      }
+    } else if (mode === 'calibrate') {
+      const phoneBench = Number(args[1]);
+      if (!(phoneBench > 0)) throw Error('用法：node tests/phone-emulation.cjs calibrate <手機開 tests/cpu-bench.html 得到的 ms>');
+      const game = await openGame();
+      try {
+        // 放慢是週期性暫停執行緒，倍數與實際變慢的比例不是線性：在 1～30 倍之間對數二分，逼近到手機基準的 ±10%
+        const pcBench = await benchAt(game, 1);
+        let lo = 1, hi = 30, rate = Math.min(hi, Math.max(lo, phoneBench / pcBench)), measured = pcBench;
+        for (let k = 0; k < 8; k++) {
+          measured = await benchAt(game, rate);
+          if (Math.abs(measured / phoneBench - 1) <= 0.1) break;
+          if (measured > phoneBench) hi = rate; else lo = rate;
+          rate = Math.sqrt(lo * hi);
+        }
+        rate = +rate.toFixed(2);
+        console.log(`這台電腦基準 ${pcBench} ms，手機 ${phoneBench} ms；放慢 ${rate} 倍後基準 ${measured} ms`);
+        console.log(JSON.stringify(await runAt(game, 1)));
+        console.log(JSON.stringify(await runAt(game, rate)));
+        console.log(`之後比較改前改後可用：node tests/phone-emulation.cjs perf --rates=1,${rate}。鏡子與主畫面在另一個 GPU 程序執行、不受放慢影響，只能比較改前改後的比例`);
+      } finally { await game.close(); }
+    } else if (mode === 'draws') {
+      const game = await openGame(true);
+      try {
+        const result = await game.evaluate('(' + countDraws + ')(600, 100)');
+        for (const [which, name] of [['main', '主畫面'], ['mirror', '鏡子']]) {
+          const r = result[which];
+          console.log(`${name}：畫了 ${r.renders} 次，每次約 ${r.perRender} 個繪製呼叫`);
+          for (const [label, n] of r.top) console.log(`  ${String(n).padStart(5)}  ${label}`);
+        }
+      } finally { await game.close(); }
+    } else throw Error('不認得的模式：' + mode + '（perf、calibrate、draws）');
+  } finally { await stopChrome(); }
+}
+main().catch(error => { console.error(error.message ?? error); process.exitCode = 1; });
