@@ -221,7 +221,7 @@ export function updateHud() {
   text('gearTxt', eng.gear);
   cls('gearBox', 'off', !eng.on);
   const num = +eng.gear, coupled = eng.clutch < 0.25 && num;
-  text('shiftTip', !coupled ? '' : eng.rpm > SHIFT_UP && num < 6 ? '▲' : eng.rpm < SHIFT_DOWN && num > 1 ? '▼' : '');
+  text('shiftTip', !app.school || !coupled ? '' : eng.rpm > SHIFT_UP && num < 6 ? '▲' : eng.rpm < SHIFT_DOWN && num > 1 ? '▼' : '');
   style('tachNeedle', 'transform', `rotate(${Math.round(clamp(eng.rpm / TACH_MAX, 0, 1) * 180 - 90)}deg)`);
   cls('tachNeedle', 'red', eng.rpm > 2400);
   text('rpmTxt', Math.round(eng.rpm / 10) * 10);
@@ -271,9 +271,9 @@ export function updateHud() {
   let hint = '';
   const sv = game.service, still = Math.abs(bus.v) < 0.2;
   const parkedFinal = !sc && game.final && (() => { const c = busCenter(), p = DEPOT.pose(c.x, c.z, bus.h); return Math.abs(bus.v) < 0.15 && Math.abs(p.dx) < 1.0 && Math.abs(p.dz) < 1.5 && Math.abs(p.dh) < 0.18; })();   // 回總站停好了：接著要換 N 檔、拉手煞車、熄火才算結束
-  if (parkedFinal) hint = eng.gear !== 'N' ? '停好了，換 N 檔' : !bus.hand ? '拉手煞車' : eng.on ? '按發動鈕熄火' : '完成';   // 順序：空檔、手煞車、熄火（2026-12-03 使用者：跟駕訓班一樣）
-  else if (eng.crank > 0) hint = '按住「發動」，離合器不要放';
-  else if (!eng.on) hint = eng.clutch >= CLUTCH_BITE ? '按住「發動」到引擎點著' : '踩離合器到底，按住「發動」';
+  if (parkedFinal) hint = eng.gear !== 'N' ? '請完成停車程序' : !bus.hand ? '拉手煞車' : eng.on ? '按發動鈕熄火' : '完成';   // 順序：空檔、手煞車、熄火（2026-12-03 使用者：跟駕訓班一樣）
+  else if (eng.crank > 0) hint = sc ? '按住「發動」，離合器不要放' : '按住「發動」到引擎點著';
+  else if (!eng.on) hint = !sc || eng.clutch >= CLUTCH_BITE ? '按住「發動」到引擎點著' : '踩離合器到底，按住「發動」';
   else if (bus.doors) hint = sv && !sv.done ? '乘客上下車中…' : '按「車門」關門';
   else if (sc) hint = bus.hand && (eng.gear !== 'N' || !still) ? '放開手煞車（P）' : sc.hint;
   else if (game.final) hint = inDepot ? (bus.hazard ? '轉好車頭後，倒車入庫到中間那格' : '打雙黃燈，準備倒車入庫')
@@ -283,9 +283,6 @@ export function updateHud() {
   else if (zone.dist < 45 && zone.along < 0 && !still && !signalOn('R')) hint = '進站先打右燈';
   else if (zone.dist < 12 && still) hint = '對準黃色停靠區';
   else if (bus.hand && (eng.gear !== 'N' || !still)) hint = '放開手煞車（P）';
-  else if (still && game.served === 0 && game.onboard.length === 0) {
-    hint = eng.gear === 'N' ? '踩離合器，拖排檔桿進 1 或 2 檔' : eng.clutch > 0.3 ? '慢放離合器，補油門' : '';
-  }
   text('hint', hint);
   {   // 轉頭鈕只有駕駛座視角有用，車外視角直接隱藏（並回正）
     const on = app.camMode === 0;

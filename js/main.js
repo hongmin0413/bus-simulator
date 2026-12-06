@@ -21,16 +21,14 @@ const store = {
   get(key, def) { try { return JSON.parse(localStorage.getItem(key)) ?? def; } catch { return def; } },
   set(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* 存不了就算了 */ } },
 };
-// 最佳紀錄以關卡名稱為索引（以前是用第幾關，中間插入新關卡會對不上，所以把舊紀錄搬過來）
-const best = store.get('bus-best2', null) ?? (() => {
-  const old = store.get('bus-best', {}), out = {};
-  const legacyOrder = ['practice', 'city', 'rush'];
-  levelButtons.forEach((button, n) => {
-    const rec = old[legacyOrder.indexOf(button.dataset.level)];
-    if (rec) out[LEVELS[n].name] = rec;
-  });
-  return out;
-})();
+const bestKey = 'bus-best3';
+const best = store.get(bestKey, {});
+// 清除舊版共用紀錄，新版只讀取依駕駛模式分流的紀錄。
+try {
+  localStorage.removeItem('bus-best');
+  localStorage.removeItem('bus-best2');
+} catch { /* 瀏覽器可能禁止存取 */ }
+const recordModes = [['manual', '個人'], ['fsd', 'FSD']];
 const SENS_NAME = ['低', '中', '高'];
 app.sens = [0, 1, 2].includes(store.get('bus-sens', 1)) ? store.get('bus-sens', 1) : 1;
 // 每秒最多 60 格、解析度上限 1.5 倍：很多手機螢幕是 90／120 Hz，不限制的話顯示晶片會一直全速運轉、發燙
@@ -45,6 +43,8 @@ function loadLevel(n) {
   const L = LEVELS[n];
   app.level = n;
   app.school = !!L.school;
+  app.fsdEnabled = !!L.fsdEnabled;
+  app.usedFsd = false;
   setBusModel(app.school);
   if (!L.school) setBusSign((n + 1) + ' ' + L.names[0] + '－' + L.names.at(-1));   // 路線牌：第幾關當路線號碼（駕訓班是第 1 關，市區是 2、3、4；使用者），起訖站就是這一關第一站與最後一站
   setCityVisible(!app.school);
@@ -79,15 +79,34 @@ function loadLevel(n) {
   invalidateMirrors();
 }
 
+function renderRecords(box, n) {
+  const button = levelButtons[n], level = LEVELS[n], id = button.dataset.level;
+  box.replaceChildren();
+  for (const [mode, label] of recordModes) {
+    if (mode === 'fsd' && !level.fsdEnabled) continue;
+    const rec = best[id]?.[mode];
+    const row = document.createElement('span');
+    row.className = 'record-line';
+    const heading = document.createElement('span');
+    heading.textContent = label;
+    const value = rec ? `最佳 ${rec.score} 分${level.school ? '' : ` ${stars(rec.stars)}`}` : '尚未完成';
+    row.append(heading, `：${value}`);
+    box.append(row);
+  }
+}
+
 function updateLevelRecords() {
-  levelButtons.forEach((button, n) => {
-    const L = LEVELS[n], rec = best[L.name];
-    const target = button.querySelector('.level-target'), record = button.querySelector('.level-record');
-    target.hidden = !!rec;
-    record.hidden = !rec;
-    if (rec) record.textContent = L.school ? `最佳 ${rec.score} 分`
-      : `${stars(rec.stars)}　最佳 ${rec.score ?? rec.money} 分`;
-  });
+  levelButtons.forEach((button, n) => renderRecords(button.querySelector('.level-record'), n));
+}
+
+function saveBest(score, count) {
+  const id = levelButtons[app.level].dataset.level;
+  const mode = app.usedFsd ? 'fsd' : 'manual';
+  const records = best[id] ??= {};
+  if (records[mode] && score <= records[mode].score) return false;
+  records[mode] = { score, stars: count };
+  store.set(bestKey, best);
+  return true;
 }
 
 // wantFull：使用者想不想要全螢幕。自己按切換鈕退出就記成不要，之後不會再自動進去
@@ -120,7 +139,7 @@ async function startLevel(n) {
   $('start').classList.add('hide');
   $('menu').hidden = true;
   $('hud').hidden = false;
-  $('fsdBtn').hidden = !app.school;   // FSD（自動駕駛）按鈕只有駕訓班關卡有
+  $('fsdBtn').hidden = !app.fsdEnabled;
   $('fsdBtn').classList.remove('on'); $('fsdSpd').hidden = true;
   layout();   // 後照鏡的位置要在 HUD 顯示之後重算（HUD 隱藏時量到的大小是 0，鏡子會被關掉）
   await fullscreen;
@@ -178,33 +197,32 @@ function fmtTime(sec) {
 }
 function showResult(cont = false) {
   const L = LEVELS[app.level], earned = game.score, st = game.stats;
+  const modeLabel = app.usedFsd ? 'FSD' : '個人';
   $('resList').textContent = '';
   $('resGrid').hidden = $('resTotal').hidden = app.school;
   if (app.school) {
     // 駕訓班：100 分起算，70 分及格。90 分以上三顆星、及格兩顆星
-    const sc = Math.max(0, school.score), n = sc >= 90 ? 3 : sc >= 70 ? 2 : 1, old = best[L.name];
-    const record = !cont && (!old || sc > old.score);
-    if (record) { best[L.name] = { score: sc, stars: n }; store.set('bus-best2', best); }
+    const sc = Math.max(0, school.score), n = sc >= 90 ? 3 : sc >= 70 ? 2 : 1;
+    const record = !cont && saveBest(sc, n);
+    renderRecords($('resRecords'), app.level);
     const t = Math.round(school.time);
     $('resStars').textContent = '';   // 駕訓班只看考驗分數，不顯示星星
     $('resText').style.cssText = 'font-size:20px;font-weight:700;white-space:pre-line';
     $('resText').textContent = `${sc} 分（70 分及格）
-用時 ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}${cont ? '' : record ? '　新紀錄！' : old ? `　最佳 ${old.score} 分` : ''}`;
+用時 ${fmtTime(t)}　${modeLabel}${record ? '新紀錄！' : ''}`;
     const rows = school.log.length ? school.log.map((it) => `${it.text}　−${it.n}`) : ['沒有任何扣分'];
     for (const row of rows) { const li = document.createElement('li'); li.textContent = row; $('resList').appendChild(li); }
     openMenu('result', cont);
     return;
   }
   const n = earned >= L.goal ? 3 : earned >= L.goal * 0.6 ? 2 : earned > 0 ? 1 : 0;
-  const old = best[L.name];
-  const oldScore = old?.score ?? old?.money;
-  const record = oldScore === undefined || earned > oldScore;
-  if (record) { best[L.name] = { score: earned, stars: n }; store.set('bus-best2', best); }
+  const record = saveBest(earned, n);
+  renderRecords($('resRecords'), app.level);
   $('resStars').textContent = stars(n);
   $('resText').style.cssText = '';
   $('resTotal').textContent = `${earned >= 0 ? '' : '−'}${Math.abs(earned)} 分`;
   $('resTotal').classList.toggle('neg', earned < 0);
-  $('resText').textContent = `三星目標 ${L.goal} 分${record ? '　★ 新紀錄！' : `　最佳 ${oldScore} 分`}`;
+  $('resText').textContent = `三星目標 ${L.goal} 分　${modeLabel}${record ? '新紀錄！' : ''}`;
 
   const ops = $('resOps');
   ops.textContent = '';

@@ -269,7 +269,7 @@ bindPedal('clutch', 'clutch', 0);
       if (eng.gear === 'N' && Math.abs(knob.ty) < OUT) {
         knob.push += R_STOP - nx;
         if (knob.push > R_PUSH) knob.rOpen = true;
-      } else if (!knob.warnedR && nx < R_STOP - 0.2) { toast('先回空檔，再往左多推', 'bad'); knob.warnedR = true; }
+      } else if (app.school && !knob.warnedR && nx < R_STOP - 0.2) { toast('先回空檔，再往左多推', 'bad'); knob.warnedR = true; }
       if (!knob.rOpen) nx = R_STOP;
     }
     if (nx > R_STOP + 0.1) { knob.push = 0; knob.rOpen = false; }   // 離開擋塊就復位

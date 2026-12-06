@@ -283,8 +283,8 @@ export function updateAudio(dt) {
     beepT = beepT === null ? 0 : beepT - dt;
     if (beepT <= 1e-8) {
       beepT += SIGNAL_PERIOD;
-      tone('triangle', WARNING_HZ, WARNING_HZ, ALERT_BEEP_DURATION, 0.5, { dest: reverseAlertGain, attack: 0.014, hold: 0.14 });
-      tone('sine', WARNING_HZ * 2, WARNING_HZ * 2, ALERT_BEEP_DURATION - 0.02, 0.065, { dest: reverseAlertGain, attack: 0.016, hold: 0.12 });
+      tone('triangle', WARNING_HZ, WARNING_HZ, ALERT_BEEP_DURATION, 0.25, { dest: reverseAlertGain, attack: 0.014, hold: 0.14 });
+      tone('sine', WARNING_HZ * 2, WARNING_HZ * 2, ALERT_BEEP_DURATION - 0.02, 0.0325, { dest: reverseAlertGain, attack: 0.016, hold: 0.12 });
     }
   } else beepT = null;
 }
@@ -380,7 +380,7 @@ export const sfx = {
   // 車外轉彎警報跟方向燈同步。車內聽到經車廂衰減的蜂鳴。
   tick(on) {
     if (!on || reverseAlarmOn()) return;
-    const gain = app.camMode === 0 ? 0.24 : 1;   // 駕駛座：儀表旁的蜂鳴器，聽得到但不刺耳（2026-12-05 使用者：太大聲，0.48 → 0.24）
+    const gain = app.camMode === 0 ? 0.12 : 0.5;   // 駕駛座：儀表旁的蜂鳴器，聽得到但不刺耳（#15：車內外都再減半）
     tone('triangle', TURN_ALERT_HZ, TURN_ALERT_HZ, ALERT_BEEP_DURATION, 0.44 * gain, {
       attack: 0.008, hold: 0.16, dest: turnAlertGain,
     });

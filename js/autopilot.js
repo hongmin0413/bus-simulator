@@ -37,7 +37,7 @@ export function installAutopilot(s) {
     fsdToggle() { if (this.fsdOn) { if (this.fsdStop) this.stopT = 9999; else { this.fsdStop = true; this.stopT = 0; } return; } this.fsdRun(); },   // 已經在煞車停下來的時候再按一次：立刻交還（使用者：FSD 有時候關不掉）
     stopT: 0,
     async fsdRun() {
-      const btn = document.getElementById('fsdBtn'); if (!s.app.running || !s.app.school || s.app.paused || s.school.done || this.runGen !== undefined) return;
+      const btn = document.getElementById('fsdBtn'); if (!s.app.running || !s.app.fsdEnabled || s.app.paused || s.school.done || this.runGen !== undefined) return;
       resetDrivingInput(); this.activePath = null;
       s.app.fsdRunning = true; this.stage = 0; this.curStep = 0; this.curLen = 0; this.curIdx = 0; this.fsdSkip = 0; this.lastT = s.school.time; this.fsdOn = true; this.fsdStop = false;   /* 先清掉上一次的進度（不然在起步階段就暫停，存到的是舊的項目與動作編號，繼續後整段被略過只會直走） */ this.pace = 1; btn.classList.add('on'); { this.timeScale = 1; const sp = document.getElementById('fsdSpd'); if (sp) { sp.hidden = false; sp.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.s === '1')); } }   // 每次開啟都回到 1 倍（使用者）
       this.gearOverride = null; this.noGas = false; this.out = []; this.hits = []; this.lastDir = 0; this.shiftT = 0;
@@ -66,6 +66,7 @@ export function installAutopilot(s) {
           st = sv.stage; skip = sv.step; this.fsdResume = { ...sv, idx, moved };
         }   // 暫停後項目沒變：接著上次停的那個動作繼續（不然從這個項目的開頭）
         this.fsdSave = null; if (!this.fsdResume) this.lpDec = undefined;   // 暫停後繼續沿用先前「有沒有在紅綠燈停」的決定
+        s.app.usedFsd = true;
         if ((!sv || !sv.path && sv.stage === 0 && sv.step === 0) && c === 0 && Math.abs(s.bus.v) < 0.05 && Math.hypot(s.bus.x - s.OX - M.START.x, s.bus.z - s.OZ - M.START.z) < 0.5) {   // 還沒起步（什麼都沒做也要能開）：發動、放手煞車、先打左燈等一下再起步（起駛前一定要打方向燈）
           if (!s.eng.on) { s.eng.on = true; s.eng.rpm = 600; }
           s.bus.hand = false; s.input.clutch = 1; s.input.gas = 0; s.input.brake = 0; await this.steps(10); this.sig('L'); await this.steps(30); s.bus.v = 0.6; await this.steps(40);

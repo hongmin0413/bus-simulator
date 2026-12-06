@@ -28,7 +28,7 @@ export function startEngine() {
     sfx.thump(0.2);
     return;
   }
-  if (eng.clutch < CLUTCH_BITE) { toast('先踩離合器到底', 'bad'); return; }
+  if (eng.clutch < CLUTCH_BITE) { if (app.school) toast('先踩離合器到底', 'bad'); return; }
   eng.crank = CRANK_TIME;   // 啟動馬達先帶著引擎轉一秒左右才點得著（馬達聲由 audio.js 依 eng.crank 開關）
 }
 
@@ -68,7 +68,7 @@ export const canShift = (g) => app.running && !shiftBlock(g);
 export function shift(g) {
   if (!app.running || g === eng.gear) return;
   const why = shiftBlock(g);
-  if (why) { toast(why, 'bad'); return; }
+  if (why) { if (app.school) toast(why, 'bad'); return; }
   setGear(g);
   sfx.shift();
 }

@@ -322,3 +322,8 @@ button, [role="button"], .pedal, #shifter, #shifter *, #knob, #signals [data-sig
 @media (max-width: 520px) and (max-height: 320px) {
   #viewBtns, #viewBtns #fsdSpd { gap: 0; }
 }
+
+#levels .level-record, #resRecords { display: block; white-space: pre-line; }
+#resRecords { margin: 0 0 6px; font-size: 12px; }
+.record-line { display: block; white-space: normal; }
+.record-line > span { display: inline-block; min-width: 2.25em; }

@@ -14,7 +14,7 @@
 | reference-driving-exam-steps | 大客車考照要領（使用者提供）：各步驟怎麼開、方向燈打在哪、方向盤轉幾圈 | [reference-driving-exam-steps.md](reference-driving-exam-steps.md) |
 | reference-driving-school-rules | 駕訓班畫法規則與硬性要求：安全島／黃線配黑管／白線分工、各項目現行尺寸、還不確定的；重做場地前必讀 | [reference-driving-school-rules.md](reference-driving-school-rules.md) |
 | reference-driving-school-level | 駕訓班關卡做法：教練車、架構與座標、判定與扣分、坡道起步、測試方法 | [reference-driving-school-level.md](reference-driving-school-level.md) |
-| reference-autopilot | FSD 自動駕駛：按鈕行為、輸入接管、暫停與手動移動後續接、各段路線、整條重跑驗證、示範方式、追蹤演算法 | [reference-autopilot.md](reference-autopilot.md) |
+| reference-autopilot | FSD 自動駕駛：按鈕行為、輸入接管、暫停與手動移動後續接、各段路線、整條重跑驗證、示範方式、追蹤演算法、最佳紀錄分類 | [reference-autopilot.md](reference-autopilot.md) |
 | reference-game-engine-skill | 每次需要時讀取本機 game-engine 技能，並依本專案架構與手機需求調整做法 | [reference-game-engine-skill.md](reference-game-engine-skill.md) |
 | reference-testing-tips | 測試注意事項：`__sim`、開發模式 `__DEBUG__`、手機尺寸與命中測試、鏡面像素回歸、模擬手機安全區、碰撞形狀對模型外形比對、實體鍵盤怪行為、改場地檢查清單、俯視圖畫法、暫存測試工具、換行與改檔陷阱 | [reference-testing-tips.md](reference-testing-tips.md) |
 | reference-phone-access | 在手機上玩：為什麼要 HTTPS、自簽憑證、連不到時的排查、GitHub Pages、改圖示要加版本參數 | [reference-phone-access.md](reference-phone-access.md) |

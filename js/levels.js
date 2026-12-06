@@ -8,9 +8,10 @@
 //   crowd：候車人潮的倍率（各站一開始等車的人數、上限、新乘客出現的速度）
 //   timeMul：到站時限的倍率
 //   school：駕訓班關卡（封閉場地，不載客，照大客車場考的方式扣分；場地與規則在 js/school.js）
+//   fsdEnabled：關卡是否支援 FSD，控制按鈕及最佳紀錄的顯示。
 const routes = {
   school: {
-    school: true, nodes: [], stops: [], names: [],
+    school: true, fsdEnabled: true, nodes: [], stops: [], names: [],
     cars: 0, scooters: 0, parked: 0, peds: 0, crowd: 1, timeMul: 1,
   },
   practice: {
