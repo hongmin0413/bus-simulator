@@ -1,7 +1,9 @@
 // 場景、城市（道路、標線、街廓）、紅綠燈與行人號誌、路線與站牌
+import { cityLane } from './city-lanes.js';
+import { restrictedLine } from './road-markings.js';
 import * as THREE from '../lib/three.module.min.js';   // three 0.160.0 壓縮版（2026-12-04 換掉 1.2 MB 的未壓縮版，約 0.67 MB），直接放在版本庫裡，GitHub Pages 才載得到
 import {
-  N, CELL, WORLD, ROAD_V, ROAD_H, ownRoad, crossRoad, cornerR, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, hasBox, hasTurnBox, stopDist,
+  hasStreet, northShoulder, protectedJunction, N, EAST, SOUTH, blockLength, WORLD, ROAD_V, ROAD_H, ownRoad, crossRoad, cornerR, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, stopAlong, hasBox, hasTurnBox, stopDist,
   warp, warpH, rand, pick, rightOf, hasLight, $,
   DEPOT,
 } from './config.js';
@@ -355,12 +357,13 @@ let whiteMesh = null;
 
   const paved = [], parks = [], buildings = [], trunks = [], crowns = [];
   for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
-    const x0 = i * CELL + ROAD_V[i].half, x1 = (i + 1) * CELL - ROAD_V[i + 1].half;
-    const z0 = j * CELL + ROAD_H[j].half, z1 = (j + 1) * CELL - ROAD_H[j + 1].half;
+    const westMall = j === 0 && i === 4, eastMall = j === 0 && i === 3;
+    const x0 = EAST[i] + (westMall ? 0 : ROAD_V[i].half), x1 = EAST[i + 1] - (eastMall ? 0 : ROAD_V[i + 1].half);
+    const z0 = SOUTH[j] + ROAD_H[j].half, z1 = SOUTH[j + 1] - ROAD_H[j + 1].half;
     const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, sx = x1 - x0, sz = z1 - z0;
     const isDepot = i === DEPOT.i && j === DEPOT.j, park = !isDepot && Math.random() < 0.17;
     const notch = isDepot ? { xa: DEPOT.xc - DEPOT.hw, xb: DEPOT.xc + DEPOT.hw, pts: [[DEPOT.xc - DEPOT.hw, DEPOT.z0], [DEPOT.xc - DEPOT.hw, DEPOT.z0 + DEPOT.D], [DEPOT.xc + DEPOT.hw, DEPOT.z0 + DEPOT.D], [DEPOT.xc + DEPOT.hw, DEPOT.z0]].map(([px, pz], k) => { if (k === 0 || k === 3) { const q = warp(px, pz); return [q.x, q.z]; } return DEPOT.w(px, pz); }) } : null;
-    (park ? parks : paved).push(slab(new THREE.Shape(outline(x0, x1, z0, z1, [cornerR(i, j), cornerR(i + 1, j), cornerR(i + 1, j + 1), cornerR(i, j + 1)], notch))));
+    (park ? parks : paved).push(slab(new THREE.Shape(outline(x0, x1, z0, z1, [westMall ? 0 : cornerR(i, j), eastMall ? 0 : cornerR(i + 1, j), eastMall ? 0 : cornerR(i + 1, j + 1), westMall ? 0 : cornerR(i, j + 1)], notch))));
     if (park) {
       for (let k = 0; k < 14; k++) {
         const tx = cx + rand(-sx / 2 + 6, sx / 2 - 6), tz = cz + rand(-sz / 2 + 6, sz / 2 - 6), w = warp(tx, tz), s = rand(0.8, 1.4);
@@ -406,51 +409,78 @@ let whiteMesh = null;
   for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) for (const d of DIRS) {
     // 從路口 (i, j) 沿 d 開往路口 (ti, tj) 的這半邊道路
     const ti = i + d.x, tj = j + d.z;
-    if (ti < 0 || ti > N || tj < 0 || tj > N) continue;
+    if (!hasStreet(i, j, d)) continue;
     const road = ownRoad(d, i, j), r = rightOf(d), lit = hasLight(ti, tj);
-    const tx = ti * CELL, tz = tj * CELL, hc = crossRoad(d, ti, tj).half;
+    const tx = EAST[ti], tz = SOUTH[tj], hc = crossRoad(d, ti, tj).half;
     const uStop = stopDist(d, ti, tj, false);                                             // 汽車停止線離前方路口中心的距離
-    const uFrom = CELL - crossRoad(d, i, j).half - (hasLight(i, j) ? STOP_LINE : 0.8);    // 這一段從哪裡開始（離前方路口中心）
+    const length = blockLength(i, j, d);
+    const uFrom = length - crossRoad(d, i, j).half - (hasLight(i, j) ? STOP_LINE : 0.8);    // 這一段從哪裡開始（離前方路口中心）
     // 這條線段上離前方路口 u 公尺、離中線 lat 公尺（右側為正）的點
     const P = (u, lat) => [tx - d.x * u + r.x * lat, tz - d.z * u + r.z * lat];
     const line = (list, u0, lat0, u1, lat1, wid) => seg(list, ...P(u0, lat0), ...P(u1, lat1), wid);
 
+    if (protectedJunction(ti, tj)) {
+      /* 左轉指向線（設置規則第 188 條「弧形箭頭」，形狀照縮小型指向線圖例放大約 4.5 倍）：直桿接往左的圓弧，前端實心三角箭頭斜指左前。
+         箭頭三角用一片片越來越窄的白色條帶疊出來，跟其他標線共用同一個 InstancedMesh，不增加繪製次數（2026-12-07 使用者：左轉標示線跟真實不像） */
+      const lat = road.lanes[0] + 0.4, tail = uStop + 10, shaft = 2.4, R = 1.2, turn = 50 * Math.PI / 180, cu = tail - shaft, cl = lat - R;
+      line(white, tail, lat, cu, lat, 0.22);
+      let pu = cu, pl = lat;
+      for (let k = 1; k <= 6; k++) { const t = turn * k / 6, uu = cu - R * Math.sin(t), ll = cl + R * Math.cos(t); line(white, pu, pl, uu, ll, 0.22 + 0.08 * k / 6); pu = uu; pl = ll; }
+      const du = -Math.cos(turn), dl = -Math.sin(turn), HEAD = 1.0, BASE = 0.85, SLICES = 12;
+      for (let k = 0; k < SLICES; k++) { const a = HEAD * k / SLICES, b = HEAD * (k + 1) / SLICES; line(white, pu + du * a, pl + dl * a, pu + du * b, pl + dl * b, BASE * (1 - (k + 0.5) / SLICES)); }
+    }
     // 中線：大道與一般道路是雙黃線，巷道是黃虛線（每段路只畫一次）
     if (d.x + d.z > 0) {
       const u0 = hc + (lit ? STOP_LINE : 0.8);
       if (road.n > 1) {
-        for (const lat of [-0.2, 0.2]) {
+        const median = (a, b) => {
+          restrictedLine(...P(a, 0), ...P(b, 0), '跨越雙黃實線');
+          for (const lat of [-0.2, 0.2]) line(yellow, a, lat, b, lat, 0.14);
+        };
+        {
           if (i === DEPOT.i && j === DEPOT.j && d.x === 1) {
-            line(yellow, u0, lat, tx - DEPOT.box.right, lat, 0.14);
-            line(yellow, tx - DEPOT.box.left, lat, uFrom, lat, 0.14);
-          } else line(yellow, u0, lat, uFrom, lat, 0.14);
+            median(u0, tx - DEPOT.box.right);
+            median(tx - DEPOT.box.left, uFrom);
+          } else median(u0, uFrom);
         }
       }
-      else { const u0s = stopDist(d, ti, tj, false), uFs = CELL - stopDist({ x: -d.x, z: -d.z }, i, j, false); dashed(yellow, ...P(uFs, 0), d, uFs - u0s, 0.14, true); }   // 巷道的黃虛線兩端停在各自的停止線（停止線退後那一段沒有中線；使用者）
+      else { const u0s = stopDist(d, ti, tj, false), uFs = length - stopDist({ x: -d.x, z: -d.z }, i, j, false); dashed(yellow, ...P(uFs, 0), d, uFs - u0s, 0.14, true); }   // 巷道的黃虛線兩端停在各自的停止線（停止線退後那一段沒有中線；使用者）
     }
     // 車道線：白虛線，接近路口的最後 18 公尺改成白實線（禁止變換車道）
     for (let k = 1; k < road.n; k++) {
+      if (j === 0 && d.x === 1 && i === 2) continue;
       const lat = road.bounds[k], solid = Math.min(18, (uFrom - uStop) / 3);
-      line(white, uStop, lat, uStop + solid, lat, 0.14);
+      restrictedLine(...P(uStop, lat), ...P(uStop + solid, lat), '跨越雙白實線');
+      for (const offset of [-0.1, 0.1]) line(white, uStop, lat + offset, uStop + solid, lat + offset, 0.1);
       if (i === DEPOT.i && j === DEPOT.j && d.x === 1) {
         dashed(white, ...P(uFrom, lat), d, DEPOT.box.left - (tx - uFrom), 0.14, true);
         dashed(white, DEPOT.box.right, tz + lat, d, tx - uStop - solid - DEPOT.box.right, 0.14);
       } else dashed(white, ...P(uFrom, lat), d, uFrom - uStop - solid, 0.14);
+    }
+    if (j === 0 && d.x === 1 && i >= 1 && i <= 3) {
+      const outer = road.half - EDGE;
+      for (let u = uStop; u < uFrom; u += 2) {
+        const next = Math.min(uFrom, u + 2), a = northShoulder(tx - u), b = northShoulder(tx - next);
+        if (a + b < 0.02) continue;
+        line(white, u, outer - a, next, outer - b, 0.14);
+        if (Math.floor((tx - u) / 2) % 3 === 0 && a > 0.55) line(white, u, outer - a + 0.08, next, outer - 0.08, 0.12);
+      }
     }
     // 路面邊線：沒有紅綠燈的路口，停止線離路口只有 0.8 公尺，這一帶的人行道轉角是圓弧、路緣往後退（curbBack），
     // 邊線要順著路緣彎過去，停止線也要拉長到碰到這條彎的邊線（使用者：邊線要跟停止線接在一起，也要順著人行道）。
     // 有紅綠燈的路口停止線在 6.8 公尺外、路緣只退一點點，維持直線。
     const lat0 = road.half - EDGE, litFront = lit, litBack = hasLight(i, j), edgeBlk = (bx, bz) => bx >= 0 && bx < N && bz >= 0 && bz < N, bi = Math.floor((i + ti) / 2 + r.x / 2), bj = Math.floor((j + tj) / 2 + r.z / 2),
       hasCurb = edgeBlk(bi, bj), Rt = hasCurb ? cornerR(ti, tj) : 0, Rf = hasCurb ? cornerR(i, j) : 0, hcF = crossRoad(d, i, j).half;
-    const uA = litFront ? (hasBox(d, ti, tj) ? hc + STOP_LINE : uStop) : Math.max(uStop, hc + Rt), uB = litBack ? uFrom : CELL - hcF - Rf;   // 直的那一段兩端（沒燈的那端停在圓弧結束的地方）
+    const uA = litFront ? (hasBox(d, ti, tj) ? hc + STOP_LINE : uStop) : Math.max(uStop, hc + Rt), uB = litBack ? uFrom : length - hcF - Rf;   // 直的那一段兩端（沒燈的那端停在圓弧結束的地方）
+    const bayDistance = length - stopAlong(i, j, d);
     if (i === DEPOT.i && j === DEPOT.j && d.x === 1) {
       line(white, uA, lat0, tx - DEPOT.box.right, lat0, 0.12);
       line(white, tx - DEPOT.box.left, lat0, uB, lat0, 0.12);
-    } else if (uA < CELL / 2 - BAY_L / 2 && uB > CELL / 2 + BAY_L / 2) {   // 路段正中間（公車站可能在這裡）單獨一段：有站的時候 buildRoute 把它藏起來（停靠區靠人行道那邊不要線，2026-12-03 使用者）
+    } else if (uA < bayDistance - BAY_L / 2 && uB > bayDistance + BAY_L / 2) {   // 路段正中間（公車站可能在這裡）單獨一段：有站的時候 buildRoute 把它藏起來（停靠區靠人行道那邊不要線，2026-12-03 使用者）
       const ue = BAY_L / 2 - 0.15;   // 藏起來的那段比停靠區短一個線寬：邊線伸進停靠區前後橫線的寬度裡，兩條線直角接起來（使用者）
-      line(white, uA, lat0, CELL / 2 - ue, lat0, 0.12);
-      const k0 = white.length; line(white, CELL / 2 - ue, lat0, CELL / 2 + ue, lat0, 0.12); bayEdge.set(`${i},${j},${d.x},${d.z}`, [k0, white.length]);
-      line(white, CELL / 2 + ue, lat0, uB, lat0, 0.12);
+      line(white, uA, lat0, bayDistance - ue, lat0, 0.12);
+      const k0 = white.length; line(white, bayDistance - ue, lat0, bayDistance + ue, lat0, 0.12); bayEdge.set(`${i},${j},${d.x},${d.z}`, [k0, white.length]);
+      line(white, bayDistance + ue, lat0, uB, lat0, 0.12);
     } else line(white, uA, lat0, uB, lat0, 0.12);
     // 轉角（沒有紅綠燈的路口）：路緣是 1/4 圓弧，邊線畫成同圓心、半徑多 EDGE 的圓弧（比路緣往路中間 0.4 公尺），一個轉角只由「開進這個路口、轉角在右手邊」的那條路畫一次，
     // 弧線兩端剛好接上兩條路各自的直邊線（以前兩條路各畫一遍、兩條不同心的線疊在一起，使用者說怪怪的）
@@ -583,31 +613,42 @@ export function setCityVisible(on) { for (const o of cityObjs) o.visible = on; b
 export function turnBox(d, i, j) {
   const r = rightOf(d), ho = ownRoad(d, i, j).half, hc = crossRoad(d, i, j).half;
   const a = Math.min(hc - 2.3, hc * 0.5 + 0.6), b = ho + 1.5;
-  return { x: i * CELL + d.x * a + r.x * b, z: j * CELL + d.z * a + r.z * b };
+  return { x: EAST[i] + d.x * a + r.x * b, z: SOUTH[j] + d.z * a + r.z * b };
 }
 
 // ───────── 紅綠燈 ─────────
 // axis: 0 = 沿 x 行駛, 1 = 沿 z 行駛。一個週期 36 秒：綠 14、黃 3、紅 19（兩個方向之間各有 1 秒全紅）
 const CYCLE = 36, GREEN = 14, YELLOW = 3;
-const phaseT = (group, axis) => (app.time + (group + (axis ? 0 : 1)) * (CYCLE / 2)) % CYCLE;
+const groupOf = (i, j) => protectedJunction(i, j) ? 2 : (i + j) % 2;
+// 總站前大道交會：兩軸各 26 秒，最後 26 秒兩軸全紅，供行人穿越。
+const protectedTime = () => app.time % 78;
+const phaseT = (group, axis) => group === 2 ? (protectedTime() + (axis ? 52 : 0)) % 78 :
+  (app.time + (group + (axis ? 0 : 1)) * (CYCLE / 2)) % CYCLE;
 function phaseState(group, axis) {
   const t = phaseT(group, axis);
+  if (group === 2) return t >= 8 && t < 21 ? 'g' : t >= 21 && t < 24 ? 'y' : 'r';
   return t < GREEN ? 'g' : t < GREEN + YELLOW ? 'y' : 'r';
 }
-export const lightState = (i, j, axis) => phaseState((i + j) % 2, axis);
+export function lightState(i, j, axis, left = false) {
+  const group = groupOf(i, j);
+  if (left && group === 2) return phaseT(group, axis) < 6 ? 'g' : 'r';
+  return phaseState(group, axis);
+}
 // 該方向的紅燈還剩幾秒（不是紅燈時回傳 0）
 function redLeftOf(group, axis) {
   const t = phaseT(group, axis);
+  if (group === 2) return t < 8 ? 8 - t : t >= 24 ? 86 - t : 0;
   return t >= GREEN + YELLOW ? CYCLE - t : 0;
 }
-export const redLeft = (i, j, axis) => redLeftOf((i + j) % 2, axis);
+export const redLeft = (i, j, axis) => redLeftOf(groupOf(i, j), axis);
 // 行人能不能開始過「axis 方向的那條路」：那條路的車是紅燈，而且至少還有 1 秒
-export const walkLeft = (i, j, axis) => Math.max(0, redLeft(i, j, axis) - 1);
+export const walkLeft = (i, j, axis) => protectedJunction(i, j) ? (protectedTime() >= 52 ? Math.max(0, 77 - protectedTime()) : 0) : Math.max(0, redLeft(i, j, axis) - 1);
 
 export const LAMP_ON = [0xff1408, 0xffaa00, 0x00f0a8], LAMP_OFF = [0x1e0705, 0x201705, 0x03201a];   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）。沒亮的燈壓暗、亮的燈更飽和，對比大才不會糊（使用者：顏色有點糊）   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）
 export const HOUSING = 0x1e4a3a;   // 號誌外殼是深綠色
+const arrowMats = {};
 const lampSets = {}, countMats = {}, pedNumMats = {}, pedManMats = {};   // lampSets[群組方向]：[網格, 紅燈索引, 黃燈索引, 綠燈索引]
-const KEYS = ['00', '01', '10', '11'];   // 群組 + 方向
+const KEYS = ['00', '01', '10', '11', '20', '21'];   // 群組 + 方向
 const digitTex = () => canvasTex(64, 64, null, 2);   // 2 倍解析度：64 像素放大到 1 公尺的燈面上數字邊緣會糊
 // 7 段式 LED 數字（真實的倒數秒數就是這種）：不亮的段用很淡的同色顯示，像真的 LED 面板。g 是 64×64 的畫布，數字置中
 const SEG7 = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
@@ -658,51 +699,72 @@ function manTex(color, phase) {
     }
   }, 2);
 }
+function scaledPart(it, x, y, z, scale) {
+  it.x = x + (it.x - x) * scale;
+  it.y = y + (it.y - y) * scale;
+  it.z = z + (it.z - z) * scale;
+  it.sx = (it.sx ?? 1) * scale;
+  it.sy = (it.sy ?? 1) * scale;
+  it.sz = (it.sz ?? 1) * scale;
+  return it;
+}
 const MAN_RED = manTex('#ff2a2a', null), MAN_GREEN = [0, 1, 2, 3].map((i) => manTex('#00e8a8', i * Math.PI / 2));
 {
+  const arrowFaces = {20: [], 21: []};
   const poles = [], arms = [], pedPoles = [], heads = [], visors = [], pedBox = [], pedHoods = [], bezels = [], lamps = {}, counts = {}, pedNums = {}, pedMen = {};
   const face = new THREE.PlaneGeometry(1, 1), disc = new THREE.CircleGeometry(0.5, 28);
   for (let i = 1; i < N; i++) for (let j = 1; j < N; j++) for (const d of DIRS) {
+    if (!hasStreet(i, j, {x:-d.x, z:-d.z})) continue;
     // 朝 d 開進路口 (i, j) 的車看的燈：在路口對面的右側立一根桿子，橫桿伸到車道上方，掛一組橫式燈頭
-    const r = rightOf(d), key = `${(i + j) % 2}${d.x !== 0 ? 0 : 1}`;
+    const r = rightOf(d), key = `${groupOf(i, j)}${d.x !== 0 ? 0 : 1}`;
+    const four = protectedJunction(i, j);
     const ho = ownRoad(d, i, j).half, hc = crossRoad(d, i, j).half, hd = Math.atan2(d.x, d.z);
     const R = cornerR(i, j), k0 = R * 0.3 + 1;   // 桿子立在圓角內側的人行道上
     // 燈箱兩面都有燈，所以每個方向只做停止線這一側右邊（近端）的一組；它的背面就是對向車看到的遠端燈（在對向車的左邊）。結果每個方向看到：近的在右側、遠的在左側，各一個（使用者）
+    const size = Math.max(ho, hc) >= ROAD_H[1].half ? 1.18 : 1;
     for (const near of [true]) {
       const along = near ? -(hc + XWALK + 3.2) : hc + k0, side = near ? ho + curbBack(R, XWALK + 3.2) + 1.1 : ho + k0;   // 路口轉角的路緣是圓弧、往後退，桿子要跟著退到人行道上（使用者截圖：桿子插在路面上）
-      const gx = i * CELL + d.x * along + r.x * side, gz = j * CELL + d.z * along + r.z * side;
+      const gx = EAST[i] + d.x * along + r.x * side, gz = SOUTH[j] + d.z * along + r.z * side;
       OBSTACLES.push({ x: gx, z: gz, r: 0.17 });
-      const p = warp(gx, gz), px = i * CELL + r.x * ho / 2, pz = j * CELL + r.z * ho / 2;
+      const p = warp(gx, gz), px = EAST[i] + r.x * ho / 2, pz = SOUTH[j] + r.z * ho / 2;
       const h0 = warpH(px + d.x * along, pz + d.z * along, hd);
       const h1 = warpH(px - d.x * along, pz - d.z * along, hd);
       const h = Math.atan2(Math.sin(h0) + Math.sin(h1), Math.cos(h0) + Math.cos(h1)), fx = Math.sin(h), fz = Math.cos(h), lx = fz, lz = -fx;   // (lx, lz)：駕駛看過去的左邊
       const arm = near ? ho * 0.5 + 0.9 : ho * 0.75 + k0, hx = p.x + lx * arm, hz = p.z + lz * arm;      // 燈頭中心
       poles.push({ x: p.x, y: 3.3, z: p.z });
       arms.push({ x: p.x + lx * (arm + 1.6) / 2, y: 6.5, z: p.z + lz * (arm + 1.6) / 2, sx: arm + 1.6, ry: h });   /* 橫桿尾端在燈箱裡面（燈箱半寬 2.025、圓角 0.16），原本 +2 只差 2.5 公分，留多一點 */
-      heads.push({ x: hx, y: 6.5, z: hz, ry: h });   // 燈頭放大（使用者：小螢幕看不清楚）
+      const headPart = it => scaledPart(it, hx, 6.5, hz, size);
+      heads.push(headPart({ sx: four ? 1.32 : 1, x: hx, y: 6.5, z: hz, ry: h }));   // 燈頭放大（使用者：小螢幕看不清楚）
       // 燈箱兩面都有燈：前面給開進來的車看，後面給對向的車看（對向的號誌同一組，顏色一樣）；每顆燈上面都有帽簷（使用者）
       for (let k = 0; k < 3; k++) {   // 平的圓形燈面貼在燈箱兩面（使用者：紅綠燈全部用平面）
-        const o = 1.2 - k * 1.2, cx = hx + lx * o, cz = hz + lz * o, bx = hx - lx * o, bz = hz - lz * o;   /* 背面（對向車看的那面）左右對調：兩面都是紅燈在左、綠燈在右（2026-12-01 使用者：雙面燈還是紅左綠右） */
-        (lamps[key + k] ||= []).push({ x: cx - fx * 0.285, y: 6.5, z: cz - fz * 0.285, ry: h + Math.PI }, { x: bx + fx * 0.285, y: 6.5, z: bz + fz * 0.285, ry: h });
-        bezels.push({ x: cx - fx * 0.28, y: 6.5, z: cz - fz * 0.28, ry: h + Math.PI }, { x: bx + fx * 0.28, y: 6.5, z: bz + fz * 0.28, ry: h });   // 燈面外圈一圈黑邊，燈的輪廓比較清楚
-        visors.push({ x: cx, y: 6.5, z: cz, ry: h }, { x: bx, y: 6.5, z: bz, ry: h + Math.PI });
+        const o = four ? [1.8, 0.6, -1.8][k] : 1.2 - k * 1.2, cx = hx + lx * o, cz = hz + lz * o, bx = hx - lx * o, bz = hz - lz * o;   /* 背面（對向車看的那面）左右對調：兩面都是紅燈在左、綠燈在右（2026-12-01 使用者：雙面燈還是紅左綠右） */
+        (lamps[key + k] ||= []).push(headPart({ x: cx - fx * 0.285, y: 6.5, z: cz - fz * 0.285, ry: h + Math.PI }), headPart({ x: bx + fx * 0.285, y: 6.5, z: bz + fz * 0.285, ry: h }));
+        bezels.push(headPart({ x: cx - fx * 0.28, y: 6.5, z: cz - fz * 0.28, ry: h + Math.PI }), headPart({ x: bx + fx * 0.28, y: 6.5, z: bz + fz * 0.28, ry: h }));   // 燈面外圈一圈黑邊，燈的輪廓比較清楚
+        visors.push(headPart({ x: cx, y: 6.5, z: cz, ry: h }), headPart({ x: bx, y: 6.5, z: bz, ry: h + Math.PI }));
       }
       // 紅燈倒數：秒數蓋在中間黃燈的燈面上（紅燈時黃燈不亮；使用者），前後兩面都有
-      (counts[key] ||= []).push({ x: hx - fx * 0.292, y: 6.5, z: hz - fz * 0.292, sx: 1.0, sy: 1.0, ry: h + Math.PI }, { x: hx + fx * 0.292, y: 6.5, z: hz + fz * 0.292, sx: 1.0, sy: 1.0, ry: h });
+      if (four) {   // 設置規則第 203 條：橫排由左至右為紅、黃、左轉箭頭、圓形綠燈（2026-12-07 使用者：左轉燈在黃燈跟綠燈中間）
+        const off = -0.6;
+        arrowFaces[key].push(headPart({ x: hx + lx * off - fx * 0.285, y: 6.5, z: hz + lz * off - fz * 0.285, ry: h + Math.PI }),
+          headPart({ x: hx - lx * off + fx * 0.285, y: 6.5, z: hz - lz * off + fz * 0.285, ry: h }));
+      }
+      const shift = four ? 0.6 : 0;
+      (counts[key] ||= []).push(headPart({ x: hx + lx * shift - fx * 0.292, y: 6.5, z: hz + lz * shift - fz * 0.292, sx: 1.0, sy: 1.0, ry: h + Math.PI }), headPart({ x: hx - lx * shift + fx * 0.292, y: 6.5, z: hz - lz * shift + fz * 0.292, sx: 1.0, sy: 1.0, ry: h }));
     }
 
     // 行人號誌：這一側斑馬線（橫越 d 方向的路）的兩端各一個，面向對面
     const pw = ho + curbBack(R, XWALK + 1.5) + 0.9;   // 行人號誌離路中線多遠：站在退後的路緣內側
     for (const side of [1, -1]) {
-      const qx = i * CELL - d.x * (hc + XWALK + 1.5) + r.x * side * pw, qz = j * CELL - d.z * (hc + XWALK + 1.5) + r.z * side * pw;
+      const qx = EAST[i] - d.x * (hc + XWALK + 1.5) + r.x * side * pw, qz = SOUTH[j] - d.z * (hc + XWALK + 1.5) + r.z * side * pw;
       OBSTACLES.push({ x: qx, z: qz, r: 0.08 });
       const q = warp(qx, qz), opposite = warp(qx - 2 * r.x * side * pw, qz - 2 * r.z * side * pw);
       const a = Math.atan2(opposite.x - q.x, opposite.z - q.z), nx = Math.sin(a), nz = Math.cos(a);
       pedPoles.push({ x: q.x, y: 1.4, z: q.z });
-      pedBox.push({ x: q.x, y: 2.95, z: q.z, ry: a });
-      (pedNums[key] ||= []).push({ x: q.x + nx * 0.16, y: 3.26, z: q.z + nz * 0.16, sx: 0.54, sy: 0.54, ry: a });
-      (pedMen[key] ||= []).push({ x: q.x + nx * 0.16, y: 2.68, z: q.z + nz * 0.16, sx: 0.54, sy: 0.54, ry: a });
-      for (const hy of [3.26, 2.68]) pedHoods.push({ x: q.x + nx * 0.11, y: hy, z: q.z + nz * 0.11, ry: a });   /* 罩子根部插進外殼 4 公分（2026-12-03 使用者：罩子跟後面的外殼有分離感；外殼圓角讓前面邊緣往後彎，罩子貼在平面上會露縫） */   // 兩格（秒數、小人）各一個方形遮陽罩（使用者）
+      const pedPart = it => scaledPart(it, q.x, 2.95, q.z, size);
+      pedBox.push(pedPart({ x: q.x, y: 2.95, z: q.z, ry: a }));
+      (pedNums[key] ||= []).push(pedPart({ x: q.x + nx * 0.16, y: 3.26, z: q.z + nz * 0.16, sx: 0.54, sy: 0.54, ry: a }));
+      (pedMen[key] ||= []).push(pedPart({ x: q.x + nx * 0.16, y: 2.68, z: q.z + nz * 0.16, sx: 0.54, sy: 0.54, ry: a }));
+      for (const hy of [3.26, 2.68]) pedHoods.push(pedPart({ x: q.x + nx * 0.11, y: hy, z: q.z + nz * 0.11, ry: a }));   /* 罩子根部插進外殼 4 公分（2026-12-03 使用者：罩子跟後面的外殼有分離感；外殼圓角讓前面邊緣往後彎，罩子貼在平面上會露縫） */   // 兩格（秒數、小人）各一個方形遮陽罩（使用者）
     }
   }
   // 燈頭、行人號誌外殼、遮陽罩都是圓角的（使用者：紅綠燈要有圓弧）；桿子與橫桿是圓柱
@@ -724,6 +786,16 @@ const MAN_RED = manTex('#ff2a2a', null), MAN_GREEN = [0, 1, 2, 3].map((i) => man
   for (const key in lamps) for (const it of lamps[key]) lampItems.push({ ...it, c: LAMP_OFF[+key[2]], lamp: key });
   const lampMeshes = instanced(sphere, basic(0xffffff), lampItems), lampGroups = groupByChunk(lampItems);
   lampMeshes.forEach((m, n) => lampGroups[n].forEach((it, k) => { const set = lampSets[it.lamp.slice(0, 2)] ||= []; (set[+it.lamp[2]] ||= []).push([m, k]); }));
+  const arrowTex = canvasTex(64, 64, g => {
+    g.fillStyle = '#071811'; g.beginPath(); g.arc(32,32,31,0,Math.PI*2); g.fill();
+    // 設置規則第 204 條：左轉箭頭水平向左
+    g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(8,32); g.lineTo(28,14); g.lineTo(28,26);
+    g.lineTo(56,26); g.lineTo(56,38); g.lineTo(28,38); g.lineTo(28,50); g.fill();
+  });
+  for (const key of ['20', '21']) {
+    arrowMats[key] = basic(0xffffff, { map: arrowTex, transparent: true });
+    instanced(face, arrowMats[key], arrowFaces[key]);
+  }
   for (const key of KEYS) {
     countMats[key] = basic(0xffffff, { map: digitTex(), transparent: true });
     pedNumMats[key] = basic(0xffffff, { map: digitTex() });
@@ -735,21 +807,23 @@ const MAN_RED = manTex('#ff2a2a', null), MAN_GREEN = [0, 1, 2, 3].map((i) => man
 }
 cityObjs.push(...scene.children.filter((o) => o.isMesh && !cityObjs.includes(o)));   // 紅綠燈與行人號誌
 const shown = {};   // 各號誌目前顯示的內容，有變才重畫貼圖
-const LIGHT_KEYS = ['00', '01', '10', '11'];
+
 export function updateLights() {   // 每格呼叫；2026-12-04 效能：燈色、小人顏色有變才設（以前每格都重設 12 個材質）
-  for (let g = 0; g < 2; g++) for (let a = 0; a < 2; a++) {
-    const key = LIGHT_KEYS[g * 2 + a], st = phaseState(g, a), on = 'ryg'.indexOf(st), left = redLeftOf(g, a);
+  for (let g = 0; g < 3; g++) for (let a = 0; a < 2; a++) {
+    const key = KEYS[g * 2 + a], st = phaseState(g, a), on = 'ryg'.indexOf(st), left = redLeftOf(g, a);
     if (shown[key + 'l'] !== on) { shown[key + 'l'] = on; for (let k = 0; k < 3; k++) { tmpColor.set(k === on ? LAMP_ON[k] : LAMP_OFF[k]); for (const [m, n] of lampSets[key][k]) { m.setColorAt(n, tmpColor); m.instanceColor.needsUpdate = true; } } }
     // 車用號誌：紅燈倒數
-    const cv = st === 'r' ? String(Math.ceil(left)) : '';
+    if (g === 2) arrowMats[key].color.setHex(phaseT(g, a) < 6 ? 0x00f0a8 : 0x16342a);
+    const cv = st === 'r' && !(g === 2 && phaseT(g,a) < 6) ? String(Math.ceil(left)) : '';
     if (shown[key + 'v'] !== cv) { shown[key + 'v'] = cv; drawDigits(countMats[key].map, cv, '#ff4030', true); }
     // 行人號誌：橫越這條路的行人，在車子紅燈時是綠燈（最後 5 秒閃爍），其餘時間紅燈並倒數還要等多久
-    const walk = left > 1, t = phaseT(g, a);
-    const num = walk ? Math.ceil(left - 1) : Math.ceil(t < GREEN + YELLOW ? GREEN + YELLOW - t : CYCLE - t + GREEN + YELLOW);
+    const walkTime = g === 2 ? walkLeft(1, 1, a) : Math.max(0, left - 1);
+    const walk = walkTime > 0, t = phaseT(g, a);
+    const num = g === 2 ? Math.ceil(walk ? walkLeft(1, 1, a) : (52 - protectedTime() + 78) % 78) : walk ? Math.ceil(left - 1) : Math.ceil(t < GREEN + YELLOW ? GREEN + YELLOW - t : CYCLE - t + GREEN + YELLOW);
     const pv = (walk ? 'g' : 'r') + num;
     if (shown[key + 'p'] !== pv) { shown[key + 'p'] = pv; drawDigits(pedNumMats[key].map, String(num), walk ? '#ffc400' : '#ff4030'); }   // 行人綠燈時的秒數是黃色（使用者）
-    const man = pedManMats[key], blinkOff = walk && left < 6 && (app.time * 2) % 1 < 0.5;
-    { const want = walk ? MAN_GREEN[Math.floor(app.time * (left < 6 ? 8 : 4)) % 4] : MAN_RED; if (man.map !== want) { man.map = want; man.needsUpdate = true; } }   // 綠燈的小人會走：四格一圈，每秒 4 格，最後 6 秒每秒 8 格（走得更快）
+    const man = pedManMats[key], blinkOff = walk && walkTime < 5 && (app.time * 2) % 1 < 0.5;
+    { const want = walk ? MAN_GREEN[Math.floor(app.time * (walkTime < 5 ? 8 : 4)) % 4] : MAN_RED; if (man.map !== want) { man.map = want; man.needsUpdate = true; } }   // 綠燈的小人會走：四格一圈，每秒 4 格，最後 6 秒每秒 8 格（走得更快）
     if (shown[key + 'b'] !== blinkOff) { shown[key + 'b'] = blinkOff; man.color.setHex(blinkOff ? 0x202020 : 0xffffff); }
   }
 }
@@ -848,11 +922,12 @@ export function buildRoute(level) {
   level.stops.forEach(([leg, block], idx) => {   // [路段, 第幾個街廓]
     const a = ROUTE_NODES[leg], b = ROUTE_NODES[(leg + 1) % ROUTE_NODES.length];
     const d = { x: Math.sign(b[0] - a[0]), z: Math.sign(b[1] - a[1]) }, r = rightOf(d);
-    const road = ownRoad(d, a[0], a[1]), lat = road.half - EDGE - 1.75 + BAY_SHIFT;   // 停靠位置：外側車道中心再往路緣 0.17，車身右側離路緣約 0.7 公尺
-    const px = (a[0] + d.x * (block + 0.5)) * CELL, pz = (a[1] + d.z * (block + 0.5)) * CELL;
+    const road = ownRoad(d, a[0], a[1]);   // 停靠位置：外側車道中心再往路緣 0.17，車身右側離路緣約 0.7 公尺
+    const lane = cityLane(a[0] + d.x * block, a[1] + d.z * block, d, road.n - 1);
+    const position = lane.sample(stopAlong(a[0] + d.x * block, a[1] + d.z * block, d), BAY_SHIFT);
     const s = {
       idx, leg, name: level.names[idx], d, r, heading: Math.atan2(d.x, d.z),
-      x: px + r.x * lat, z: pz + r.z * lat,   // 停靠區中心（格子座標）
+      laneId: lane.id, x: position.gx, z: position.gz,   // 停靠區中心（格子座標）
       crowd: level.crowd, max: Math.round(12 * level.crowd),   // 這一站最多有幾個人在等
       waiting: Math.floor(rand(3, 10) * level.crowd), regen: rand(5, 11) / level.crowd, figs: [],
     };

@@ -1,5 +1,5 @@
 // 行人：在有紅綠燈的路口走斑馬線過馬路。行人號誌是綠燈、而且剩下的時間夠走完才會起步
-import { dims, N, CELL, XWALK, ownRoad, crossRoad, cornerR, curbBack, warp, warpH, rand, pick } from './config.js';
+import { hasStreet, dims, N, EAST, SOUTH, XWALK, ownRoad, crossRoad, cornerR, curbBack, warp, warpH, rand, pick } from './config.js';
 import { THREE, scene, lambert, walkLeft, boxGeo } from './world.js';
 import { bg, bus, app } from './state.js';
 import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, carBody, roadBody } from './traffic.js';
@@ -61,6 +61,7 @@ export function resetPeds(count, rng = 220) {
   for (let tries = 0; tries < n * 8 && peds.length < n; tries++) {
     const i = 1 + Math.floor(rand(0, N - 1)), j = 1 + Math.floor(rand(0, N - 1));
     const u = pick([{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }]);   // 斑馬線在路口的哪一側
+    if (!hasStreet(i, j, u)) continue;
     // 斑馬線橫越的是沿 u 方向的那條路：half 是那條路的半寬，斑馬線中心離路口中心 c
     const c = crossRoad(u, i, j).half + XWALK + 1.5, key = i + ',' + j + ',' + u.x + ',' + u.z, grp = groups.get(key) || groups.set(key, []).get(key), side = Math.random() < 0.5 ? -1 : 1;
     let off = rand(-1.1, 1.1);
@@ -70,7 +71,7 @@ export function resetPeds(count, rng = 220) {
     const half = ownRoad(u, i, j).half + curbBack(cornerR(i, j), along), edge = half + 0.6;
     const p = {
       i, j, axis: u.x !== 0 ? 0 : 1, half, edge,   // axis：被橫越的那條路的行車方向
-      cx: i * CELL + u.x * c, cz: j * CELL + u.z * c, px: -u.z, pz: u.x, ux: u.x, uz: u.z, off, offT: off, grp,
+      cx: EAST[i] + u.x * c, cz: SOUTH[j] + u.z * c, px: -u.z, pz: u.x, ux: u.x, uz: u.z, off, offT: off, grp,
       s: side * edge, dir: -side, walking: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
     };
     place(p);

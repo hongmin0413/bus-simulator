@@ -1,5 +1,5 @@
 // 儀表、提示文字與小地圖
-import { N, CELL, WORLD, ROAD_V, ROAD_H, LIMIT_KMH, CLUTCH_BITE, SHIFT_UP, SHIFT_DOWN, warp, clamp, $ } from './config.js';
+import { N, EAST, SOUTH, streetPosition, WORLD, ROAD_V, ROAD_H, LIMIT_KMH, CLUTCH_BITE, SHIFT_UP, SHIFT_DOWN, warp, clamp, $ } from './config.js';
 import { stops, ROUTE_NODES, roundRect } from './world.js';
 import { bus, bg, eng, game, zone, input, busCenter } from './state.js';
 import { dims, DEPOT, angDiff } from './config.js';
@@ -86,21 +86,21 @@ function drawBase() {
   g.strokeStyle = '#5a6272'; g.lineCap = 'round'; g.lineJoin = 'round';
   for (let i = 0; i <= N; i++) {
     g.lineWidth = Math.max(2, ROAD_V[i].half * 2 * K);
-    g.beginPath(); line(g, i * CELL, 0, i * CELL, WORLD); g.stroke();
+    g.beginPath(); line(g, EAST[i], i === 4 ? SOUTH[1] : 0, EAST[i], WORLD); g.stroke();
     g.lineWidth = Math.max(2, ROAD_H[i].half * 2 * K);
-    g.beginPath(); line(g, 0, i * CELL, WORLD, i * CELL); g.stroke();
+    g.beginPath(); line(g, 0, SOUTH[i], WORLD, SOUTH[i]); g.stroke();
   }
   // 路線不畫在底圖上（顏色會隨進度變），只先算好路線上每個取樣點在小地圖的位置
   route.length = 0;
   ROUTE_NODES.forEach(([i, j], n) => {
     const [a, b] = ROUTE_NODES[(n + 1) % ROUTE_NODES.length], m = Math.max(1, Math.round(Math.hypot(a - i, b - j) * 4));
-    for (let k = 0; k < m; k++) route.push(P((i + (a - i) * k / m) * CELL, (j + (b - j) * k / m) * CELL));
+    for (let k = 0; k < m; k++) route.push(P(streetPosition(EAST, i + (a - i) * k / m), streetPosition(SOUTH, j + (b - j) * k / m)));
   });
   route.push(route[0]);
   routeGrid.length = 0;
   ROUTE_NODES.forEach(([i, j], n) => {
     const [a, b] = ROUTE_NODES[(n + 1) % ROUTE_NODES.length], m = Math.max(1, Math.round(Math.hypot(a - i, b - j) * 4));
-    for (let k = 0; k < m; k++) routeGrid.push([(i + (a - i) * k / m) * CELL, (j + (b - j) * k / m) * CELL]);
+    for (let k = 0; k < m; k++) routeGrid.push([streetPosition(EAST, i + (a - i) * k / m), streetPosition(SOUTH, j + (b - j) * k / m)]);
   });
   routeGrid.push(routeGrid[0]);
 }
@@ -125,8 +125,8 @@ function drawMap(nav) {
     g.strokeStyle = '#ffd54a'; g.lineWidth = 3.5; g.lineJoin = 'round'; g.lineCap = 'round';
     g.beginPath();
     g.moveTo(...P(lastStop.x, lastStop.z));
-    g.lineTo(...P(CELL, DEPOT.j * CELL));
-    g.lineTo(...P(DEPOT.xc, DEPOT.j * CELL));
+    g.lineTo(...P(EAST[1], SOUTH[DEPOT.j]));
+    g.lineTo(...P(DEPOT.xc, SOUTH[DEPOT.j]));
     g.lineTo(...P(DEPOT.cx, DEPOT.cz));
     g.stroke();
   } else if (route.length > 1) {
@@ -141,7 +141,7 @@ function drawMap(nav) {
     });
   }
   // 下一個要轉彎的路口：橘色圓圈
-  if (nav) { const [x, z] = P(nav.node[0] * CELL, nav.node[1] * CELL); g.strokeStyle = '#ff9a2e'; g.lineWidth = 3.5; g.beginPath(); g.arc(x, z, 9 + 2 * Math.sin(app.time * 6), 0, 7); g.stroke(); }
+  if (nav) { const [x, z] = P(EAST[nav.node[0]], SOUTH[nav.node[1]]); g.strokeStyle = '#ff9a2e'; g.lineWidth = 3.5; g.beginPath(); g.arc(x, z, 9 + 2 * Math.sin(app.time * 6), 0, 7); g.stroke(); }
   // 站牌：下一站是黃點加白框（大小都一樣）、還沒到的站是亮綠點、已經過的站是暗灰點
   stops.forEach((s, n) => {
     const on = !game.final && n === game.next, [x, z] = P(s.x, s.z);
@@ -176,10 +176,10 @@ function navInfo() {
   const from = game.next === 0 ? st.leg : prev.leg;
   for (let c = 0, leg = from; c <= (st.leg - from + n) % n; c++, leg = (leg + 1) % n) {
     const a = ROUTE_NODES[leg], b = ROUTE_NODES[(leg + 1) % n], c2 = ROUTE_NODES[(leg + 2) % n];
-    const dx = Math.sign(b[0] - a[0]), dz = Math.sign(b[1] - a[1]), len = Math.hypot(b[0] - a[0], b[1] - a[1]) * CELL;
-    const rx = bg.x - a[0] * CELL, rz = bg.z - a[1] * CELL, t = rx * dx + rz * dz, off = Math.abs(rx * -dz + rz * dx);
+    const dx = Math.sign(b[0] - a[0]), dz = Math.sign(b[1] - a[1]), len = Math.hypot(EAST[b[0]] - EAST[a[0]], SOUTH[b[1]] - SOUTH[a[1]]);
+    const rx = bg.x - EAST[a[0]], rz = bg.z - SOUTH[a[1]], t = rx * dx + rz * dz, off = Math.abs(rx * -dz + rz * dx);
     if (off > 30 || t < -15 || t > len - 6) continue;
-    if (leg === st.leg && (st.x - a[0] * CELL) * dx + (st.z - a[1] * CELL) * dz > t - 5) return null;
+    if (leg === st.leg && (st.x - EAST[a[0]]) * dx + (st.z - SOUTH[a[1]]) * dz > t - 5) return null;
     const cross = dx * Math.sign(c2[1] - b[1]) - dz * Math.sign(c2[0] - b[0]);
     return cross ? { side: cross < 0 ? 'L' : 'R', dist: Math.max(0, len - t - 8), node: b } : null;
   }
@@ -187,7 +187,7 @@ function navInfo() {
 }
 
 // 回總站走西向車道，在黃網線左轉進站。
-const nearDepot = () => Math.abs(bg.z - DEPOT.j * CELL) < 16 && Math.abs(bg.x - DEPOT.xc) < 24;
+const nearDepot = () => Math.abs(bg.z - SOUTH[DEPOT.j]) < 16 && Math.abs(bg.x - DEPOT.xc) < 24;
 
 let frameNo = 0;
 export function updateHud() {
@@ -259,14 +259,14 @@ export function updateHud() {
   // 從總站出發到第一站之前的提示：還在總站裡要「出庫後右轉」，上了路就「直行過路口」（第一站在路口 (1,1) 之後；之後的轉彎照原本的提示）
   let depText = '';
   if (!sc && !game.final && game.next === 0 && game.served === 0 && ROUTE_NODES.length) {
-    const [ni, nj] = ROUTE_NODES[0], toNode = ni * CELL - bg.x;
+    const [ni, nj] = ROUTE_NODES[0], toNode = EAST[ni] - bg.x;
     if (bg.z > DEPOT.z0 + 1 && bg.z < DEPOT.z0 + DEPOT.D + 2 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2) depText = '出庫後右轉';
-    else if (toNode > 12 && Math.abs(bg.z - nj * CELL) < 30) depText = '直行' + Math.round(toNode / 10) * 10 + '公尺過路口';   // 直行的距離是要開的長度，維持「直行X公尺」（使用者）；轉彎才是「X公尺後左轉」
+    else if (toNode > 12 && Math.abs(bg.z - SOUTH[nj]) < 30) depText = '直行' + Math.round(toNode / 10) * 10 + '公尺過路口';   // 直行的距離是要開的長度，維持「直行X公尺」（使用者）；轉彎才是「X公尺後左轉」
   }
   if (!sc && game.final) {
-    const nz = DEPOT.j * CELL, r10 = (v) => Math.max(10, Math.round(v / 10) * 10);
+    const nz = SOUTH[DEPOT.j], r10 = (v) => Math.max(10, Math.round(v / 10) * 10);
     if (inDepot) depText = '倒車入庫，車尾對準中間那格';
-    else if (Math.abs(bg.x - CELL) < 24 && bg.z > nz + 12) depText = r10(bg.z - nz - 8) + '公尺後左轉';
+    else if (Math.abs(bg.x - EAST[1]) < 24 && bg.z > nz + 12) depText = r10(bg.z - nz - 8) + '公尺後左轉';
     else if (Math.abs(bg.z - nz) < 24) {
       const d = bg.x - DEPOT.xc;
       depText = d > 14 ? r10(d) + '公尺後總站在左邊' : '從黃網線左轉進總站';

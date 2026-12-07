@@ -1,5 +1,6 @@
 // 交通違規與行車平順度判定：闖紅燈、超速、逆向、轉彎或變換車道沒打方向燈、進站出站沒打方向燈。全部用公車的格子座標（bg）判斷
-import { CELL, LIMIT_KMH, ROAD_V, ROAD_H, nodeOf, hasLight, DEPOT, dims, stopDist, hasBox, ownRoad, crossRoad, STOP_LINE, EDGE, unwarp } from './config.js';
+import { checkWheelTrace, resetWheelTrace } from './road-markings.js';
+import { protectedJunction, EAST, SOUTH, LIMIT_KMH, ROAD_V, ROAD_H, nodeOf, hasLight, DEPOT, dims, stopDist, hasBox, ownRoad, crossRoad, STOP_LINE, EDGE, unwarp } from './config.js';
 import { lightState } from './world.js';
 import { bus, bg, app, game } from './state.js';
 import { addPoints } from './ui.js';
@@ -8,7 +9,8 @@ import { act } from './traffic.js';
 
 const NEAR = 14;   // 離路口邊緣這麼近就算「正在過路口」：大客車轉彎要甩很大，這一段不判逆向與變換車道
 let approach = null, junction = null, depotFined = false, depotDeparture = false;
-let speedingT = 0, wrongT = 0, laneCool = 0, yellowT = 0, yellowCool = 0;
+let speedingT = 0, wrongT = 0, laneCool = 0;
+let depotEntryFined = false, boxStopped = 0, boxFined = false;
 let zone = null;        // 進入路口範圍時記下的行車方向與時間；不在路口範圍時為 null
 let lane = null;        // 目前在第幾個車道（由內往外，-1 = 壓到對向）；剛離開路口或重設後為 null
 const sigT = { L: -99, R: -99 };   // 左、右方向燈最後一次亮著的時間
@@ -38,9 +40,11 @@ export function updateComfort(dt, hit) {
 const STOP_JOLT = 2.4, SPIKE = 4.2, HARD = 3;
 
 export function resetRules() {
+  resetWheelTrace();
+  depotEntryFined = boxFined = false; boxStopped = 0;
   hardT = 0; comfortCool = 0; prevV = 0; prevA = 0;
   approach = junction = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; departT = null; wasInLot = true; doorFined = false;
-  sigT.L = sigT.R = -99; yellowT = 0; yellowCool = 0;
+  sigT.L = sigT.R = -99;
 }
 
 // 進站：在停靠區開門時呼叫。靠邊停車前要打右燈（開門前 8 秒內打過就算）
@@ -61,8 +65,8 @@ export function checkDoors() {
 
 // 依車頭邊緣判定標線。世界座標先轉回格子，才會跟著彎路。
 const nose = [{}, {}, {}];
-const clearOf = (p, d, i, j) => (i * CELL - p.x) * d.x + (j * CELL - p.z) * d.z;
-const lateral = (p, d, i, j) => (p.z - j * CELL) * d.x - (p.x - i * CELL) * d.z;
+const clearOf = (p, d, i, j) => (EAST[i] - p.x) * d.x + (SOUTH[j] - p.z) * d.z;
+const lateral = (p, d, i, j) => (p.z - SOUTH[j]) * d.x - (p.x - EAST[i]) * d.z;
 
 function checkApproach(i, j, d) {
   const road = ownRoad(d, i, j), box = hasBox(d, i, j), stop = stopDist(d, i, j, false);
@@ -75,7 +79,7 @@ function checkApproach(i, j, d) {
   if (!approach || approach.i !== i || approach.j !== j || approach.d.x !== d.x || approach.d.z !== d.z) {
     approach = { i, j, d, past: false, red: false, inMoto: false, motoFined: false, ran: false };
   }
-  const red = lightState(i, j, d.x ? 0 : 1) === 'r';
+  const red = lightState(i, j, d.x ? 0 : 1, lateral(nose[1], d, i, j) >= 0 && lateral(nose[1], d, i, j) < road.bounds[1]) === 'r';
   const limit = stop + (box ? 0.15 : 0.2);
   const past = nose.some(p => {
     const lat = lateral(p, d, i, j);
@@ -115,7 +119,7 @@ function crossesTraffic(car, maxAhead) {
 
 function checkYield(i, j, d, lit) {
   const p = nose[1], edge = crossRoad(d, i, j).half;
-  if (Math.abs(p.x - i * CELL) > ROAD_V[i].half + 7 || Math.abs(p.z - j * CELL) > ROAD_H[j].half + 7) {
+  if (Math.abs(p.x - EAST[i]) > ROAD_V[i].half + 7 || Math.abs(p.z - SOUTH[j]) > ROAD_H[j].half + 7) {
     junction = null;
     return;
   }
@@ -140,6 +144,7 @@ function checkYield(i, j, d, lit) {
 }
 
 export function updateRules(dt) {
+  checkWheelTrace(bus, addPoints);
   const t = app.time, kmh = Math.abs(bus.v) * 3.6;
   if (bus.signal && !bus.hazard) sigT[bus.signal] = t;   // 開著雙黃燈時別人看不出方向燈，不算
   laneCool -= dt;
@@ -149,7 +154,7 @@ export function updateRules(dt) {
     departT = null;
   }
 
-  const i = nodeOf(bg.x), j = nodeOf(bg.z), dx = bg.x - i * CELL, dz = bg.z - j * CELL;
+  const i = nodeOf(bg.x, EAST), j = nodeOf(bg.z, SOUTH), dx = bg.x - EAST[i], dz = bg.z - SOUTH[j];
   const hv = ROAD_V[i].half, hh = ROAD_H[j].half;
   const along = Math.abs(bg.fx) > Math.abs(bg.fz) ? { x: Math.sign(bg.fx), z: 0 } : { x: 0, z: Math.sign(bg.fz) };
   const lit = hasLight(i, j);
@@ -197,9 +202,24 @@ export function updateRules(dt) {
   }
   wasInLot = inLot;
   const crossingGate = bg.x > gate.left - 2 && bg.x < gate.right + 2 && bg.z >= gate.north - 4 && bg.z <= DEPOT.z0 + 3 && Math.abs(bg.fz) > 0.24;
-  if (inLot || crossingGate) { lane = null; wrongT = 0; yellowT = 0; zone = null; return; }
+  const insideBox = bg.x > gate.left && bg.x < gate.right && bg.z > gate.north && bg.z < gate.south;
+  if (!insideBox) { boxStopped = 0; boxFined = false; }
+  else if (Math.abs(bus.v) > 0.15) boxStopped = 0;
+  else if (!boxFined && (boxStopped += dt) >= 1) { addPoints(-30, '停在黃色網狀線內'); boxFined = true; }
+  if (!crossingGate) depotEntryFined = false;
+  if (crossingGate && !inLot && bg.fz > 0.24 && bus.v > 0.25 && !depotEntryFined) {
+    for (const o of act) {
+      if (o.parked || o.v < 0.3 || o.fx < 0.7 || o.z < gate.north || o.z > gate.south) continue;
+      if (!crossesTraffic(o, 2 + Math.min(4, bus.v))) continue;
+      addPoints(-50, '進總站未禮讓對向車'); depotEntryFined = true; break;
+    }
+  }
+  if (inLot || crossingGate) { lane = null; wrongT = 0; zone = null; return; }
   if (Math.abs(dx) < hv + NEAR && Math.abs(dz) < hh + NEAR) {
-    if (!zone) zone = { d: along, t };
+    if (!zone) {
+      const lat = lateral(bg, along, i, j);
+      zone = { d: along, t, protected: protectedJunction(i, j), inner: lat >= 0 && lat < ownRoad(along, i, j).bounds[1] };
+    }
     lane = null; wrongT = 0;
     return;
   }
@@ -212,6 +232,7 @@ export function updateRules(dt) {
     if (aligned) {
       const cross = zone.d.x * d.z - zone.d.z * d.x;   // -1 左轉、+1 右轉、0 直行或迴轉
       const side = cross < 0 ? 'L' : 'R';
+      if (zone.protected && (cross < 0) !== zone.inner) addPoints(-40, '未依車道指定方向行駛');
       if (cross !== 0 && bus.v > 0.5 && sigT[side] < zone.t - 4) addPoints(-30, (side === 'L' ? '左轉' : '右轉') + '未打方向燈');
     }
     zone = null;
@@ -236,9 +257,6 @@ export function updateRules(dt) {
   }
   lane = now;
 
-  // 壓到雙黃線（使用者 2026-11-29）：大道與一般道路中間是雙黃線，左邊的輪子（離車身中心約 1 公尺）壓上去超過 0.4 秒就扣 30，之後 4 秒內不重複扣
-  yellowCool -= dt;
-  if (road.n > 1 && !(j === DEPOT.j && !vertical && bg.x > gate.left && bg.x < gate.right) && lat - 1.0 < 0.2) { yellowT += dt; if (yellowT > 0.4 && yellowCool <= 0) { addPoints(-30, '壓到雙黃線'); yellowCool = 4; } } else yellowT = 0;
   // 逆向：車身中心越過中線超過 0.3 公尺、持續 1.5 秒（大客車轉彎、閃違停車時短暫壓線不算）
   if (lat < -0.3) {
     wrongT += dt;

@@ -1,5 +1,5 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在格子座標上移動，畫的時候才轉成世界座標
-import { dims, N, CELL, EDGE, ownRoad, crossRoad, stopDist, warp, warpH, clamp, rand, pick, angDiff, rightOf, leftOf, inGrid, hasLight, hasTurnBox, DEPOT } from './config.js';
+import { northShoulder, protectedJunction, dims, N, EAST, SOUTH, blockLength, EDGE, ownRoad, crossRoad, stopDist, warp, warpH, clamp, rand, pick, angDiff, rightOf, leftOf, hasStreet, hasLight, hasTurnBox, DEPOT } from './config.js';
 import { THREE, scene, boxGeo, vcMat, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelBoxes, wheelGeo, basic, lightState, stops, turnBox, OBSTACLES, lodStops } from './world.js';
 import { app, bg, bus } from './state.js';
 import { peds } from './peds.js';
@@ -232,8 +232,8 @@ function syncMesh(c) {
 function targetExit(c) {
   const r = rightOf(c.d);
   c.back = stopDist(c.d, c.ni, c.nj, c.kind === 'scooter') + 0.6 + c.len / 2;   // 車頭剛好停在停止線前
-  c.tx = c.ni * CELL - c.d.x * c.back + r.x * c.off;
-  c.tz = c.nj * CELL - c.d.z * c.back + r.z * c.off;
+  c.tx = EAST[c.ni] - c.d.x * c.back + r.x * c.off;
+  c.tz = SOUTH[c.nj] - c.d.z * c.back + r.z * c.off;
   c.phase = 0;
   planNext(c);
 }
@@ -241,7 +241,7 @@ function targetExit(c) {
 // 要左轉的會提前打方向燈、換到內側車道，要右轉的換到外側車道
 function planNext(c) {
   const straight = c.d, right = rightOf(c.d), left = leftOf(c.d);
-  const opts = [straight, right, left].filter((d) => inGrid(c.ni + d.x, c.nj + d.z));
+  const opts = [straight, right, left].filter((d) => hasStreet(c.ni, c.nj, d));
   let nd = pick(opts);
   if (opts[0] === straight && Math.random() < 0.5) nd = straight;
   c.next = nd;
@@ -249,6 +249,7 @@ function planNext(c) {
   c.twoStage = nd === left && c.kind === 'scooter' && hasTurnBox(c.d, c.ni, c.nj);   // 機車在有待轉區的路口（有紅綠燈、兩條路都至少兩線）左轉要兩段式
   const road = ownRoad(c.d, c.ni, c.nj);
   c.wantLane = c.kind === 'scooter' || !c.turn ? c.lane : c.turn === 'L' ? 0 : road.n - 1;
+  if (protectedJunction(c.ni, c.nj) && !c.twoStage && c.turn !== 'L') c.wantLane = Math.max(1, c.wantLane);
   c.changeAt = rand(32, 58);   // 離停等點多遠時開始變換車道
   c.yieldT = 0;
 }
@@ -256,16 +257,16 @@ function planNext(c) {
 function enterRoad(c, nd, lane) {
   const dIn = c.d, offIn = c.off, rIn = rightOf(dIn);
   const r = rightOf(nd), road = ownRoad(nd, c.ni, c.nj), out = crossRoad(nd, c.ni, c.nj).half + 3;
-  c.lane = Math.min(lane, road.n - 1);
+  c.lane = nd.x === 1 && c.nj === 0 && northShoulder(EAST[c.ni] + out) > 0 ? 0 : Math.min(lane, road.n - 1);
   c.off = laneOff(c, road, c.lane);
-  c.tx = c.ni * CELL + nd.x * out + r.x * c.off;
-  c.tz = c.nj * CELL + nd.z * out + r.z * c.off;
+  c.tx = EAST[c.ni] + nd.x * out + r.x * c.off;
+  c.tz = SOUTH[c.nj] + nd.z * out + r.z * c.off;
   c.phase = 1;
   // 轉彎：先開到「進來的車道線」與「出去的車道線」的交點，再往出口開，才不會切到轉角的人行道（也不會撞到號誌桿）
   c.wp = null;
   if (nd.x !== dIn.x || nd.z !== dIn.z) {
     const u = (r.x * dIn.x + r.z * dIn.z) * c.off;
-    c.wp = { x: c.ni * CELL + dIn.x * u + rIn.x * offIn, z: c.nj * CELL + dIn.z * u + rIn.z * offIn };
+    c.wp = { x: EAST[c.ni] + dIn.x * u + rIn.x * offIn, z: SOUTH[c.nj] + dIn.z * u + rIn.z * offIn };
   }
   c.d = nd; c.ni += nd.x; c.nj += nd.z;
 }
@@ -294,6 +295,22 @@ function busyCross(c) {
 // 到了停等點、可以走的時候：照先前決定的方向開進路口。回傳 false 表示還要等
 function proceed(c, dt) {
   const nd = c.next, right = rightOf(c.d);
+  if (protectedJunction(c.ni, c.nj)) {
+    const outgoing = c.twoStage ? c.d : nd, r = rightOf(outgoing);
+    const road = ownRoad(outgoing, c.ni, c.nj);
+    const lane = c.twoStage || c.turn === 'R' ? road.n - 1 : c.turn === 'L' ? 0 : Math.min(c.lane, road.n - 1);
+    const edge = crossRoad(outgoing, c.ni, c.nj).half;
+    const x = EAST[c.ni] + outgoing.x * edge + r.x * road.lanes[lane];
+    const z = SOUTH[c.nj] + outgoing.z * edge + r.z * road.lanes[lane];
+    for (const other of carsNear(x, z, 26)) {
+      if (other === c) continue;
+      const dx = other.x - x, dz = other.z - z, ahead = dx * outgoing.x + dz * outgoing.z;
+      if (ahead >= 0 && ahead < c.len + other.len / 2 + 2 && Math.abs(dx * r.x + dz * r.z) < (c.w + other.w) / 2) {
+        c.waiting = true;
+        return false;
+      }
+    }
+  }
   if (c.twoStage) {
     // 機車兩段式左轉：先直行到路口右前角的待轉區
     const b = turnBox(c.d, c.ni, c.nj), a = rand(-1.2, 1.2), s = rand(-0.4, 0.4);
@@ -302,7 +319,7 @@ function proceed(c, dt) {
     c.nd = nd; c.phase = 2;
     return true;
   }
-  if (c.turn === 'L' && c.yieldT < 6 && oncoming(c)) { c.yieldT += dt; return false; }
+  if (c.turn === 'L' && !protectedJunction(c.ni, c.nj) && c.yieldT < 6 && oncoming(c)) { c.yieldT += dt; return false; }
   if (!hasLight(c.ni, c.nj) && c.yieldT < 6 && busyCross(c)) { c.yieldT += dt; return false; }   // 沒有紅綠燈的路口：橫向有車正在路口裡就先等它過（2026-12-03 使用者：車跟車常在路口卡在一起）
   enterRoad(c, nd, c.turn === 'L' ? 0 : c.turn === 'R' ? 9 : c.lane);   // 左轉進內側車道、右轉進外側車道、直行不換
   return true;
@@ -314,14 +331,15 @@ export function spawnCar(kind = 'car', minDist = 45) {
   for (let tries = 0; tries < 60; tries++) {
     const i = Math.floor(rand(0, N + 1)), j = Math.floor(rand(0, N + 1));
     const d = pick([{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }]);
-    if (!inGrid(i + d.x, j + d.z)) continue;
+    if (!hasStreet(i, j, d)) continue;
     const road = ownRoad(d, i, j);
     const c = { id: ++carId, kind, w: K.w, len: K.len, acc: K.acc * rand(0.85, 1.15), pref: pick(SCOOTER_PREF), lane: Math.floor(rand(0, road.n)), still: 0, react: 0, lcT: 0 };
     const off = laneOff(c, road, c.lane);
-    const r = rightOf(d), start = crossRoad(d, i, j).half + 12, end = CELL - stopDist(d, i + d.x, j + d.z, false) - 8;
+    const r = rightOf(d), start = crossRoad(d, i, j).half + 12, end = blockLength(i, j, d) - stopDist(d, i + d.x, j + d.z, false) - 8;
     if (end <= start) continue;
     const t = rand(start, end);
-    const x = i * CELL + d.x * t + r.x * off, z = j * CELL + d.z * t + r.z * off;
+    const x = EAST[i] + d.x * t + r.x * off, z = SOUTH[j] + d.z * t + r.z * off;
+    if (j === 0 && d.x === 1 && c.lane > 0 && northShoulder(x) > 0) continue;
     const gate = DEPOT.box;
     if (d.x === 1 && j === DEPOT.j && x + c.len / 2 > gate.left && x - c.len / 2 < gate.right) continue;
     if (Math.hypot(x - bg.x, z - bg.z) < minDist) continue;
@@ -349,14 +367,15 @@ function spawnParked() {
   for (let tries = 0; tries < 60; tries++) {
     const i = Math.floor(rand(0, N + 1)), j = Math.floor(rand(0, N + 1));
     const d = pick([{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }]);
-    if (!inGrid(i + d.x, j + d.z)) continue;
+    if (!hasStreet(i, j, d)) continue;
     const road = ownRoad(d, i, j);
     if (road.n < 2) continue;
     const off = road.half - EDGE - 0.15 - K.w / 2;
-    const r = rightOf(d), start = crossRoad(d, i, j).half + 26, end = CELL - stopDist(d, i + d.x, j + d.z, false) - 22;
+    const r = rightOf(d), start = crossRoad(d, i, j).half + 26, end = blockLength(i, j, d) - stopDist(d, i + d.x, j + d.z, false) - 22;
     if (end <= start) continue;
     const t = rand(start, end);
-    const x = i * CELL + d.x * t + r.x * off, z = j * CELL + d.z * t + r.z * off;
+    const x = EAST[i] + d.x * t + r.x * off, z = SOUTH[j] + d.z * t + r.z * off;
+    if (j === 0 && d.x === 1 && northShoulder(x) > 0) continue;
     if (Math.hypot(x - bg.x, z - bg.z) < 40) continue;
     if (Math.hypot(x - DEPOT.xc, z - DEPOT.z0) < 40) continue;   // 總站出口前面不放違停車（不然一開場就被擋住）
     if (stops.some((s) => s.d.x === d.x && s.d.z === d.z && Math.hypot(s.x - x, s.z - z) < 34)) continue;
@@ -385,7 +404,7 @@ function refreshActive() {
   // 範圍外凍結的車不會動。範圍內的車被它擋住時一起喚醒，讓它開走，否則後車會一直等到被當成久停清掉
   for (let k = 0; k < act.length; k++) {
     const b = act[k].blockBy;
-    if (!b || b === true || b.active || b.parked || !cars.includes(b)) continue;
+    if (!b || b === true || b.active || !cars.includes(b)) continue;
     b.active = b.mesh.visible = true;
     setLod(b, Math.hypot(b.x - bg.x, b.z - bg.z));
     act.push(b);
@@ -557,16 +576,30 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     let want = c.phase === 1 ? Math.min(c.vmax, 6.5) : c.phase === 2 ? Math.min(7, 1 + dist * 1.5) : c.vmax;
     const arrived = dist < (c.phase === 2 ? 0.7 : 2.5) || (dist < 10 && dx * fx + dz * fz < 0);
 
+    if (c.phase === 0 && protectedJunction(c.ni, c.nj) && dist < 20 && c.wantLane !== c.lane) {
+      // 排隊時錯過虛線換道區，沿現有車道合法離開。
+      c.turn = c.lane === 0 ? 'L' : null;
+      c.next = c.turn ? leftOf(c.d) : c.d;
+      c.twoStage = false;
+      c.wantLane = c.lane;
+    }
     let mustStop = false;
     if (c.phase === 0 && hasLight(c.ni, c.nj)) {
-      const st = lightState(c.ni, c.nj, c.d.x !== 0 ? 0 : 1);
+      const st = lightState(c.ni, c.nj, c.d.x !== 0 ? 0 : 1, c.turn === 'L' && !c.twoStage);
       mustStop = st === 'r' || (st === 'y' && dist > c.v * 1.2);
     }
     if (mustStop || (c.phase === 0 && c.yieldT > 0)) want = arrived ? 0 : Math.min(want, Math.sqrt(7 * Math.max(dist - 1.5, 0)));
     else if (c.phase === 0 && dist < 14) want = Math.min(want, c.turn ? 5.5 : 8);   // 要轉彎的先慢下來
 
+    const taper = c.phase === 0 && c.nj === 0 && c.d.x === 1 && c.x < 356 && northShoulder(c.x + 24) > 0;
+    if (taper) {
+      c.wantLane = 0;
+      if (c.lane > 0 && !laneClear(c, laneOff(c, ownRoad(c.d, c.ni, c.nj), 0))) {
+        want = Math.min(want, Math.sqrt(6 * Math.max(0, 156 - c.len / 2 - c.x)));
+      }
+    }
     // 快到路口時換到該走的車道（左轉靠內、右轉靠外），旁邊有空位才切。
-    if (c.phase === 0 && c.wantLane !== c.lane && dist < c.changeAt) {
+    if (c.phase === 0 && c.wantLane !== c.lane && (dist < c.changeAt || taper)) {
       const road = ownRoad(c.d, c.ni, c.nj), off = laneOff(c, road, c.wantLane);
       // 一次跨好幾條車道時，途經的每條車道都要有空位（以前只看目標車道，會橫切旁邊並行的車、車頭頂住它的側面互卡）
       let clear = true;
@@ -574,11 +607,11 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
         clear = laneClear(c, laneOff(c, road, l));
         if (l === c.wantLane) break;
       }
-      if (clear) {
+      if (clear && (dist > 18 || taper)) {
         c.lcSig = c.wantLane < c.lane ? 'L' : 'R'; c.lcT = 2.5;   // 變換車道時打 2.5 秒方向燈
         c.lane = c.wantLane; c.off = off;
         const r = rightOf(c.d);
-        c.tx = c.ni * CELL - c.d.x * c.back + r.x * off; c.tz = c.nj * CELL - c.d.z * c.back + r.z * off;
+        c.tx = EAST[c.ni] - c.d.x * c.back + r.x * off; c.tz = SOUTH[c.nj] - c.d.z * c.back + r.z * off;
       }
     }
 
@@ -629,7 +662,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       const r = rightOf(c.d), dx = bg.x - c.x, dz = bg.z - c.z, along = dx * c.d.x + dz * c.d.z;
       const road = ownRoad(c.d, c.ni, c.nj), lateral = dx * r.x + dz * r.z, width = 1.78 + c.w / 2 + 0.35;
       if (along > -9 && along < 15 && Math.abs(lateral) < 4) {
-        const off = (c.x - c.ni * CELL) * r.x + (c.z - c.nj * CELL) * r.z;
+        const off = (c.x - EAST[c.ni]) * r.x + (c.z - SOUTH[c.nj]) * r.z;
         const candidates = [off + lateral - width, off + lateral + width].sort((a, b) => Math.abs(a - off) - Math.abs(b - off));
         busPass = candidates.find((target) => target >= c.w / 2 + 0.15 && target <= road.half - EDGE - c.w / 2 &&
           laneClear(c, target) && gapAt(c, c.x + r.x * (target - off) + c.d.x * 2, c.z + r.z * (target - off) + c.d.z * 2, Math.atan2(c.d.x, c.d.z)) > 0.15) ?? null;
@@ -682,7 +715,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
         eff = Math.min(eff, p.off - p.w / 2 - (c.kind === 'scooter' ? 0.7 : 0.5) - c.w / 2);
         break;
       }
-      const nx = c.ni * CELL + rX * eff, nz = c.nj * CELL + rZ * eff;
+      const nx = EAST[c.ni] + rX * eff, nz = SOUTH[c.nj] + rZ * eff;
       const al = Math.min((c.x - nx) * c.d.x + (c.z - nz) * c.d.z + (busPass === null ? 8 : 3.5), -c.back);
       ax = nx + c.d.x * al; az = nz + c.d.z * al;
     }
@@ -729,7 +762,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
         c.x = ox; c.z = oz; c.h = oh; c.v = 0; blk = who || true;
         if (busPass !== null && !who && !wp) {
           // 左右間隙很小時，先以步行速度把機車挪離公車，再正常轉向。
-          const r = rightOf(c.d), off = (ox - c.ni * CELL) * r.x + (oz - c.nj * CELL) * r.z;
+          const r = rightOf(c.d), off = (ox - EAST[c.ni]) * r.x + (oz - SOUTH[c.nj]) * r.z;
           const shift = clamp(busPass - off, -0.65 * dt, 0.65 * dt);
           const x = ox + shift * r.x, z = oz + shift * r.z;
           if (Math.abs(shift) > 1e-5 && gapAt(c, x, z, oh, previous, margin) === Infinity) {

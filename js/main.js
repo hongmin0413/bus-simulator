@@ -1,5 +1,5 @@
 // 進入點：關卡選單、暫停選單、主迴圈
-import { CELL, EDGE, ROAD_V, ROAD_H, $, DEPOT, dims } from './config.js';
+import { EAST, SOUTH, nodeOf, EDGE, ROAD_V, ROAD_H, $, DEPOT, dims } from './config.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
 import { renderer, scene, updateLights, beam, stops, ROUTE_NODES, buildRoute, setCityVisible } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
@@ -465,7 +465,7 @@ window.__sim = {
   // 測試用的自動駕駛：沿著目前這條路走，保持離中線 lat 公尺（右側為正）。每格呼叫一次再 step(1)；路是彎的，不轉方向盤會撞上人行道
   hold(lat) {
     const v = Math.abs(bg.fx) < Math.abs(bg.fz), d = v ? { x: 0, z: Math.sign(bg.fz) } : { x: Math.sign(bg.fx), z: 0 };
-    const off = v ? (bg.x - Math.round(bg.x / CELL) * CELL) * -d.z : (bg.z - Math.round(bg.z / CELL) * CELL) * d.x;
+    const off = v ? (bg.x - EAST[nodeOf(bg.x, EAST)]) * -d.z : (bg.z - SOUTH[nodeOf(bg.z, SOUTH)]) * d.x;
     const he = Math.atan2(bg.fx * d.z - bg.fz * d.x, bg.fx * d.x + bg.fz * d.z);
     input.drag = Math.max(-1, Math.min(1, (lat - off) * 0.12 + he * 1.6));
   },
