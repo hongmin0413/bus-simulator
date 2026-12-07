@@ -1,5 +1,7 @@
 # 道路與座標模型（2026-11-12 重做，2026-11-29 核對）
 
+> 2026-12-07 #11 新路網（分支 issue-11-city-roads）：市區改成節點加路段（`js/roadnet.js`），下面「格子座標 (i,j)、EAST/SOUTH、ROAD_V/ROAD_H、ownRoad/crossRoad/cornerR/stopDist/hasTurnBox」都已移除；路網、車道、街角、停止線、待轉區見 reference-city-roads.md。道路平面座標（公尺，x 東 z 南）與 warp／unwarp 仍照下面。
+
 ## 兩套座標
 - 市區道路平面以公尺表示，路口地址 (i,j) 對應 EAST[i]、SOUTH[j]。車流、行人、站牌與地圖共用這些位置。
 - 世界座標由道路平面經兩次依序剪切得到；東西向道路中央有局部彎道。公車物理與場景使用世界座標。

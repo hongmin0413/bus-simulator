@@ -32,7 +32,7 @@ async function setup() {
   };
 }
 
-// 每 every 格把公車放到某台車後方 20 m 開，回傳每格時間與 ?fps 第二行的分段平均
+// 每 every 格把公車放到某台車後方 20 m 開，回傳每格時間、?fps 第二行的分段平均與 ?fps 各數字的中位數
 function drive(frames, every) {
   const sim = window.__sim, emu = window.emu, times = [], lines = [];
   for (let i = 0; i < frames; i++) {
@@ -47,13 +47,21 @@ function drive(frames, every) {
     window.testFrame(emu.time += 16.7);
     times.push(performance.now() - start);
     const box = document.getElementById('fpsBox');
-    if (box && i >= 120 && i % 60 === 59) lines.push(box.textContent.split('\n')[1]);
+    if (box && i >= 120 && i % 60 === 59) lines.push(box.textContent);
   }
   times.sort((a, b) => a - b);
   const pick = p => +times[Math.ceil(p * times.length) - 1].toFixed(1), parts = {};
-  for (const line of lines) for (const seg of line.split('・')) { const [name, ms] = seg.trim().split(' '); (parts[name] ??= []).push(+ms); }
+  const shown = {}, add = (name, v) => (shown[name] ??= []).push(+v);
+  for (const text of lines) {
+    const [first, second] = text.split('\n'), m = first.match(/(\d+) FPS・工作 ([\d.]+) ms（最長 (\d+)）/);
+    add('FPS', m[1]); add('工作', m[2]); add('最長', m[3]);
+    for (const seg of second.split('・')) { const [name, ms] = seg.trim().split(' '); (parts[name] ??= []).push(+ms); add(name, ms); }
+  }
   for (const name in parts) parts[name] = +(parts[name].reduce((a, b) => a + b) / parts[name].length).toFixed(1);
-  return { median: pick(0.5), p95: pick(0.95), p99: pick(0.99), parts };
+  // ?fps 每秒顯示的各數字取中位數
+  const mid = v => { v.sort((a, b) => a - b); const k = v.length >> 1; return +(v.length % 2 ? v[k] : (v[k - 1] + v[k]) / 2).toFixed(1); };
+  for (const name in shown) shown[name] = mid(shown[name]);
+  return { median: pick(0.5), p95: pick(0.95), p99: pick(0.99), parts, shown };
 }
 
 // 包裝 renderBufferDirect 計算每次繪製的來源，主畫面（camera）與鏡子（其他相機）分開
@@ -87,7 +95,7 @@ async function countDraws(frames, every) {
   const out = {};
   for (const which of ['main', 'mirror']) {
     const n = Math.max(1, renders[which]), rows = [...tallies[which]].map(([k, v]) => [k, +(v / n).toFixed(1)]).sort((a, b) => b[1] - a[1]);
-    out[which] = { renders: renders[which], perRender: +rows.reduce((a, r) => a + r[1], 0).toFixed(0), top: rows.slice(0, 15) };
+    out[which] = { renders: renders[which], perRender: +rows.reduce((a, r) => a + r[1], 0).toFixed(0), top: rows.slice(0, 40) };
   }
   return out;
 }

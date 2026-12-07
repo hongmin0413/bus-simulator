@@ -1,20 +1,33 @@
 // 到站服務：開關門、乘客上下車、載客服務分與下一站
 import { CAP, rand, warp, DEPOT } from './config.js';
-import { stops, updateFigs, beam } from './world.js';
+import { stops, updateFigs, beam, route } from './world.js';
 import { checkArrive, startDepart } from './rules.js';
 import { bus, bg, eng, game, zone, app, busCenter } from './state.js';
 import { toast, addPoints } from './ui.js';
 import { sfx } from './audio.js';
 import { setBusSign } from './bus.js';
+import { signalAllowance } from './roadnet.js';
 
 export function setNextStop(i) {
   game.next = i;
   game.bell = false;
   zone.inZone = false;
   const s = stops[i], w = warp(s.x, s.z);
-  game.timeLeft = ((Math.abs(s.x - bg.x) + Math.abs(s.z - bg.z)) / 6 + 25) * game.timeMul;
+  game.timeLeft = legTime(i) * game.timeMul;
   stops.forEach((o) => (o.zoneMat.opacity = o === s ? 0.5 : 0.15));
   beam.position.set(w.x, 25, w.z);
+}
+
+// 第 i 站的時限（秒，未乘倍率）：沿路線要開的距離（上一站或總站門口到這一站）每 6 公尺 1 秒，加 25 秒，
+// 再加途中每個號誌路口紅燈長度的一半（js/roadnet.js 的 signalAllowance）
+export function legTime(i) {
+  const s = stops[i], prev = i > 0 ? stops[i - 1] : { leg: 0, s: DEPOT.xc - (route.halves[0]?.from.x ?? 0) };
+  let dist = 0, wait = 0;
+  for (let k = prev.leg; k <= s.leg; k++) {
+    dist += (k === s.leg ? s.s : route.halves[k].len) - (k === prev.leg ? prev.s : 0);
+    if (k < s.leg) wait += signalAllowance(route.halves[k], route.halves[k + 1]);
+  }
+  return Math.max(0, dist) / 6 + 25 + wait;
 }
 
 export function toggleDoors() {

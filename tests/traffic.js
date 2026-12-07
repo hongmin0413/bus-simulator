@@ -18,8 +18,13 @@ export async function contacts() {
       for (const pattern of patterns) {
         await sim.startLevel(3);
         resetPeds(0);
-        Math.random = seeded(41);
-        resetTraffic({ cars: 1, range: 1000 });
+        // 車要離路口夠遠（不會開沒幾公尺就停下等紅燈被公車追撞）：從種子 41 往後找第一個合適的
+        for (let seed = 41; ; seed++) {
+          Math.random = seeded(seed);
+          resetTraffic({ cars: 1, range: 1000 });
+          const c = sim.cars[0];
+          if (c && c.hf.stopS(false) - c.s > 45) break;
+        }
         const car = sim.cars[0];
         const heading = car.h + (scenario === '倒車' ? Math.PI : scenario === '斜向' ? 0.2 : 0);
         placeBusAt(car.x - Math.sin(car.h) * 9.2, car.z - Math.cos(car.h) * 9.2, heading);
@@ -79,7 +84,7 @@ export async function crossings() {
         resetPeds(0);
         resetTraffic({ cars: 1, range: 1000 });
         resetPeds(1, 1000);
-        const car = sim.cars[0], ped = sim.peds[0], { x: fx, z: fz } = car.d;
+        const car = sim.cars[0], ped = sim.peds[0], fx = Math.sin(car.h), fz = Math.cos(car.h);
         placeBusAt(car.x - 20 * fx, car.z - 20 * fz, car.h);
         Object.assign(ped, { cx: car.x + fx * lead, cz: car.z + fz * lead,
           px: -fz, pz: fx, ux: fx, uz: fz, s: -2, off: 0, offT: 0,
@@ -241,7 +246,28 @@ export async function frozenBlockers() {
   } finally { Math.random = random; }
 }
 
+// 禁行機車：大道（TYPES.L／N）在路段上的機車車身不能進到最外側以外的車道（路面畫了黃色禁行機車）。回報取樣數與最深越界
+export async function noScooterLanes(frames = 1200) {
+  const sim = window.__sim, random = Math.random;
+  try {
+    Math.random = seeded(2718);
+    await sim.startLevel(3);
+    sim.app.time = 0;
+    let samples = 0, worst = 0;
+    for (let i = 0; i < frames; i++) {
+      sim.advanceFrame(0.05);
+      for (const c of sim.cars) {
+        if (c.kind !== 'scooter' || c.phase !== 0 || c.hf.type.name !== 'L' || c.s < c.hf.sIn + 3 || c.s > c.hf.sOut) continue;
+        samples++;
+        worst = Math.max(worst, c.hf.type.bounds[c.hf.type.n - 1] - (c.lat - c.w / 2));
+      }
+    }
+    if (!samples || worst > 0) throw Error(JSON.stringify({ samples, worst }));
+    return { samples, worst };
+  } finally { Math.random = random; }
+}
+
 export async function all() {
   return { contacts: (await contacts()).length, crossings: (await crossings()).length,
-    respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers() };
+    respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers(), noScooterLanes: await noScooterLanes() };
 }

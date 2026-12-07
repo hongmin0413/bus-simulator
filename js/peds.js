@@ -1,11 +1,13 @@
-// 行人：在有紅綠燈的路口走斑馬線過馬路。行人號誌是綠燈、而且剩下的時間夠走完才會起步
-import { hasStreet, dims, N, EAST, SOUTH, XWALK, ownRoad, crossRoad, cornerR, curbBack, warp, warpH, rand, pick } from './config.js';
-import { THREE, scene, lambert, walkLeft, boxGeo } from './world.js';
+// 行人：在有紅綠燈的路口（含圓環）走斑馬線過馬路。行人號誌是綠燈、而且剩下的時間夠走完才會起步
+import { dims, XWALK, warp, warpH, rand, pick } from './config.js';
+import { NODES, curbLat } from './roadnet.js';
+import { THREE, scene, lambert, walkLeftFor, boxGeo } from './world.js';
 import { bg, bus, app } from './state.js';
 import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, carBody, roadBody } from './traffic.js';
 import { SHAPES, busShape, body, gap } from './collide.js';
 
-export const peds = [];   // { x, z, walking, ... }（格子座標）；walking = 正在馬路上
+export const peds = [];   // { x, z, walking, ... }（道路平面座標）；walking = 正在馬路上
+const ARMS = NODES.filter((n) => n.signal).flatMap((n) => n.arms);   // 有斑馬線的路臂（有號誌的路口每條路臂都有）
 const MAX = 300;
 let range = 220;   // 離公車超過這麼遠的行人原地不動（跟車流一樣只算周圍一圈）
 const COLORS = [0xe57373, 0x64b5f6, 0xffd54f, 0x81c784, 0xba68c8, 0xff8a65, 0x4dd0e1, 0xf06292, 0xeeeeee, 0x455a64];
@@ -59,19 +61,16 @@ export function resetPeds(count, rng = 220) {
   const groups = new Map();   // 同一條斑馬線的人
   const n = Math.min(count, MAX);
   for (let tries = 0; tries < n * 8 && peds.length < n; tries++) {
-    const i = 1 + Math.floor(rand(0, N - 1)), j = 1 + Math.floor(rand(0, N - 1));
-    const u = pick([{ x: 1, z: 0 }, { x: -1, z: 0 }, { x: 0, z: 1 }, { x: 0, z: -1 }]);   // 斑馬線在路口的哪一側
-    if (!hasStreet(i, j, u)) continue;
-    // 斑馬線橫越的是沿 u 方向的那條路：half 是那條路的半寬，斑馬線中心離路口中心 c
-    const c = crossRoad(u, i, j).half + XWALK + 1.5, key = i + ',' + j + ',' + u.x + ',' + u.z, grp = groups.get(key) || groups.set(key, []).get(key), side = Math.random() < 0.5 ? -1 : 1;
+    const arm = pick(ARMS), h = arm.in;   // 斑馬線橫越這條路臂；h 是開進路口的那個半邊
+    // 斑馬線中心在路中線上、離路口邊緣 XWALK + 1.5；u 是往路口外的方向，行人沿 (px, pz) 橫越
+    const sc = h.sOut - XWALK - 1.5, C = h.P(sc, 0), u = { x: -C.tx, z: -C.tz }, grp = groups.get(arm) || groups.set(arm, []).get(arm), side = Math.random() < 0.5 ? -1 : 1;
     let off = rand(-1.1, 1.1);
     for (let t = 0; t < 6 && grp.some((q) => q.s * side > 0 && Math.abs(q.off - off) < PED_D); t++) off = rand(-1.1, 1.1);   // 站在路邊等的人不要疊在一起
-    const along = XWALK + 1.5 + off;
-    // edge：等候位置離路中線的距離（人行道邊）。轉角是圓的，路緣在這裡比直線的路邊退後一些
-    const half = ownRoad(u, i, j).half + curbBack(cornerR(i, j), along), edge = half + 0.6;
+    // half：路緣離路中線多遠（轉角是圓的，路緣在這裡比直線的路邊退後一些，兩側取近的）；edge：等候位置（人行道邊）
+    const ra = curbLat(h, sc - off), rb = curbLat(h.rev, h.len - sc + off), half = Math.min(ra, rb), edge = Math.max(ra, rb) + 0.6;
     const p = {
-      i, j, axis: u.x !== 0 ? 0 : 1, half, edge,   // axis：被橫越的那條路的行車方向
-      cx: EAST[i] + u.x * c, cz: SOUTH[j] + u.z * c, px: -u.z, pz: u.x, ux: u.x, uz: u.z, off, offT: off, grp,
+      arm, node: arm.node.id, half, edge,
+      cx: C.x, cz: C.z, px: -u.z, pz: u.x, ux: u.x, uz: u.z, off, offT: off, grp,
       s: side * edge, dir: -side, walking: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
     };
     place(p);
@@ -112,13 +111,13 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
       const car = p.waitingFor;
       if (trafficTrace.enabled && car?.kind && previousBlocker !== car) {
         trafficTrace.add({ time: app.time, reason: '行人下一步受阻', id: car.id, kind: car.kind,
-          car: [car.x, car.z, car.h, car.v], pedestrian: [p.x, p.z, p.dir, p.speed], crossing: [p.i, p.j] });
+          car: [car.x, car.z, car.h, car.v], pedestrian: [p.x, p.z, p.dir, p.speed], crossing: p.node });
       }
       if (p.waitingFor || (dt > 0 && pedBlocked(p, ns))) halt = true; else p.s = ns;
       if (p.s * p.dir >= p.edge) { p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p.wait = rand(4, 25); }
     } else {
       p.wait -= dt;
-      if (p.wait <= 0 && walkLeft(p.i, p.j, p.axis) > (2 * p.edge) / p.speed + 0.4) p.walking = true;
+      if (p.wait <= 0 && walkLeftFor(p.arm) > (2 * p.edge) / p.speed + 0.4) p.walking = true;
     }
     if (!was && !p.walking && dt > 0) return;   // 站著等的人不用重算位置
     if (p.walking && !halt) p.ph += dt * p.speed * 4.6;   // 步伐：走得越快擺得越快

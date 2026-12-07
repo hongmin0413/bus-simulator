@@ -1,13 +1,14 @@
-// 道路禁止跨越線：與路面繪圖共用端點，按街廓分桶檢查四輪軌跡。
+// 道路禁止跨越線：與路面繪圖共用端點（道路平面座標的任意線段），按 32 公尺格子分桶檢查四輪軌跡。
 import { dims, unwarp } from './config.js';
 
 const bins = new Map();
-const key = (x, z) => (x + 8) * 64 + z;
-const bin = value => Math.floor(value / 32);
+const CELL = 32;
+const key = (i, j) => (i + 64) * 1024 + (j + 64);
+const bin = (value) => Math.floor(value / CELL);
 export function restrictedLine(x, z, endX, endZ, reason) {
-  const horizontal = z === endZ;
-  const line = { horizontal, limit: horizontal ? z : x, min: Math.min(horizontal ? x : z, horizontal ? endX : endZ),
-    max: Math.max(horizontal ? x : z, horizontal ? endX : endZ), reason };
+  const dx = endX - x, dz = endZ - z, len = Math.hypot(dx, dz);
+  if (len < 1e-6) return;
+  const line = { x, z, dx: dx / len, dz: dz / len, len, reason };
   for (let i = bin(Math.min(x, endX) - 1); i <= bin(Math.max(x, endX) + 1); i++)
     for (let j = bin(Math.min(z, endZ) - 1); j <= bin(Math.max(z, endZ) + 1); j++) {
       const id = key(i, j);
@@ -15,6 +16,9 @@ export function restrictedLine(x, z, endX, endZ, reason) {
       bins.get(id).push(line);
     }
 }
+// 點在線的哪一側（線的左手邊為負、右手邊為正，單位公尺）與沿線位置
+const side = (line, p) => (p.x - line.x) * -line.dz + (p.z - line.z) * line.dx;
+const along = (line, p) => (p.x - line.x) * line.dx + (p.z - line.z) * line.dz;
 
 const previous = [{}, {}, {}, {}], current = [{}, {}, {}, {}], active = new Map();
 let ready = false;
@@ -33,21 +37,19 @@ export function checkWheelTrace(bus, fine) {
         if (!lines) continue;
         for (const line of lines) {
           if (active.has(line)) continue;
-          const h = line.horizontal, a = (h ? p.z : p.x) - line.limit, b = (h ? q.z : q.x) - line.limit;
+          const a = side(line, p), b = side(line, q);
           if ((a < 0) === (b < 0)) continue;
-          const along = h ? p.x + (q.x - p.x) * a / (a - b) : p.z + (q.z - p.z) * a / (a - b);
-          if (along < line.min || along > line.max) continue;
+          const t = a / (a - b), u = along(line, { x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t });
+          if (u < 0 || u > line.len) continue;
           active.set(line, Math.sign(a));
           fine(line.reason === '跨越雙黃實線' ? -30 : -40, line.reason);
         }
       }
   }
-  for (const [line, side] of active) {
-    const through = line.reason === '跨越雙白實線' && current.every(p => ((line.horizontal ? p.z : p.x) - line.limit) * side < -0.08);
-    if (through || current.every(p => {
-      const along = line.horizontal ? p.x : p.z;
-      return along < line.min || along > line.max || ((line.horizontal ? p.z : p.x) - line.limit) * side > 0.08;
-    })) active.delete(line);
+  // 同一次跨線只扣一次：四輪都回到原來那側（或離開線段範圍）才解除；雙白實線整台車越過去也解除
+  for (const [line, s] of active) {
+    const through = line.reason === '跨越雙白實線' && current.every((p) => side(line, p) * s < -0.08);
+    if (through || current.every((p) => { const u = along(line, p); return u < 0 || u > line.len || side(line, p) * s > 0.08; })) active.delete(line);
   }
   for (let k = 0; k < 4; k++) { previous[k].x = current[k].x; previous[k].z = current[k].z; }
   ready = true;

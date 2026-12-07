@@ -1,5 +1,6 @@
 // 公車模型與行駛物理
-import { dims, clamp, angDiff, offRoad, unwarp, unwarpH, warp, warpH, DEPOT, ROAD_V, ROAD_H, WORLD, N } from './config.js';
+import { dims, clamp, angDiff, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
+import { offRoad, outsideCity } from './roadnet.js';
 import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic } from './world.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
@@ -83,8 +84,8 @@ function curbPen(x, z, h) {
   for (const [lx, lz] of SAMPLE) {
     const wx = x + lx * fz + lz * fx, wz = z - lx * fx + lz * fz;
     if (DEPOT.contains(wx, wz, 0.5)) continue;   // 總站前牆靠馬路的區域（長方形，用世界座標判斷）
-    unwarp(wx, wz, tmp);   // 市區外圍：最外側那條路的人行道再出去 3.5 公尺就不能開（城市的邊）。人行道、樓前空地可以壓上去，撞到樓、樹、柱子由 bodyHit 擋（2026-12-03 使用者：開上人行道一點就卡住）
-    pen += Math.max(0, -ROAD_V[0].half - 3.5 - tmp.x, tmp.x - WORLD - ROAD_V[N].half - 3.5, -ROAD_H[0].half - 3.5 - tmp.z, tmp.z - WORLD - ROAD_H[N].half - 3.5);
+    unwarp(wx, wz, tmp);   // 市區外圍：最外側那條路的路緣再出去 3.5 公尺就不能開（城市的邊、河岸）。人行道、樓前空地可以壓上去，撞到樓、樹、柱子由 bodyHit 擋（2026-12-03 使用者：開上人行道一點就卡住）
+    pen += Math.max(0, outsideCity(tmp.x, tmp.z) - 3.5);
   }
   return pen;
 }
