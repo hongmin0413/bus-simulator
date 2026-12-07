@@ -28,6 +28,9 @@ const dummy = new THREE.Object3D(), tmpColor = new THREE.Color();
 // 2026-12-07 效能：手機瓶頸在 CPU 提交繪製指令，分塊越小同一種物件拆成越多次繪製。第 4 關每格繪製（主畫面／鏡子）：200 m 282／138、300 m 212／156、400 m 192／141（手機兩項各降 2～3 ms）、600 m 186／110、800 m 153／108。
 // 改成 600 m（使用者選）；分塊越大顯示卡要處理越多看不到的實例，手機 FPS 掉或發熱就退回 400 m
 const CHUNK = 600;
+// 城市 600 m 見方，邊界道路、河邊的東西會超出 0～600 一點點（世界座標變形約 3 m、外側路面與人行道）：以前照格線切，邊緣一條帶狀物件自成一塊，
+// 同一種物件主畫面多畫一次（#11 新路網主畫面每格多約 17 次）。離城市 60 m 內都歸到城市那一塊
+const CITY_PAD = 60, chunkCell = (v) => v >= -CITY_PAD && v < CHUNK + CITY_PAD ? 0 : Math.floor(v / CHUNK);
 export function instanced(geo, mat, items, single = false) {
   if (single) return instancedOne(geo, mat, items);
   return groupByChunk(items).map((g) => { const m = instancedOne(geo, mat, g); m.frustumCulled = true; m.computeBoundingSphere(); return m; });
@@ -35,7 +38,7 @@ export function instanced(geo, mat, items, single = false) {
 // 依位置分塊；回傳的順序與每塊裡的順序跟 instanced() 建出來的網格一致（要改某顆 instance 時用它對照索引）
 function groupByChunk(items) {
   const groups = new Map();
-  for (const it of items) { const k = Math.floor(it.x / CHUNK) + ',' + Math.floor(it.z / CHUNK); let g = groups.get(k); if (!g) groups.set(k, g = []); g.push(it); }
+  for (const it of items) { const k = chunkCell(it.x) + ',' + chunkCell(it.z); let g = groups.get(k); if (!g) groups.set(k, g = []); g.push(it); }
   return [...groups.values()];
 }
 function instancedOne(geo, mat, items) {
@@ -290,7 +293,7 @@ function seg(list, ax, az, bx, bz, wid, y = 0.03) {
 }
 // 把幾個擠出來的多邊形合併成一個幾何體
 // 分隔島用：每塊幾何配一個顏色（null 表示幾何自己有頂點顏色），併成一個有頂點顏色的網格
-const MEDIAN_CHUNK = 90, MEDIAN_CONCRETE = new THREE.Color(0xbdbab2), MEDIAN_BED = new THREE.Color(0x5d6b45);
+const MEDIAN_CHUNK = 180, MEDIAN_CONCRETE = new THREE.Color(0xbdbab2), MEDIAN_BED = new THREE.Color(0x5d6b45);
 // 分隔島鼻端（照片：高雄的分隔島，2026-12-07 使用者給的）：鼻端約 8 公尺的緣石漆黃底、黑色斜紋，立面（高 0～0.2）加頂面靠邊 0.25 公尺一圈；
 // 島身其他地方是水泥色。only(x, z) 回傳 true 的地方才漆
 const NOSE_STRIPE = { P: 0.5, W: 0.2, SLANT: 0.2 }, CURB_YELLOW = new THREE.Color(0xdcb02a), CURB_BLACK = new THREE.Color(0x26262a);
@@ -677,13 +680,13 @@ let whiteMesh = null;
   }
   instanced(FLAT, markMat(0xe0b020), yellow);
   whiteMesh = instanced(FLAT, markMat(0xdddddd), white, true);
-  if (fillPos.length) {   // 指向線：全城併成一個網格（多一次繪製；分塊的話看得到的塊通常不只一個，反而更多次）
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(fillPos, 3));
-    scene.add(new THREE.Mesh(g, markMat(0xdddddd, { side: THREE.DoubleSide })));
-  }
   // 機車停等區裡的機車圖案：照交通部標線規定的圖樣（使用者給的圖）：寬 90 公分、長 250 公分，騎士俯視——安全帽（有面罩）、身體、斜的雙臂握龍頭，下面是座墊圓與兩條斜腿、中間一條直的車身；
   // 座標是照規定圖量出來的像素（圖上 1 公分約 1.11 像素），左半邊畫好後左右鏡射
-  const moto = canvasTex(100, 277, (g) => {
+  // 路面貼圖標記（指向線、機車停等區圖案、禁行機車字）畫在同一張貼圖、併成一個網格，全城一次繪製（2026-12-07 效能：原本三個網格各畫一次）
+  // 貼圖排法（座標乘 2 倍解析度）：機車 (0,0) 100×277、禁行機車 (108,0) 64×368、指向線用的實心白色 (180,0) 8×8，中間留 8 的間隔避免縮圖時互相滲色
+  const ATLAS = { w: 196, h: 368, moto: [0, 0, 100, 277], word: [108, 0, 64, 368], solid: [180, 0, 8, 8] };
+  const atlas = canvasTex(ATLAS.w, ATLAS.h, (g) => {
+    g.save();
     g.translate(-559, -115); g.fillStyle = g.strokeStyle = '#e6e6e6'; g.lineCap = g.lineJoin = 'round';
     const mir = (x) => 1218 - x;
     const poly = (pts) => { for (const f of [(x) => x, mir]) { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(f(x), y) : g.moveTo(f(x), y))); g.closePath(); g.fill(); } };
@@ -695,14 +698,31 @@ let whiteMesh = null;
     g.beginPath(); g.arc(609, 262, 17, 0, 7); g.fill();                                         // 座墊
     poly([[593, 280], [606, 290], [588, 314], [582, 360], [567, 326], [580, 292]]);             // 雙腿
     g.beginPath(); g.roundRect(600, 266, 18, 126, 3); g.fill();                                 // 車身
-  });
-  instanced(FLAT, markMat(0xffffff, { map: moto, transparent: true, depthWrite: false }), icons);
-  // 禁行機車：四個字直排、拉長（貼圖上方是前方；駕駛看過去由上到下讀「禁行機車」，2026-12-07 使用者更正，以前由近而遠寫反了）
-  const noMoto = canvasTex(64, 368, (g) => {
+    g.restore();
+    // 禁行機車：四個字直排、拉長（貼圖上方是前方；駕駛看過去由上到下讀「禁行機車」，2026-12-07 使用者更正，以前由近而遠寫反了）
+    g.save(); g.translate(ATLAS.word[0], 0);
     g.fillStyle = '#f2c200'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 58px sans-serif';
     ['禁', '行', '機', '車'].forEach((ch, i) => { g.save(); g.translate(32, i * 96 + 40); g.scale(1, 80 / 58); g.fillText(ch, 0, 0); g.restore(); });
+    g.restore();
+    g.fillStyle = '#dddddd'; g.fillRect(...ATLAS.solid);   // 指向線的顏色（跟白色標線同色）
   }, 2);
-  instanced(FLAT, markMat(0xffffff, { map: noMoto, transparent: true, depthWrite: false }), words);
+  {
+    const pos = [], uv = [], rect = ([px, py, w, h]) => [px / ATLAS.w, (px + w) / ATLAS.w, 1 - (py + h) / ATLAS.h, 1 - py / ATLAS.h];
+    const [s0, s1, t0, t1] = rect(ATLAS.solid), su = (s0 + s1) / 2, sv = (t0 + t1) / 2;
+    for (let k = 0; k < fillPos.length; k += 3) { pos.push(fillPos[k], fillPos[k + 1], fillPos[k + 2]); uv.push(su, sv); }
+    // 平貼地面的長方形（跟 FLAT 的方向相同：貼圖上方朝本地 −z，再轉 ry）
+    const quad = (it, r) => {
+      const [u0, u1, v0, v1] = rect(r), c = Math.cos(it.ry), sn = Math.sin(it.ry);
+      const P = (lx, lz) => [it.x + lx * c + lz * sn, it.y, it.z - lx * sn + lz * c];
+      const A = P(-it.sx / 2, -it.sz / 2), B = P(it.sx / 2, -it.sz / 2), C = P(it.sx / 2, it.sz / 2), D = P(-it.sx / 2, it.sz / 2);
+      pos.push(...A, ...D, ...C, ...A, ...C, ...B); uv.push(u0, v1, u0, v0, u1, v0, u0, v1, u1, v0, u1, v1);
+    };
+    for (const it of icons) quad(it, ATLAS.moto);
+    for (const it of words) quad(it, ATLAS.word);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    scene.add(new THREE.Mesh(g, markMat(0xffffff, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide })));
+  }
 }
 // 到這裡為止加進場景的都是城市的東西（地面、街廓、標線）；駕訓班關卡會把它們全部藏起來
 const cityObjs = scene.children.filter((o) => o.isMesh);
