@@ -267,7 +267,54 @@ export async function noScooterLanes(frames = 1200) {
   } finally { Math.random = random; }
 }
 
+// 每個有號誌的路口各看 80 秒（公車停在附近路外，不擋車）：路口裡停住多久、有沒有繞成一圈互相擋住、有沒有車在路段上掉頭繞圈
+// （2026-12-07 使用者截圖互卡：綠燈但路口不能進時，車衝過停等點又回頭瞄準它，在路口裡繞圈橫著頂住號誌桿與別台車）
+export async function junctionJams(frames = 1600, seed = 77) {
+  const sim = window.__sim, random = Math.random;
+  const { act } = await import('../js/traffic.js'), R = await import('../js/roadnet.js'), P = await import('../js/peds.js');
+  try {
+    await sim.startLevel(3);
+    Math.random = seeded(seed);
+    sim.loadLevel(3);
+    let worst = 0, worstAt = '', long = 0, cycles = 0, uturns = 0;
+    const samples = [];
+    for (const n of R.NODES.filter((x) => x.signal && !x.rb)) {
+      // 公車停在路外：沿各路臂往外找，整台車（前後 7 公尺、左右 2 公尺）離路面都至少 2 公尺的位置
+      let spot = null;
+      for (const h of R.HALVES.filter((x) => x.to === n)) for (let back = 45; !spot && back >= 15; back -= 10) for (const lat of [8, 12, 16]) {
+        const P = h.P(Math.max(h.sIn + 2, h.sOut - back), h.type.half + lat), r = { x: -P.tz, z: P.tx };
+        if ([-7, 0, 7].every((f) => [-2, 2].every((w) => R.offRoad(P.x + P.tx * f + r.x * w, P.z + P.tz * f + r.z * w) > 2))) { spot = P; break; }
+      }
+      if (!spot) throw Error('找不到路外停公車的位置：' + n.id);
+      placeBusAt(spot.x, spot.z, Math.atan2(spot.tx, spot.tz));   // placeBusAt 吃道路平面座標（裡面自己 warp）
+      sim.bus.v = 0; sim.bus.hand = true;
+      const still = new Map(), seen = new Set(), turned = new Set();
+      for (let i = 0; i < frames; i++) {
+        sim.advanceFrame(0.05);
+        if (i % 10) continue;
+        for (const c of act) {
+          if (c.parked || !c.active) { still.delete(c); continue; }   // 公車 range 外的車凍結不動，不算
+          const t = c.phase === 1 && c.v < 0.1 ? (still.get(c) || 0) + 0.5 : 0;
+          still.set(c, t);
+          if (t > worst) { worst = t; worstAt = `(${c.x.toFixed(0)},${c.z.toFixed(0)}) ${c.kind}`; }
+          if (t === 20) { long++; if (samples.length < 8) samples.push(`${c.id} ${c.kind} (${c.x.toFixed(0)},${c.z.toFixed(0)}) turn=${c.turn} wait=${c.waiting} by=${c.blockBy?.id ?? c.blockBy} peds=${P.peds.filter((p) => Math.hypot(p.x - c.x, p.z - c.z) < 8).map((p) => `${p.walking ? '走' : '站'}${p.waitingFor ? '等' + (p.waitingFor.id ?? '公車') : ''}`).join('/')}`); }
+          if (c.phase === 0 && !turned.has(c)) {   // 路段上車頭跟路的方向差超過 100 度：在掉頭繞圈
+            const P = c.hf.P(Math.min(Math.max(c.s, 0), c.hf.len), 0);
+            if (c.fx * P.tx + c.fz * P.tz < -0.17) { turned.add(c); uturns++; }
+          }
+          const chain = [c]; let o = c.blockBy;
+          while (o && o !== true && !chain.includes(o) && chain.length < 8) { chain.push(o); o = o.blockBy; }
+          if (o === c && chain.length > 2) { const k = chain.map((x) => x.id).sort().join(); if (!seen.has(k)) { seen.add(k); cycles++; } }
+        }
+      }
+    }
+    // 門檻：路口裡停住最久 40 秒內（等行人、等前車；以前卡死 80 秒以上）、沒有掉頭繞圈。繞圈互擋會被 unjam 在 6 秒後清掉，只記數
+    if (worst > 40 || uturns > 0) throw Error(JSON.stringify({ worst, worstAt, long, cycles, uturns, samples }));
+    return { worst, worstAt, long, cycles, uturns, samples };
+  } finally { Math.random = random; }
+}
+
 export async function all() {
   return { contacts: (await contacts()).length, crossings: (await crossings()).length,
-    respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers(), noScooterLanes: await noScooterLanes() };
+    respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers(), noScooterLanes: await noScooterLanes(), junctionJams: await junctionJams() };
 }

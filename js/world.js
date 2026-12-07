@@ -934,10 +934,11 @@ function standingFig(shirt, skin, pants, hair, detail = 2) {   // 站著的人�
 const skin = lambert(0xf1c9a5), figMats = FIG_COLORS.map((c) => lambert(c));
 const FIGS = 12;          // 每一站最多畫幾個候車的人
 const SHELTER_X = -4.3;   // 候車亭中心在停靠區中心的右邊（區域 -x）多遠
-// 候車亭：屋頂、柱子、長椅、站牌桿與站牌，合併成一個幾何體，所有站共用
+// 站牌桿只到站牌下緣（2026-12-07 使用者：桿子從牌子上面凸出來）
+// 候車亭：屋頂、柱子、長椅、站牌桿，合併成一個幾何體，所有站共用（站牌牌面與屋頂站名板每站不同，見 stopBoard）
 const shelterGeo = boxGeo([
   [1.7, 0.15, 4.2, 0, 2.8, 0, 0x2a6fb5], [0.12, 2.6, 0.12, 0.7, 1.5, 1.95, 0x59636e], [0.12, 2.6, 0.12, 0.7, 1.5, -1.95, 0x59636e],
-  [0.45, 0.1, 3, -0.4, 0.7, 0, 0x7a5a3a], [0.1, 3, 0.1, 0.6, 1.7, 3.2, 0x59636e], [0.12, 0.8, 0.8, 0.6, 3.0, 3.2, 0x1565c0],
+  [0.45, 0.1, 3, -0.4, 0.7, 0, 0x7a5a3a], [0.1, 2.15, 0.1, 0.6, 1.075, 3.2, 0x59636e],
 ].map((p) => { p[3] += SHELTER_X; return p; }));
 const glassMat = lambert(0x9fc4dd, { transparent: true, opacity: 0.6 });
 // 公車停靠區標線（2026-12-03 使用者）：靠人行道那邊不畫（那一段的路面邊線也藏起來，見 setBayGaps），其餘三邊白實線圍起來，前後兩條橫線接到原本的路面邊線，中間寫「公車停靠區」。
@@ -965,17 +966,54 @@ const bayMat = basic(0xffffff, { map: canvasTex(128, Math.round(128 * BAY_L / BA
   chars.forEach((c, i) => { g.save(); g.translate((lw + xe - 0.12 * k) / 2, 2 * lw + step * (i + 0.5)); g.scale(0.6, step / 104); g.fillText(c, 0, 4); g.restore(); });
 }), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 
-function textSprite(text) {
-  const tex = canvasTex(512, 128, (g) => {
-    g.fillStyle = 'rgba(16,40,90,.92)';
-    roundRect(g, 4, 4, 504, 120, 28); g.fill();
-    g.fillStyle = '#fff'; g.font = 'bold 64px "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif';
+// 雙面看板（站牌、候車亭站名板、駕訓班項目牌）：一張貼圖切成幾塊，每塊貼在一個雙面矩形上，兩面都看得到正的字。
+// faces：{ c: [x, y, z] 中心, n: [nx, nz] 水平法線, w, h, uv: [u0, v0, u1, v1], g 這一塊的半厚（不給用 gap） }；兩面離中心 g，桿子穿進牌子中間時 g 要比桿子半粗大至少 2 公分，方桿斜放還要算對角線。字的右方 U 滿足 U × 上 = 法線，所以 U = (nz, −nx)，背面反過來
+export function boardGeo(faces, gap = 0.006) {
+  const pos = [], uv = [], idx = [];
+  for (const { c: [cx, cy, cz], n: [nx, nz], w, h, uv: [u0, v0, u1, v1], g = gap } of faces) {
+    for (const s of [1, -1]) {
+      const ux = nz * s, uz = -nx * s, ox = cx + nx * g * s, oz = cz + nz * g * s, b = pos.length / 3;
+      for (const [a, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) pos.push(ox + ux * a * w / 2, cy + y * h / 2, oz + uz * a * w / 2);
+      uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+      idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+export const pxUV = (x0, y0, x1, y1, W, H) => [x0 / W, 1 - y1 / H, x1 / W, 1 - y0 / H];   // 畫布上的像素範圍（y 向下）轉成 uv
+const BOARD_FONT = '"Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif';
+// 公車站：照真實的樣子，路邊立站牌（牌面寫站名、下面是停靠路線），候車亭屋頂靠車道那一邊立一塊站名板（2026-12-07 使用者：以前站名是浮在空中的看板、會被大樓吃掉；畫面上已經有寫下一站，照真實做）。
+// 一站一張 384×192 貼圖（上面 384×48 是屋頂站名板、下面 120×144 是站牌牌面），一個網格
+const SIGN_W = 384, SIGN_H = 192, ROOF_PX = [0, 0, 384, 48], POLE_PX = [0, 48, 120, 192];
+const ROUTES = ['12', '36', '207', '235', '306', '518', '605', '紅9'];
+function stopBoard(name, idx, lines) {
+  const tex = canvasTex(SIGN_W, SIGN_H, (g) => {
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(text, 256, 68, 480);
+    g.fillStyle = '#1d5fa8'; g.fillRect(...ROOF_PX);   // 屋頂站名板：藍底白字
+    g.fillStyle = '#fff'; g.font = 'bold 32px ' + BOARD_FONT; g.fillText(name, 192, 26, 360);
+    const [x0, y0, x1, y1] = POLE_PX;   // 站牌：上面藍底站名，下面白底停靠路線
+    g.fillStyle = '#f4f4f2'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+    g.fillStyle = '#1d5fa8'; g.fillRect(x0, y0, x1 - x0, 46);
+    g.fillStyle = '#fff'; g.font = 'bold 28px ' + BOARD_FONT; g.fillText(name, 60, y0 + 24, 110);
+    for (let k = 0; k < 4; k++) {
+      const r = lines[k] ?? ROUTES[(idx * 3 + k * 5) % ROUTES.length], y = y0 + 60 + k * 21;   // 先寫真的會停這站的路線（這一關的公車與其他關停同一站的），其餘是裝飾
+      g.fillStyle = '#d23b2a'; g.fillRect(x0 + 8, y - 8, 36, 17);
+      g.fillStyle = '#fff'; g.font = 'bold 13px ' + BOARD_FONT; g.fillText(r, x0 + 26, y + 1);
+      g.fillStyle = '#9aa0a6'; g.fillRect(x0 + 52, y - 2, 58, 4);
+    }
+    g.strokeStyle = '#59636e'; g.lineWidth = 3; g.strokeRect(x0 + 1.5, y0 + 1.5, x1 - x0 - 3, y1 - y0 - 3);
   });
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false }));
-  s.scale.set(7, 1.75, 1);
-  return s;
+  // 站牌掛在站牌桿上（桿子在區域 x 0.6 + SHELTER_X、z 3.2，牌面朝行駛方向，坐在桿頂）；站名板立在屋頂靠車道那一邊、面向車道
+  const geo = boardGeo([
+    { c: [SHELTER_X + 0.6, 2.6, 3.2], n: [0, -1], w: 0.75, h: 0.9, uv: pxUV(...POLE_PX, SIGN_W, SIGN_H), g: 0.01 },   // 桿子只到牌子下緣，不會穿進牌面（2026-12-07 使用者：立牌不能有桿子穿出來的細黑條）
+    { c: [SHELTER_X + 0.86, 3.15, 0], n: [1, 0], w: 4.0, h: 0.5, uv: pxUV(...ROOF_PX, SIGN_W, SIGN_H), g: 0.02 },   // 下緣 2.9 在屋頂頂面 2.875 上面，屋頂邊不會從牌面穿出來
+  ], 0.06);
+  const mat = basic(0xffffff, { map: tex });
+  return new THREE.Mesh(geo, mat);
 }
 
 // 依離公車的距離換候車人的細節（traffic.js 每 0.2 秒呼叫）
@@ -992,24 +1030,14 @@ export const updateFigs = (s) => s.figMesh.geometry.setDrawRange(0, s.figCum[Mat
 // level: js/levels.js 的一筆關卡設定。route.halves：依序經過的半邊（js/roadnet.js 的 routeHalves），換關卡時換掉
 export const route = { halves: [], via: [] };
 let patchMesh = null;   // 停靠區前後被切到一半的邊線小段：剩下沒被藏的那一截另外畫
-export function buildRoute(level) {
-  for (const g of stopGroups) {
-    scene.remove(g);
-    g.userData.label.material.map.dispose();
-    g.userData.label.material.dispose();
-    g.userData.zoneMat.dispose();
-    g.userData.bayGeo.dispose();
-    for (const fg of g.userData.figGeos ?? []) fg.dispose();   // 候車人的合併網格每站都是新的，換關卡要釋放
-  }
-  stopGroups.length = 0; stops.length = 0;
-  route.via = level.via ?? [];
-  route.halves = route.via.length ? routeHalves(route.via) : [];
+// 站的位置寫在道路中心線附近，吸到路線上往後最近的那個半邊（同一條路來回都經過時取路線上先到的）；停靠區前後都要離路口一段距離
+function snapStops(level, halves) {
   let fromLeg = 0;
-  level.stops.forEach(([px, pz], idx) => {   // 站的位置寫在道路中心線附近，吸到路線上往後最近的那個半邊（同一條路來回都經過時取路線上先到的）
+  return level.stops.map(([px, pz], idx) => {
     let best = null;
     const q = {};
-    for (let leg = fromLeg; leg < route.halves.length; leg++) {
-      const h = route.halves[leg];
+    for (let leg = fromLeg; leg < halves.length; leg++) {
+      const h = halves[leg];
       h.project(px, pz, -1, q);
       if (q.s < h.sIn || q.s > h.sOut || q.lat < -h.type.half - 2 || q.lat > h.type.half + 2) continue;
       const d = Math.abs(q.lat - h.type.half / 2);
@@ -1017,11 +1045,34 @@ export function buildRoute(level) {
     }
     if (!best) throw Error(`站 ${level.names[idx]} 不在路線上：${px},${pz}`);
     fromLeg = best.leg;
-    const h = best.h, lane = h.type.n - 1, lat = h.type.lanes[lane] + BAY_SHIFT;   // 停靠位置：外側車道中心再往路緣 0.17，車身右側離路緣約 0.7 公尺
-    const s = Math.max(h.sIn + STOP_LINE + BAY_L / 2 + 4, Math.min(h.stopS(false) - BAY_L / 2 - 10, best.s));   // 停靠區前後都要離路口一段距離
+    const h = best.h;
+    return { leg: best.leg, h, s: Math.max(h.sIn + STOP_LINE + BAY_L / 2 + 4, Math.min(h.stopS(false) - BAY_L / 2 - 10, best.s)) };
+  });
+}
+// 各關的路線號碼（第幾關，同公車路線牌）與各站位置：站牌上寫會停這一站的路線（2026-12-07 使用者：至少要寫正在開的這一路，其他關停同一個位置的也要寫）
+const lineSpots = [];
+export function setRouteLines(levels) {
+  levels.forEach((L, i) => { if (!L.school && L.via) lineSpots.push({ L, no: String(i + 1), spots: snapStops(L, routeHalves(L.via)) }); });
+}
+export function buildRoute(level) {
+  for (const g of stopGroups) {
+    scene.remove(g);
+    g.userData.sign.material.map.dispose();
+    g.userData.sign.material.dispose();
+    g.userData.sign.geometry.dispose();
+    g.userData.zoneMat.dispose();
+    g.userData.bayGeo.dispose();
+    for (const fg of g.userData.figGeos ?? []) fg.dispose();   // 候車人的合併網格每站都是新的，換關卡要釋放
+  }
+  stopGroups.length = 0; stops.length = 0;
+  route.via = level.via ?? [];
+  route.halves = route.via.length ? routeHalves(route.via) : [];
+  const spots = snapStops(level, route.halves), myNo = lineSpots.find((l) => l.L === level)?.no;
+  spots.forEach(({ leg, h, s }, idx) => {
+    const lane = h.type.n - 1, lat = h.type.lanes[lane] + BAY_SHIFT;   // 停靠位置：外側車道中心再往路緣 0.17，車身右側離路緣約 0.7 公尺
     const P = h.P(s, lat), d = { x: P.tx, z: P.tz };
     const st = {
-      idx, leg: best.leg, half: h, s, lat, name: level.names[idx], d, r: rightOf(d), heading: Math.atan2(d.x, d.z),
+      idx, leg, half: h, s, lat, name: level.names[idx], d, r: rightOf(d), heading: Math.atan2(d.x, d.z),
       x: P.x, z: P.z,   // 停靠區中心（道路平面座標）
       crowd: level.crowd, max: Math.round(12 * level.crowd),   // 這一站最多有幾個人在等
       waiting: Math.floor(rand(3, 10) * level.crowd), regen: rand(5, 11) / level.crowd, figs: [],
@@ -1031,12 +1082,12 @@ export function buildRoute(level) {
     grp.rotation.y = warpH(st.x, st.z, st.heading);   // 區域 +z = 行駛方向，區域 +x = 左邊（車道那一側），候車亭在 -x
     grp.add(new THREE.Mesh(shelterGeo, vcMat));
     box(grp, glassMat, 0.08, 2.1, 4, SHELTER_X - 0.75, 1.6, 0);
-    const label = textSprite(`${idx + 1}. ${st.name}`);
-    label.position.set(SHELTER_X, 4.4, 0);
-    grp.add(label);
+    const lines = [myNo, ...lineSpots.filter((l) => l.L !== level && l.spots.some((o) => o.h === h && Math.abs(o.s - s) < 30)).map((l) => l.no)].filter(Boolean);
+    const sign = stopBoard(st.name, idx, lines);
+    grp.add(sign);
     const bayGeo = bayGeoAt(st, grp); grp.add(new THREE.Mesh(bayGeo, bayMat));
     st.zoneMat = basic(0xffd54a, { transparent: true, opacity: 0.25, depthWrite: false });   // 材質留著給 service.js 設透明度用，不畫
-    grp.userData = { label, zoneMat: st.zoneMat, bayGeo };
+    grp.userData = { sign, zoneMat: st.zoneMat, bayGeo };
     { const parts = [], cum = [0], partsLo = [], cumLo = [0];   // 候車的人排成兩排；人數超過 FIGS 時只畫出 FIGS 個。每站所有人併成一個網格，人數用 drawRange 控制
       for (let k = 0; k < FIGS; k++) {
         const look = [pick(FIG_COLORS), pick(SKINS_W), pick(PANTS_W), pick(HAIRS_W)], g = standingFig(...look), gl = standingFig(...look, 0);

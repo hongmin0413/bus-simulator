@@ -19,7 +19,7 @@
 - 分頁通常不在前景，`requestAnimationFrame` 每秒約 1 格，遊戲時間幾乎不前進。改用 `window.__sim`（`js/main.js` 最下面）：`__sim.step(n)` 同步推進 n 格（每格 1/60 秒），直接設 `__sim.input.gas / brake / clutch`，呼叫 `shift`、`startEngine`、`toggleDoors`、`toggleHand`、`setSignal`，再讀 `bus`、`bg`、`eng`、`game`、`zone`。
 - `step` 不會更新 HUD 文字與聲音；要看畫面就等 1 秒左右再截圖。
 - 路是彎的：測行駛時每格先 `__sim.hold(lat)`（沿目前這條路自動轉向，lat 為離中線的距離，右側為正）再 `step(1)`。
-- 位置判斷用 `__sim.bg`（格子座標），不要用 `bus.x / z`（世界座標）。擺放公車：`(await import('./js/state.js')).placeBusAt(x, z, h)`，參數是格子座標。同一頁動態 import 拿到的是同一份模組。
+- 位置判斷用 `__sim.bg`（格子座標），不要用 `bus.x / z`（世界座標）。擺放公車：`(await import('./js/state.js')).placeBusAt(x, z, h)`，參數是格子座標。**不要先套 warp 再傳**（2026-12-07 踩過：傳了世界座標，位置偏最多 4.5 m，跑到別條車道或撞樓，紅燈驗證全部要重做）；方向也傳格子方向 `Math.atan2(P.tx, P.tz)`。同一頁動態 import 拿到的是同一份模組。
 - 開場引擎是熄火的：`input.clutch = 1` → `step(20)` → `startEngine()` → `step(70)`，再 `toggleHand()`。設定 `input.clutch` 後要 `step` 幾格 `eng.clutch` 才跟上。
 - 整趟自動駕駛的測試腳本，停車後要記得重新走起步流程，否則會以為遊戲卡住。
 
@@ -36,7 +36,7 @@
 ## 駕訓班
 - 場地座標、擺放公車、`__sim.school`：見 reference-driving-school-level.md「測試方法」；整條路線用 FSD 重跑：見 reference-autopilot.md。
 - **改完場地的檢查清單**：①載入頁面後 `(await import('./js/school.js')).ISSUES` 要是空陣列（`park`／`alley` 等是線碰到安全島；草地已不畫，`LAYOUT.checkGreen()` 用不到）②真 FSD 整條跑完 100 分、`school.log` 沒有扣分 ③重畫俯視圖 ④用駕駛座畫面對照該項資料夾的照片。
-- **俯視圖畫法**（2026-12-07 起成品是 `images/driving-school.png`：同樣畫法，上方留 70 px 寫標題，項目標籤取場景裡 scale.x 為 5.2 的 Sprite 位置（順序同 ITEMS 去掉 NOSHOW），場地上只畫白底深藍圈的編號（①～⑪），圖下方另列「編號＋項目名稱」兩排（使用者要求）；柏油三角形要加同色 1.2 px 描邊，不然三角形接縫會出現紋路。用 browser_evaluate 的 filename 把 dataURL 存成檔案再用 node 解碼）：用 `LAYOUT.lists`（平面三角形陣列 x,y,z）在頁面畫 canvas（z 往右、x 往上，寬 2100、高約 580，`BOUND` 四邊各留 6 公尺灰色；寬 1049 時黑管旁黃線會糊掉），轉 base64 POST 給臨時 node 小伺服器（收完自己結束）寫到 `.agents/memory/images/driving-school/俯視圖/topdown-current.jpg`；不要複製截圖暫存檔（會複製到舊的）。顏色用實際材質色（場外 8a857a、場地草地 6f9d5b、柏油 3b3e44、白線 e2e2e2、黃線 f2c200、黑管 050506）。**三個坑**：①先 `await __sim.startLevel(0)` 讓場地建好再讀 `LAYOUT.lists`（只 import 模組時 `GREEN` 還沒清掉，會多畫遊戲裡不畫的草地帶）；②`GREEN` 不要畫；③三角形要一個一個 `beginPath/fill`，不能全部塞同一條路徑（方向相反的三角形會互相抵消，安全島內部變草地）。要求見 feedback-user-preferences.md。
+- **俯視圖畫法**（2026-12-07 起成品是 `images/driving-school.png`：同樣畫法，上方留 70 px 寫標題，編號畫在 `school.js` 的 `SIGNS`（項目立牌位置，順序同畫面編號），場地上只畫白底深藍圈的編號（①～⑪），圖下方另列「編號＋項目名稱」兩排（使用者要求）；柏油三角形要加同色 1.2 px 描邊，不然三角形接縫會出現紋路。用 browser_evaluate 的 filename 把 dataURL 存成檔案再用 node 解碼）：用 `LAYOUT.lists`（平面三角形陣列 x,y,z）在頁面畫 canvas（z 往右、x 往上，寬 2100、高約 580，`BOUND` 四邊各留 6 公尺灰色；寬 1049 時黑管旁黃線會糊掉），轉 base64 POST 給臨時 node 小伺服器（收完自己結束）寫到 `.agents/memory/images/driving-school/俯視圖/topdown-current.jpg`；不要複製截圖暫存檔（會複製到舊的）。顏色用實際材質色（場外 8a857a、場地草地 6f9d5b、柏油 3b3e44、白線 e2e2e2、黃線 f2c200、黑管 050506）。**三個坑**：①先 `await __sim.startLevel(0)` 讓場地建好再讀 `LAYOUT.lists`（只 import 模組時 `GREEN` 還沒清掉，會多畫遊戲裡不畫的草地帶）；②`GREEN` 不要畫；③三角形要一個一個 `beginPath/fill`，不能全部塞同一條路徑（方向相反的三角形會互相抵消，安全島內部變草地）。要求見 feedback-user-preferences.md。
 - **衛星疊圖的坑**：疊圖工具每次頁面重新載入後對位會歸零，畫之前一定要先套「整張轉 +2.6 度」（以遊戲座標 (20, 0) 為軸，見 reference-driving-school-map.md）；忘了的話北端會偏好幾公尺（2026-12-01 踩過，使用者問「對照圖怎麼突然差這麼多」）。
 - **檔案換行**：這台電腦 core.autocrlf=true，checkout、stash／stash pop 會把工作區的檔案寫成 CRLF（版本庫裡還是 LF），用 node 字串比對改檔會對不上，也違反「除了 start.bat 都用 LF」。遇到就把 git 追蹤的文字檔（start.bat 以外）轉回 LF。Edit 工具不受影響。要比較改前改後的效能，量「看得見的網格數」比較穩（繪製次數會隨鏡頭、車流、輪到哪面後照鏡變動）。
 - 載入時間：先下載約 20 個 JS（含 1.2 MB 的 three.js）再執行，電腦約 0.7 秒、手機會慢好幾倍；`performance.mark('app-ready')` 方便量。

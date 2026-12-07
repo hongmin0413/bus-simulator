@@ -2,7 +2,7 @@
 import { $, DEPOT, dims } from './config.js';
 import * as net from './roadnet.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
-import { renderer, scene, updateLights, beam, stops, route, buildRoute, setCityVisible } from './world.js';
+import { renderer, scene, updateLights, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
 import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
@@ -41,6 +41,7 @@ const stars = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
 // ───────── 關卡 ─────────
 // 載入關卡：重建路線與車流，所有狀態歸零
 // background：選單背後的場景。被半透明選單蓋住，不產生車流與行人，點關卡時才依關卡產生（以前會先產生一份、點關卡再整份重做）
+setRouteLines(LEVELS);   // 站牌上寫會停這一站的各關路線
 function loadLevel(n, background = false) {
   const L = LEVELS[n], crowd = background ? { ...L, cars: 0, scooters: 0, parked: 0, peds: 0 } : L;
   app.level = n;

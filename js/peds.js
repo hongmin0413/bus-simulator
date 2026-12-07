@@ -55,6 +55,16 @@ function stepBlocked(p, ns, off) {
   return false;
 }
 
+// 路口裡有車正要穿過這條斑馬線（上一個時相進來還沒開走的）：先等它過了再起步。
+// 以前行人一變綠燈就走，車在路口裡讓行人，後面的行人一個接一個起步，車一等就是整個行人綠燈（2026-12-07 互卡測試最久 80 秒）
+function clearing(p) {
+  for (const c of carsNear(p.cx, p.cz, p.edge + 12)) {
+    if (c.parked || c.phase !== 1 || c.node?.id !== p.node) continue;
+    const dx = c.x - p.cx, dz = c.z - p.cz, a = dx * p.ux + dz * p.uz, b = dx * p.px + dz * p.pz;
+    if (Math.abs(b) < p.edge && a > -12 && a < 3 && Math.abs(c.fx * p.ux + c.fz * p.uz) > 0.5) return true;
+  }
+  return false;
+}
 export function resetPeds(count, rng = 220) {
   peds.length = 0;
   range = rng;
@@ -97,7 +107,8 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
     const dt = p.nearBus ? stepDt : farDt;
     if (!dt && stepDt) return;
     const oldX = p.x, oldZ = p.z;
-    if (dt > 0 && Math.abs(p.x - bg.x) + Math.abs(p.z - bg.z) > range * 1.3) return;
+    // 凍結距離要蓋過車流的啟用範圍（車：直線距離 range，已啟用的到 range + 30 才凍結）。以前用 |dx|+|dz| > 1.3 range，斜角方向車還在動、前面的行人已經凍結，車就一直等它（2026-12-07 互卡）
+    if (dt > 0 && (p.x - bg.x) ** 2 + (p.z - bg.z) ** 2 > (range + 40) ** 2) return;
     const was = p.walking;
     let halt = false;
     const previousBlocker = p.waitingFor;
@@ -114,10 +125,14 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
           car: [car.x, car.z, car.h, car.v], pedestrian: [p.x, p.z, p.dir, p.speed], crossing: p.node });
       }
       if (p.waitingFor || (dt > 0 && pedBlocked(p, ns))) halt = true; else p.s = ns;
+      // 被同一台車擋住超過 4 秒（車頭停在斑馬線上、車又在讓我）：掉頭走回原來那側，之後再等下一次綠燈。
+      // 以前人等車、車等人，後面的車跟著卡在路口裡（2026-12-07 互卡）。被公車擋住照樣等公車開走
+      p.haltT = car?.kind && car === previousBlocker ? (p.haltT || 0) + dt : 0;
+      if (p.haltT > 4) { p.dir = -p.dir; p.haltT = 0; }
       if (p.s * p.dir >= p.edge) { p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p.wait = rand(4, 25); }
     } else {
       p.wait -= dt;
-      if (p.wait <= 0 && walkLeftFor(p.arm) > (2 * p.edge) / p.speed + 0.4) p.walking = true;
+      if (p.wait <= 0 && walkLeftFor(p.arm) > (2 * p.edge) / p.speed + 0.4 && !clearing(p)) p.walking = true;
     }
     if (!was && !p.walking && dt > 0) return;   // 站著等的人不用重算位置
     if (p.walking && !halt) p.ph += dt * p.speed * 4.6;   // 步伐：走得越快擺得越快

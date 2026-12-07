@@ -8,7 +8,7 @@
 // 場地用自己的一套座標（公尺；x 往東、z 往北；朝向 h = 0 朝北、π 朝南、π/2 朝東），整塊擺在離城市很遠的地方：
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
-import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, drawLed, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING } from './world.js';
+import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, drawLed, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
 import { toast } from './ui.js';
@@ -1108,27 +1108,44 @@ const vis = (k) => { while (k < ITEMS.length - 1 && NOSHOW.has(k)) k++; return M
 export const ITEMS = ['曲線進退', '路邊停車', '曲巷調頭', '倒車入庫', '右彎', '左彎', '直線換檔', '狹橋', '紅綠燈', '上坡起步', '左彎', '鐵路平交道', '行人穿越道', '終點線'];
 const SPT = PIECES.south.reduce((m, p) => (p[1] < m[1] ? p : m)), NPT = PIECES.north.reduce((m, p) => (p[1] > m[1] ? p : m));
 // 各項目的位置（指示箭頭與小地圖用）
+export const SIGNS = [];   // 項目立牌：[x, z, 項目索引]（場地平面座標），順序同畫面上的編號；俯視圖的編號就畫在這裡
 const TARGET = [W(S.x0, S.z), [PARK.x0 + 2, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx, ALLEY.z], [GARAGE.x0 + 4, GZ], [RB_END[0], RB_END[1]], [SPT[0], SPT[1]], [XB1, GEAR.z0], [XB1, BRIDGE.z0], [XB1, LIGHT_Z], [XB2, RAMP.up0 + 9], [NPT[0], NPT[1]], [XA1, RAIL.stop], [XA1, XWALK.stop], [XA1, FINISH]];
 {
-  const LABEL = [W(S.x0 + 3, S.z + 6), [PARK.x1 + 3.5, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx - 7, ALLEY.z + 7], [GARAGE.x0 + 6, GARAGE.z0 - 3.5], [RB_END[0] + 6, RB_END[1]], [SPT[0], SPT[1] - 6], [XB1 - 5, GEAR.z0 + 6], [XB1 - 5, BRIDGE.z0], [XB1 - 5, LIGHT_Z - 4], [XB2 - 5, RAMP.up0], [NPT[0], NPT[1] + 6], [XA1 + 6, RAIL.stop + 2], [XA1 + 6, XWALK.stop + 2], [XA1 + 6, FINISH + 4]];
-  ITEMS.forEach((name, k) => {
-    if (NOSHOW.has(k)) return;
-    const cv = document.createElement('canvas');
-    cv.width = 384; cv.height = 96;
-    const g = cv.getContext('2d');
-    g.fillStyle = 'rgba(16,40,90,.9)';
-    g.beginPath(); if (g.roundRect) g.roundRect(3, 3, 378, 90, 22); else g.rect(3, 3, 378, 90);
-    g.fill();
-    g.fillStyle = '#fff'; g.font = 'bold 46px "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif';
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(`${shown(k)} ${name}`, 192, 50, 360);
-    const tex = new THREE.CanvasTexture(cv);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false }));
-    sp.scale.set(5.2, 1.3, 1);
-    sp.position.set(LABEL[k][0], 4.6, LABEL[k][1]);
-    group.add(sp);
+  // 立牌位置（2026-12-07 使用者）：項目 1～5、7 照使用者在俯視圖上畫的位置；靠安全島的（1～4、8）離安全島邊 1.6 m、路邊的（5～7、9～11）離路面白線 2.0 m，
+  // 同一類距離要一樣（使用者：2、3、4 跟安全島、9、10、11 跟白線要一樣）。數字是用遊戲裡的緣石與白線量出來的，改場地後 checkSigns 會把差太多的記到 ISSUES。
+  // 右彎、兩個左彎（索引 4、5、10）不顯示，沒有立牌
+  const LABEL = [[37.31, 29.79], [24.6, -21.8], [24.6, -42.95], [24.6, -68.35], null, null, [10.08, -83.1], [10.08, -13.0], [14.12, 21.95], [16.99, 59.0], null, [46.1, 95.7], [45.08, 66.04], [44.63, 52.95]];
+  // 項目牌：照真實場地，路邊立一支桿子掛項目名稱的牌子（2026-12-07 使用者：以前是浮在空中的看板，改成立牌）。
+  // 牌面跟這一段車道垂直（面向開過來的車，兩面都有字），全部項目共用一張貼圖、牌面與桿子各併成一個網格。
+  const shownK = ITEMS.map((_, k) => k).filter((k) => !NOSHOW.has(k)), BW = 256, BH = 64, cv = document.createElement('canvas');
+  cv.width = BW; cv.height = BH * shownK.length;
+  const g = cv.getContext('2d');
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  const faces = [], poles = [];
+  shownK.forEach((k, i) => {
+    const y0 = i * BH;
+    g.fillStyle = '#1d4f91'; g.fillRect(0, y0, BW, BH);
+    g.strokeStyle = '#fff'; g.lineWidth = 3; g.strokeRect(4, y0 + 4, BW - 8, BH - 8);
+    g.fillStyle = '#fff'; g.font = 'bold 34px "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif';
+    g.fillText(`${shown(k)} ${ITEMS[k]}`, BW / 2, y0 + BH / 2 + 2, BW - 24);
+    const [x, z] = LABEL[k], y = groundY(x, z);
+    const near = CENTER.reduce((b, p) => (Math.hypot(p[0] - x, p[1] - z) < Math.hypot(b[0] - x, b[1] - z) ? p : b));   // 立牌旁邊那段車道的方向：牌面朝開過來的車（2026-12-07 使用者）
+    faces.push({ c: [x, y + 2.3, z], n: [Math.sin(near[2]), Math.cos(near[2])], w: 1.8, h: 0.45, uv: pxUV(0, y0, BW, y0 + BH, BW, cv.height) });
+    poles.push([0.08, 2.075, 0.08, x, y + 1.0375, z, 0x8a9096]);   // 桿子頂到牌子下緣：以前桿子伸進兩面牌面中間，桿子是方的、牌面斜放時桿子的角從牌面穿出一條細黑條（2026-12-07 使用者截圖）
+    SIGNS.push([x, z, k]);
   });
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  group.add(new THREE.Mesh(boardGeo(faces, 0.01), basic(0xffffff, { map: tex })), new THREE.Mesh(boxGeo(poles), vcMat));
+}
+// 立牌離安全島邊或路面白線的距離檢查（規則見上面 LABEL）：差超過 0.1 m 或站到柏油上就記到 ISSUES
+const SIGN_KIND = { 0: 'c', 1: 'c', 2: 'c', 3: 'c', 9: 'c' };
+function checkSigns() {
+  const triD = (list, x, z) => { let m = Infinity; for (let i = 0; i < list.length; i += 9) for (let k = 0; k < 3; k++) { const a = (k + 1) % 3; m = Math.min(m, distSeg(x, z, [list[i + k * 3], list[i + k * 3 + 2], list[i + a * 3], list[i + a * 3 + 2]])); } return m; };
+  for (const [x, z, k] of SIGNS) {
+    const c = SIGN_KIND[k] === 'c', d = c ? Math.min(...CURBSEGS.map((sg) => distSeg(x, z, sg))) : triD(WHITE, x, z), want = c ? 1.6 : 2.0;
+    if (Math.abs(d - want) > 0.1 || triD(ASPHALT, x, z) < 1) { ISSUES.push(`sign ${ITEMS[k]} ${d.toFixed(2)}`); console.warn('駕訓班：立牌位置', ITEMS[k], d.toFixed(2)); }
+  }
 }
 export let schoolSceneReady = false;
 let sceneError;
@@ -1137,6 +1154,7 @@ export function prepareSchoolScene() {
   if (sceneError) throw sceneError;
   try {
     buildSchoolScene();
+    checkSigns();
     schoolSceneReady = true;
   } catch (error) { sceneError = error; throw error; }
 }

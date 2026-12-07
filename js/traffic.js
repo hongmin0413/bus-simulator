@@ -298,24 +298,31 @@ function oncoming(c) {
 // 路口裡面有沒有橫向（跟自己方向不平行）的車正在通過
 function busyCross(c) {
   const n = c.hf.to, d = travelDir(c);
-  for (const o of act) {
-    if (o === c || o.parked || o.phase !== 1 || o.node !== n) continue;
+  for (const o of carsNear(n.x, n.z, 40)) {   // 效能：只看路口附近的車（以前每次掃全部啟用中的車）
+    if (o === c || o.parked || !o.active || o.phase !== 1 || o.node !== n) continue;
     if (Math.abs(o.fx * d.x + o.fz * d.z) < 0.8) return true;
   }
   return false;
 }
 // 到了停等點、可以走的時候：照先前決定的方向開進路口。回傳 false 表示還要等
+// 有號誌的路口能不能進去（不改任何狀態）：
+// 1. 出口車道前面要有空位（路口淨空；不然停在路口中間，換橫向綠燈就互相頂住。2026-12-07 使用者截圖互卡，以前只有保護左轉路口這樣做）
+// 2. 路口裡沒有橫向的車（剛變綠燈時上一個時相還沒開走的）
+function signalBlocked(c) {
+  const n = c.hf.to, hout = c.next;
+  if (!n.signal || n.rb || c.twoStage) return false;
+  const lane = c.turn === 'R' ? hout.type.n - 1 : c.turn === 'L' ? 0 : Math.min(Math.max(0, c.lane), hout.type.n - 1);
+  const P = hout.P(hout.sIn, hout.type.lanes[lane]), r = { x: -P.tz, z: P.tx };
+  for (const other of carsNear(P.x, P.z, 26)) {
+    if (other === c) continue;
+    const dx = other.x - P.x, dz = other.z - P.z, ahead = dx * P.tx + dz * P.tz;
+    if (ahead >= 0 && ahead < c.len + other.len / 2 + 2 && Math.abs(dx * r.x + dz * r.z) < (c.w + other.w) / 2) return true;
+  }
+  return busyCross(c);
+}
 function proceed(c, dt) {
   const n = c.hf.to, hout = c.next;
-  if (n.protected && !c.twoStage) {   // 保護左轉路口：出口車道前面要有空位才進去（不然停在路口中間擋住橫向）
-    const lane = c.turn === 'R' ? hout.type.n - 1 : c.turn === 'L' ? 0 : Math.min(Math.max(0, c.lane), hout.type.n - 1);
-    const P = hout.P(hout.sIn, hout.type.lanes[lane]), r = { x: -P.tz, z: P.tx };
-    for (const other of carsNear(P.x, P.z, 26)) {
-      if (other === c) continue;
-      const dx = other.x - P.x, dz = other.z - P.z, ahead = dx * P.tx + dz * P.tz;
-      if (ahead >= 0 && ahead < c.len + other.len / 2 + 2 && Math.abs(dx * r.x + dz * r.z) < (c.w + other.w) / 2) { c.waiting = true; return false; }
-    }
-  }
+  if (signalBlocked(c)) return false;
   if (c.twoStage) {   // 機車兩段式左轉：先直行到路口右前角的待轉區
     const b = c.hf.turnBox, a = rand(-(b.hl - 0.6), b.hl - 0.6), s = rand(-(b.hw - 0.4), b.hw - 0.4);
     c.tx = b.x + b.d.x * a + b.r.x * s; c.tz = b.z + b.d.z * a + b.r.z * s;
@@ -590,7 +597,13 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       const st = lightFor(c.hf, c.turn === 'L' && !c.twoStage);
       mustStop = st === 'r' || (st === 'y' && dist > c.v * 1.2);
     }
-    if (mustStop || (c.phase === 0 && c.yieldT > 0)) want = arrived ? 0 : Math.min(want, Math.sqrt(7 * Math.max(dist - 1.5, 0)));
+    // 綠燈但路口還不能進（出口塞住、橫向還有車）：快到停止線時每 0.25 秒看一次，先在停止線前停好。
+    // c.hold 是上一格到了停等點、proceed 說還要等。以前這時候車照樣往前開，衝過停等點後回頭瞄準它，在路口裡繞圈、橫著頂到號誌桿和別台車（2026-12-07 使用者截圖互卡）
+    if (c.phase !== 0 || mustStop || dist > 16) c.sigHold = false;
+    else if ((c.holdT = (c.holdT || 0) - dt) <= 0) { c.holdT = 0.25; c.sigHold = signalBlocked(c); }
+    const hold = c.phase === 0 && !mustStop && (c.hold || c.sigHold);
+    c.heldT = hold ? (c.heldT || 0) + dt : 0;
+    if (mustStop || hold || (c.phase === 0 && c.yieldT > 0)) want = arrived ? 0 : Math.min(want, Math.sqrt(7 * Math.max(dist - 1.5, 0)));
     else if (c.phase === 0 && dist < 14) want = Math.min(want, c.turn ? 5.5 : 8);   // 要轉彎的先慢下來
 
     // 快到路口時換到該走的車道（左轉靠內或左轉延伸車道、右轉靠外），旁邊有空位才切。左轉延伸車道要等漸縮段過了才切得進去
@@ -683,6 +696,9 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       const nextSide = side + (-p.px * fz + p.pz * fx) * p.dir * p.speed * stopTime;
       const width = c.w / 2 + 2.2;
       if (Math.min(side, nextSide) > width || Math.max(side, nextSide) < -width) continue;
+      // 行人被車擋住停在原地（擋它的是我或旁邊的車），又不在我正前方：它不會走進我的路線，不用停下來等它。
+      // 以前兩台車並排停在斑馬線上、行人卡在兩車中間，車等人、人等車，一卡一兩分鐘（2026-12-07 互卡）。往前時仍有碰撞檢查，不會撞到人
+      if (p.waitingFor && Math.abs(side) > c.w / 2 + 0.4) continue;
       yielding = true;
       // 行人的下一步確實被本車擋住，才朝遠離行人的方向退。倒車同樣走 gapAt。
       if (p.waitingFor === c && forward < c.len / 2 + 1 && speed < 0.2) retreat = true;
@@ -730,7 +746,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     ud.L.visible = bl && (sig === 'L' || !!c.crash);   // 只有互卡（小擦撞）停在路上的車打雙閃（2026-12-03 使用者）
     ud.R.visible = bl && (sig === 'R' || !!c.crash);   // 一定要是 true／false：c.crash 沒設時是 undefined，three.js 只有 visible === false 才不畫，以前所有車的方向燈都一直亮著（看起來全部在打雙閃）
 
-    c.waiting = mustStop || waitGate || yielding || c.react > 0;   // 等紅燈或起步反應中不算卡住
+    c.waiting = mustStop || (hold && c.heldT < 20) || waitGate || yielding || c.react > 0;   // 等紅燈、等路口淨空（20 秒內；再久就是真的卡死，交給 unjam 清）或起步反應中不算卡住
     // 兩台互相擋住（都在等對方）超過 2 秒：編號大的那台倒車退開一點（1.2 秒），另一台就過得去（真的駕駛也會這樣喬）
     if (yielding) { c.backT = 0; if (retreat) want = -0.8; }
     else if (c.backT > 0) { c.backT -= dt; want = -1.2; }
@@ -776,8 +792,8 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     if (arrived) {
       if (c.phase === 1) { c.pk = -1; track(c); targetExit(c); }
       else if (c.phase === 2) { c.phase = 3; c.v = 0; }   // 待轉先停住，綠燈後再按正常轉向進入新車道
-      else if (!mustStop) proceed(c, dt);
-    }
+      else if (!mustStop) c.hold = !proceed(c, dt);
+    } else c.hold = false;
     if (trafficTrace.enabled && (ox !== c.x || oz !== c.z)) {
       c.traceBlock = null;
       c.traceMove = { from: [ox, oz, oh], to: [c.x, c.z, c.h], speed: c.v, phase: c.phase };
@@ -819,6 +835,12 @@ function unjam() {
     if (c.backAt && Math.hypot(c.x - c.backAt.x, c.z - c.backAt.z) > 8) c.backAt = null;   // 已經開離那一帶，重新算
     if (c.backAt?.n >= 3) bad.add(c);   // 同一帶倒退 3 次還過不去（一直前進後退；倒車時速度不是 0，上面停住的計時會一直歸零）：直接消失、別處重生（2026-12-05 使用者）
     if (c.blockT > 6 && c.blockBy && c.blockBy !== true && !c.blockBy.parked && c.blockBy.blockBy === c) { bad.add(c); bad.add(c.blockBy); }
+    // 三台以上繞成一圈互相擋住（A 等 B、B 等 C、C 等 A；路口裡橫的斜的頂成一團）：整圈都超過 6 秒就全部消失、別處重生
+    if (c.blockT > 6 && c.blockBy && c.blockBy !== true) {
+      const ring = [c]; let o = c.blockBy;
+      while (o && o !== true && !o.parked && o.blockT > 6 && !ring.includes(o) && ring.length < 8) { ring.push(o); o = o.blockBy; }
+      if (o === c && ring.length > 2) for (const x of ring) bad.add(x);
+    }
     let hit = null;
     const A = carBody(c);
     for (const o of carsNear(c.x, c.z, 11)) {

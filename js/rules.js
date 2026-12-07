@@ -12,6 +12,7 @@ const NEAR = 14;   // 離路口邊緣這麼近就算「正在過路口」：大�
 let approach = null, junction = null, depotFined = false, depotDeparture = false;
 let speedingT = 0, wrongT = 0, laneCool = 0;
 let depotEntryFined = false, boxStopped = 0, boxFined = false;
+let redPending = null;  // 在左轉專用車道進路口、圓形燈與左轉箭頭不同時，先記下兩個燈，出路口看實際轉向再判闖紅燈
 let zone = null;        // 進入路口範圍時記下的行車方向與時間；不在路口範圍時為 null
 let lane = null;        // 目前在第幾個車道（由內往外，-1 = 左轉延伸車道，-2 = 壓到對向）；剛離開路口或重設後為 null
 let lastLane = null;    // 進路口前最後在的車道（判斷車道指定方向）
@@ -45,7 +46,7 @@ export function resetRules() {
   resetWheelTrace();
   depotEntryFined = boxFined = false; boxStopped = 0;
   hardT = 0; comfortCool = 0; prevV = 0; prevA = 0;
-  approach = junction = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; lastLane = null; departT = null; wasInLot = true; doorFined = false;
+  approach = junction = redPending = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; lastLane = null; departT = null; wasInLot = true; doorFined = false;
   sigT.L = sigT.R = -99;
 }
 
@@ -80,7 +81,9 @@ function checkApproach(h) {
   const e = Math.min(mid.e, edgeOf(h, nose[0]).e, edgeOf(h, nose[2]).e);
   if (e < -4 || e > stopE + 5 || Math.abs(mid.lat) > h.type.half + 1.5) { approach = null; return; }
   if (!approach || approach.h !== h) approach = { h, past: false, red: false, inMoto: false, motoFined: false, ran: false };
-  const red = lightFor(h, leftLane(h, mid.lat)) === 'r';
+  // 左轉專用車道看左轉箭頭、其他看圓形燈。停止線與機車停等區要兩個都紅燈才扣；闖紅燈依出路口的實際轉向判
+  // （2026-12-07 使用者：下班尖峰在中山路直走、綠燈卻被判闖紅燈。以前只要在左轉專用車道就看左轉箭頭，直行綠燈時從這條車道直走也算闖紅燈；從左轉專用道直走另判「未依車道指定方向行駛」）
+  const circle = lightFor(h) === 'r', arrow = leftLane(h, mid.lat) ? lightFor(h, true) === 'r' : circle, red = circle && arrow;
   const limit = stopE + (box ? 0.15 : 0.2), inner = h.ext ? h.ext.lo : h.type.median;
   const past = nose.some((p) => { const r = edgeOf(h, p); return r.lat >= inner + (box ? 0.52 : 0.3) - 0.3 && r.lat <= h.type.half - EDGE && r.e < limit; });
   if (red && past && !approach.past && !approach.red) { addPoints(-40, '紅燈越過停止線'); approach.red = true; }
@@ -89,7 +92,8 @@ function checkApproach(h) {
   if (red && inMoto && !approach.inMoto && !approach.motoFined) { addPoints(-30, '紅燈駛入機車停等區'); approach.motoFined = true; }
   approach.inMoto = inMoto;
   if (e < 0 && e >= -4 && bus.v > 0.1 && !approach.ran) {
-    if (red) addPoints(-100, '闖紅燈');
+    if (circle === arrow) { if (red) addPoints(-100, '闖紅燈'); }
+    else redPending = { h, circle, arrow };
     approach.ran = true;
   }
 }
@@ -142,7 +146,9 @@ export function updateRules(dt) {
 
   const bh = Math.atan2(bg.fx, bg.fz), at = locate(bg.x, bg.z, bh), node = nodeNear(bg.x, bg.z, 29);
   // 開往這個路口的半邊（已經開進路口裡時沿用進來時的）
-  const inHalf = node && at && at.half.to === node ? at.half : approach?.h.to === node ? approach.h : junction?.n === node ? junction.h : null;
+  // 已經記下的優先；新認的半邊要車頭方向跟道路同向（不能再加「還沒過路口邊」：車頭過了路口邊 4 m 後 approach 會清掉，進路口範圍時要靠這個認出進來的半邊判車道指定方向；2026-12-07 使用者：中山路外線直行綠燈被判闖紅燈。外線車頭進路口時 locate 會認成橫向道路的半邊，拿到那邊的紅燈）
+  const fresh = node && at && at.half.to === node && (() => { const P = at.half.P(at.s); return P.tx * bg.fx + P.tz * bg.fz > 0.8; })();
+  const inHalf = approach?.h.to === node ? approach.h : junction?.n === node && junction.h ? junction.h : fresh ? at.half : null;
   const near = !!node;
   if (near || Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 10 && Math.abs(bg.z - DEPOT.z0) < 16) {
     const fx = Math.sin(bus.h), fz = Math.cos(bus.h);
@@ -212,10 +218,11 @@ export function updateRules(dt) {
   if (zone) {
     if (zone.h && at.half.from === zone.n && !zone.n.rb) {
       const turn = turnOf(zone.h, at.half);
+      if (redPending?.h === zone.h && (turn === 'L' ? redPending.arrow : redPending.circle)) addPoints(-100, '闖紅燈');
       if (zone.h.leftRule !== 'shr' && zone.lane !== null && zone.lane !== undefined && !laneAllows(zone.h, zone.lane, turn)) addPoints(-40, '未依車道指定方向行駛');
       if (turn !== 'S' && bus.v > 0.5 && sigT[turn] < zone.t - 4) addPoints(-30, (turn === 'L' ? '左轉' : '右轉') + '未打方向燈');
     }
-    zone = null; lastLane = null;
+    zone = null; lastLane = null; redPending = null;
   }
   if (!aligned || bus.v < 1.5) { wrongT = 0; return; }
 
