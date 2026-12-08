@@ -1,6 +1,6 @@
 // 儀表、提示文字與小地圖
 import { WORLD, LIMIT_KMH, CLUTCH_BITE, SHIFT_UP, SHIFT_DOWN, warp, clamp, $ } from './config.js';
-import { EDGES, locate, turnOf, rbExitNo, junctionPath } from './roadnet.js';
+import { EDGES, RB, locate, turnOf, rbExitNo, junctionPath } from './roadnet.js';
 import { stops, route as busRoute, roundRect } from './world.js';
 import { bus, bg, eng, game, zone, input, busCenter } from './state.js';
 import { dims, DEPOT, angDiff } from './config.js';
@@ -184,6 +184,26 @@ function navInfo(target, fromLeg) {
   return null;
 }
 
+// 在圓環裡：路線在這個圓環要走第幾個出口、下一個經過的是第幾個（2026-12-08 使用者：圓環裡也要寫第幾個出口，前一個出口與要出去的出口用括號提醒，
+// 因為要從內圈切到外圈）。出口依逆時針（路臂 th 由大到小）從進口數起；公車繞到哪用它對圓心的角度算。回傳 { exitNo, next } 或 null
+function ringInfo(target, fromLeg) {
+  const hs = busRoute.halves;
+  if (!hs.length || !target) return null;
+  for (let j = Math.max(0, fromLeg); j < target.leg; j++) {
+    const n = hs[j].to;
+    if (!n.rb || Math.hypot(bg.x - n.x, bg.z - n.z) > RB.outer + 1) continue;
+    const exitNo = rbExitNo(hs[j], hs[j + 1]);
+    if (!exitNo) return null;
+    const m = n.arms.length, k0 = hs[j].armIn.k, th0 = hs[j].armIn.th, TAU = Math.PI * 2;
+    const prog = (th) => ((th0 - th) % TAU + TAU) % TAU;   // 從進口往行進方向轉了多少
+    const p = prog(Math.atan2(bg.z - n.z, bg.x - n.x));
+    let next = exitNo;
+    for (let e = 1; e <= exitNo; e++) if (prog(n.arms[(k0 - e + m) % m].th) > p + 0.12) { next = e; break; }   // 還沒經過的第一個出口（過了出口中心線約 0.12 rad 才算經過）
+    return { exitNo, next };
+  }
+  return null;
+}
+
 // 回總站走西向車道，在黃網線左轉進站。
 const nearDepot = () => Math.abs(bg.z - DEPOT.roadZ) < 16 && Math.abs(bg.x - DEPOT.xc) < 24;
 
@@ -254,7 +274,8 @@ export function updateHud() {
   // 目標名稱旁的三角形固定朝上，不再隨車頭方向轉（使用者：已經有轉彎提示了，不需要）
 
   const hs = busRoute.halves, endTarget = hs.length ? { leg: hs.length - 1, s: hs.at(-1).len - DEPOT.xc } : null;
-  const nav = sc ? null : game.final ? navInfo(endTarget, stops.length ? stops.at(-1).leg : 0) : navInfo(s, game.next === 0 ? 0 : stops[game.next - 1].leg);
+  const navFrom = game.final ? (stops.length ? stops.at(-1).leg : 0) : game.next === 0 ? 0 : stops[game.next - 1]?.leg ?? 0, navTo = game.final ? endTarget : s;
+  const nav = sc ? null : navInfo(navTo, navFrom), ring = sc ? null : ringInfo(navTo, navFrom);
   // 從總站出發到第一站之前的提示：還在總站裡要「出庫後右轉」，上了路就「直行過路口」（第一站在路口 (1,1) 之後；之後的轉彎照原本的提示）
   let depText = '';
   if (!sc && !game.final && game.next === 0 && game.served === 0 && hs.length) {
@@ -270,6 +291,7 @@ export function updateHud() {
       depText = d > 14 ? r10(d) + '公尺後總站在左邊' : '從黃網線左轉進總站';
     }
   }
+  if (ring && (!nav || nav.dist < 10)) depText = `第 ${ring.exitNo} 個出口` + (ring.next === ring.exitNo ? '（下個出口）' : ring.next === ring.exitNo - 1 ? '（下下個出口）' : '');
   const showTurn = !!depText || (!!nav && nav.dist < 100 && Math.round(nav.dist / 10) > 0);   // 剩 100 公尺才提示轉彎
   if ($('turn').hidden === showTurn) $('turn').hidden = !showTurn;
   if (showTurn) text('turn', depText || Math.round(nav.dist / 10) * 10 + '公尺後' + (nav.exitNo ? `進圓環，第 ${nav.exitNo} 個出口` : nav.side === 'L' ? '左轉' : '右轉'));
@@ -280,14 +302,14 @@ export function updateHud() {
   else if (eng.crank > 0) hint = sc ? '按住「發動」，離合器不要放' : '按住「發動」到引擎點著';
   else if (!eng.on) hint = !sc || eng.clutch >= CLUTCH_BITE ? '按住「發動」到引擎點著' : '踩離合器到底，按住「發動」';
   else if (bus.doors) hint = sv && !sv.done ? '乘客上下車中…' : '按「車門」關門';
-  else if (sc) hint = bus.hand && (eng.gear !== 'N' || !still) ? '放開手煞車（P）' : sc.hint;
+  else if (sc) hint = bus.hand && (eng.gear !== 'N' || !still) ? '放開手煞車' : sc.hint;
   else if (game.final) hint = inDepot ? (bus.hazard ? '轉好車頭後，倒車入庫到中間那格' : '打雙黃燈，準備倒車入庫')
     : nearDepot() ? (signalOn('L') ? '禮讓來車，左轉進總站' : '打左燈，準備進總站') : '';
   else if (waitingDepart() && !signalOn('L')) hint = '出站先打左燈';
   else if (zone.inZone) hint = still ? '按「車門」開門' : '請停在停靠區內';
   else if (zone.dist < 45 && zone.along < 0 && !still && !signalOn('R')) hint = '進站先打右燈';
   else if (zone.dist < 12 && still) hint = '對準黃色停靠區';
-  else if (bus.hand && (eng.gear !== 'N' || !still)) hint = '放開手煞車（P）';
+  else if (bus.hand && (eng.gear !== 'N' || !still)) hint = '放開手煞車';
   text('hint', hint);
   {   // 轉頭鈕只有駕駛座視角有用，車外視角直接隱藏（並回正）
     const on = app.camMode === 0;

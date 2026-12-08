@@ -18,7 +18,7 @@
 ## 自動化分頁的更新率很低
 - 分頁通常不在前景，`requestAnimationFrame` 每秒約 1 格，遊戲時間幾乎不前進。改用 `window.__sim`（`js/main.js` 最下面）：`__sim.step(n)` 同步推進 n 格（每格 1/60 秒），直接設 `__sim.input.gas / brake / clutch`，呼叫 `shift`、`startEngine`、`toggleDoors`、`toggleHand`、`setSignal`，再讀 `bus`、`bg`、`eng`、`game`、`zone`。
 - `step` 不會更新 HUD 文字與聲音；要看畫面就等 1 秒左右再截圖。
-- 路是彎的：測行駛時每格先 `__sim.hold(lat)`（沿目前這條路自動轉向，lat 為離中線的距離，右側為正）再 `step(1)`。
+- 路是彎的：測行駛時每格先 `__sim.hold(lat)`（沿目前這條路自動轉向，lat 為離中線的距離，右側為正）再 `step(1)`。直行穿過路口要用 `hold(lat, true)`：路口裡 locate 會認成橫向道路，不加 true 會猛打方向盤撞上分隔島（2026-12-08 right-of-way 誤記「壓上分隔島」就是這個）；效能基準腳本維持不加，路線才跟舊版一樣。
 - 位置判斷用 `__sim.bg`（格子座標），不要用 `bus.x / z`（世界座標）。擺放公車：`(await import('./js/state.js')).placeBusAt(x, z, h)`，參數是格子座標。**不要先套 warp 再傳**（2026-12-07 踩過：傳了世界座標，位置偏最多 4.5 m，跑到別條車道或撞樓，紅燈驗證全部要重做）；方向也傳格子方向 `Math.atan2(P.tx, P.tz)`。同一頁動態 import 拿到的是同一份模組。
 - 開場引擎是熄火的：`input.clutch = 1` → `step(20)` → `startEngine()` → `step(70)`，再 `toggleHand()`。設定 `input.clutch` 後要 `step` 幾格 `eng.clutch` 才跟上。
 - 整趟自動駕駛的測試腳本，停車後要記得重新走起步流程，否則會以為遊戲卡住。

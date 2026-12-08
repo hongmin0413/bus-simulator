@@ -2,7 +2,7 @@
 // yieldAll()：無號誌路口（道路交通安全規則第 102 條）。第 4 關中山路口（n15，三線大道直行穿過、兩側一線巷道）：公車與一台車從不同路臂同時開進路口，
 //   看玩家該不該被扣「未禮讓」、車流會不會讓路權大的車
 // ringAll()：無號誌圓環。每個入口：環內車放在會經過這個入口的路徑上（入口上游 ahead 公尺，正的是還沒到），公車從入口前開進環。
-//   上游近處有車要扣「圓環未禮讓環內車輛」，車已經過去或還很遠不扣
+//   上游近處有車要扣「圓環未禮讓環內車輛」，車已經過去或還很遠不扣；同一處改放內圈的車不扣（只讓外圈）
 import { resetTraffic, addTrafficCar, act } from '../js/traffic.js';
 import { scene } from '../js/world.js';
 import { resetPeds } from '../js/peds.js';
@@ -44,7 +44,7 @@ export async function yieldRun(nodeId, busIn, carIn, carTurn, { carForce = false
     let carWaited = 0, minGap = 99;
     const n = NODES.find((x) => x.id === nodeId);
     for (let i = 0; i < (lowFps ? 50 : 300); i++) {
-      sim.hold(busIn.type.lanes[bl]);
+      sim.hold(busIn.type.lanes[bl], true);
       sim.step(lowFps ? 6 : 1);
       if (i === 2) sim.game.stats.penalties = {};   // 換位置那一格的雜項（出總站、壓路緣）不算   // 低 FPS：一次推 6 步（模擬 10 FPS 時每格補 6 個固定步）
       if (car.phase === 0 && car.v < 0.5 && Math.hypot(car.x - n.x, car.z - n.z) < 30) carWaited++;
@@ -72,7 +72,7 @@ export async function yieldAll() {
       rows.push({ case: `大道直行 vs 巷道右轉（車流該讓）${lowFps ? '（低FPS）' : ''}`, expect: false, ...r2, ok: !r2.fined });
     }
     for (const bi of minor) for (const ci of main) {
-      // 公車從巷道打右轉燈硬闖出來、大道車直行過來（測試的公車不轉向，直直開進路口）：公車該讓，要扣
+      // 公車從巷道打右轉燈硬闖出來、大道車直行過來（測試的公車不轉向，直直開進路口）：公車該讓，要扣。中山路分隔島在這裡不開口，直開會一併記「壓上分隔島」，是對的
       const r = await yieldRun(15, bi, ci, 'S', { lowFps, busSignal: 'R', busEdge: 21.8, carBack: 30 });   // 21.8：以前巷道停止線離邊緣 7.8 + 14
       rows.push({ case: `巷道硬闖 vs 大道直行${lowFps ? '（低FPS）' : ''}`, expect: true, ...r, ok: r.fined });
     }
@@ -105,7 +105,7 @@ function ringCar(sim, n, busIn, ahead) {
   return null;
 }
 
-export async function ringRun(n, busIn, ahead, carV = 6) {
+export async function ringRun(n, busIn, ahead, carV = 6, inner = false) {   // inner：環內車改走內圈（同一個角度、沿內圈圓弧逆時針），玩家不該被扣
   const sim = window.__sim, random = Math.random;
   await sim.startLevel(3);
   resetPeds(0);
@@ -118,7 +118,13 @@ export async function ringRun(n, busIn, ahead, carV = 6) {
   if (!rc) return null;
   const [x, z] = rc.path[rc.i], [x2, z2] = rc.path[rc.i + 1], h = Math.atan2(x2 - x, z2 - z);
   Object.assign(car, { phase: 1, node: n, hin: rc.hin, hf: rc.out, path: rc.path.slice(rc.i + 1), pi: 0, x, z, h, fx: Math.sin(h), fz: Math.cos(h), v: carV, vmax: carV, turn: null, lane: 0, off: laneCenter(rc.out, 0), parked: false, active: true, react: 0, pk: -1 });
-  const last = rc.path.at(-1); car.tx = last[0]; car.tz = last[1];
+  if (inner) {   // 改放內圈：從同一個角度沿內圈往行進方向的圓弧
+    const a0 = Math.atan2(z - n.z, x - n.x), sg = Math.sign(Math.atan2(Math.sin(Math.atan2(z2 - n.z, x2 - n.x) - a0), Math.cos(Math.atan2(z2 - n.z, x2 - n.x) - a0))) || -1, r = RB.lanes[0], arc = [];
+    for (let k = 1; k <= 40; k++) { const a = a0 + sg * k * 0.04; arc.push([n.x + Math.cos(a) * r, n.z + Math.sin(a) * r]); }
+    const p0 = [n.x + Math.cos(a0) * r, n.z + Math.sin(a0) * r], hh = Math.atan2(arc[0][0] - p0[0], arc[0][1] - p0[1]);
+    Object.assign(car, { x: p0[0], z: p0[1], h: hh, fx: Math.sin(hh), fz: Math.cos(hh), path: arc, pi: 0 });
+  }
+  const last = car.path.at(-1); car.tx = last[0]; car.tz = last[1];
   scene.add(car.mesh); addTrafficCar(car); act.push(car);
   const lat = laneCenter(busIn, busIn.type.n - 1), B = busIn.P(busIn.sOut - 9.5, lat);
   placeBusAt(B.x, B.z, Math.atan2(B.tx, B.tz));
@@ -132,8 +138,8 @@ export async function ringAll() {
   const n = NODES.find((q) => q.rb), rows = [];
   for (const a of n.arms) {
     if (!a.in) continue;
-    const near = await ringRun(n, a.in, 10), past = await ringRun(n, a.in, -12), far = await ringRun(n, a.in, 45);
-    rows.push({ arm: a.k, 上游10m: near, 已經過12m: past, 上游45m: far, ok: near === true && past === false && far === false });
+    const near = await ringRun(n, a.in, 10), past = await ringRun(n, a.in, -12), far = await ringRun(n, a.in, 45), inner = await ringRun(n, a.in, 6, 6, true);
+    rows.push({ arm: a.k, 上游10m: near, 已經過12m: past, 上游45m: far, 內圈上游6m: inner, ok: near === true && past === false && far === false && inner === false });
   }
   return rows;
 }

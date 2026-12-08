@@ -149,7 +149,7 @@ function checkYield(n, h) {
     for (const o of act) {
       if (o.parked || o.phase !== 1 || o.node !== n || o.hin === junction.h || o.v < 0.3) continue;
       if (o.hf.armOut === junction.h.armIn && hypot2(o, junction.h) > 6) continue;   // 從這個路臂出環的不會經過入口
-      if (!ringComing(junction.h, o.x, o.z, o.fx, o.fz, o.v)) continue;
+      if (!ringComing(junction.h, o.x, o.z, o.fx, o.fz, o.v, true)) continue;   // 只讓外圈的車（內圈車不跟進環的公車搶同一條車道）
       addPoints(-50, '圓環未禮讓環內車輛'); junction.fined = true; break;
     }
     return;
@@ -245,7 +245,7 @@ export function updateRules(dt) {
   if (inside) {
     if (!zone || zone.n !== inside) zone = { n: inside, h: inHalf?.to === inside ? inHalf : null, lane: lastLane, t, cut: false };
     const g = zone.h && !zone.cut && bus.v > 0.3 ? leftGuide(zone.h) : null;
-    if (g && nose.some((p) => guideSide(g, p) < -CUT_TOL)) { addPoints(-30, '左轉未至路口中心（切西瓜）'); zone.cut = true; }
+    if (g && nose.some((p) => guideSide(g, p) < -CUT_TOL)) { addPoints(-30, '左轉未至路口中心'); zone.cut = true; }
     lane = null; wrongT = 0;
     return;
   }

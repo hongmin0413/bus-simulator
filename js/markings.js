@@ -214,7 +214,13 @@ export function buildMarkings() {
   }
   // 路口導引線（左轉）：保護左轉路口每個進口的左轉路徑內側畫一條白虛線（線段 1 m、間隔 1 m），引導左轉車行至路口中心處再轉、不切西瓜（2026-12-07 使用者）
   // 沿折線畫虛線：線段 dash、間隔 gap，從頭跳過 skip 公尺才開始
-  const dashPoly = (line, dash, gap, wid, skip = 0) => {
+  // fit：虛線長度與間隔等比例微調，最後一段剛好畫到線尾（2026-12-08 使用者：左轉導引線要完全畫到底，以前尾端可能停在間隔裡、離斑馬線還差一段）
+  const dashPoly = (line, dash, gap, wid, skip = 0, fit = false) => {
+    if (fit && skip <= 0) {
+      let T = 0; for (let i = 0; i + 1 < line.length; i++) T += Math.hypot(line[i + 1][0] - line[i][0], line[i + 1][1] - line[i][1]);
+      const n = Math.max(1, Math.round((T + gap) / (dash + gap))), k = T / (n * (dash + gap) - gap);
+      dash *= k; gap *= k;
+    }
     let on = skip <= 0, left = skip > 0 ? skip : dash;
     for (let i = 0; i + 1 < line.length; i++) {
       const [ax, az] = line[i], [bx, bz] = line[i + 1], L = Math.hypot(bx - ax, bz - az);
@@ -232,7 +238,7 @@ export function buildMarkings() {
     const g = leftGuide(h);
     if (!g?.drawn) continue;
     // 只畫內側（左邊）一條，標出左轉要繞過的路口中心；右側不畫（2026-12-07 使用者）。有左彎待轉區的，待轉區那段由待轉區線代替，導引線從前端停止線後面才開始
-    dashPoly(g.inner, 1, 1, 0.12, h.lwait ? h.lwait.d + 0.6 : 0);
+    dashPoly(g.inner, 1, 1, 0.12, h.lwait ? h.lwait.d + 0.6 : 0, true);
   }
   // 汽車左彎待轉區（#11 追蹤項 15，設置規則第 184 條）：左轉車道兩側邊緣延伸進路口的兩條平行白虛線（線寬 10 cm、線段與間距 50 cm），
   // 前端白實線停止線（第 170 條，寬 0.3 m）

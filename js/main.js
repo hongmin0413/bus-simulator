@@ -468,10 +468,11 @@ window.__sim = {
   advanceFrame,
   step(n) { simTime = 0; for (let k = 0; k < n; k++) simulateSteps(1, false); },
   // 測試用的自動駕駛：沿著目前這條路走，保持離中線 lat 公尺（右側為正）。每格呼叫一次再 step(1)；路是彎的，不轉方向盤會撞上人行道
-  hold(lat) {
+  hold(lat, straight = false) {   // straight：方向跟所在道路差太多（路口裡認成橫向道路）就回正直行；效能基準不開，路線才跟舊版一樣
     const at = net.locate(bg.x, bg.z, Math.atan2(bg.fx, bg.fz));
     if (!at) return;
     const p = at.half.P(at.s), he = Math.atan2(bg.fx * p.tz - bg.fz * p.tx, bg.fx * p.tx + bg.fz * p.tz);
+    if (straight && Math.cos(he) < 0.8) { input.drag = 0; return; }   // 路口裡 locate 會認成橫向道路的半邊，照它的方向轉會一頭撞上分隔島
     input.drag = Math.max(-1, Math.min(1, (lat - at.lat) * 0.12 + he * 1.6));
   },
 };

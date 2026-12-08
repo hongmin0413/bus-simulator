@@ -417,7 +417,9 @@ export function yieldsTo(ha, ta, hb, tb) {
 }
 // 無號誌圓環：環內車（在 x, z、朝 fx, fz、速度 v）會不會在約 2.5 秒內經過從半邊 h 進環的入口（或已經在入口前 7 公尺內）。
 // 環內車優先，車流（traffic.js 等空檔）與玩家扣分（rules.js）共用（2026-12-08 #11 追蹤項 05）
-export function ringComing(h, x, z, fx, fz, v) {
+// outerOnly：只看外圈的車（玩家扣分用。2026-12-08 使用者：外圈沒車、內圈有車，公車才在外圈入口就被扣；入口離內圈車道約 6 m，以前 7 m 內都算）
+export function ringComing(h, x, z, fx, fz, v, outerOnly = false) {
+  if (outerOnly && hyp(x - h.to.x, z - h.to.z) < (RB.lanes[0] + RB.lanes[1]) / 2) return false;
   const E = h.P(h.sOut, h.type.half / 2), dx = E.x - x, dz = E.z - z, d = hyp(dx, dz);
   return d < 7 || (d < 8 + v * 2.5 && (dx * fx + dz * fz) / d > 0.2);
 }
@@ -534,12 +536,16 @@ function rawGuide(h) {
     const star = !n.arms.some((a) => (a.out.type.island ?? 0) > 1);
     let inner;
     if (star) {
-      const A = h.P(h.sOut, 0), B = out.P(out.sIn, 0), N = 24;
+      const A = h.P(h.sOut - XWALK + 0.4, 0), B = out.P(out.sIn + XWALK - 0.4, 0), N = 24;   // 兩端也接到斑馬線
       inner = [];
       for (let k = 0; k <= N; k++) { const t = k / N, u = 1 - t; inner.push([u * u * A.x + 2 * u * t * n.x + t * t * B.x, u * u * A.z + 2 * u * t * n.z + t * t * B.z]); }
     } else {
-      const A = h.P(h.sOut, inL);
-      inner = [[A.x, A.z], ...junctionPath(h, inL, h.sOut, out, out.type.bounds[0], out.sIn, 1)];
+      // 窄分隔島（或雙黃線）的路臂：線頭從分隔島中間（道路中心線）出發、轉進這種路臂的線尾也接到分隔島中間，同一個島頭的兩條線接在同一點
+      // （2026-12-08 使用者：窄分隔島前合成一條的改成合在分隔島中間，轉彎弧度跟著調）
+      const narrow = (hh) => (hh.type.island ?? 0) <= 1, a0 = narrow(h) ? 0 : inL, b0 = narrow(out) ? 0 : out.type.bounds[0];
+      // 兩端接到斑馬線靠路口那一緣（路口邊緣往內 XWALK，留 0.4 m 不壓到斑馬線；以前從路口邊緣畫起，跟斑馬線之間空 3 m，2026-12-08 使用者：要完全畫到底）
+      const A = h.P(h.sOut - XWALK + 0.4, a0);
+      inner = [[A.x, A.z], ...junctionPath(h, a0, h.sOut - XWALK + 0.4, out, b0, out.sIn + XWALK - 0.4, 1)];
     }
     const R0 = h.P(h.sOut, inR);
     g = { out, inner, outer: [[R0.x, R0.z]], star, drawn: n.protected };   // outer 只留起點，guideSide 用來分左右
@@ -588,8 +594,8 @@ export function leftGuide(h) {
   // 島頭並排那段只留那條路臂自己的線、兩條在那裡合成一條（2026-12-08 使用者選；以前停在 1.5 m 處再退 1 m，線尾少畫約 9 m）。剩不到 3 m 不畫。
   // 寬分隔島四條線在路口中間大角度交叉（使用者要的）不受影響
   if (g && g.drawn && !g.star) {
-    const others = h.to.arms.filter((a) => a.in && a.in !== h).map((a) => rawGuide(a.in)).filter((o) => o?.drawn).map((o) => o.inner);
-    const L = g.inner, cum = [0];
+    const L = g.inner, cum = [0], end = L.at(-1);
+    const others = h.to.arms.filter((a) => a.in && a.in !== h).map((a) => rawGuide(a.in)).filter((o) => o?.drawn).map((o) => o.inner).filter((O) => Math.hypot(O[0][0] - end[0], O[0][1] - end[1]) > 0.5);   // 線尾跟那條線的線頭接在同一點（窄分隔島中間）是刻意的，不算岔線
     for (let i = 1; i < L.length; i++) cum.push(cum[i - 1] + Math.hypot(L[i][0] - L[i - 1][0], L[i][1] - L[i - 1][1]));
     let cut = null;
     for (let i = 0; i + 1 < L.length && cut === null; i++) {
