@@ -569,10 +569,10 @@ export function buildBus(spec, opts = {}) {
   // 車外看得到的方向盤（透過透明的擋風玻璃，使用者）：跟駕駛艙裡的方向盤一起轉
   const extPivot = new THREE.Group(), extWheel = new THREE.Group();
   const cabGrp = new THREE.Group(); cabGrp.position.y = DY; ext.add(cabGrp);   // 司機、方向盤、踏板、排檔桿跟著地板高度一起降（低地板）
-  extPivot.position.set(0.8, 1.95, zf - 0.9); extPivot.rotation.x = 1.0;
+  extPivot.position.set(0.8, 2.08, zf - 0.87); extPivot.rotation.x = 1.0;   // 2026-12-08 使用者：車外看進去方向盤太小。真車 18～22 吋（外徑 0.46～0.56 m），司機人偶的頭比真人大，方向盤照比例放大到外徑約 0.6 m。同日使用者覺得太低：中心原本只比髖部（1.8）高 0.18，真車方向盤上緣約在胸口，往上 0.1（上緣約 2.23、肩 2.3 下面；近端離大腿 0.05 → 0.15，遠端仍高過儀表台 1.975）
   extPivot.add(new THREE.Mesh(boxGeo([[0.1, 0.1, 0.55, 0, 0, 0.28, DARK]]), vcMat));
-  extWheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.027, 8, 32), lambert(RIM)));
-  extWheel.add(new THREE.Mesh(boxGeo([[0.48, 0.055, 0.03, 0, 0, 0, RIM], [0.055, 0.25, 0.03, 0, -0.125, 0, RIM], [0.16, 0.16, 0.05, 0, 0, 0, DARK]]), vcMat));
+  extWheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.03, 8, 32), lambert(RIM)));
+  extWheel.add(new THREE.Mesh(boxGeo([[0.54, 0.06, 0.03, 0, 0, 0, RIM], [0.06, 0.28, 0.03, 0, -0.14, 0, RIM], [0.17, 0.17, 0.05, 0, 0, 0, DARK]]), vcMat));
   extPivot.add(extWheel); cabGrp.add(extPivot);
   // 踏板（離合器、煞車、油門，由左到右；使用者）：車外看得到，踩下去會動
   // 三個踏板大小不一樣：離合器中等、煞車最大（寬）、油門窄長
@@ -605,7 +605,7 @@ export function buildBus(spec, opts = {}) {
     head.add(new THREE.Mesh(boxGeo([[0.27, 0.12, 0.27, 0, 0.1, -0.012, 0x2a2018, 0.06], [0.04, 0.04, 0.03, -0.06, 0.02, 0.12, 0x14100c, 0.0145], [0.04, 0.04, 0.03, 0.06, 0.02, 0.12, 0x14100c, 0.0145]]), vcMat));   // 頭髮與兩隻眼睛（跟行人一樣，使用者）；動作維持原本的
     const armL = limb(0.1, 0x3b5b8c), armR = limb(0.1, 0x3b5b8c), legL = limb(0.16, 0x2d3440), legR = limb(0.16, 0x2d3440), shinL = limb(0.14, 0x2d3440), shinR = limb(0.14, 0x2d3440);   // 大腿（髖到膝）與小腿（膝到腳）
     const handL = new THREE.Object3D(), handR = new THREE.Object3D();   // 方向盤上的兩個握點（跟著方向盤轉，不畫）
-    handL.position.set(0.22, 0.1, 0); handR.position.set(-0.22, 0.1, 0); extWheel.add(handL, handR);
+    handL.position.set(0.25, 0.11, 0); handR.position.set(-0.25, 0.11, 0); extWheel.add(handL, handR);
     const skinM = boxGeo([[0.12, 0.12, 0.12, 0, 0, 0, 0xe0b48f, 0.06]]), fistL = new THREE.Mesh(skinM, vcMat), fistR = new THREE.Mesh(skinM, vcMat); drv.add(fistL, fistR);   // 真正看得到的手：每格移到手臂的末端（握方向盤時在握點、換檔時在排檔桿頭，使用者：手要跟著手臂過去）   // 方向盤的十點與兩點鐘位置（跟著方向盤轉）
     const footL = part(0.14, 0.08, 0.22, 0x111418, 1.1, 1.54, zf - 0.86), footR = part(0.14, 0.08, 0.22, 0x111418, 0.7, 1.54, zf - 0.86);
     const shL = new THREE.Vector3(1.02, 2.3, sz + 0.05), shR = new THREE.Vector3(0.58, 2.3, sz + 0.05), hipL = new THREE.Vector3(0.92, 1.8, sz + 0.1), hipR = new THREE.Vector3(0.68, 1.8, sz + 0.1), kneeL = new THREE.Vector3(), kneeR = new THREE.Vector3();

@@ -198,6 +198,9 @@ function openMenu(mode, cont = false) {
 function closeMenu() {
   $('menu').hidden = true;
   app.paused = false;
+  // 手機暫停回來：方向盤先回正，等收到新的傾斜資料就以當下拿手機的角度重新校正，再慢慢接回傾斜轉向（2026-12-08 #11 追蹤項 06：暫停回來方向偏掉）。
+  // 不重新要求感應器權限（enableTilt 只在第一次進關卡叫）、不重設車子
+  if (tilt.active) { tilt.wait = 1e-6; tilt.ease = 0; tilt.val = 0; }
   setAudioPaused(false);
   resetFrameClock();
   if (wantFull) goFull();

@@ -1160,6 +1160,12 @@ export function prepareSchoolScene() {
 }
 export function setSchoolVisible(on) {
   if (on) prepareSchoolScene();
+  // 離開駕訓班時把場地的顯示卡緩衝區與貼圖放掉（約 30 MB、180 個幾何），CPU 端資料留著，下次進來 three.js 會自己重新上傳；
+  // 不放的話玩過駕訓班後，城市關卡一直多占這些顯示記憶體（2026-12-08 #11 追蹤項 16）
+  if (!on && group.visible) group.traverse((o) => {
+    o.geometry?.dispose();
+    for (const m of [o.material].flat()) if (m) for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
+  });
   group.visible = on;
 }
 

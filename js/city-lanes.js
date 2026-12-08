@@ -1,6 +1,6 @@
 // 市區有向車道查詢（給 #12 山路等之後的功能用）：路網在 roadnet.js，這裡把「某個半邊的第幾條車道」包成可取樣的物件。距離以道路平面公尺表示。
 import { LIMIT_KMH, warp, warpH, unwarp, unwarpH } from './config.js';
-import { HALVES, EXT_LANE, locate, laneCenter, laneAllows, curbLat, findHalf } from './roadnet.js';
+import { HALVES, EXT_LANE, locate, laneCenter, laneAllows, curbLat, findHalf, solidLen } from './roadnet.js';
 
 export function cityLane(h, lane) {
   if (!h || !Number.isInteger(lane) || lane < (h.ext ? -1 : 0) || lane >= h.type.n) return null;
@@ -14,7 +14,7 @@ export function cityLane(h, lane) {
     const availableWidth = lane === h.type.n - 1 ? Math.min(width, curbLat(h, along) - (center + offset) + width / 2 - 0.4) : width;
     return { ...point, gx: q.x, gz: q.z, availableWidth, heading, curvature: Math.atan2(Math.sin(hb - ha), Math.cos(hb - ha)) / Math.hypot(wb.x - wa.x, wb.z - wa.z), height: 0, grade: 0 };
   }
-  const stop = h.stopS(false), start = h.sIn, solidLength = Math.min(18, (stop - start) / 3);
+  const stop = h.stopS(false, lane), start = h.sIn, solidLength = solidLen(h);
   return {
     id: h.id + '/' + lane, half: h, lane, length: h.len, width, sample, limitKmh: LIMIT_KMH, stop,
     changeAllowed: (along) => lane >= 0 && along > start && along < stop - solidLength,

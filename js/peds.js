@@ -1,4 +1,4 @@
-// 行人：在有紅綠燈的路口（含圓環）走斑馬線過馬路。行人號誌是綠燈、而且剩下的時間夠走完才會起步
+// 行人：在有斑馬線的路口（號誌路口、圓環）走斑馬線過馬路。號誌路口要行人綠燈、而且剩下的時間夠走完才會起步；圓環沒有號誌，看兩邊沒車開過來才走
 import { dims, XWALK, warp, warpH, rand, pick } from './config.js';
 import { NODES, curbLat } from './roadnet.js';
 import { THREE, scene, lambert, walkLeftFor, boxGeo } from './world.js';
@@ -7,7 +7,7 @@ import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, carBody, roa
 import { SHAPES, busShape, body, gap } from './collide.js';
 
 export const peds = [];   // { x, z, walking, ... }（道路平面座標）；walking = 正在馬路上
-const ARMS = NODES.filter((n) => n.signal).flatMap((n) => n.arms);   // 有斑馬線的路臂（有號誌的路口每條路臂都有）
+const ARMS = NODES.filter((n) => n.xwalk).flatMap((n) => n.arms);   // 有斑馬線的路臂（號誌路口、圓環每條路臂都有）
 const MAX = 300;
 let range = 220;   // 離公車超過這麼遠的行人原地不動（跟車流一樣只算周圍一圈）
 const COLORS = [0xe57373, 0x64b5f6, 0xffd54f, 0x81c784, 0xba68c8, 0xff8a65, 0x4dd0e1, 0xf06292, 0xeeeeee, 0x455a64];
@@ -64,6 +64,16 @@ function clearing(p) {
     if (Math.abs(b) < p.edge && a > -12 && a < 3 && Math.abs(c.fx * p.ux + c.fz * p.uz) > 0.5) return true;
   }
   return false;
+}
+// 無號誌斑馬線（圓環）：這條路上 25 公尺內沒有車往斑馬線開過來、斑馬線上也沒車，才起步（2026-12-08 #11 追蹤項 05 圓環改無號誌）
+function gapClear(p) {
+  const busy = (x, z, fx, fz, v) => {
+    const dx = x - p.cx, dz = z - p.cz, a = dx * p.ux + dz * p.uz, b = dx * p.px + dz * p.pz;
+    if (Math.abs(b) > p.edge + 1 || Math.abs(a) > 25) return false;
+    return Math.abs(a) < 5 || (v > 1 && a * (fx * p.ux + fz * p.uz) < 0);
+  };
+  for (const c of carsNear(p.cx, p.cz, 30)) if (!c.parked && c.active && busy(c.x, c.z, c.fx, c.fz, c.v)) return false;
+  return !busy(bg.x, bg.z, bg.fx, bg.fz, Math.abs(bus.v));
 }
 export function resetPeds(count, rng = 220) {
   peds.length = 0;
@@ -132,7 +142,7 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
       if (p.s * p.dir >= p.edge) { p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p.wait = rand(4, 25); }
     } else {
       p.wait -= dt;
-      if (p.wait <= 0 && walkLeftFor(p.arm) > (2 * p.edge) / p.speed + 0.4 && !clearing(p)) p.walking = true;
+      if (p.wait <= 0 && (p.arm.node.signal ? walkLeftFor(p.arm) > (2 * p.edge) / p.speed + 0.4 && !clearing(p) : gapClear(p))) p.walking = true;
     }
     if (!was && !p.walking && dt > 0) return;   // 站著等的人不用重算位置
     if (p.walking && !halt) p.ph += dt * p.speed * 4.6;   // 步伐：走得越快擺得越快

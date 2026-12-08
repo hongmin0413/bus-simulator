@@ -1,10 +1,11 @@
 // 路面標線的線段（道路平面座標、不含 three.js）：world.js 拿去擺成世界座標的白線、黃線，tests/junctions.mjs 拿去檢查（短線段、跑上分隔島、邊線斷掉）
-// 每段 { ax, az, bx, bz, wid, tag }；tag 是哪一種標線（center 中線、lane 車道線、islandEdge 分隔島頭到停止線、edge 路面邊線、corner 街角邊線、stop 停止線與停等區、
+// 每段 { ax, az, bx, bz, wid, tag }；tag 是哪一種標線（center 中線、lane 車道線、islandEdge 分隔島頭到停止線、edge 路面邊線、corner 街角邊線、stop 停止線與停等區、lwait 汽車左彎待轉區、
 // xwalk 斑馬線、turnBox 待轉區、islandLoop 分隔島外圍、ring 圓環）；指向線是 fills 裡的實心三角形 { pts, tag: 'arrow', h }。禁止跨越線（restrictedLine）也在這裡登記，跟畫出來的線同一組端點
 import { restrictedLine } from './road-markings.js';
 import { XWALK, STOP_LINE, EDGE, DEPOT } from './config.js';
-import { NODES, EDGES, HALVES, ISLANDS, RB, curbLat, crosswalkReach, laneAllows, laneCenter, leftGuide, offRoad } from './roadnet.js';
+import { NODES, EDGES, HALVES, ISLANDS, RB, curbLat, crosswalkReach, laneAllows, laneCenter, leftGuide, offRoad, solidLen, mainApproach, motoInner, motoSide } from './roadnet.js';
 
+export const ARROW_TAIL = 10;   // 指向線從停止線往回畫多長（實際約 10.1 m）；world.js 擺停靠區要避開
 export const ISLAND_LINE = 0.15;   // 分隔島旁的黃線離緣石多遠
 export function buildMarkings() {
   const yellow = [], white = [], icons = [], edgePieces = [], fills = [], words = [];   // words：路面黃色「禁行機車」字樣 { x, z, h, len, wid }   // fills：實心白色三角形（指向線）
@@ -27,8 +28,9 @@ export function buildMarkings() {
   const dashed = (list, h, a, b, lat, wid, ends = false) => {
     const len = b - a, span = ends ? len + 6 : len, n = Math.round(span / 10);
     if (n < 1 || len < 4) return;
-    const P = span / n;
-    for (let k = 0; k < n; k++) { const t = a + k * P; along(list, h, t, lat, t + 4, lat, wid); }
+    // 兩端接停止線：最後一段的結尾剛好在 b（以前用 span / n 當間距，間距不是 10 m 時最後一段會伸過停止線最多 0.5 m，使用者截圖）
+    const P = ends ? (n > 1 ? (len - 4) / (n - 1) : 0) : span / n, a0 = ends && n === 1 ? b - 4 : a;
+    for (let k = 0; k < n; k++) { const t = a0 + k * P; along(list, h, t, lat, t + 4, lat, wid); }
   };
   // 街角的邊線：街角路緣往路面那邊（行進方向左手邊）退 EDGE
   const cornerLine = (pts) => {
@@ -56,23 +58,28 @@ export function buildMarkings() {
   }
   for (const h of HALVES) {
     const t = h.type, n = h.to, from = h.from, lat0 = t.half - EDGE;
-    const s0 = h.sIn + (from.signal ? STOP_LINE : 0.8), stopCar = h.stopS(false), stopMoto = h.stopS(true);
+    const s0 = h.sIn + (from.xwalk ? STOP_LINE : 0.8), stopCar = h.stopS(false), stopMoto = h.stopS(true);
     tag = 'lane';
     // 車道線：白虛線，接近路口最後 18 公尺改成雙白實線（禁止變換車道）
-    const solid = Math.min(18, Math.max(0, (stopCar - s0) / 3));
+    const solid = solidLen(h);
+    // 車道線接到哪：大道有機車停等區時內側車道的停止線在前面（跟機車停止線同一條，線寬 0.4 的後緣），車道線、雙白實線要接到那裡；其他接汽車停止線
+    const laneEnd = h.box && t.name === 'L' ? h.sOut - STOP_LINE - 0.4 : stopCar;
     for (let k = 1; k < t.n; k++) {
       if (stopCar - s0 < 8) break;
       const lat = t.bounds[k];
-      restrict(h, stopCar - solid, stopCar, lat, '跨越雙白實線');
-      for (const o of [-0.1, 0.1]) along(white, h, stopCar - solid, lat + o, stopCar, lat + o, 0.1);
-      if (h === depotHalf) { dashed(white, h, s0, DEPOT.box.left - h.from.x, lat, 0.14, true); dashed(white, h, DEPOT.box.right - h.from.x, stopCar - solid, lat, 0.14); }
-      else dashed(white, h, s0, stopCar - solid, lat, 0.14);
+      if (solid > 0) {
+        restrict(h, stopCar - solid, laneEnd, lat, '跨越雙白實線');
+        for (const o of [-0.1, 0.1]) along(white, h, stopCar - solid, lat + o, laneEnd, lat + o, 0.1);
+      }
+      // 沒有雙白實線的：虛線一路畫到停止線（最後一段剛好接停止線）
+      if (h === depotHalf) { dashed(white, h, s0, DEPOT.box.left - h.from.x, lat, 0.14, true); dashed(white, h, DEPOT.box.right - h.from.x, solid ? stopCar - solid : laneEnd, lat, 0.14, !solid); }
+      else dashed(white, h, s0, solid ? stopCar - solid : laneEnd, lat, 0.14, !solid);
     }
     // 左轉延伸車道：跟內側車道之間的車道線（漸縮段開始畫，最後 18 公尺雙白實線）
     if (h.ext) {
       const lat = t.bounds[0];
-      restrict(h, stopCar - 18, stopCar, lat, '跨越雙白實線');
-      for (const o of [-0.1, 0.1]) along(white, h, stopCar - 18, lat + o, stopCar, lat + o, 0.1);
+      restrict(h, stopCar - 18, laneEnd, lat, '跨越雙白實線');
+      for (const o of [-0.1, 0.1]) along(white, h, stopCar - 18, lat + o, laneEnd, lat + o, 0.1);
       dashed(white, h, h.ext.s0, stopCar - 18, lat, 0.14);
     }
     tag = 'islandEdge';
@@ -89,7 +96,7 @@ export function buildMarkings() {
     tag = 'edge';
     // 路面邊線：有號誌的那端停在機車停止線（起點那端從停止線距離開始），沒號誌的那端接街角圓弧
     const cS = h.armOut.cornerNext, cE = h.armIn.cornerPrev;
-    const eStart = from.signal ? h.sIn + STOP_LINE : (cS.kind === 'reflex' ? cS.eA : cS.tTA ?? cS.tA ?? 0), eEnd = n.signal ? stopMoto : h.len - (cE.kind === 'reflex' ? cE.eB : cE.tTB ?? cE.tB ?? 0);
+    const eStart = from.xwalk ? h.sIn + STOP_LINE : (cS.kind === 'reflex' ? cS.eA : cS.tTA ?? cS.tA ?? 0), eEnd = n.xwalk ? stopMoto : h.len - (cE.kind === 'reflex' ? cE.eB : cE.tTB ?? cE.tB ?? 0);
     for (let s = eStart; s < eEnd - 0.01; s += 4) {
       const k0 = white.length, z = Math.min(s + 4, eEnd);
       along(white, h, s, lat0, z, lat0, 0.12);
@@ -102,10 +109,30 @@ export function buildMarkings() {
     tag = 'stop';
     // 停止線；有機車停等區的話，前面再多一個白框（框的後緣就是汽車的停止線，框前面另有機車的停止線，中間空 0.35 公尺）
     const inner = h.ext ? Math.min(h.ext.lo, extInner) : t.name === 'L' ? t.island : 0.3;
-    if (!h.box) along(white, h, stopCar, inner, stopCar, n.signal ? lat0 : curbLat(h, stopCar) - EDGE - 0.05, 0.4);
+    // 停止線（橫跨車道的線）：兩端含線寬的四個角離路緣至少要多遠才不會超出標線——路緣那端接到白色路面邊線（EDGE，扣邊線半寬），分隔島那端接到黃線中心（ISLAND_LINE）。
+    // 彎道、斜交、街角圓弧旁的路緣不跟車道平行，只看橫向位置會壓過邊線（2026-12-08 使用者要求全圖檢查，舊版 49 處碰到分隔島緣石、11 處壓過街角邊線），一端一端往內縮到符合
+    const clipLat = (s, from, to, wid, need) => {
+      const d = Math.sign(from - to); let lat = to;
+      for (let k = 0; k < 60 && (lat - from) * -d > 0.5; k++) {
+        if ([s - wid / 2, s + wid / 2].every((ss) => { const P = h.P(ss, lat); return -offRoad(P.x, P.z) >= need; })) break;
+        lat += d * 0.02;
+      }
+      return lat;
+    };
+    const stopAcross = (s, a, b, wid) => along(white, h, s, clipLat(s, b, a, wid, ISLAND_LINE), s, clipLat(s, a, b, wid, EDGE - 0.06), wid);
+    if (n.rb) {
+      // 圓環入口：讓路線（設置規則第 172 條：白色倒三角形，依行向設在車道中心；路口有行人穿越道就不加平行虛線）。
+      // 條文沒寫三角形大小（在圖例），先用底寬 1.2 m、長 2.4 m；底邊在原停止線位置、尖端朝來車
+      for (let k = 0; k < t.n; k++) {
+        // 空心三角形（只有白色外框，線寬 20 公分；2026-12-08 使用者給真實照片）
+        const c = laneCenter(h, k), A = h.P(stopCar, c - 0.6), B = h.P(stopCar, c + 0.6), C = h.P(stopCar - 2.4, c);
+        seg(white, A.x, A.z, B.x, B.z, 0.2); seg(white, B.x, B.z, C.x, C.z, 0.2); seg(white, C.x, C.z, A.x, A.z, 0.2);
+      }
+    } else if (mainApproach(h)) { /* 無號誌路口的幹道：不畫停止線 */ } else if (!h.box) stopAcross(stopCar, inner, n.signal ? lat0 : Math.min(curbLat(h, stopCar - 0.2), curbLat(h, stopCar + 0.2)) - EDGE, 0.4);   // 街角圓弧旁：線寬兩緣都不能壓過邊線（以前只看中心，角落凸出邊線 0.1～0.4 m）
     else {
-      const u0 = h.sOut - STOP_LINE, u1 = u0 - 0.9, wl = inner + 0.32, w = lat0 - 0.45;
-      along(white, h, u0 - 0.2, inner, u0 - 0.2, lat0, 0.4);
+      const u0 = h.sOut - STOP_LINE, u1 = u0 - 0.9, wl = motoSide(h, inner), w = lat0 - 0.45, part = motoInner(h, inner) !== inner;   // 大道的停等區只在最外側車道
+      // 停等區只在部分車道（大道最外側）：內側車道的汽車停止線跟停等區前的機車停止線接成一條，橫跨全部車道（2026-12-08 使用者選）；停等區照樣是完整的一格
+      stopAcross(u0 - 0.2, inner, lat0, 0.4);
       along(white, h, u1, wl - 0.1, u1, w + 0.1, 0.3);
       along(white, h, stopCar, wl - 0.1, stopCar, w + 0.1, 0.3);
       along(white, h, u1, wl, stopCar, wl, 0.2);
@@ -115,7 +142,7 @@ export function buildMarkings() {
     }
     tag = 'xwalk';
     // 斑馬線：橫跨整條路，兩端碰到（因街角圓弧往後退的）路緣
-    if (n.signal) {
+    if (n.xwalk) {
       const sc = h.sOut - XWALK - 1.5, { rR: reachR, rL: reachL } = crosswalkReach(h, sc);
       for (let lat = -Math.floor(reachL); lat <= reachR; lat += 1) along(white, h, sc - 1.5, lat, sc + 1.5, lat, 0.5);
     }
@@ -147,7 +174,7 @@ export function buildMarkings() {
       let arrowLane = 0;
       const tri = (a, b, c) => fills.push({ pts: [a, b, c], tag: 'arrow', h, lane: arrowLane });
       const quad = (a, b, c, d) => { tri(a, b, c); tri(a, c, d); };
-      const TAIL = 10, W = 0.3;
+      const TAIL = ARROW_TAIL, W = 0.3;
       // 條帶：pts 為 [b, l, db, dl, 寬]，(db, dl) 是前進方向單位向量
       const band = (pts) => {
         const e = pts.map(([b, l, db, dl, w]) => [P(b - dl * w / 2, l + db * w / 2), P(b + dl * w / 2, l - db * w / 2)]);
@@ -186,23 +213,41 @@ export function buildMarkings() {
     }
   }
   // 路口導引線（左轉）：保護左轉路口每個進口的左轉路徑內側畫一條白虛線（線段 1 m、間隔 1 m），引導左轉車行至路口中心處再轉、不切西瓜（2026-12-07 使用者）
+  // 沿折線畫虛線：線段 dash、間隔 gap，從頭跳過 skip 公尺才開始
+  const dashPoly = (line, dash, gap, wid, skip = 0) => {
+    let on = skip <= 0, left = skip > 0 ? skip : dash;
+    for (let i = 0; i + 1 < line.length; i++) {
+      const [ax, az] = line[i], [bx, bz] = line[i + 1], L = Math.hypot(bx - ax, bz - az);
+      let d = 0;
+      while (d < L - 1e-6) {
+        const k = Math.min(left, L - d), t0 = d / L, t1 = (d + k) / L;
+        if (on) seg(white, ax + (bx - ax) * t0, az + (bz - az) * t0, ax + (bx - ax) * t1, az + (bz - az) * t1, wid);
+        d += k; left -= k;
+        if (left <= 1e-6) { on = !on; left = on ? dash : gap; }
+      }
+    }
+  };
   tag = 'guide';
   for (const h of HALVES) {
     const g = leftGuide(h);
     if (!g?.drawn) continue;
-    for (const line of [g.inner]) {   // 只畫內側（左邊）一條，標出左轉要繞過的路口中心；右側不畫（2026-12-07 使用者）
-      let on = true, left = 1;
-      for (let i = 0; i + 1 < line.length; i++) {
-        const [ax, az] = line[i], [bx, bz] = line[i + 1], L = Math.hypot(bx - ax, bz - az);
-        let d = 0;
-        while (d < L - 1e-6) {
-          const k = Math.min(left, L - d), t0 = d / L, t1 = (d + k) / L;
-          if (on) seg(white, ax + (bx - ax) * t0, az + (bz - az) * t0, ax + (bx - ax) * t1, az + (bz - az) * t1, 0.12);
-          d += k; left -= k;
-          if (left <= 1e-6) { on = !on; left = 1; }
-        }
-      }
-    }
+    // 只畫內側（左邊）一條，標出左轉要繞過的路口中心；右側不畫（2026-12-07 使用者）。有左彎待轉區的，待轉區那段由待轉區線代替，導引線從前端停止線後面才開始
+    dashPoly(g.inner, 1, 1, 0.12, h.lwait ? h.lwait.d + 0.6 : 0);
+  }
+  // 汽車左彎待轉區（#11 追蹤項 15，設置規則第 184 條）：左轉車道兩側邊緣延伸進路口的兩條平行白虛線（線寬 10 cm、線段與間距 50 cm），
+  // 前端白實線停止線（第 170 條，寬 0.3 m）
+  tag = 'lwait';
+  for (const h of HALVES) {
+    const w = h.lwait;
+    if (!w) continue;
+    const P = w.pts, side = (a) => P.map((p, i) => {   // 往右偏 a 公尺（跟道路的 lat 同方向）
+      const q = P[Math.max(0, i - 1)], r = P[Math.min(P.length - 1, i + 1)], tx = r[0] - q[0], tz = r[1] - q[1], l = Math.hypot(tx, tz) || 1;
+      return [p[0] - tz / l * a, p[1] + tx / l * a];
+    });
+    const L0 = side(w.inL - w.off), R0 = side(w.inR - w.off);
+    dashPoly(L0, 0.5, 0.5, 0.1); dashPoly(R0, 0.5, 0.5, 0.1);
+    const a = L0.at(-1), b = R0.at(-1), c = P.at(-1), p = P.at(-2), tx = c[0] - p[0], tz = c[1] - p[1], l = Math.hypot(tx, tz) || 1, back = 0.15;   // 停止線中心退 0.15，線的前緣剛好在前端
+    seg(white, a[0] - tx / l * back, a[1] - tz / l * back, b[0] - tx / l * back, b[1] - tz / l * back, 0.3);
   }
   // 圓環：外緣邊線沿著各個街角、內側邊線沿中心島、兩車道之間白虛線
   // 分隔島外圍一圈黃線（照片：沿著分隔島、繞過圓弧鼻端成 U 形），離緣石 ISLAND_LINE；連續通過路口的平端被下一塊島蓋住

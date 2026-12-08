@@ -1,6 +1,6 @@
 // 公車模型與行駛物理
 import { dims, clamp, angDiff, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
-import { offRoad, outsideCity } from './roadnet.js';
+import { offRoad, outsideCity, solidKind } from './roadnet.js';
 import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic } from './world.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
@@ -124,16 +124,16 @@ export function resetBusContacts() {
 }
 function checkCurb(dt) {
   const fx = Math.sin(bus.h), fz = Math.cos(bus.h);
-  let any = false;
+  let any = false, kind = null;
   WHEELS.forEach(([lx, lz], k) => {
     const wx = bus.x + lx * fz + lz * fx, wz = bus.z - lx * fx + lz * fz, L = DEPOT.local(wx, wz);
     let on = false;
-    if (!(L[1] > DEPOT.wallZ + 0.2 && L[1] < DEPOT.z0 + DEPOT.D + 1.5 && Math.abs(L[0] - DEPOT.xc) < DEPOT.hw + 1.5) && !DEPOT.contains(wx, wz, 0.5)) { unwarp(wx, wz, tmp); on = offRoad(tmp.x, tmp.z) > 0; }
+    if (!(L[1] > DEPOT.wallZ + 0.2 && L[1] < DEPOT.z0 + DEPOT.D + 1.5 && Math.abs(L[0] - DEPOT.xc) < DEPOT.hw + 1.5) && !DEPOT.contains(wx, wz, 0.5)) { unwarp(wx, wz, tmp); on = offRoad(tmp.x, tmp.z) > 0; if (on) kind ??= solidKind(tmp.x, tmp.z); }
     if (on !== onCurb[k] && Math.abs(bus.v) > 0.3) { sfx.thump(on ? 0.22 : 0.15); if (on) bus.v *= 0.93; bus.impact = Math.max(bus.impact, on ? 1.6 : 1.15); }   // 爬上、掉下路緣：咚一聲，爬上去時被擋掉一點車速（車身抬高與傾斜見 syncBusMesh）
     onCurb[k] = on; any = any || on;
     wheelY[k] += clamp((on ? 0.2 : 0) - wheelY[k], -dt * (0.45 + Math.abs(bus.v) * 0.5), dt * (0.45 + Math.abs(bus.v) * 0.5));
   });
-  if (any) { curbClearT = 0; if (!curbFined) { curbFined = true; addPoints(-20, '壓到路緣石'); } }
+  if (any) { curbClearT = 0; if (!curbFined) { curbFined = true; addPoints(-20, kind === 'island' ? '壓上分隔島' : kind === 'rb' ? '壓上圓環中心島' : '壓到路緣石'); } }   // 2026-12-08 使用者：撞到分隔島要寫對（以前分隔島、人行道都寫壓到路緣石）
   else if ((curbClearT += dt) > 1) curbFined = false;
 }
 
@@ -162,7 +162,7 @@ function bodyHit(x, z, h) {
   if (carHit) return { text: carHit.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car: carHit };
   for (const p of polesNear(bg.x, bg.z, 10)) {
     const w = warp(p.x, p.z, tmpG), g = postGap(N, w.x, w.z, p.r);
-    if (g < 0 && worse(g, postGap(O, w.x, w.z, p.r))) return { text: '撞到柱子' };
+    if (g < 0 && worse(g, postGap(O, w.x, w.z, p.r))) return { text: p.name ?? '撞到柱子' };
   }
   if (!app.school) {
     // 樓的碰撞框與畫面使用同一組世界座標與朝向。
@@ -204,11 +204,15 @@ export function updateBus(dt) {
   // 第一次修只擋「FSD 正在設 drag 的時候」，FSD 剛開始、還沒設 drag 的那幾秒仍會被傾斜帶著轉，所以改成整段 FSD 都不看傾斜
   if (tilt.autoCal && (input.clutch > 0 || input.gas > 0 || input.brake > 0 || Math.abs(bus.v) > 0.05 || app.fsdRunning)) tilt.autoCal = false;   // 開始操作了：不再自動校正
   if (app.fsdRunning) { target = input.drag ?? 0; rate = 4; }
-  else if (tilt.active) {
+  else if (tilt.active && tilt.wait) {   // 暫停回來、還沒收到新的傾斜資料：方向盤慢慢回正；等太久（感應器沒在送）就先改用拖曳或鍵盤，收到資料時再接回
+    tilt.wait += dt; target = 0; rate = 1.6;
+    if (tilt.wait > 1.5) { tilt.wait = 0; tilt.active = false; tilt.needCal = true; }
+  } else if (tilt.active) {
     let t = angDiff(tilt.raw, tilt.zero) / SENS[app.sens];   // 手機轉到這個角度就打到底
     t = Math.abs(t) < 0.04 ? 0 : t;
     tilt.val += (clamp(t, -1, 1) - tilt.val) * Math.min(1, dt * 28);
-    target = tilt.val; rate = 14;
+    tilt.ease = Math.min(1, tilt.ease + dt * 2);   // 暫停回來後 0.5 秒內轉向速度從 1.6 漸增到 14，不會一下子甩方向盤
+    target = tilt.val; rate = 1.6 + 12.4 * tilt.ease;
   } else if (input.drag !== null) { target = input.drag; rate = 4; }
   else target = (input.right ? 1 : 0) - (input.left ? 1 : 0);
   bus.steerFrac += clamp(target - bus.steerFrac, -rate * dt, rate * dt);

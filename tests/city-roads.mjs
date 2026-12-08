@@ -7,7 +7,7 @@ const element = () => ({ dataset: {}, append() {} });
 globalThis.document = { getElementById: element, createElement: element };
 const { LEVELS } = await import('../js/levels.js');
 import { warp, unwarp, warpH, unwarpH } from '../js/config.js';
-import { HALVES, NODES, EDGES, BLOCKS, offRoad, laneCenter, laneFor, turnOf, routeHalves, junctionPath, rbExitNo, leftGuide, guideSide } from '../js/roadnet.js';
+import { HALVES, NODES, EDGES, BLOCKS, offRoad, laneCenter, laneFor, turnOf, routeHalves, junctionPath, rbExitNo, leftGuide, guideSide, solidLen } from '../js/roadnet.js';
 import { cityLane, locateCityLane, hillAccess } from '../js/city-lanes.js';
 import { restrictedLine, resetWheelTrace, checkWheelTrace } from '../js/road-markings.js';
 
@@ -120,6 +120,6 @@ for (const lane of [east, west]) {
   const p = lane.sample(lane.length * 0.5);
   assert.equal(locateCityLane(p.x, p.z, p.heading).lane.id, lane.id);
   assert(lane.changeAllowed(lane.length * 0.5));
-  assert(!lane.changeAllowed(lane.stop - 1));
+  assert.equal(lane.changeAllowed(lane.stop - 1), solidLen(lane.half) === 0);   // 只有分方向車道的進口最後一段雙白實線不能換道
 }
 console.log('ok')
