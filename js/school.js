@@ -1111,10 +1111,10 @@ const SPT = PIECES.south.reduce((m, p) => (p[1] < m[1] ? p : m)), NPT = PIECES.n
 export const SIGNS = [];   // 項目立牌：[x, z, 項目索引]（場地平面座標），順序同畫面上的編號；俯視圖的編號就畫在這裡
 const TARGET = [W(S.x0, S.z), [PARK.x0 + 2, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx, ALLEY.z], [GARAGE.x0 + 4, GZ], [RB_END[0], RB_END[1]], [SPT[0], SPT[1]], [XB1, GEAR.z0], [XB1, BRIDGE.z0], [XB1, LIGHT_Z], [XB2, RAMP.up0 + 9], [NPT[0], NPT[1]], [XA1, RAIL.stop], [XA1, XWALK.stop], [XA1, FINISH]];
 {
-  // 立牌位置（2026-12-07 使用者）：項目 1～5、7 照使用者在俯視圖上畫的位置；靠安全島的（1～4、8）離安全島邊 1.6 m、路邊的（5～7、9～11）離路面白線 2.0 m，
+  // 立牌位置（2026-12-07 使用者）：項目 1～5、7 照使用者在俯視圖上畫的位置；靠安全島的（1～4、8）離安全島邊 1.6 m、路邊的（5～7、9～11）離路面白線也是 1.6 m（2026-12-08 使用者：兩種距離統一 1.6 m，以前白線是 2.0），
   // 同一類距離要一樣（使用者：2、3、4 跟安全島、9、10、11 跟白線要一樣）。數字是用遊戲裡的緣石與白線量出來的，改場地後 checkSigns 會把差太多的記到 ISSUES。
   // 右彎、兩個左彎（索引 4、5、10）不顯示，沒有立牌
-  const LABEL = [[37.31, 29.79], [24.6, -21.8], [24.6, -42.95], [24.6, -68.35], null, null, [10.08, -83.1], [10.08, -13.0], [14.12, 21.95], [16.99, 59.0], null, [46.1, 95.7], [45.08, 66.04], [44.63, 52.95]];
+  const LABEL = [[37.31, 29.79], [24.6, -21.8], [24.6, -42.95], [24.6, -68.35], null, null, [10.48, -83.1], [10.48, -13.0], [14.48, 21.78], [16.99, 59.0], null, [45.7, 95.71], [44.68, 66.05], [44.23, 52.96]];
   // 項目牌：照真實場地，路邊立一支桿子掛項目名稱的牌子（2026-12-07 使用者：以前是浮在空中的看板，改成立牌）。
   // 牌面跟這一段車道垂直（面向開過來的車，兩面都有字），全部項目共用一張貼圖、牌面與桿子各併成一個網格。
   const shownK = ITEMS.map((_, k) => k).filter((k) => !NOSHOW.has(k)), BW = 256, BH = 64, cv = document.createElement('canvas');
@@ -1140,10 +1140,12 @@ const TARGET = [W(S.x0, S.z), [PARK.x0 + 2, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx,
 }
 // 立牌離安全島邊或路面白線的距離檢查（規則見上面 LABEL）：差超過 0.1 m 或站到柏油上就記到 ISSUES
 const SIGN_KIND = { 0: 'c', 1: 'c', 2: 'c', 3: 'c', 9: 'c' };
+export const SIGN_DIST = [];   // 每支立牌離安全島邊、白線的距離（測試與檢查用）
 function checkSigns() {
   const triD = (list, x, z) => { let m = Infinity; for (let i = 0; i < list.length; i += 9) for (let k = 0; k < 3; k++) { const a = (k + 1) % 3; m = Math.min(m, distSeg(x, z, [list[i + k * 3], list[i + k * 3 + 2], list[i + a * 3], list[i + a * 3 + 2]])); } return m; };
   for (const [x, z, k] of SIGNS) {
-    const c = SIGN_KIND[k] === 'c', d = c ? Math.min(...CURBSEGS.map((sg) => distSeg(x, z, sg))) : triD(WHITE, x, z), want = c ? 1.6 : 2.0;
+    const c = SIGN_KIND[k] === 'c', d = c ? Math.min(...CURBSEGS.map((sg) => distSeg(x, z, sg))) : triD(WHITE, x, z), want = 1.6;
+    SIGN_DIST.push({ k, item: ITEMS[k], curb: +Math.min(...CURBSEGS.map((sg) => distSeg(x, z, sg))).toFixed(2), white: +triD(WHITE, x, z).toFixed(2), asphalt: +triD(ASPHALT, x, z).toFixed(2) });
     if (Math.abs(d - want) > 0.1 || triD(ASPHALT, x, z) < 1) { ISSUES.push(`sign ${ITEMS[k]} ${d.toFixed(2)}`); console.warn('駕訓班：立牌位置', ITEMS[k], d.toFixed(2)); }
   }
 }
