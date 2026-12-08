@@ -47,7 +47,7 @@ export const DEPOT = (() => {
   const hw = n * bw / 2 + 1.5;                                              // 缺口半寬
   const xc = 40, z0 = ROAD_Z + ROAD.half;   // 放在街廓 (0,1) 靠西邊（離最近的紅綠燈路口 (1,1) 有 60 公尺以上，開出來不會馬上遇到紅綠燈；使用者）；z0：馬路邊（人行道緣）
   const zBack = z0 + D - 0.8;                                                // 車尾貼著後牆（留 0.8 公尺）
-  const d = { roadZ: ROAD_Z, bw, n, A, B, D, hw, xc, z0, gateHalf: 6, wallZ: z0 + 1.2, h: Math.PI, cx: xc, cz: zBack - 6 };   // cx, cz：停好時車身中心（12 公尺長）的位置（格子座標）
+  const d = { roadZ: ROAD_Z, bw, n, A, B, D, hw, xc, z0, gateHalf: 6, wallZ: z0 + 1.7, h: Math.PI, cx: xc, cz: zBack - 6 };   // cx, cz：停好時車身中心（12 公尺長）的位置（格子座標）
   // 總站是一個正正方方的長方形（使用者：不要被城市的彎曲推歪）：用一個固定的平移加旋轉把格子座標轉成世界座標，
   // 原點取在玩家停好時的車身中心（那裡跟 warp 完全一致，玩家出庫、入庫的判定才對得上），旋轉角取那一點格子 +z 方向在世界的朝向。
   // 要在 warp 之後才能算，所以第一次用到才算並記下來
@@ -66,6 +66,10 @@ export const DEPOT = (() => {
   d.w = (x, z) => { init(); const dx = x - d.xc, dz = z - d.z0, sa = Math.sin(th), ca = Math.cos(th); return [c0.x + dx * ca + dz * sa, c0.z - dx * sa + dz * ca]; };   // 格子 +x → 世界 (cos th, -sin th)，格子 +z → (sin th, cos th)
   d.box = { left: xc - d.gateHalf, right: xc + d.gateHalf, north: ROAD_Z + ROAD.median, south: ROAD_Z + ROAD.bounds[ROAD.n] };   // 黃網線：往東的三個車道（分隔島到外側車道線）
   d.island = [xc - d.gateHalf - 3, xc + d.gateHalf + 3];   // 分隔島在總站出入口斷開（往西的車左轉進站）
+  // 前牆前面的人行道（2026-12-08 使用者：以前牆跟馬路之間是一條柏油空隙，要接回人行道、可以兩人並行）：淨寬 1.5 m（牆面在 z0 + 1.5），
+  // 出入口那段跟停車場同高（柏油），兩側各 ramp 公尺斜坡（人行道色）接回人行道高度（使用者選）；斜坡與出入口都算路面，其他段壓上去算壓到路緣石
+  d.walkZ = d.wallZ - 0.2; d.ramp = 1.5;
+  d.onWalk = (lx, lz) => lz > z0 && lz < d.walkZ && Math.abs(lx - xc) > d.gateHalf + d.ramp && Math.abs(lx - xc) < hw + 0.4;   // 停車場座標（DEPOT.local）
   return d;
 })();
 // 圓角讓路緣往後退：離圓角起點 u 公尺的地方，路緣比直線的路邊多退了幾公尺（半徑 R）

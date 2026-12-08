@@ -92,7 +92,7 @@ function checkApproach(h) {
   const past = nose.some((p) => { const r = edgeOf(h, p); return r.lat >= inner + (box ? 0.52 : 0.3) - 0.3 && r.lat <= h.type.half - EDGE && r.e < (r.lat < frontIn ? STOP_LINE + 0.4 : limit); });
   if (red && past && !approach.past && !approach.red) { addPoints(-40, '紅燈越過停止線'); approach.red = true; }
   approach.past = past;
-  const inMoto = box && nose.some((p) => { const r = edgeOf(h, p); return r.lat >= motoSide(h, inner) + 0.2 && r.lat <= h.type.half - EDGE - 0.35 && r.e < limit && r.e > STOP_LINE + 0.75; });
+  const inMoto = box && nose.some((p) => { const r = edgeOf(h, p); return r.lat >= motoSide(h, inner) + 0.2 && r.lat <= h.type.half - 0.35 && r.e < limit && r.e > STOP_LINE + 0.75; });
   if (red && inMoto && !approach.inMoto && !approach.motoFined) { addPoints(-30, '紅燈駛入機車停等區'); approach.motoFined = true; }
   approach.inMoto = inMoto;
   if (e < 0 && e >= -4 && bus.v > 0.1 && !approach.ran) {

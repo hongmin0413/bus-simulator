@@ -128,7 +128,8 @@ function checkCurb(dt) {
   WHEELS.forEach(([lx, lz], k) => {
     const wx = bus.x + lx * fz + lz * fx, wz = bus.z - lx * fx + lz * fz, L = DEPOT.local(wx, wz);
     let on = false;
-    if (!(L[1] > DEPOT.wallZ + 0.2 && L[1] < DEPOT.z0 + DEPOT.D + 1.5 && Math.abs(L[0] - DEPOT.xc) < DEPOT.hw + 1.5) && !DEPOT.contains(wx, wz, 0.5)) { unwarp(wx, wz, tmp); on = offRoad(tmp.x, tmp.z) > 0; if (on) kind ??= solidKind(tmp.x, tmp.z); }
+    if (DEPOT.onWalk(L[0], L[1])) on = true;   // 總站前牆前面的人行道
+    else if (!(L[1] > DEPOT.wallZ + 0.2 && L[1] < DEPOT.z0 + DEPOT.D + 1.5 && Math.abs(L[0] - DEPOT.xc) < DEPOT.hw + 1.5) && !DEPOT.contains(wx, wz, 0.5)) { unwarp(wx, wz, tmp); on = offRoad(tmp.x, tmp.z) > 0; if (on) kind ??= solidKind(tmp.x, tmp.z); }
     if (on !== onCurb[k] && Math.abs(bus.v) > 0.3) { sfx.thump(on ? 0.22 : 0.15); if (on) bus.v *= 0.93; bus.impact = Math.max(bus.impact, on ? 1.6 : 1.15); }   // 爬上、掉下路緣：咚一聲，爬上去時被擋掉一點車速（車身抬高與傾斜見 syncBusMesh）
     onCurb[k] = on; any = any || on;
     wheelY[k] += clamp((on ? 0.2 : 0) - wheelY[k], -dt * (0.45 + Math.abs(bus.v) * 0.5), dt * (0.45 + Math.abs(bus.v) * 0.5));

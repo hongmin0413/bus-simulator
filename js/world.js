@@ -1,9 +1,10 @@
 // 場景、城市（道路、標線、街廓，路網在 roadnet.js）、紅綠燈與行人號誌、路線與站牌
 import * as THREE from '../lib/three.module.min.js';   // three 0.160.0 壓縮版（2026-12-04 換掉 1.2 MB 的未壓縮版，約 0.67 MB），直接放在版本庫裡，GitHub Pages 才載得到
 import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
-import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, turnOf, solidLen, phaseState, arrowOn, redLeftOf, walkLeftOf, walkWaitOf } from './roadnet.js';
+import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, turnOf, phaseState, arrowOn, redLeftOf, walkLeftOf, walkWaitOf } from './roadnet.js';
 import { app } from './state.js';
-import { buildMarkings, ARROW_TAIL } from './markings.js';
+import { buildMarkings, stopLayout, CURB_COLOR } from './markings.js';
+import { LEVELS } from './levels.js';
 
 export { THREE };
 
@@ -450,17 +451,34 @@ function slab(shape) {
   g.translate(0, 0.2, 0);
   return g;
 }
-// 總站所在街廓：沿北環大道的路緣挖一個長方形缺口（四個角裡靠馬路的兩個照 warp，裡面兩個照總站自己的長方形座標）
+// 總站所在街廓：沿北環大道的路緣挖一個缺口。前牆前面留人行道（到牆面 walkZ），只在出入口（含兩側斜坡）挖到馬路邊，那裡由 depotDriveway 補上；
+// 馬路邊的兩點照 warp（前面那段路緣要跟著路彎），其他照總站自己的長方形座標（跟牆、斜坡同一套；兩套在馬路邊只差 4 cm）
 function depotNotch(pts) {
-  const { xc, hw, z0, D } = DEPOT, xa = xc - hw, xb = xc + hw;
+  const { xc, hw, z0, D, walkZ } = DEPOT, xa = xc - hw, xb = xc + hw, g = DEPOT.gateHalf + DEPOT.ramp;
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i], q = pts[(i + 1) % pts.length];
     if (Math.abs(p[1] - z0) < 0.05 && Math.abs(q[1] - z0) < 0.05 && p[0] < xa && q[0] > xb) {
-      const notch = [[xa, z0], [xa, z0 + D], [xb, z0 + D], [xb, z0]].map(([x, z], k) => { if (k === 0 || k === 3) return [x, z]; const w = DEPOT.w(x, z), a = [w[0], w[1]]; a.world = true; return a; });
+      const notch = [[xc - g, z0], [xc - g, walkZ], [xa, walkZ], [xa, z0 + D], [xb, z0 + D], [xb, walkZ], [xc + g, walkZ], [xc + g, z0]].map(([x, z], k) => { if (k === 0 || k === 7) return [x, z]; const w = DEPOT.w(x, z), a = [w[0], w[1]]; a.world = true; return a; });
       return [...pts.slice(0, i + 1), ...notch, ...pts.slice(i + 1)];
     }
   }
   throw Error('總站缺口找不到北環大道的路緣');
+}
+// 總站出入口：中間跟停車場同高（就是底下的柏油面，不另外做），兩側斜坡 ramp 公尺內從 0 升到人行道的 20 cm，人行道色，併進分隔島那批頂點色網格（不多一次繪製）。
+// 馬路邊的點照 warp、靠停車場的點照 DEPOT.w，跟 depotNotch 的缺口頂點同一套，接縫才不會露出縫
+function depotDriveway() {
+  const { xc, z0, walkZ, gateHalf: gx, ramp } = DEPOT;
+  const P = (x, y, z) => { if (z === z0) { const w = warp(xc + x, z0); return [w.x, y, w.z]; } const w = DEPOT.w(xc + x, z); return [w[0], y, w[1]]; }, pos = [];
+  const quad = (a, b, c, d) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+  for (const [x0, x1, h0, h1] of [[-gx - ramp, -gx, 0.2, 0], [gx, gx + ramp, 0, 0.2]]) {
+    quad(P(x0, h0, z0), P(x0, h0, walkZ), P(x1, h1, walkZ), P(x1, h1, z0));   // 頂面
+    quad(P(x0, 0, z0), P(x0, h0, z0), P(x1, h1, z0), P(x1, 0, z0));            // 靠馬路的緣石面
+    quad(P(x1, 0, walkZ), P(x1, h1, walkZ), P(x0, h0, walkZ), P(x0, 0, walkZ));   // 靠停車場那面
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
 }
 // 兩個有朝向的長方形（中心 cx, cz、長軸方向 ux, uz、半長 hl、半寬 hw）有沒有重疊（分離軸），margin 是至少要留的間隔
 function rectsOverlap(a, b, margin) {
@@ -473,9 +491,8 @@ function rectsOverlap(a, b, margin) {
   return true;
 }
 const rectCorners = (r) => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => [r.cx + r.ux * r.hl * a - r.uz * r.hw * b, r.cz + r.uz * r.hl * a + r.ux * r.hw * b]);
-// 邊線在公車停靠區那一段（每 4 公尺一小段）：buildRoute 把停靠區範圍內的藏起來
-const edgePieces = [], ZERO = new THREE.Matrix4().makeScale(0, 0, 0), bayHidden = [];
-let whiteMesh = null;
+// 各關公車站的位置（markings.js）：標線要在站前後畫紅線，所以在畫標線前先算好；setRouteLines 照這個擺站牌與停靠區
+const STOP_LAYOUT = stopLayout(LEVELS);
 {
   const asphalt = new THREE.Mesh(new THREE.PlaneGeometry(WORLD + 200, WORLD + 200), lambert(0x3b3e44));
   asphalt.rotation.x = -Math.PI / 2;
@@ -575,7 +592,7 @@ let whiteMesh = null;
   // 2026-12-07 使用者：整條鋪草皮像草地；改成一整條平頂綠色方塊的樹籬也不像，要真實一點
   // 2026-12-07 使用者：草叢太多，部分地方要換成照片那種窄分隔島（高雄，寬約 0.8 公尺、沒有草叢）；選中山路、建國路改窄（TYPES.N），
   // 北環大道、南興大道、斜向大道維持寬島種植栽；每個鼻端都漆黃底黑斜紋、立黃黑桿加菱形反光牌
-  const medianParts = [], BUSH_GREENS = [0x3c6630, 0x467536, 0x335a29, 0x55803d, 0x3f6e3a].map((c) => new THREE.Color(c));
+  const medianParts = [[depotDriveway(), new THREE.Color(0xa3a39c)]], BUSH_GREENS = [0x3c6630, 0x467536, 0x335a29, 0x55803d, 0x3f6e3a].map((c) => new THREE.Color(c));
   const NOSE_PAINT = 8;
   for (const isl of ISLANDS) {
     medianParts.push([slab(new THREE.Shape(warpPoly(isl.poly))), MEDIAN_CONCRETE]);
@@ -648,14 +665,14 @@ let whiteMesh = null;
   // ── 標線（線段在 markings.js，道路平面座標；這裡擺到世界座標）──
   const yellow = [], white = [], icons = [], fillPos = [], words = [];
   {
-    const M = buildMarkings(), idx = [];
+    const M = buildMarkings(STOP_LAYOUT.phys);
     for (const w of M.words) { const p = warp(w.x, w.z); words.push({ x: p.x, y: 0.035, z: p.z, sx: w.wid, sz: w.len, ry: warpH(w.x, w.z, w.h) + Math.PI }); }   // 禁行機車字樣
     for (const f of M.fills) for (const [x, z] of f.pts) { const p = warp(x, z); fillPos.push(p.x, 0.031, p.z); }   // 指向線的實心三角形
-    for (const q of M.white) { idx.push(white.length); seg(white, q.ax, q.az, q.bx, q.bz, q.wid); }
-    idx.push(white.length);
+    for (const q of M.white) seg(white, q.ax, q.az, q.bx, q.bz, q.wid);
     for (const q of M.yellow) seg(yellow, q.ax, q.az, q.bx, q.bz, q.wid);
+    // 紅色路緣線跟黃線放在同一批（實例顏色分開），不多一次繪製
+    for (const q of M.red) { const k = yellow.length; seg(yellow, q.ax, q.az, q.bx, q.bz, q.wid); for (let i = k; i < yellow.length; i++) yellow[i].c = CURB_COLOR.red; }
     for (const c of M.icons) { const p = warp(c.x, c.z); icons.push({ x: p.x, y: 0.035, z: p.z, sx: 0.9, sz: 2.5, ry: warpH(c.x, c.z, c.h) + Math.PI }); }
-    for (const p of M.edgePieces) edgePieces.push({ h: p.h, a: p.a, b: p.b, k0: idx[p.k0], k1: idx[p.k1] });   // 公車站停靠區要藏的邊線：換成畫出來的小段編號
   }
   const markMat = (color, extra) => basic(color, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...extra });
   {   // 總站車位維持七格，前牆中央留出共用出入口。
@@ -728,8 +745,9 @@ let whiteMesh = null;
     }
     scene.add(title);
   }
-  instanced(FLAT, markMat(0xe0b020), yellow);
-  whiteMesh = instanced(FLAT, markMat(0xdddddd), white, true);
+  for (const it of yellow) it.c ??= CURB_COLOR.yellow;   // 黃線、紅線同一個材質（白色乘上實例顏色）
+  instanced(FLAT, markMat(0xffffff), yellow);
+  instanced(FLAT, markMat(0xdddddd), white, true);
   // 機車停等區裡的機車圖案：照交通部標線規定的圖樣（使用者給的圖）：寬 90 公分、長 250 公分，騎士俯視——安全帽（有面罩）、身體、斜的雙臂握龍頭，下面是座墊圓與兩條斜腿、中間一條直的車身；
   // 座標是照規定圖量出來的像素（圖上 1 公分約 1.11 像素），左半邊畫好後左右鏡射
   // 路面貼圖標記（指向線、機車停等區圖案、禁行機車字）畫在同一張貼圖、併成一個網格，全城一次繪製（2026-12-07 效能：原本三個網格各畫一次）
@@ -1048,10 +1066,10 @@ const shelterGeo = boxGeo([
   [0.45, 0.1, 3, -0.4, 0.7, 0, 0x7a5a3a], [0.1, 2.15, 0.1, 0.6, 1.075, 3.2, 0x59636e],
 ].map((p) => { p[3] += SHELTER_X; return p; }));
 const glassMat = lambert(0x9fc4dd, { transparent: true, opacity: 0.6 });
-// 公車停靠區標線（2026-12-03 使用者）：靠人行道那邊不畫（那一段的路面邊線也藏起來，見 setBayGaps），其餘三邊白實線圍起來，前後兩條橫線接到原本的路面邊線，中間寫「公車停靠區」。
+// 公車停靠區標線（2026-12-03 使用者）：靠人行道那邊不畫（停靠區前後都是紅色路緣線，見 markings.js curbRuns），其餘三邊白實線圍起來，前後兩條橫線畫到紅線，中間寫「公車停靠區」。
 // 整塊畫在一張貼圖上、一個平面（每站只多一次繪製）。區域座標：+z 行駛方向、+x 車道那一側。停靠區中心離路緣 1.98（車道中心再往路緣 0.17，車道側的白線才不會壓到白虛線車道線，使用者），
-// 車道側白線外緣離路緣 3.73（車道線在 3.83～3.97），路面邊線在 x = BAY_EDGE
-const BAY_SHIFT = 0.17, BAY_X0 = -1.75, BAY_X1 = 1.75, BAY_W = BAY_X1 - BAY_X0, BAY_EDGE = -(1.75 - BAY_SHIFT);
+// 車道側白線外緣離路緣 3.73（車道線在 3.83～3.97），靠路緣那邊到 x = BAY_X0（離路緣 0.23，蓋到紅線內緣 0.25）
+const BAY_SHIFT = 0.17, BAY_X0 = -1.75, BAY_X1 = 1.75, BAY_W = BAY_X1 - BAY_X0;
 const bayGeo0 = new THREE.PlaneGeometry(BAY_W, BAY_L, 1, 12).rotateX(-Math.PI / 2).rotateY(Math.PI).translate((BAY_X0 + BAY_X1) / 2, 0.04, 0);   // 轉 180 度：貼圖上方朝行駛方向、貼圖左邊是車道那一側
 // 每一站複製一份，頂點照道路平面座標沿著停靠的半邊一個一個 warp 過去（跟路面標線一樣跟著路彎）
 function bayGeoAt(st, grp) {
@@ -1066,8 +1084,8 @@ function bayGeoAt(st, grp) {
 const bayMat = basic(0xffffff, { map: canvasTex(128, Math.round(128 * BAY_L / BAY_W), (g) => {
   const W = 128, H = Math.round(128 * BAY_L / BAY_W), k = W / BAY_W, lw = 0.15 * k;
   g.fillStyle = '#e2e2e2';
-  const xe = (BAY_X1 - BAY_EDGE + 0.06) * k;   // 路面邊線外緣在貼圖上的位置
-  g.fillRect(0, 0, lw, H); g.fillRect(0, 0, xe, lw); g.fillRect(0, H - lw, xe, lw);   // 車道側的長邊、前後兩條橫線（右邊靠人行道不畫，橫線畫到路面邊線為止）
+  const xe = W;   // 橫線畫到貼圖邊（接上紅色路緣線）
+  g.fillRect(0, 0, lw, H); g.fillRect(0, 0, xe, lw); g.fillRect(0, H - lw, xe, lw);   // 車道側的長邊、前後兩條橫線（右邊靠人行道不畫，是紅線）
   g.font = 'bold 96px "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   const chars = [...'公車停靠區'], step = (H - 4 * lw) / chars.length;   // 路面文字由遠到近排：第一個字在最遠（貼圖最上面），駕駛由上往下讀（2026-12-03 使用者：原本的字序不對），字本身拉長
   chars.forEach((c, i) => { g.save(); g.translate((lw + xe - 0.12 * k) / 2, 2 * lw + step * (i + 0.5)); g.scale(0.6, step / 104); g.fillText(c, 0, 4); g.restore(); });
@@ -1136,31 +1154,6 @@ export const updateFigs = (s) => s.figMesh.geometry.setDrawRange(0, s.figCum[Mat
 
 // level: js/levels.js 的一筆關卡設定。route.halves：依序經過的半邊（js/roadnet.js 的 routeHalves），換關卡時換掉
 export const route = { halves: [], via: [] };
-let patchMesh = null;   // 停靠區前後被切到一半的邊線小段：剩下沒被藏的那一截另外畫
-// 站的位置寫在道路中心線附近，吸到路線上往後最近的那個半邊（同一條路來回都經過時取路線上先到的）；停靠區前後都要離路口一段距離
-const LEAVE = 25;   // 公車出站換一次車道大約要的距離（約 30 km/h、3 秒）
-function snapStops(level, halves) {
-  let fromLeg = 0;
-  return level.stops.map(([px, pz], idx) => {
-    let best = null;
-    const q = {};
-    for (let leg = fromLeg; leg < halves.length; leg++) {
-      const h = halves[leg];
-      h.project(px, pz, -1, q);
-      if (q.s < h.sIn || q.s > h.sOut || q.lat < -h.type.half - 2 || q.lat > h.type.half + 2) continue;
-      const d = Math.abs(q.lat - h.type.half / 2);
-      if (!best || d < best.d - 0.5) best = { leg, h, s: q.s, d };
-    }
-    if (!best) throw Error(`站 ${level.names[idx]} 不在路線上：${px},${pz}`);
-    fromLeg = best.leg;
-    const h = best.h;
-    // 同一段路開到底要左轉的：停靠區前緣到雙白實線之間至少留 LEAVE 公尺白虛線，出站後換一條車道進左轉車道（#11 追蹤項 13、14）
-    // 有指向線的路口（號誌、兩線以上）：停靠區前緣離指向線至少 3 m，不要黏在一起（#11 追蹤項 02，文化中心）
-    const arrows = h.to.signal && h.type.n >= 2;
-    const left = halves[best.leg + 1] && turnOf(h, halves[best.leg + 1]) === 'L', far = left ? h.stopS(false) - solidLen(h) - LEAVE : h.stopS(false) - (arrows ? ARROW_TAIL + 3 : 10);
-    return { leg: best.leg, h, s: Math.max(h.sIn + STOP_LINE + BAY_L / 2 + 4, Math.min(far - BAY_L / 2, best.s)) };
-  });
-}
 // 各關的路線號碼（第幾關，同公車路線牌）與各站位置：站牌上寫會停這一站的路線（2026-12-07 使用者：至少要寫正在開的這一路，其他關停同一個位置的也要寫）
 const lineSpots = [];
 // 候車的人：幾種人群共用頂點資料，每站一個 BufferGeometry 包同一組 attribute（GPU 上只有一份），人數各自用 drawRange 控制。這些包裝不可 dispose（會把共用的 GPU 資料一起刪掉），實體站本來就常駐
@@ -1180,23 +1173,11 @@ function crowdGeo(k) {
   const view = (g) => { const v = new THREE.BufferGeometry(); for (const n in g.attributes) v.setAttribute(n, g.attributes[n]); v.boundingSphere = g.boundingSphere; return v; };
   return CROWDS[k].map(([g, c]) => [view(g), c]);
 }
-// 實體站：同一個半邊、停靠區中心相距 30 m 內的各關站合成一站（對向同名站在另一個半邊，不會併在一起），位置取最上游的那個（各關的下游限制都滿足）
-export function setRouteLines(levels) {
-  levels.forEach((L, i) => {
-    if (L.school || !L.via) return;
-    const ls = { L, no: String(i + 1), spots: snapStops(L, routeHalves(L.via)) };
-    ls.spots.forEach((sp, idx) => {
-      let p = PHYS.find((q) => q.half === sp.h && Math.abs(q.s - sp.s) < 30);
-      if (!p) PHYS.push(p = { half: sp.h, s: sp.s, name: L.names[idx], lines: [] });
-      else if (p.name !== L.names[idx]) console.warn(`實體站同位置不同名：${p.name}／${L.names[idx]}`);
-      p.s = Math.min(p.s, sp.s);
-      if (!p.lines.includes(ls.no)) p.lines.push(ls.no);
-      sp.phys = p;
-    });
-    lineSpots.push(ls);
-  });
+// 實體站（位置在 markings.js stopLayout 算好）：同一個半邊、停靠區中心相距 30 m 內的各關站合成一站
+export function setRouteLines() {
+  PHYS.push(...STOP_LAYOUT.phys);
+  lineSpots.push(...STOP_LAYOUT.lines);
   PHYS.forEach(buildStop);
-  setBayGaps(PHYS);
 }
 function buildStop(st, k) {
   const h = st.half, lane = h.type.n - 1, lat = h.type.lanes[lane] + BAY_SHIFT;   // 停靠位置：外側車道中心再往路緣 0.17，車身右側離路緣約 0.7 公尺
@@ -1230,24 +1211,6 @@ export function buildRoute(level) {
     stops.push(st);
     updateFigs(st);
   });
-}
-// 有公車站的地方：路面邊線在停靠區那一段藏起來（換關卡時先全部還原）；被切到一半的小段，剩下的那截另外畫
-function setBayGaps(list) {
-  if (!whiteMesh) return;
-  for (const [k, m] of bayHidden) whiteMesh.setMatrixAt(k, m);
-  bayHidden.length = 0;
-  if (patchMesh) { scene.remove(patchMesh); patchMesh.dispose(); cityObjs.splice(cityObjs.indexOf(patchMesh), 1); patchMesh = null; }
-  const patch = [], ue = BAY_L / 2 - 0.15;   // 藏起來的那段比停靠區短一個線寬：邊線伸進停靠區前後橫線的寬度裡，兩條線直角接起來（使用者）
-  for (const st of list) {
-    const a = st.s - ue, b = st.s + ue, lat = st.half.type.half - EDGE;
-    for (const p of edgePieces) {
-      if (p.h !== st.half || p.b <= a || p.a >= b) continue;
-      for (let k = p.k0; k < p.k1; k++) { const m = new THREE.Matrix4(); whiteMesh.getMatrixAt(k, m); bayHidden.push([k, m]); whiteMesh.setMatrixAt(k, ZERO); }
-      for (const [s0, s1] of [[p.a, Math.min(p.b, a)], [Math.max(p.a, b), p.b]]) if (s1 - s0 > 0.02) { const P = st.half.P(s0, lat), Q = st.half.P(s1, lat); seg(patch, P.x, P.z, Q.x, Q.z, 0.12); }
-    }
-  }
-  whiteMesh.instanceMatrix.needsUpdate = true;
-  if (patch.length) { patchMesh = instancedOne(FLAT, whiteMesh.material, patch); cityObjs.push(patchMesh); }
 }
 // 下一站的指示光柱
 export const beam = new THREE.Mesh(

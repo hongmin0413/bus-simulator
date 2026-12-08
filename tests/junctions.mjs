@@ -11,9 +11,13 @@
 // 9. 禁行機車字樣：在路面上，不能壓到車道線、斑馬線、停止線、停等區、待轉區、分隔島、指向線
 // 6d. 停止線（含機車停等區框線、讓路線）含線寬的四個角不能在人行道、分隔島上，也不能伸進對向車道
 import assert from 'node:assert/strict';
-import { XWALK, MOTO_BOX, EDGE, STOP_LINE } from '../js/config.js';
-import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide } from '../js/roadnet.js';
-import { buildMarkings } from '../js/markings.js';
+import { XWALK, MOTO_BOX, EDGE, STOP_LINE, BAY_L, DEPOT } from '../js/config.js';
+import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide, mainApproach } from '../js/roadnet.js';
+import { buildMarkings, stopLayout } from '../js/markings.js';
+// 關卡模組載入時會建立選單；這裡只要站的位置（公車站前後的紅線）
+const element = () => ({ dataset: {}, append() {} });
+globalThis.document = { getElementById: element, createElement: element };
+const { LEVELS } = await import('../js/levels.js');
 
 const nm = (n) => `(${n.x.toFixed(0)},${n.z.toFixed(0)})`;
 const issues = [];
@@ -68,7 +72,7 @@ BLOCKS.forEach((b, k) => {
   }
 });
 // ── 標線 ──
-const M = buildMarkings(), segs = [...M.white.map((q) => ({ ...q, c: '白' })), ...M.yellow.map((q) => ({ ...q, c: '黃' }))];
+const STOPS = stopLayout(LEVELS).phys, M = buildMarkings(STOPS), segs = [...M.white.map((q) => ({ ...q, c: '白' })), ...M.yellow.map((q) => ({ ...q, c: '黃' })), ...M.red.map((q) => ({ ...q, c: '紅' }))];
 const pt = (x, z) => `(${x.toFixed(0)},${z.toFixed(0)})`;
 // 6a. 孤立短線段：同顏色同種類、端點相接（0.15 m 內）的連成一條，總長不到 3 m 就是殘段
 {
@@ -148,23 +152,15 @@ const pt = (x, z) => `(${x.toFixed(0)},${z.toFixed(0)})`;
   }
   if (!n) issues.push('大道沒有禁行機車字樣');
 }
-// 6c. 白色邊線斷掉：沿每個街廓的路緣每 1 m 取一點，往路面退 EDGE，附近 0.35 m 內要有白線
+// 6c. 路緣標線斷掉：沿每個街廓的路緣每 1 m 取一點，往路面退 EDGE，附近 0.35 m 內要有白色路面邊線或紅、黃路緣線（路口、斑馬線也不斷，使用者；只有停靠區、總站黃網線不畫）
 {
   const grid = new Map(), G = 8;
-  for (const q of M.white) { const x0 = Math.floor(Math.min(q.ax, q.bx) / G) - 1, x1 = Math.floor(Math.max(q.ax, q.bx) / G) + 1, z0 = Math.floor(Math.min(q.az, q.bz) / G) - 1, z1 = Math.floor(Math.max(q.az, q.bz) / G) + 1; for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const k = x + ',' + z; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(q); } }
+  for (const q of segs.filter((q) => q.c === '白' || ['edge', 'corner', 'ring'].includes(q.tag))) { const x0 = Math.floor(Math.min(q.ax, q.bx) / G) - 1, x1 = Math.floor(Math.max(q.ax, q.bx) / G) + 1, z0 = Math.floor(Math.min(q.az, q.bz) / G) - 1, z1 = Math.floor(Math.max(q.az, q.bz) / G) + 1; for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const k = x + ',' + z; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(q); } }
   const near = (x, z) => { for (const q of grid.get(Math.floor(x / G) + ',' + Math.floor(z / G)) ?? []) { const dx = q.bx - q.ax, dz = q.bz - q.az, l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - q.ax) * dx + (z - q.az) * dz) / l2)); if (Math.hypot(q.ax + dx * t - x, q.az + dz * t - z) < 0.35 + q.wid / 2) return true; } return false; };
   const out = {};
-  const cornerReach = (n) => n.cornerReach ??= Math.max(n.radius, ...n.corners.map((c) => Math.max(c.tTA ?? 0, c.tTB ?? 0, c.tA ?? 0, c.tB ?? 0)));
   const exempt = (x, z) => {
-    for (const n of NODES) if (n.signal && !n.rb && Math.hypot(x - n.x, z - n.z) < cornerReach(n) + 1) return true;   // 號誌路口裡面的街角（到圓弧切點）不畫邊線
-    for (const h of HALVES) {
-      const a = h.to.xwalk ? h.stopS(true) - 0.3 : null, b = h.from.xwalk ? h.sIn + STOP_LINE + 0.3 : null;   // 有斑馬線的（號誌路口、圓環）
-      if (a === null && b === null) continue;
-      h.project(x, z, -1, out);
-      if (out.lat < -(curbLat(h.rev, h.len - out.s) + 1) || out.lat > curbLat(h, out.s) + 1) continue;
-      if (a !== null && out.s > a && out.s < h.sOut - XWALK + 0.3) return true;   // 停止線到斑馬線靠路口那一緣（停等區、斑馬線）；再往裡面（圓環）要接到街角邊線
-      if (b !== null && out.s > h.sIn + XWALK - 0.3 && out.s < b) return true;   // 出路口那邊的斑馬線
-    }
+    for (const st of STOPS) { st.half.project(x, z, -1, out); if (Math.abs(out.s - st.s) < BAY_L / 2 && out.lat > 0 && out.lat < st.half.type.half + 1) return true; }   // 公車停靠區那一段不畫路緣線
+    if (x > DEPOT.box.left && x < DEPOT.box.right && z > DEPOT.box.north - 1 && z < DEPOT.box.south + 1) return true;   // 總站出入口黃網線
     return false;
   };
   BLOCKS.forEach((blk) => {
@@ -187,12 +183,27 @@ const pt = (x, z) => `(${x.toFixed(0)},${z.toFixed(0)})`;
     flush();
   });
 }
+// 6c2. 路緣標線一路穿過斑馬線：斑馬線白條（含線寬）跟路緣標線（含線寬）至少要空 0.05 m，不能疊在一起
+{
+  const curb = segs.filter((q) => ['edge', 'corner', 'ring'].includes(q.tag)), stripes = segs.filter((q) => q.tag === 'xwalk');
+  const sd = (p, q) => { const dx = q.bx - q.ax, dz = q.bz - q.az, l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((p[0] - q.ax) * dx + (p[1] - q.az) * dz) / l2)); return Math.hypot(q.ax + dx * t - p[0], q.az + dz * t - p[1]); };
+  const segDist = (a, b) => { const steps = 8; let m = 1e9; for (let k = 0; k <= steps; k++) { m = Math.min(m, sd([a.ax + (a.bx - a.ax) * k / steps, a.az + (a.bz - a.az) * k / steps], b), sd([b.ax + (b.bx - b.ax) * k / steps, b.az + (b.bz - b.az) * k / steps], a)); } return m; };
+  const seen = new Set();
+  for (const s of stripes) for (const c of curb) {
+    if (Math.min(s.ax, s.bx) > Math.max(c.ax, c.bx) + 2 || Math.max(s.ax, s.bx) < Math.min(c.ax, c.bx) - 2 || Math.min(s.az, s.bz) > Math.max(c.az, c.bz) + 2 || Math.max(s.az, s.bz) < Math.min(c.az, c.bz) - 2) continue;
+    const g = segDist(s, c) - s.wid / 2 - c.wid / 2;
+    if (g < 0.05) { const k = pt(s.ax, s.az); if (!seen.has(k)) { seen.add(k); issues.push(`斑馬線壓到路緣標線 ${c.c} 在 ${k} 空 ${g.toFixed(2)} m`); } }
+  }
+}
 // 6d. 停止線不得超出適用路面（#11 追蹤項 12）：停止線、機車停等區框線、讓路線的四個角（含線寬）都要在路面上，
 //     而且不能伸進對向車道（四個角投影到停止線所屬半邊的反向半邊，落在它的車道範圍內就算；左轉延伸車道照它實際範圍）
 {
   const out = {}, seen = new Set();
   const inLanes = (r, s, lat) => lat > r.type.bounds[0] + 0.05 && lat < curbLat(r, s) || (r.ext && s > r.ext.s0 && s < r.stopS(false) && lat > r.ext.lo + 0.05 && lat < r.ext.hi);
   for (const h of HALVES) h.stopSegs = [];
+  // 路緣標線（白邊線、紅黃線）：停止線路緣那端要接上（2026-12-08 使用者：停止線要跟紅線、黃線、白線接在一起）
+  const curbSegs = segs.filter((q) => ['edge', 'corner', 'ring'].includes(q.tag));
+  const nearCurb = (x, z) => { let best = null; for (const q of curbSegs) { if (Math.min(q.ax, q.bx) > x + 2 || Math.max(q.ax, q.bx) < x - 2 || Math.min(q.az, q.bz) > z + 2 || Math.max(q.az, q.bz) < z - 2) continue; const dx = q.bx - q.ax, dz = q.bz - q.az, l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - q.ax) * dx + (z - q.az) * dz) / l2)), d = Math.hypot(q.ax + dx * t - x, q.az + dz * t - z); if (!best || d < best.d) best = { d, q }; } return best; };
   for (const q of segs) {
     if (q.tag !== 'stop') continue;
     const mx = (q.ax + q.bx) / 2, mz = (q.az + q.bz) / 2;
@@ -202,10 +213,25 @@ const pt = (x, z) => `(${x.toFixed(0)},${z.toFixed(0)})`;
     for (const [x, z] of [[q.ax + nx, q.az + nz], [q.ax - nx, q.az - nz], [q.bx + nx, q.bz + nz], [q.bx - nx, q.bz - nz]]) {
       let bad = offRoad(x, z) > 0.05 ? '人行道或分隔島' : null;
       // 不能超出標線：路緣那端（橫向在外半）離路緣至少 0.33（接到白色路面邊線），分隔島那端至少 0.14（接到黃線中心）（2026-12-08 使用者要求全圖檢查不規則路段與巷道）
-      if (!bad && own && q.tag === 'stop' && q.wid >= 0.4) { own.project(x, z, -1, out); const need = out.lat > own.type.half / 2 ? 0.33 : 0.14; if (-offRoad(x, z) < need) bad = out.lat > own.type.half / 2 ? '路面邊線外' : '分隔島黃線外'; }
+      // 紅、黃線離路緣近（中心 0.2），停止線接到它的中心：至少 0.19
+      if (!bad && own && q.tag === 'stop' && q.wid >= 0.4) { own.project(x, z, -1, out); const outer = out.lat > own.type.half / 2, nc = outer && nearCurb(x, z), need = outer ? (nc && nc.d < 0.8 && nc.q.c !== '白' ? 0.19 : 0.33) : 0.14; if (-offRoad(x, z) < need) bad = outer ? '路面邊線外' : '分隔島黃線外'; }
       if (!bad && own) { const r = own.rev; r.project(x, z, -1, out); if (out.s > r.sIn - 1 && out.s < r.sOut && inLanes(r, out.s, out.lat)) bad = '對向車道'; }
       if (bad) { const key = pt(x, z); if (!seen.has(key)) { seen.add(key); issues.push(`停止線伸進${bad} ${q.c}${q.tag} ${pt(x, z)}`); } }
     }
+  }
+}
+// 6d2. 停止線路緣那端要碰到路緣標線（2026-12-08 使用者：停止線要跟紅線、黃線、白線接在一起）
+{
+  const curbSegs = segs.filter((q) => ['edge', 'corner', 'ring'].includes(q.tag));
+  const dist = (x, z, q) => { const dx = q.bx - q.ax, dz = q.bz - q.az, l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - q.ax) * dx + (z - q.az) * dz) / l2)); return Math.hypot(q.ax + dx * t - x, q.az + dz * t - z); };
+  const out = {};
+  for (const h of HALVES) {
+    if (h.to.rb || mainApproach(h) || !h.to.signal && h.to.arms.length < 3) continue;
+    const s = h.box ? h.sOut - STOP_LINE - 0.2 : h.stopS(false);
+    const end = segs.filter((q) => q.tag === 'stop' && q.wid >= 0.4).map((q) => { let best = null; for (const [x, z] of [[q.ax, q.az], [q.bx, q.bz]]) { h.project(x, z, -1, out); if (Math.abs(out.s - s) < 0.5 && out.lat > h.type.half / 2 && out.lat < h.type.half + 15 && (!best || out.lat > best.lat)) { const dx = q.bx - q.ax, dz = q.bz - q.az, L = Math.hypot(dx, dz) || 1, nx = -dz / L * q.wid / 2, nz = dx / L * q.wid / 2; best = { x, z, lat: out.lat, cs: [[x + nx, z + nz], [x - nx, z - nz]] }; } } return best; }).filter(Boolean).sort((a, b) => b.lat - a.lat)[0];
+    if (!end) continue;
+    const near = curbSegs.filter((q) => Math.abs(q.ax - end.x) < 6 && Math.abs(q.az - end.z) < 6 || Math.abs(q.bx - end.x) < 6 && Math.abs(q.bz - end.z) < 6).map((q) => Math.min(...end.cs.map(([x, z]) => dist(x, z, q))) - q.wid / 2);   // 停止線兩個角有一個碰到就算接上（彎曲的路緣另一角會離開一點）
+    if (!near.length || Math.min(...near) > 0.1) issues.push(`停止線沒接到路緣標線 ${h.edge.code} 在 ${pt(end.x, end.z)} 差 ${near.length ? Math.min(...near).toFixed(2) : '?'} m`);
   }
 }
 // 6e. 線頭超出：要接到別條線就停的線（車道線、中線、待轉區線接停止線；停止線接街角邊線、路面邊線），端點不能穿過那條線再多出一截
