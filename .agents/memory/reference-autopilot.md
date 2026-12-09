@@ -67,3 +67,4 @@ for (const st of ['runS','runPark','runAlley','runGarage','runSouthGear','runFin
 ## 最佳紀錄
 - 整趟曾由遊戲 FSD 接管即歸 FSD，解除後仍保留標記，重開或換關才清除。新版紀錄用關卡識別碼與駕駛模式儲存；載入時清除舊版共用紀錄。
 - 關卡的 `fsdEnabled` 同時控制 FSD 按鈕與選關、結算的 FSD 最佳紀錄，目前只有駕訓班啟用。
+- `sbR` 0.3（2026-12-09）：出庫後的進彎前段與南端右彎整段往車子右邊挪，右彎後 3 m 開始、8 m 內收回。使用者嫌左前輪太靠左白線。左前離線 0.40、右後 0.35；0.4 會讓右後只剩 0.27，進彎前方向盤也會急打。量各輪離線距離用 scratchpad 的 measure-south.js（包 `ap.hud` 每格記錄）。

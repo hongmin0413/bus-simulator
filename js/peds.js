@@ -5,6 +5,7 @@ import { THREE, scene, lambert, walkLeftFor, boxGeo } from './world.js';
 import { bg, bus, app } from './state.js';
 import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, carBody, roadBody } from './traffic.js';
 import { SHAPES, busShape, body, gap } from './collide.js';
+import { CullGroup } from './cull.js';
 
 export const peds = [];   // { x, z, walking, ... }（道路平面座標）；walking = 正在馬路上
 const ARMS = NODES.filter((n) => n.xwalk).flatMap((n) => n.arms);   // 有斑馬線的路臂（號誌路口、圓環每條路臂都有）
@@ -13,11 +14,36 @@ let range = 220;   // 離公車超過這麼遠的行人原地不動（跟車流�
 const COLORS = [0xe57373, 0x64b5f6, 0xffd54f, 0x81c784, 0xba68c8, 0xff8a65, 0x4dd0e1, 0xf06292, 0xeeeeee, 0x455a64];
 const SKINS = [0xf1c9a5, 0xe0b48f, 0xc98f6a, 0x9d6b47], HAIRS = [0x1b1612, 0x2a2018, 0x4a3524, 0x8a8a8a, 0x111111], PANTS = [0x2b3a55, 0x3a3a3f, 0x4a4338, 0x23282f];
 // 行人（不用太精致、該有的有）：軀幹、頭、頭髮、兩隻眼睛、兩條腿、兩隻手；走路時手腳前後擺（四肢是以髖、肩為軸的長方塊）。每個零件一個 InstancedMesh，顏色各自隨機
-const part = (geo, n, col = 0xffffff) => { const m = new THREE.InstancedMesh(geo, lambert(col), n); m.frustumCulled = false; m.count = 0; scene.add(m); return m; };
+const part = (geo, n, col = 0xffffff) => { const m = new THREE.InstancedMesh(geo, lambert(col), n); m.frustumCulled = false; m.count = 0; m.userData.perfCat = '行人'; scene.add(m); return m; };   // perfCat：效能診斷分類用的標籤（不影響繪製）
 const limbGeo = (w, h, d) => boxGeo([[w, h, d, 0, -h / 2, 0, 0xffffff, w * 0.45]], 1);   // 軸在頂端；圓角方塊（使用者：行人要有點圓弧）。2026-12-04 效能：行人一次上百個，圓角只切一刀（每塊 300 降到 108 個三角形）
 const torsoM = part(boxGeo([[0.44, 0.6, 0.25, 0, 0, 0, 0xffffff, 0.09]], 1), MAX), headM = part(new THREE.SphereGeometry(0.15, 10, 8), MAX), hairM = part(new THREE.SphereGeometry(0.162, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.42), MAX),
   eyeM = part(new THREE.SphereGeometry(0.02, 8, 6), MAX * 2, 0x14100c), legM = part(limbGeo(0.17, 0.66, 0.17), MAX * 2), armM = part(limbGeo(0.11, 0.54, 0.11), MAX * 2);
 const bodies = torsoM, heads = headM;
+// 2026-12-09 效能：行人全城一批，每個鏡頭只畫視野內路口的行人（cull.js）。每個人只在自己那條斑馬線與兩側等候處，格子＝路口
+const pedCull = new CullGroup('行人'), PARTS = [[torsoM, 1], [headM, 1], [hairM, 1], [eyeM, 2], [legM, 2], [armM, 2]];
+for (const [m] of PARTS) pedCull.add(m);
+function pedCells() {
+  const nodes = new Map(), cellOfPed = [], pts = [];
+  peds.forEach((p, k) => {
+    let c = nodes.get(p.node);
+    if (c === undefined) { nodes.set(p.node, c = pts.length); pts.push([]); }
+    cellOfPed[k] = c;
+    // 這個人可能出現的範圍：整條斑馬線（兩側等候處之間）、左右讓位最多 1.4 m
+    for (let s = -p.edge; s <= p.edge + 1e-6; s += Math.max(0.5, p.edge / 8)) for (const off of [-1.4, 1.4]) {
+      const w = warp(p.cx + p.ux * off + p.px * s, p.cz + p.uz * off + p.pz * s, tmp);
+      pts[c].push(w.x, w.z);
+    }
+  });
+  const spheres = pts.map((xs) => {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < xs.length; i += 2) { x0 = Math.min(x0, xs[i]); x1 = Math.max(x1, xs[i]); z0 = Math.min(z0, xs[i + 1]); z1 = Math.max(z1, xs[i + 1]); }
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    let r = 0;
+    for (let i = 0; i < xs.length; i += 2) r = Math.max(r, Math.hypot(xs[i] - cx, xs[i + 1] - cz));
+    return new THREE.Sphere(new THREE.Vector3(cx, 0.9, cz), r + 1.6);   // 身體離中心最多約 0.7 m（手腳擺動）、高 0～1.9 m（人行道墊高 0.2）：半徑多加 1.6 m 保守涵蓋
+  });
+  pedCull.setCells(spheres, (j, k) => { const p = cellOfPed[Math.floor(k / PARTS[j][1])]; return p === undefined ? -1 : p; });
+}
 const dummy = new THREE.Object3D(), tmpColor = new THREE.Color(), tmp = {};
 const set = (m, idx, x, y, z, rx, ry) => { dummy.position.set(x, y, z); dummy.rotation.set(rx, ry, 0, 'YXZ'); dummy.updateMatrix(); m.setMatrixAt(idx, dummy.matrix); };
 
@@ -109,6 +135,7 @@ export function resetPeds(count, rng = 220) {
   for (const m of [torsoM, headM, hairM, legM, armM]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
   resetPedIndex();
   updatePeds(0);
+  pedCells();
 }
 
 export function updatePeds(stepDt, farDt = stepDt, first = true) {
@@ -118,7 +145,9 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
     if (!dt && stepDt) return;
     const oldX = p.x, oldZ = p.z;
     // 凍結距離要蓋過車流的啟用範圍（車：直線距離 range，已啟用的到 range + 30 才凍結）。以前用 |dx|+|dz| > 1.3 range，斜角方向車還在動、前面的行人已經凍結，車就一直等它（2026-12-07 互卡）
-    if (dt > 0 && (p.x - bg.x) ** 2 + (p.z - bg.z) ** 2 > (range + 40) ** 2) return;
+    // 例外：有車正在等它（traffic.js 設 wake）時照樣走，跟範圍外被擋住的車會被叫醒一樣；每次更新後清掉，車還在等會再設
+    if (dt > 0 && !p.wake && (p.x - bg.x) ** 2 + (p.z - bg.z) ** 2 > (range + 40) ** 2) return;
+    if (dt > 0) p.wake = false;
     const was = p.walking;
     let halt = false;
     const previousBlocker = p.waitingFor;

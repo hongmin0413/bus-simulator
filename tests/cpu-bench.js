@@ -1,4 +1,4 @@
-// 固定的純 JS 計算基準：手機（tests/cpu-bench.html）與電腦（tests/phone-emulation.cjs calibrate）跑同一段，用兩邊的時間換算電腦要放慢幾倍
+// 固定的純 JS 計算基準：手機（tests/cpu-bench.html）與電腦（tests/perf-diagnostics.cjs calibrate）跑同一段，用兩邊的時間換算電腦要放慢幾倍
 export function cpuBench(rounds = 5) {
   let best = Infinity;
   for (let k = 0; k < rounds; k++) {

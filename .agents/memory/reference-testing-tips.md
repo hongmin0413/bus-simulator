@@ -49,7 +49,7 @@
 
 ## 其他
 - 測結算畫面會寫入 localStorage 的最佳紀錄；駕訓班的 `bus-best2` 不用刪（使用者說的），`bus-best`（舊）的假資料要刪。
-- 要把畫面存成圖檔：較簡單的做法是 Playwright 把視窗設成 1200×630、隱藏 `#hud` 並觸發 resize（後照鏡跟著關）、`world.js` 的 `beam.scale` 設成極小藏光柱、`app.camMode = 1` 調 `app.orbit`，標題用 DOM 疊上後直接 `page.screenshot`（2026-12-04 重拍 og-image 用這個）；2026-12-07 新路網重拍：新手練習第 1 站、orbit { yaw: -2.88, pitch: 0.34, dist: 16 }、左側深藍漸層＋白色大標＋黃色副標（startLevel 後公車在總站，要用 state.js 的 placeBusAt(warp(149, 111.17)，朝 +x) 放到中央車站站位），直接用 browser_take_screenshot 的 filename 存到 images/og-image.png。另一種：把 `app.running` 暫時設成 false 後呼叫 `view.render(0)`，同一段程式裡立刻把 WebGL 畫布畫到另一張 2D 畫布，再用 fetch 把 data URL 送到暫時開的本機 Node 接收程式存檔。
+- 要把畫面存成圖檔：較簡單的做法是 Playwright 把視窗設成 1200×630、隱藏 `#hud` 並觸發 resize（後照鏡跟著關）、`world.js` 的 `beam.scale` 設成極小藏光柱、`app.camMode = 1` 調 `app.orbit`，標題用 DOM 疊上後直接 `page.screenshot`（2026-12-04 重拍 og-image 用這個）；2026-12-07 新路網重拍：新手練習第 1 站、orbit { yaw: -2.88, pitch: 0.34, dist: 16 }、左側深藍漸層＋白色大標＋黃色副標（startLevel(1) 後公車在總站，要用 state.js 的 placeBusAt(149, 111.17, Math.PI / 2) 放到中央車站站位；placeBusAt 吃道路平面座標、自己會 warp）；疊字的確切樣式（漸層、字級、位置）見 worklog 2026-12-09 最後一次重拍，直接用 browser_take_screenshot 的 filename 存到 images/og-image.png。Playwright 的 Chrome 中文粗體畫不出來時（字看起來偏細），標題加 -webkit-text-stroke 3px #fff、副標加 0.8px 同色補粗（2026-12-09）。另一種：把 `app.running` 暫時設成 false 後呼叫 `view.render(0)`，同一段程式裡立刻把 WebGL 畫布畫到另一張 2D 畫布，再用 fetch 把 data URL 送到暫時開的本機 Node 接收程式存檔。
 
 ## 測不到的項目
 - 手指實際的手感、旋轉手機、聲音、手機溫度與流暢度。回報時要明講。
@@ -69,28 +69,43 @@
 - 每次讀取取得當下的快照。`player` 有公車世界座標、車頭角度（弧度）和速度（m/s）。`connection.online` 是瀏覽器的連線提示，`roomPlayers` 在目前的單機遊戲為 `null`。
 - `fps` 約每秒取樣一次，第一筆之前為 `null`。自動化分頁的更新率不代表實機。`objectCount` 統計主 Three.js 場景內未被隱藏的節點，包含群組，不含場景根節點，也不是鏡頭內的物件數。
 - 用 `__sim.step(n)` 推進模擬後重新讀取 `window.__DEBUG__`，可驗證模擬狀態。FPS 仍取自實際渲染。
-- 手機效能實測：網址加 `?fps`（例如 `https://<電腦 IP>:8766/?fps`）會在畫面上方顯示每秒格數與每格 JS 工作時間（含提交繪製指令，不含 GPU 執行）；第二行把工作時間拆成模擬、鏡子、主畫面、其他。FPS 掉到約 30 但工作時間沒變，多半是 GPU 或發熱降頻；工作時間越來越大才是程式累積。
+- 手機效能實測：見下方「效能診斷 ?performance」。FPS 掉到約 30 但 CPU 工作時間沒變，多半是 GPU 或發熱降頻；工作時間越來越大才是程式累積。
+
+## 效能診斷 ?performance（2026-12-09 起，長期保留，#11 之後每次改動與 #12、#13 都用；給人看的使用說明在 tests/performance.md，改功能時一起更新）
+- 網址加 `?performance`（精簡）或 `?performance=detail`（開頭就打開詳細頁、開分類統計）；舊的 `?fps` 已移除（2026-12-09 使用者要求），只認 `?performance`。沒加參數時 `js/perf.js` 的 `perf` 是 null：不載入 `perf-core/stats/gpu/ui.js`、不建 GPU query、不碰 DOM（`tests/perf-diagnostics.cjs check` 會驗）。
+- 畫面上方中央約每秒更新（使用者說擋到站名沒關係，只是自己測試用）：①FPS、影格間隔 P95／P99（最近 600 格）②CPU 工作（含提交繪製，最長）、GPU 整格 ③模擬・鏡子・主畫面・其他（同以前 ?fps 第二行）④Draws／三角形（每個主影格，所有 render 加總）⑤GPU 每次繪製：主・左・右・圓・倒車 ⑥鏡面 Hz ⑦Geo・Tex・Programs、記錄狀態。點一下開詳細頁：60 秒／30 秒／30 分（都先暖機 10 秒）／不限時、停止、重置、複製摘要、下載 JSON、估算容量（訊息行寫「容量估算已顯示在下方細項」，細項在詳細文字 JS Heap 下一行；下載 JSON 時自動重算）、分類開關、HUD：小／大（按鈕顯示目前狀態，預設小＝前三行，按過大才記 full，存在 localStorage `bus-perf-hud`）。
+- 分段：`狀態|L關卡|倍速`，狀態 drive／fsd／pause（含結算）／menu。換段、切到背景回來、context lost 的那一格間隔不進任何段，記在 transitions（含載入關卡毫秒），不會被悄悄排除。分位數是逐格樣本進直方圖（影格 0.25 ms 一格、CPU 0.1、GPU 0.05），超出上限的另存精確值。
+- GPU：WebGL2 `EXT_disjoint_timer_query_webgl2`（WebGL1 用 `EXT_disjoint_timer_query`）。每隔 1～5 格（亂數，避免跟鏡面 5 格輪拍對齊）量一格的每次 render，query 不重疊；之後幾格才輪詢結果，最多 48 個待回收，滿了跳過，3 秒逾時、disjoint 整批丟、context lost 全丟；同一格每段都回來才算一筆「GPU 整格」。不支援就顯示 N/A 與原因。GPU 值是遊戲 WebGL 在顯示卡上的經過時間，不是使用率、瓦數、溫度；不能跟 CPU 相加當影格時間。
+- `window.__perf`：`last`（最近一秒的數字）、`start({ warmupMs, durationMs, label })`、`stop()`、`reset()`、`summary()`、`export()`（完整 JSON：meta 含 UA、GPU 名稱、DPR、畫布與各 RT 尺寸、種子 `window.__perfSeed`）、`text()`、`estimateMemory()`、`categories(true/false)`、`gpuTimer`、`core`（內部）。
+- 掛勾位置：`main.js` frame 開頭 `perf?.frameBegin(now)`、結尾 `perf?.frameEnd(...)`、advanceFrame 的丟棄與積壓、startLevel 的載入；`view.js` 每次 `renderer.render` 前後 `perf?.passBegin(id)`／`passEnd()`（main、mirL、mirR、mirC、monitor、overlay；overlay 含清深度）。新增 render pass 一定要包上，不然 draws 與 GPU 會漏算。draws／三角形用 renderer.info 逐 pass 取（autoReset 被測試關掉時取差值）。
+- 分類（detail）：約每秒抽一整格，包 `renderBufferDirect` 依 `userData.perfCat` 標籤（world.js 的 `tagNew()`、peds、站牌、總站公車、駕訓班）與車流／玩家公車對照計數；車輛的透明材質算「玻璃」。新加的場景物件要記得標類別，不然算「其他」。
+- 測試：`node tests/perf-stats.mjs`（單元：已知樣本分位數、分段、晚回傳、假 WebGL 的 GPU 計時器）；`node tests/perf-diagnostics.cjs check`（真實遊戲迴圈：每格 draws 與獨立計數一致、倒車、暫停補拍、換關、GPU query 不重疊不洩漏、匯出、未開診斷不載入）；`bench [--runs=2] [--mode=detail] [--scenes=L4,L4ext,L4rev,L2,L3,L1] [--out=]`（基準）；`overhead`（未開／精簡／詳細交錯比每格 CPU）。這些腳本攔下 rAF、每格讓出一次事件迴圈讓 GPU 結果回來，影格間隔與鏡面 Hz 是合成時鐘（16.7 ms），只有 CPU、GPU、draws、三角形是實測。
+- A/B 開關（同一版本交錯比較，手機也能自己比）：`?nocull`（號誌、行人不依鏡頭裁切，cull.js）、`?matrixeach`（每次 render 都更新世界矩陣，view.js）。bench 用 `--ab=nocull+matrixeach` 交錯跑「現在」與「改前」。
+- **cull.js 的坑**：號誌與行人的 master 網格在 layer 31、不會畫；每台相機第一次 `cullFor(cam)` 才分配圖層與子網格。測試或截圖自己建相機呼叫 `renderer.render` 時要先 `cullFor(那台相機)`，不然畫面上沒有號誌與行人。要比「全部提交」就 `cam.layers.enable(31)` 並藏起 `userData.cullCopy` 的子網格（tests/cull.js）。
+- **改檔陷阱**：bash 雙引號裡的 `node -e "…"` 若內容有反引號，會被當成指令替換執行（2026-12-09 寫記憶時踩到，內容被吃掉還誤跑了一個指令）。含反引號的內容用 Edit 工具或 heredoc（`<<'EOF'`）寫。
+- 使用者手機實測的習慣（2026-12-09）：開 `?performance`、選 60 秒／30 秒／長測 30 分，開車時看 HUD 小的三行，結束後下載 JSON；commit／裝置欄與網址參數 commit=、device= 都已拿掉（2026-12-09 使用者要求），資料裡沒有版本與手機，檔名自動是 `perf-關卡-本機日期-時分.json`（關卡取格數最多的段），使用者不改名。分析時自己找版本：使用者切分支後通常會把 GitHub Pages 的來源分支改成該分支去測，所以 github.io 不一定是 main；使用者貼 JSON 時會說目前在哪個分支，**沒說就用 AskUserQuestion 給分支選項，預設（第一個）是最新切的分支**。確定分支後取 meta.time（UTC）當下該分支最新的 commit（Pages 部署約晚 1 分鐘）；meta.url 是本機 8765／8766 則是當時的工作目錄，取目前分支在那時間點的 commit，並提醒可能含未 commit 的修改。手機只有一支時不用分；有多支時看 meta 的 UA 與 GPU 名稱。詳細頁記錄按鈕是「60 秒／30 秒／30 分／不限時」（沒有「記錄」「長測」前綴）；HUD 記錄中照舊顯示「記錄 m:ss」。
+- 基準與 A/B 原始 JSON 放 issue11-benchmark-baseline/perf/（不提交）；彙整用 bench 結果的 results[].cpu／gpuTotal／gpuPass／passes／categories。
 - 無頭 Chrome 沒有使用者手勢時 AudioContext 不會啟動，音訊時鐘停在 0；要模擬手機上音訊正常運作，啟動 Chrome 加 `--autoplay-policy=no-user-gesture-required`。
 
 ## 電腦模擬手機效能（只能看相對比例）
-- 正式腳本：`tests/phone-emulation.cjs`（Node 22，遊戲伺服器要先開著；CDP 埠連不上就自己開無頭 Chrome，測完用 `Browser.close` 關掉並刪掉暫存設定檔）。
-  - `node tests/phone-emulation.cjs perf [--rates=1,4] [--runs=2]`：每個放慢倍數的每格時間（中位數、P95、P99）、?fps 分段平均、CPU 基準。
-  - `node tests/phone-emulation.cjs calibrate <手機基準 ms>`：手機先開 `https://<電腦 IP>:8766/tests/cpu-bench.html` 按「開始」得到基準 ms（`tests/cpu-bench.js`，3 千萬次 `Math.sqrt` 累加、取最快一次）；腳本在電腦跑同一段，二分找出讓電腦基準接近手機（±10%）的放慢倍數，再用該倍數跑一次第 4 關。
-  - `node tests/phone-emulation.cjs draws`：主畫面與鏡子每次的繪製次數與來源（與裝置無關，可直接套到手機）。draws 會把 three.js 建物件用的亂數（generateUUID）跟遊戲亂數分開，改模型時車流才會相同；perf 不做（每次呼叫要看呼叫堆疊，會拖慢計時）。
-  - 共用選項：`--url=`（預設 http://127.0.0.1:8765/）、`--port=`（預設 9440）、`--chrome=`（或環境變數 CHROME）。
+- 正式腳本：`tests/perf-diagnostics.cjs`（2026-12-09 起；原本的 `tests/phone-emulation.cjs` 重複太多已刪，舊版讀 `#fpsBox` 的功能一起拿掉，因為 #11 改前基準 4b56493 不會進 main）。
+  - `bench --cpu=1,4 [--scenes=L4] [--runs=2]`：各 CPU 放慢倍數各跑一次，結果帶 cpuRate 與 cpuBenchMs（該倍數下的 CPU 基準）。
+  - `calibrate <手機基準 ms>`：手機先開 `https://<電腦 IP>:8766/tests/cpu-bench.html` 按「開始」得到基準 ms（`tests/cpu-bench.js`，3 千萬次 `Math.sqrt` 累加、取最快一次）；腳本在電腦跑同一段，二分找出讓電腦基準接近手機（±10%）的放慢倍數，再用 1 倍與該倍數各跑一次 L4。
+  - 以前的 `draws`（繪製來源清單）改用 `bench --mode=detail` 的 categories；改模型比 draws 時加 `--isolate`（three.js generateUUID 另用一組亂數，車流才相同；每次取亂數看呼叫堆疊，CPU 計時會大幅變慢，不能拿來比 CPU）。
+  - 共用選項：`--url=`（預設 http://127.0.0.1:8765/）、`--port=`（預設 9441）、`--chrome=`（或環境變數 CHROME）。
 - 為什麼倍數要校準、不能寫死：每台電腦 CPU 不同；而且放慢是週期性暫停執行緒，倍數與實際變慢的比例不是線性（2026-12-07 實測：倍數 1.5 時基準慢了 7 倍、倍數 4 時慢 5.6 倍），所以用二分逼近。這台電腦不放慢時基準本身就會在 45～94 ms 間跳（筆電省電、背景工作），校準出的倍數只當大概值。
 - 不能用「模擬」分段校準：每格的模擬只有 1～2 ms，比暫停的週期短，放慢後幾乎量不出變化。
 - 限制：
   - 繪圖指令在另一個 GPU 程序執行，不受放慢影響，所以「鏡子」「主畫面」分段不會照倍數放大，只能比較改前改後的比例。無頭 Chrome 用的是電腦的實體顯示卡（2026-12-07 用 `WEBGL_debug_renderer_info` 確認，不是軟體繪圖）；換電腦時顯示卡不同，數字不能跨電腦比較。
-  - 手機發熱降頻、手機瀏覽器與顯示卡驅動的差異都模擬不出來；實際 FPS 與分段仍要用手機開 `?fps` 實測。
-- 腳本的固定條件：畫面 844×390、像素比 2（遊戲上限 1.5）、手機模式橫向；載入前把 `Math.random` 換成種子 1614 的 LCG，攔下名為 `frame` 的 requestAnimationFrame 回呼由腳本推進（每格 16.7 ms）；網址加 `?fps`，第 4 關；開局記下前 12 台行駛中車輛，每 150 格把公車放到其中一台後方 20 m、放開手煞車、10 m/s，每格 `__sim.hold(3)`，每個倍數 900 格；第 120 格後每 60 格讀一次 `#fpsBox` 第二行取平均。
+  - 手機發熱降頻、手機瀏覽器與顯示卡驅動的差異都模擬不出來；實際 FPS 與分段仍要用手機開 `?performance` 實測。
+- 腳本的固定條件：畫面 844×390、像素比 2（遊戲上限 1.5）、手機模式橫向；載入前把 `Math.random` 換成種子 1614 的 LCG，攔下名為 `frame` 的 requestAnimationFrame 回呼由腳本推進（每格 16.7 ms）；網址加 `?performance`，第 4 關；開局記下前 12 台行駛中車輛，每 150 格把公車放到其中一台後方 20 m、放開手煞車、10 m/s，每格 `__sim.hold(3)`，每個倍數 900 格；第 120 格後每 60 格讀一次 `#fpsBox` 第二行取平均。
 - 車流在載入過程受真實時間影響，每次執行車輛位置不同：perf 預設每輪重開頁、跑兩輪取平均。要比對畫面像素時，把車流網格從場景移除、行人的 InstancedMesh 隱藏，公車放在固定座標。
 - 改前改後比較：同一台電腦、同一次開機狀態，用 `git stash` 切換版本（伺服器回應 no-store，重新開頁就是新版本），測完記得 `git stash pop`。
 - 2026-12-07 渲染合併（號誌燈、公車零件、違停車、行駛中車輛、總站公車）每一項的驗收流程，之後改模型或繪製方式照這個做：
-  1. 繪製次數：改前改後各跑一次 `node tests/phone-emulation.cjs draws`（用 `git stash push <檔案>` 只切換要比的那個檔，量完 `git stash pop`）。要量某一類物件（例如總站公車）時，包裝 `renderer.renderBufferDirect`，往上找父物件是否屬於該類來計數，主畫面（`scene`＋`camera`）與鏡子分開算，再除以 render 次數。
-  2. 畫面比對：用 CDP 開 844×390、像素比 2 的手機模式，種子 1614 並隔離 three.js 亂數（同 draws），攔下 `frame` 由腳本推進；第 4 關把公車放到要看的物件旁（違停車後方 14 m、第 3 台行駛中車輛後方 16 m、總站則用開場位置），隱藏行人 InstancedMesh；拍駕駛座 5 張（每張間隔 300 格，含 HUD 後照鏡）、車外視角（`app.camMode = 1`）、倒車（R 擋）共 7 張。只看違停車時把行駛中車輛的網格從場景拿掉。改前、改後各拍一組，再把改後重拍一組（after2）量雜訊；逐像素取 RGB 最大差，大於 8 才算不同，列出個數、最大差與範圍。改前改後的差異要跟 after2 的雜訊同等級（2026-12-07：雜訊為最下排 4 個像素），或只是邊緣零星像素。
+  1. 繪製次數：改前改後各跑一次 `node tests/perf-diagnostics.cjs bench --scenes=L4 --mode=detail --isolate`（看 categories 與 draws）（用 `git stash push <檔案>` 只切換要比的那個檔，量完 `git stash pop`）。要量某一類物件（例如總站公車）時，包裝 `renderer.renderBufferDirect`，往上找父物件是否屬於該類來計數，主畫面（`scene`＋`camera`）與鏡子分開算，再除以 render 次數。
+  2. 畫面比對：用 CDP 開 844×390、像素比 2 的手機模式，種子 1614 並隔離 three.js 亂數（同 --isolate），攔下 `frame` 由腳本推進；第 4 關把公車放到要看的物件旁（違停車後方 14 m、第 3 台行駛中車輛後方 16 m、總站則用開場位置），隱藏行人 InstancedMesh；拍駕駛座 5 張（每張間隔 300 格，含 HUD 後照鏡）、車外視角（`app.camMode = 1`）、倒車（R 擋）共 7 張。只看違停車時把行駛中車輛的網格從場景拿掉。改前、改後各拍一組，再把改後重拍一組（after2）量雜訊；逐像素取 RGB 最大差，大於 8 才算不同，列出個數、最大差與範圍。改前改後的差異要跟 after2 的雜訊同等級（2026-12-07：雜訊為最下排 4 個像素），或只是邊緣零星像素。
   3. 回歸（都用 CDP 在第一頁執行）：`(await import(./tests/traffic.js)).all()`（含 bodyReach 碰撞粗篩範圍、frozenBlockers 等）；駕訓班 FSD 1／2／4 倍速各跑一次（假的 performance.now 與 setTimeout，三次都要 100 分、done、stalls 0）；第 1、0、3、2 關切換時載入中遮罩有出現、有畫出、之後有藏起來。
-  4. 手機實測：使用者用手機開 `https://<電腦 IP>:8766/?fps`，第 4 關開場與開一段路後看第二行分段（模擬、鏡子、主畫面、其他）的範圍，跟上一版比。FPS 只看感覺會不準，要看分段。
+  4. 手機實測：使用者用手機開 `https://<電腦 IP>:8766/?performance`，第 4 關開場與開一段路後看第二行分段（模擬、鏡子、主畫面、其他）的範圍，跟上一版比。FPS 只看感覺會不準，要看分段。
   - 繪製次數與手機的對應（2026-12-07）：A＋B 少約 50 次時手機主畫面約省 2 ms、鏡子約 3 ms；之後主畫面 142、鏡子 112 次再少 30～45 次，手機分段量不出差異。
 - 2026-12-07 量測用的電腦（換電腦時對照用；換算倍數仍以 calibrate 為準）：
   - Acer Swift SFG14-73 筆電，Intel Core Ultra 5 125H（14 核 18 執行緒，效能核加節能核混合，執行緒被排到哪一種核會讓基準忽快忽慢），記憶體 16 GB，內顯 Intel Arc Graphics（驅動 31.0.101.5328），Windows 11，Chrome 159，Node 22.18，插電、Acer 預設電源配置。

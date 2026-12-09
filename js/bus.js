@@ -46,6 +46,7 @@ const depotProxies = DEPOT_SLOTS.map(() => {
 const slotM = new THREE.Matrix4(), partM = new THREE.Matrix4(), slotQ = new THREE.Quaternion(), slotS = new THREE.Vector3(1, 1, 1), slotP = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
 export function setupDepot(on) {
   if (!on) { depotGroup.visible = false; return; }
+  depotGroup.userData.perfCat = '總站公車';   // 效能診斷分類用
   scene.add(depotGroup);   // resetTraffic 清車輛時會把它從場景拿掉，要放回去
   const mid = (CITY.zr + CITY.zf) / 2;
   DEPOT_SLOTS.forEach((slot, k) => {

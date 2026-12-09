@@ -567,6 +567,7 @@ export const LAYOUT = { SB_EDGE, LW, NOSE, RW, SOUTH: PIECES.south, TH, RB, RBR,
 const group = new THREE.Group();
 group.position.set(OX, 0, OZ);
 group.visible = false;
+group.userData.perfCat = '駕訓班';   // 效能診斷分類用
 scene.add(group);
 export const COACHES = [];   // 停著的別台大客車，玩家的車會撞到（2026-12-03 使用者：駕訓班的車也要有碰撞）
 const coachRigs = [], COACH_PROTO = new Map();   // COACH_PROTO：每種顏色只蓋一台、合併網格，其他同色的複製（2026-12-02 渲染優化）   // 場地裡別台大客車（跟玩家同一個模型）
@@ -1245,6 +1246,8 @@ function finish() {
 }
 // 這一項開始之後（或開始前 4 秒內）有沒有打過那一邊的方向燈
 const signaled = (side, since) => st.sig[side] >= since - 4;
+// 該打 need 那一側卻沒打時的扣分名稱：從 since 到現在另一側亮過就是打錯方向，跟完全沒打分開記，扣分一樣（2026-12-09 使用者：駕訓班同市區，見 rules.js missName）
+const miss = (missing, what, need, since) => st.sig[need === 'L' ? 'R' : 'L'] >= since ? `${what}方向燈打錯（亮${need === 'L' ? '右' : '左'}燈）` : missing;
 
 // 車身會不會撞到圍牆（x, z, h：後軸的世界座標與朝向）
 export function schoolBlocked(wx, wz, h) {
@@ -1323,11 +1326,11 @@ export function updateSchool(dt) {
   [[-1.25, dims.zr], [1.25, dims.zr], [-1.25, dims.zf], [1.25, dims.zf]].forEach(([lx, lz], k) => { corners[k][0] = x + lx * fz + lz * fx; corners[k][1] = z - lx * fx + lz * fz; });
 
   // 起步：起駛前要先打左燈
-  if (!st.started && bus.v > 0.5) { st.started = true; st.itemT = t; if (t - st.sig.L > 3) pen(32, '起駛前未打方向燈'); }
+  if (!st.started && bus.v > 0.5) { st.started = true; st.itemT = t; if (t - st.sig.L > 3) pen(32, miss('起駛前未打方向燈', '起駛前', 'L', t - 3), '起駛前未打方向燈'); }
   // 路邊停車、倒車入庫：倒車進去之前一定要打右方向燈（使用者說的），開始倒車那一刻沒打（最近 6 秒內也沒打過）扣 32 分
-  if ((school.cur === 1 || school.cur === 3) && !st.rin && bus.v < -0.1) { st.rin = true; if (bus.signal !== 'R') pen(32, school.cur === 1 ? '路邊停車倒車未打右方向燈' : '倒車入庫倒車未打右方向燈', 'rin' + school.cur, 9999); }
+  if ((school.cur === 1 || school.cur === 3) && !st.rin && bus.v < -0.1) { st.rin = true; if (bus.signal !== 'R') { const what = school.cur === 1 ? '路邊停車倒車' : '倒車入庫倒車'; pen(32, miss(what + '未打右方向燈', what, 'R', t - 6), 'rin' + school.cur, 9999); } }
   // 曲線進退出來後順著左偏往前：一定要打左方向燈
-  if (school.cur === 1 && !st.jogChk && bus.v > 0.3 && z < SM[1] - 10) { st.jogChk = true; if (bus.signal !== 'L' && t - st.sig.L > 6) pen(32, '左偏未打左方向燈', 'jogL', 9999); }
+  if (school.cur === 1 && !st.jogChk && bus.v > 0.3 && z < SM[1] - 10) { st.jogChk = true; if (bus.signal !== 'L' && t - st.sig.L > 6) pen(32, miss('左偏未打左方向燈', '左偏', 'L', t - 6), 'jogL', 9999); }
   // 倒車次數（倒車入庫、路邊停車、曲巷調頭都限倒車 1 次）
   if (bus.v < -0.3 && !st.reversing) { st.reversing = true; st.rev++; }
   else if (bus.v > 0.3) st.reversing = false;
@@ -1381,7 +1384,7 @@ export function updateSchool(dt) {
     }
     else if (zn) {
       const side = zn.sum < 0 ? 'R' : 'L';
-      if (Math.abs(zn.sum) > 0.7 && bus.v > 0.3 && st.sig[side] < zn.t - 4) pen(32, `${name}${side === 'R' ? '右' : '左'}轉未打方向燈`, 'turn' + k);
+      if (Math.abs(zn.sum) > 0.7 && bus.v > 0.3 && st.sig[side] < zn.t - 4) { const what = `${name}${side === 'R' ? '右' : '左'}轉`; pen(32, miss(what + '未打方向燈', what, side, zn.t - 4), 'turn' + k); }
       st.zones[k] = null;
     }
   }
@@ -1396,7 +1399,7 @@ export function updateSchool(dt) {
       st.s = 2; toast('前進完成，倒車退出', 'good'); }
     else if (st.s === 2 && lx < H && along > 0.7 && Math.abs(lz) < 14) { st.s = 3; advance(); }
     // 倒車退到入口那條白線時要打右轉方向燈（使用者更正：是入口的白線，不是出口）：後軸退到入口白線那一刻沒打（最近 6 秒內也沒打過）扣 8 分
-    if (st.s === 2 && !st.sRev && bus.v < -0.1 && lx < S.x0) { st.sRev = true; if (bus.signal !== 'R' && t - st.sig.R > 6) pen(32, '曲線進退倒車未打右轉方向燈', 'srev', 9999); }
+    if (st.s === 2 && !st.sRev && bus.v < -0.1 && lx < S.x0) { st.sRev = true; if (bus.signal !== 'R' && t - st.sig.R > 6) pen(32, miss('曲線進退倒車未打右轉方向燈', '曲線進退倒車', 'R', t - 6), 'srev', 9999); }
     // 中途停車：每次 8 分，最多扣兩次
     if (st.s && flx > S.x0 + 0.5 && !inStop && still) { if (!st.sStopped) { st.sStopped = true; if (++st.sStops <= 2) pen(8, '曲線進退中途停車', 'sstop', 0); } }
     else if (!still) st.sStopped = false;
@@ -1409,7 +1412,7 @@ export function updateSchool(dt) {
       toast('停妥，打左燈駛出', 'good');
       if (st.rev > 1) pen(16, '路邊停車倒車超過 1 次');
     }
-    if (st.parked && x < XA2 + 1.3) { if (st.sig.L < st.parkT) pen(32, '駛出停車格未打方向燈'); advance(); }
+    if (st.parked && x < XA2 + 1.3) { if (st.sig.L < st.parkT) pen(32, miss('駛出停車格未打方向燈', '駛出停車格', 'L', st.parkT), '駛出停車格未打方向燈'); advance(); }
     else if (!st.parked && onA2 && z < PARK.z0 - 8.5) { pen(32, `漏考：路邊停車（${st.dbg ?? '沒進格子'}）`, 'skip1'); advance(); }
   } else if (cur === 2) {
     // 曲巷調頭：右轉進直巷，到底左轉進南段，倒車直直退到北段，再左轉從直巷出來
@@ -1433,10 +1436,10 @@ export function updateSchool(dt) {
   } else if (cur === 4) {
     // 右彎：南端半圓前面的右彎
     if (st.bendT === null && z < ZS + 4) st.bendT = t;
-    if (z < RB_END[1] + 0.5 && x > XA2) { if (!signaled('R', st.bendT ?? t)) pen(32, '右彎未打方向燈'); st.bendT = null; advance(); }
+    if (z < RB_END[1] + 0.5 && x > XA2) { if (!signaled('R', st.bendT ?? t)) pen(32, miss('右彎未打方向燈', '右彎', 'R', (st.bendT ?? t) - 4), '右彎未打方向燈'); st.bendT = null; advance(); }
   } else if (cur === 5) {
     // 左彎：南端的半圓，回正之後才是換檔的起點
-    if (onB1 && z > SEND[1] + 1 && fz > 0.9) { if (!signaled('L', st.itemT) || t - st.sig.L > 1.5) pen(32, '左彎未打方向燈'); advance(); }   // 中途跳掉要補打，沒補打視為沒打
+    if (onB1 && z > SEND[1] + 1 && fz > 0.9) { if (!signaled('L', st.itemT) || t - st.sig.L > 1.5) pen(32, miss('左彎未打方向燈', '左彎', 'L', st.itemT - 4), '左彎未打方向燈'); advance(); }   // 中途跳掉要補打，沒補打視為沒打
   } else if (cur === 6) {
     // 換檔穩定測試：連續換兩個檔位（原本在 1 檔要到 3 檔，原本在 2 檔要到 4 檔），依序換、離合器接上才算
     if (!(onB1 && z >= GEAR.z0) && eng.gear !== 'N' && eng.gear !== 'R') st.lastGear = +eng.gear;   // 進去之前最後掛的檔位（使用者：快過白線時就可以從 1 換 2，進去前是 1 就算 1、是 2 就算 2）
@@ -1469,7 +1472,7 @@ export function updateSchool(dt) {
     if (onB2 && z > RAMP.dn1) advance();
   } else if (cur === 10) {
     // 左彎：北端的半圓
-    if (onA1 && z < NZ + 4 && fz < -0.8) { if (!signaled('L', st.itemT) || t - st.sig.L > 1.5) pen(32, '左彎未打方向燈'); advance(); }   // 中途跳掉要補打，沒補打視為沒打
+    if (onA1 && z < NZ + 4 && fz < -0.8) { if (!signaled('L', st.itemT) || t - st.sig.L > 1.5) pen(32, miss('左彎未打方向燈', '左彎', 'L', st.itemT - 4), '左彎未打方向燈'); advance(); }   // 中途跳掉要補打，沒補打視為沒打
   } else if (cur === 11) {
     // 鐵路平交道：車速降到 15 公里以下，在停止線前停車察看；在平交道上不可以換檔
     if (faz < RAIL.stop + 12 && faz > RAIL.stop && kmh > 15) pen(16, '接近平交道未減速', 'railfast', 9999);

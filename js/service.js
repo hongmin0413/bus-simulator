@@ -67,7 +67,7 @@ function finishStop() {
     stops.forEach((o) => (o.zoneMat.opacity = 0.15));
     beam.position.set(w[0], 25, w[1]);
     setBusSign('不載客');   // 最後一站之後路線牌改成「不載客」（回總站；真實客運的寫法查不到，先用意思最明確的字）；下次開始關卡時 main.js 會換回路線牌
-    toast('前方路口左轉，從黃網線進總站', 'good');
+    toast('回總站', 'good');   // 怎麼走交給轉彎提示（2026-12-09 使用者：第 4 關最後一站後寫「前方路口左轉」，其實還要直行過一個路口；第 3 關也一樣）
   } else setNextStop(game.next + 1);
 }
 

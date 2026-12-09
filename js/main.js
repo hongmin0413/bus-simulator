@@ -16,6 +16,7 @@ import { enableTilt, updateKeys, resetDrivingInput } from './input.js';
 import { toggleHand, setSignal, toggleHazard } from './signals.js';
 import { LEVELS, levelButtons } from './levels.js';
 import { peds, resetPeds, updatePeds } from './peds.js';
+import { perf } from './perf.js';
 
 // ───────── 紀錄與設定（存在這支手機的瀏覽器裡）─────────
 const store = {
@@ -147,8 +148,10 @@ async function startLevel(n) {
   cover.hidden = false;
   try {
     await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+    perf?.loadBegin();
     if (LEVELS[n].school) prepareSchoolScene();
     loadLevel(n);
+    perf?.loadEnd(n);
     cover.hidden = true;
   } catch (error) {
     cover.textContent = '關卡載入失敗，請重新整理';   // 留著遮罩，不讓玩家進到建一半的關卡
@@ -360,19 +363,19 @@ function simulateSteps(count, stopAtResult) {
 
 function advanceFrame(elapsed) {
   if (!app.running || app.paused || app.fsdRunning) { simTime = 0; return; }
-  simTime = Math.min(simTime + elapsed, MAX_STEPS * SIM_STEP);
+  const want = simTime + elapsed;
+  simTime = Math.min(want, MAX_STEPS * SIM_STEP);
+  if (perf && want > simTime) perf.simDropped((want - simTime) * 1000);   // 一格最多補 6 步，超過的模擬時間丟掉（遊戲變慢）
   const steps = Math.floor((simTime + 1e-9) / SIM_STEP);
   simTime = Math.max(0, simTime - simulateSteps(steps, true) * SIM_STEP);
+  perf?.backlog(simTime * 1000);
 }
 
 const development = !!document.querySelector('meta[name="bus-simulator-env"][content="development"]');
-let fps = null;
+let fps = null;   // 開發模式 __DEBUG__ 用的每秒格數
 let frameCount = 0;
 let sampleStart = null;
-// 手機實測用：網址加 ?fps 時在畫面上方顯示每秒格數與每格 JS 工作時間（含提交繪製指令，不含 GPU 實際執行）
-const fpsBox = new URLSearchParams(location.search).has('fps') ? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'fpsBox' })) : null;
-let workSum = 0, workMax = 0;
-const part = { sim: 0, mirrors: 0, main: 0 };
+// 效能診斷：網址加 ?performance 時 perf 才存在，記錄每格 JS 工作（含提交繪製指令）、各次繪製與 GPU 時間（js/perf-core.js）
 
 if (development) {
   // 每次讀取都回傳當下的純資料，方便主控台與 Playwright 驗證。
@@ -405,7 +408,9 @@ function frame(now) {
   const idle = !app.running || app.paused, interval = 1000 / (idle ? IDLE_FPS : FPS);
   if (now < due - 2) return;
   due = Math.max(due + interval, now);
-  const workStart = fpsBox ? performance.now() : 0;
+  perf?.frameBegin(now);
+  const workStart = perf ? performance.now() : 0;
+  let simMs = 0;
   const elapsed = Math.max(0, (now - last) / 1000);
   const dt = Math.min(0.05, elapsed);
   last = now;
@@ -414,9 +419,9 @@ function frame(now) {
     if (app.fsdRunning || now - (window.__apOwnT || -Infinity) < 300) {
       simTime = 0;
     } else {
-      const t = fpsBox ? performance.now() : 0;
+      const t = perf ? performance.now() : 0;
       advanceFrame(elapsed);
-      if (fpsBox) part.sim += performance.now() - t;
+      if (perf) simMs = performance.now() - t;
     }
     updateHud();
     updateAudio(dt);
@@ -427,23 +432,12 @@ function frame(now) {
   updateLights();
   beam.material.opacity = 0.16 + 0.08 * Math.sin(now / 300);
   render(dt);
-  if (fpsBox) {
-    const work = performance.now() - workStart;
-    workSum += work; workMax = Math.max(workMax, work);
-    part.mirrors += renderTime.mirrors; part.main += renderTime.main;
-  }
-  if (development || fpsBox) {
+  perf?.frameEnd(performance.now() - workStart, simMs, renderTime.mirrors, renderTime.main);
+  if (development) {
     sampleStart ??= now;
     const elapsed = now - sampleStart;
     if (elapsed >= 1000) {
       fps = Math.round(frameCount * 1000 / elapsed);
-      if (fpsBox) {
-        const avg = (v) => (v / frameCount).toFixed(1);
-        fpsBox.textContent = `${fps} FPS・工作 ${avg(workSum)} ms（最長 ${workMax.toFixed(0)}）
-模擬 ${avg(part.sim)}・鏡子 ${avg(part.mirrors)}・主畫面 ${avg(part.main)}・其他 ${avg(workSum - part.sim - part.mirrors - part.main)}`;
-        part.sim = part.mirrors = part.main = 0;
-      }
-      workSum = workMax = 0;
       frameCount = 0;
       sampleStart = now;
     }

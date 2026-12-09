@@ -42,6 +42,8 @@ export function buildBus(spec, opts = {}) {
   const AY = 0.5, YTOP = 1.5, YBOT = 0.45;
   const RC = 0.13, FW = 2 * (1.26 - RC), zfR = zf - RC, zrR = zr + RC;
   const SIGN_YF = spec.stripe ? 2.87 : 2.91, SIGN_YR = spec.stripe ? 2.87 : 2.91, SIGN_H = 0.38;   /* 2026-12-01 教練車上緣原本 3.29 伸到車頂板前緣、車角黑色只到 3.1，角上一半黑一半黃（使用者）；改成上緣 3.1 對齊車頂板下緣與車角黑色上緣 */   // 市區公車：下緣 2.68 對齊側面那條黑條、上緣 3.06 對齊上面的橘色帶（使用者：四個角對齊）   // 前後路線牌的中心高度與高度（車角圓柱面在路線牌那一段是黑色）   /* 2026-12-01 使用者：車身四個角都要圓弧。四個直角邊是半徑 RC 的 1/4 圓柱面（跟車頂、上面那條帶子的圓角一樣），側牆只做到圓角開始的地方，前後的板子寬 FW */
+  // 市區公車側面最上面的黑條（2.68 起）上緣：跟車角黑色（路線牌下緣到 3.06）同高；黑條原本到 3.08，比車角高 2 公分、兩邊對不齊（2026-12-09 使用者），多出來的 3.06～3.08 改成上面車頂的顏色
+  const BTOP = 3.06, topBand = (w, x, y0, y1, len, zc, dy = 0) => [[w, BTOP - y0, len, x, (y0 + BTOP) / 2 + dy, zc, 0x14171c], [w, y1 - BTOP, len, x, (BTOP + y1) / 2 + dy, zc, spec.paint]];
   const bandsY = [[YBOT, 0.75, spec.skirt, true], [0.75, 1.0, spec.stripe ?? spec.paint, false], [1.0, YTOP, spec.band, true]];   // 裙邊、車身色、腰線帶
   const xr = (outer) => (spec.oneDoor ? [0, outer ? 1.26 : 1.25] : [1.19, outer ? 1.26 : 1.25]);   // 側板 x 範圍：教練車側面是實心塊，低地板是薄牆
   const WG = [];
@@ -89,7 +91,7 @@ export function buildBus(spec, opts = {}) {
   if (spec.stripe) E.push([2.52, 0.28, 0.34, 0, 3.2, zf - 0.14, spec.band, 0.13, 'x-,x+,y-'], [2.52, 0.28, 0.34, 0, 3.2, zr + 0.14, spec.band, 0.13, 'x-,x+,y-'] /* 2026-12-02 使用者：橘色下緣直接接路線牌，不要露出白色車頂（底邊改方角） */, [FW, 0.25, 0.11, 0, 0.875, zf - 0.05, spec.stripe], [FW, 0.25, 0.11, 0, 0.875, zr + 0.05, spec.stripe], [FW, 0.75, 0.1, 0, 2.675, zr + 0.05, spec.paint]);   // 前後面板下半的橘色帶；車尾上半是實心的白板（307 車尾沒有玻璃，使用者）
   for (const dz of doorZs) {
     /* 車門兩側沒有桿子（使用者 2026-12-01：市區公車、教練車都沒有） */
-    E.push(spec.oneDoor ? [0.05, 0.42, 1.42, -1.25, 2.89, dz, spec.paint] : [0.05, 0.4, 1.42, -1.235, 2.88, dz, 0x14171c]);   /* 2026-12-02 市區公車：外緣 1.26、高度 2.68～3.08，跟側面黑條同一個面同高（原本凸出 1.5 公分、上緣高 2 公分，看得到接縫） */   // 車門上方到車頂的那一段原本是空的：市區公車是黑色板子（前門、中門都有），教練車是車身的黃色板子（使用者）
+    E.push(...(spec.oneDoor ? [[0.05, 0.42, 1.42, -1.25, 2.89, dz, spec.paint]] : topBand(0.05, -1.235, 2.68, 3.08, 1.42, dz)));   /* 2026-12-02 市區公車：外緣 1.26、高度 2.68～3.08，跟側面黑條同一個面同高（原本凸出 1.5 公分、上緣高 2 公分，看得到接縫） */   // 車門上方到車頂的那一段原本是空的：市區公車是黑色板子（前門、中門都有），教練車是車身的黃色板子（使用者）
     if (spec.oneDoor) E.push([0.6, 0.3, 1.3, -0.95, 0.6, dz, GREY], [0.6, 0.67, 1.3, -0.35, 0.785, dz, GREY]);   // 教練車：兩階階梯
     // 市區公車（低地板）：門口沒有階梯，直接走進去（使用者）
   }
@@ -190,6 +192,8 @@ export function buildBus(spec, opts = {}) {
     E.push([0.04, 0.04, 4.0, 0.52, ry2, 4.6, rail, 0.02], [0.04, 0.04, 4.0, -0.52, ry2, 4.6, rail, 0.02]);   // 天花板扶手桿只在前段走道（z 2.6～6.6）、在站著的人外側那隻手的正上方（x ±0.52），不要放在座位上方（使用者）
     for (const dz of doorZs) E.push([0.045, H - FL, 0.045, -0.55, (FL + H) / 2, dz - 0.7, rail, 0.02], [0.045, H - FL, 0.045, -0.55, (FL + H) / 2, dz + 0.7, rail, 0.02]);
     for (const dz of doorZs) E.push([0.7, 0.012, 1.3, -0.82, FL + 0.007, dz, YEL, 0.004]);
+    // 門口黃色區塊上的防滑條（2026-12-09 使用者）：橫過上下車的方向（沿車身長向），5 條深灰色、寬 3 公分、凸起 4 公釐
+    for (const dz of doorZs) for (let k = 0; k < 5; k++) E.push([0.03, 0.004, 1.2, -1.1 + k * 0.14, FL + 0.015, dz, 0x3a3b3d]);
     for (const sx of [1, -1]) E.push([0.04, H - FL, 0.04, sx * 0.3, FL + (H - FL) / 2, 3.62, STEEL, 0.02], [0.04, H - FL, 0.04, sx * 0.3, FL + (H - FL) / 2, 0.85, STEEL, 0.02]);
     // 站位：座位（24 個）坐滿了才有人站——前段走道兩排、行李區（上面）、輪椅區、車門旁、後段走道。站在走道的人舉手抓吊環
     // 前段走道兩排（每排 7 人，x ±0.26，排得比較密：行李區旁邊的 4 個站位也在這裡，離車頭近的先）：外側的手舉起來抓吊環（吊環在外側肩膀正上方 x ±0.52）
@@ -292,9 +296,25 @@ export function buildBus(spec, opts = {}) {
         u * c + v * s, -u * s + v * c, angle));
     }
   };
-  const arm = (pts, rad = 0.045) => {
-    const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'centripetal');
-    mirGrp.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 18, rad, 8, false), armMat));
+  // 扁的支架：斷面是跟鏡殼頂面一樣的跑道形（寬 w、厚 d、兩端半圓），寬的方向盡量對齊 wide（鏡殼左右方向），沿曲線掃出來
+  // wOf(t)：沿曲線（0～1）的寬度，寬度等於厚度時就是圓管
+  const flatTube = (curve, wOf, d, wide, n = 48) => {
+    const R = d / 2, M = 6, P = 2 * (M + 1), pos = [], idx = [];
+    for (let i = 0; i <= n; i++) {
+      const H = Math.max(0, wOf(i / n) / 2 - R), prof = [];
+      for (let k = 0; k <= M; k++) { const a = -Math.PI / 2 + Math.PI * k / M; prof.push([H + R * Math.cos(a), R * Math.sin(a)]); }
+      for (let k = 0; k <= M; k++) { const a = Math.PI / 2 + Math.PI * k / M; prof.push([-H + R * Math.cos(a), R * Math.sin(a)]); }
+      const p = curve.getPointAt(i / n), tg = curve.getTangentAt(i / n).normalize();
+      const u = wide.clone().addScaledVector(tg, -wide.dot(tg)).normalize(), v = new THREE.Vector3().crossVectors(tg, u);
+      for (const [a, b] of prof) pos.push(p.x + u.x * a + v.x * b, p.y + u.y * a + v.y * b, p.z + u.z * a + v.z * b);
+    }
+    for (let i = 0; i < n; i++) for (let k = 0; k < P; k++) { const a = i * P + k, b = i * P + (k + 1) % P; idx.push(a, b, a + P, b, b + P, a + P); }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+    return geo;
+  };
+  const arm = (pts, rad = 0.045, flat = null) => {
+    const curve = pts instanceof THREE.Curve ? pts : new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'centripetal');
+    mirGrp.add(new THREE.Mesh(flat ? flatTube(curve, flat.wOf, flat.d, flat.wide) : new THREE.TubeGeometry(curve, 18, rad, 8, false), armMat));
     if (!buildCollision) return;
     const samples = curve.getPoints(6);
     for (let i = 1; i < samples.length; i++) {
@@ -302,13 +322,20 @@ export function buildBus(spec, opts = {}) {
       profile.push(capsule(a.x, a.z - mid, b.x, b.z - mid, rad, Math.min(a.y, b.y) - rad, Math.max(a.y, b.y) + rad));
     }
   };
-  const LX = 1.58, LZ = zf - 0.02, LY = 2.08;   // 左邊（駕駛側）鏡子：在車頭左前角、駕駛旁邊那扇窗的前緣外面（使用者圈在照片上的位置），駕駛可以把手伸出窗戶直接調整，往外突出約 0.4 公尺（鏡子外緣離車身約 0.45 公尺；原本 0.75，使用者說橫向太多）
-  arm([[1.2, 2.3, zf - 0.04], [1.34, 2.33, zf + 0.0], [LX - 0.1, 2.33, LZ + 0.05], [LX - 0.02, 2.22, LZ + 0.05]], 0.045);   // 支架末端斜斜插進鏡殼上半部（原本只貼在鏡殼頂面，某些角度看起來浮著）   // 支架從左前 A 柱（x 1.2、z 車頭 -0.04）伸出去，不穿過側窗（使用者：不能從窗戶出去）
+  // 支架根部固定在 A 柱（車角 1/4 圓柱面，軸 x ±(1.26 − RC)、z zf − RC）45 度那一點：底座是貼著柱面的圓盤（只做朝外那面，從車內看不到），
+  // 支架從底座沿柱面法線伸出再照原本的彎法走（2026-12-09 使用者：原本起點在柱面裡 3 cm、管口沒封，從擋風玻璃看進去有一截黑的；車外沒貼齊 A 柱）
+  // ang：在 A 柱圓弧上的角度（0 是側面、90 度是正面），預設 45 度
+  const ROOT = (sx, y, out, ang = Math.PI / 4) => { const c = Math.cos(ang), sn = Math.sin(ang), bx = sx * (1.26 - RC + RC * c), bz = zf - RC + RC * sn; return [bx + sx * c * out, y, bz + sn * out]; };
+  const LX = 1.46, LZ = zf + 0.02, LY = 2.38, L_ANG = 1.22;   /* 2026-12-09 使用者：左支架在 A 柱上再前面一點（根部 45 → 70 度，鏡子跟著往前 0.1），鏡面角度由 mirrorUnit 重新對準原本的視野 */   /* 2026-12-09 使用者：左鏡幾乎沒有伸出去（跟右邊不一樣），貼在駕駛側窗前緣外面 */   // 左邊（駕駛側）鏡子：在車頭左前角、駕駛旁邊那扇窗的前緣外面（使用者圈在照片上的位置），駕駛可以把手伸出窗戶直接調整，往外突出約 0.4 公尺（鏡子外緣離車身約 0.45 公尺；原本 0.75，使用者說橫向太多）
+   // 支架末端斜斜插進鏡殼上半部（原本只貼在鏡殼頂面，某些角度看起來浮著）   // 支架從左前 A 柱（x 1.2、z 車頭 -0.04）伸出去，不穿過側窗（使用者：不能從窗戶出去）
   // 鏡子（鏡殼＋鏡面）轉到真的會照出 HUD 後照鏡那個畫面的角度：鏡面法線 = 「往駕駛眼睛」與「往鏡中看到的方向」的角平分線（2026-12-03 使用者：外面的後照鏡要轉成跟視野一樣的角度）
   const EYE = new THREE.Vector3(0.8, 2.3 - CDROP, zf - 1.35);   // 駕駛眼睛（view.js 第一視角）
-  const mirrorUnit = (k, x, y, z) => {
-    const { direction, fov } = SIDE_MIRROR_VIEW[k], see = new THREE.Vector3(...direction).normalize();
-    const center = new THREE.Vector3(x, y, z);
+  // was：鏡子搬家前的中心。鏡中畫面瞄準搬家前同一個點（24 公尺外），視野維持跟原本差不多（2026-12-09 使用者：鏡子改掛到車頭上角，角度調成跟現在視野差不多）
+  const mirrorUnit = (k, x, y, z, was) => {
+    const { direction, fov } = SIDE_MIRROR_VIEW[k], center = new THREE.Vector3(x, y, z);
+    const see0 = new THREE.Vector3(...direction).normalize(), old = new THREE.Vector3(...was);
+    const oldPos = old.clone().addScaledVector(EYE.clone().sub(old).normalize().add(see0).normalize(), 0.042);
+    const see = oldPos.addScaledVector(see0, 24).sub(center).normalize();
     const n = EYE.clone().sub(center).normalize().add(see).normalize();
     const g = new THREE.Group(); g.position.copy(center); g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), n); mirGrp.add(g);
     const pos = center.clone().addScaledVector(n, 0.042);
@@ -317,16 +344,40 @@ export function buildBus(spec, opts = {}) {
     g.add(shell);
     addMirrorCollision(shell, g);
     const mg = new THREE.Mesh(mirrorGeo(0.26, 0.42, 0.035), mirrorStatic); mg.position.set(0, 0, -0.042); mg.rotation.y = Math.PI; mg.scale.x = -1; g.add(mg); mirrors[k] = mg;
+    return g;
   };
-  mirrorUnit('L', LX, LY, LZ + 0.05);
-  const RX = -1.58, RZ = zf + 0.4, RY = 2.15;   // 右邊（車門側）：長方形主鏡加下面的圓鏡
-  arm([[-1.2, 2.36, zf - 0.03], [-1.38, 2.36, zf + 0.0], [RX + 0.05, 2.36, zf + 0.14], [RX, 2.36, RZ]]);
+  // 牛角鏡：支架根部在車頭上角（路線牌旁邊、A 柱頂端，ARM_Y），往外往前伸出再往下彎，鏡子吊在車頭角前方；末端從鏡殼頂面插進去（2026-12-09 使用者圈的位置，兩種公車都是）
+  const ARM_Y = SIGN_YF;
+  // 支架只有兩段：從 A 柱水平伸出去到鏡殼正上方，用圓弧（半徑 RAD）轉下來，垂直插進鏡殼頂面中央（2026-12-09 使用者：不要 S 形彎，只有伸出去跟往下；形狀照 307 照片）
+  // 根部從車角裡面 6 公分開始，直接穿出 A 柱圓弧面（原本貼一片平的圓形底座，斜看時跟圓弧面之間有縫；這一段在路線牌後面，車內看不到）
+  const hornArm = (sx, g, RAD, ang) => {
+    const top = new THREE.Vector3(0, 0.23, 0).applyQuaternion(g.quaternion).add(g.position), a = new THREE.Vector3(...ROOT(sx, ARM_Y, -0.06, ang)), c = new THREE.Vector3(top.x, ARM_Y, top.z);
+    const p1 = c.clone().addScaledVector(c.clone().sub(a).normalize(), -RAD), p2 = c.clone().add(new THREE.Vector3(0, -RAD, 0)), end = top.clone().add(new THREE.Vector3(0, -0.07, 0));
+    const path = new THREE.CurvePath();
+    if (RAD) { path.add(new THREE.LineCurve3(a, p1)); path.add(new THREE.QuadraticBezierCurve3(p1, c, p2)); path.add(new THREE.LineCurve3(p2, end)); }
+    else { p2.copy(top); path.add(new THREE.CubicBezierCurve3(a, a.clone().lerp(c, 0.6), new THREE.Vector3(top.x, top.y + (ARM_Y - top.y) * 0.6, top.z), top)); path.add(new THREE.LineCurve3(top, end)); }   // RAD 給 0：從根部一路圓順彎到鏡殼頂（像四分之一橢圓，沒有直線段）
+    // 寬度：從底座出來是 8 公分圓管，經過轉角漸漸放寬，轉下來之後是 0.24（2026-12-09 使用者：整支 24 寬時根部比 A 柱圓角還寬，從車頭前面凸出去、沒貼齊）
+    const len = path.getLength(), t0 = 0.12 / len, t1 = (len - p2.distanceTo(end)) / len, sm = (x) => x * x * (3 - 2 * x);
+    arm(path, 0.12, { wOf: (t) => 0.08 + 0.16 * sm(Math.max(0, Math.min(1, (t - t0) / (t1 - t0)))), d: 0.08, wide: new THREE.Vector3(1, 0, 0).applyQuaternion(g.quaternion) });
+    // 底座：照實車（307 照片）是另一個零件，包在 A 柱圓角上的一段弧形厚片（高 0.16、厚約 5 公分，弧長為根部角度 ±20 度，不超出圓角），支架從它中間伸出
+    const a0 = Math.max(0, (ang ?? Math.PI / 4) - 0.35), a1 = Math.min(Math.PI / 2, (ang ?? Math.PI / 4) + 0.35), cx = sx * (1.26 - RC), cz = zf - RC, BH = 0.16, sh = new THREE.Shape();
+    const arc = (r, from, to) => { for (let k = 0; k <= 8; k++) { const t = from + (to - from) * k / 8; sh[k || r === RC + 0.035 ? 'lineTo' : 'moveTo'](cx + sx * r * Math.cos(t), cz + r * Math.sin(t)); } };
+    arc(RC - 0.02, a0, a1); arc(RC + 0.035, a1, a0);
+    const bg = new THREE.ExtrudeGeometry(sh, { depth: BH, bevelEnabled: false, curveSegments: 1 }); bg.rotateX(Math.PI / 2); bg.translate(0, ARM_Y + BH / 2, 0);
+    mirGrp.add(new THREE.Mesh(bg, armMat)); };   // 扁的支架：寬 0.24（略窄於鏡殼頂邊 0.28）、厚 0.08（跟鏡殼一樣），末端在鏡殼頂面正中央（2026-12-09 使用者：約 24 寬、置中、不要完全圓柱，前後才不會多出來）；碰撞仍用半徑 0.12 的膠囊（偏大）
+  const gL = mirrorUnit('L', LX, LY, LZ, [1.58, 2.08, zf + 0.03]);
+  hornArm(1, gL, 0.2, L_ANG);
+  const RX = -1.5, RZ = zf + 0.38, RY = 2.38, RDY = RY - 2.15, RDZ = RZ - (zf + 0.4);   // RDY／RDZ：右鏡相對搬家前（2.15、zf + 0.4）移了多少，下面的圓鏡跟著移（RX 用相對位置，本來就跟著）   // 右邊（車門側）：長方形主鏡加下面的圓鏡
+
   // 圓鏡在右後照鏡的內側下方（車身這一側）：支架從右鏡鏡殼的下緣內側延伸出去（使用者圈的位置），接在圓鏡框上緣；框與鏡面一起轉向車身
-  const CX = RX + 0.12, CY = 1.8, CZ = RZ - 0.06, CROT = new THREE.Euler(-0.45, -1.14, 0, 'YXZ');   // 圓鏡裝在右鏡鏡殼下緣內側旁邊（使用者框的位置，比之前高）
+  const CX = RX + 0.12, CY = 1.8 + RDY, CZ = RZ - 0.06, CROT = new THREE.Euler(-0.45, -1.14, 0, 'YXZ');   // 圓鏡裝在右鏡鏡殼下緣內側旁邊（使用者框的位置，比之前高）
   const CEDGE = (() => { let best = null; for (let i = 0; i < 24; i++) { const a2 = i / 24 * Math.PI * 2, p = new THREE.Vector3(Math.cos(a2) * 0.17, Math.sin(a2) * 0.17, 0).applyEuler(CROT).add(new THREE.Vector3(CX, CY, CZ)); if (!best || p.x < best.x) best = p; } return best; })();   // 圓鏡框上離鏡殼最近的點（轉過之後），支架末端插在這裡
-  arm([[RX + 0.05, 1.97, RZ], [(RX + 0.05 + CEDGE.x) / 2, (1.97 + CEDGE.y) / 2, (RZ + CEDGE.z) / 2], [CEDGE.x, CEDGE.y + 0.01, CEDGE.z]], 0.024);   // 支架很短：從鏡殼內側伸到圓鏡框
-  MIR.push([0.05, 0.05, 0.05, RX, 2.0, RZ, DARK, 0.02]);
-  mirrorUnit('R', RX, RY, RZ);
+  const gR = mirrorUnit('R', RX, RY, RZ, [-1.58, 2.15, zf + 0.4]);
+  { /* 圓鏡短支架從右鏡鏡殼底面靠車身那一側（鏡殼座標 x ±0.08、y −0.2）伸到圓鏡框；起點用鏡殼實際轉過的座標（2026-12-09 使用者：鏡子搬位置後這段沒接起來，原本起點寫死在搬家前的位置） */
+    const at = (x) => new THREE.Vector3(x, -0.2, 0).applyQuaternion(gR.quaternion).add(gR.position), s0 = [at(0.08), at(-0.08)].sort((p, q) => Math.abs(p.x) - Math.abs(q.x))[0];
+    arm([s0.toArray(), [(s0.x + CEDGE.x) / 2, (s0.y + CEDGE.y) / 2, (s0.z + CEDGE.z) / 2], [CEDGE.x, CEDGE.y + 0.01, CEDGE.z]], 0.024);
+    MIR.push([0.05, 0.05, 0.05, s0.x, s0.y + 0.01, s0.z, DARK, 0.02]); }
+  hornArm(-1, gR, 0);   // 一整段圓順的弧（2026-12-09 使用者畫的線：從 A 柱往外一路彎下來，不是先直再急轉）
   { const rg = new THREE.Group(); rg.position.set(CX, CY, CZ); rg.rotation.copy(CROT); mirGrp.add(rg);   // 整組（框＋鏡面）一起轉，鏡面法線朝向 HUD 圓鏡拍攝的方向（往車身、往下、略朝車尾）
     const rim = new THREE.Mesh(new THREE.CircleGeometry(0.17, 28), basic(0x14171c, { side: THREE.DoubleSide })); rim.position.set(0, 0, 0.002); rg.add(rim);
     addMirrorCollision(rim, rg);
@@ -357,16 +408,17 @@ export function buildBus(spec, opts = {}) {
   // 路線牌（前後黑色、有號碼與站名的那片）：四個角是圓弧（跟車頂邊一樣半徑 0.12，使用者：直角看起來怪），寬度跟原本一樣貼齊左右兩邊
   const signGeo = (() => { const w = FW + 0.03, h = 0.38, r = 0.004,   /* 兩端各多 1.5 公分壓在車角圓柱面上，不留縫 */   /* 兩端幾乎直角，跟車角圓柱面接平（圓角 2 公分在角上會留缺口） */   /* 寬 FW：到車角圓弧開始的地方，兩邊由車角那一段黑色的圓柱面接著繞過去（2026-12-01 使用者：原本 2.52 寬加黑色側板，車角改圓後側板凸出來、從正後方看是方的） */ x = w / 2, y = h / 2, sh = new THREE.Shape(); sh.moveTo(-x + r, -y); sh.lineTo(x - r, -y); sh.absarc(x - r, -y + r, r, -Math.PI / 2, 0); sh.lineTo(x, y - r); sh.absarc(x - r, y - r, r, 0, Math.PI / 2); sh.lineTo(-x + r, y); sh.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI); sh.lineTo(-x, -y + r); sh.absarc(-x + r, -y + r, r, Math.PI, 1.5 * Math.PI);
     const g = new THREE.ShapeGeometry(sh, 8), p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + x) / w, (p.getY(i) + y) / h); return g; })();   // 貼圖座標照位置重算（ShapeGeometry 的預設座標是公尺數）
-  const sign = new THREE.Mesh(signGeo, basic(0xffffff, { map: signTex }));
+  const signMat = basic(0xffffff, { map: signTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });   /* 路線牌兩端壓在車角圓柱面上 1.5 公分、只差約 4 毫米，遠看深度分不清會閃黑（2026-12-09 使用者）：深度往前偏，固定畫在車角前面 */
+  const sign = new THREE.Mesh(signGeo, signMat);
   sign.position.set(0, SIGN_YF, zf + 0.004);   /* 貼在車頭面上（車角圓柱面的切點在 z = zf），擋風玻璃改到路線牌下緣為止，不再疊在路線牌前面 */   /* 2026-12-01 市區公車也貼平（原本凸出 4.5 公分，斜看時路線牌和圓弧車角中間露出白縫，使用者） */   /* 教練車：貼著車頭（原本凸出 4.5 公分、上緣伸到車頂圓角上，看起來分離） */   // 市區公車的路線牌在擋風玻璃上緣裡面（使用者：面板要再下面一點）
   ext.add(sign);
-  const rsign = new THREE.Mesh(signGeo, basic(0xffffff, { map: signTex })); rsign.position.set(0, SIGN_YR, zr - 0.004);   /* 2026-12-01 市區公車車尾原本凸出 7 公分，斜看時露出白縫（使用者：四個角的面板沒貼齊左右），改貼平 */   /* 市區公車：車尾路線牌也左右拉滿、頂到車頂（使用者：上面不要有白色區塊） */ rsign.rotation.y = Math.PI; ext.add(rsign);
+  const rsign = new THREE.Mesh(signGeo, signMat); rsign.position.set(0, SIGN_YR, zr - 0.004);   /* 2026-12-01 市區公車車尾原本凸出 7 公分，斜看時露出白縫（使用者：四個角的面板沒貼齊左右），改貼平 */   /* 市區公車：車尾路線牌也左右拉滿、頂到車頂（使用者：上面不要有白色區塊） */ rsign.rotation.y = Math.PI; ext.add(rsign);
   /* 路線牌兩端原本的黑色側板拿掉：車角圓柱面在路線牌那一段已經是黑色 */   // 車尾也有路線牌
   // 側窗與後窗也是透明的
   const WY = spec.oneDoor ? 2.55 : 2.29, WH = spec.oneDoor ? 1.05 : 1.58, E2 = [];   // 側窗的高度位置：低地板的窗從 1.5 開始往上
   // 市區公車：側窗最上面一條（2.68～3.08，跟車門上方的黑板子同高）是黑色板子，兩側都是；前門前面到車角那一小段整段是黑板子（2026-12-01 使用者圈的）
   const WT = spec.oneDoor ? WY + WH / 2 : 2.68, GH = WT - (WY - WH / 2), GY = (WT + WY - WH / 2) / 2, WTOP = WY + WH / 2;
-  if (!spec.oneDoor) { E2.push([0.03, WTOP - WT, LEN - 2 * RC, 1.245, (WT + WTOP) / 2, zm, 0x14171c]);   /* 2026-12-02 外緣 1.285 → 1.26，跟車角圓柱面、車門上方黑板子、下面車身同一個面（使用者：黑色區塊跟旁邊沒對齊） */ for (const [sa, sb] of dsegs) { const a0 = Math.max(sa, zrR), b0 = Math.min(sb, zfR); if (b0 - a0 < 0.1) continue; const front = sb >= zf - 1e-6 && sa > zf - 1.2; E2.push([0.03, WTOP - WT, b0 - a0, -1.245, (WT + WTOP) / 2, (a0 + b0) / 2, 0x14171c]); if (front) E2.push([0.03, WT - (WY - WH / 2), b0 - a0, -1.245, (WT + WY - WH / 2) / 2, (a0 + b0) / 2, spec.paint]);   /* 前門前面那一小段：上緣黑條、下面是白色（使用者） */ } ext.add(new THREE.Mesh(boxGeo(E2), vcMat)); }
+  if (!spec.oneDoor) { E2.push(...topBand(0.03, 1.245, WT, WTOP, LEN - 2 * RC, zm));   /* 2026-12-02 外緣 1.285 → 1.26，跟車角圓柱面、車門上方黑板子、下面車身同一個面（使用者：黑色區塊跟旁邊沒對齊） */ for (const [sa, sb] of dsegs) { const a0 = Math.max(sa, zrR), b0 = Math.min(sb, zfR); if (b0 - a0 < 0.1) continue; const front = sb >= zf - 1e-6 && sa > zf - 1.2; E2.push(...topBand(0.03, -1.245, WT, WTOP, b0 - a0, (a0 + b0) / 2)); if (front) E2.push([0.03, WT - (WY - WH / 2), b0 - a0, -1.245, (WT + WY - WH / 2) / 2, (a0 + b0) / 2, spec.paint]);   /* 前門前面那一小段：上緣黑條、下面是白色（使用者） */ } ext.add(new THREE.Mesh(boxGeo(E2), vcMat)); }
   { const sideGl = new THREE.PlaneGeometry(LEN - 2 * RC, GH);
     { const g2 = new THREE.Mesh(sideGl, winMat); g2.position.set(1.265, GY, zm); g2.rotation.y = Math.PI / 2; g2.renderOrder = 2; ext.add(g2); }   // 左側（駕駛側）整片
     for (const [sa, sb] of dsegs) { const a0 = Math.max(sa, zrR), b0 = Math.min(sb, zfR); if (b0 - a0 < 0.1 || (!spec.oneDoor && sb >= zf - 1e-6 && sa > zf - 1.2)) continue; const g2 = new THREE.Mesh(new THREE.PlaneGeometry(b0 - a0, GH), winMat); g2.position.set(-1.265, GY, (a0 + b0) / 2); g2.rotation.y = -Math.PI / 2; g2.renderOrder = 2; ext.add(g2); }   // 右側（車門側）門口那一段不放玻璃（使用者：車門打開後不該有玻璃感）；門本身有自己的小窗
@@ -511,7 +563,7 @@ export function buildBus(spec, opts = {}) {
       if (!spec.oneDoor) {   /* 市區公車：跟車外一樣（2026-12-01 使用者：第一視角往右看跟實際不一樣、車門左邊不是透明的）。駕駛艙整個降了 CDROP，這裡的高度要加回去；
                                 下半車身到 1.5、窗 1.5～WT、最上面 WT～WTOP 黑條；前門前面那一小段（車外是白色實心）不放玻璃 */
         const front = sb >= zf - 1e-6 && sa > zf - 1.2, y = (v) => v + CDROP;
-        CR.push([0.05, 1.05, len, -1.235, y(0.975), zc, spec.paint], [0.05, WTOP - WT, len, -1.235, y((WT + WTOP) / 2), zc, 0x14171c]);
+        CR.push([0.05, 1.05, len, -1.235, y(0.975), zc, spec.paint], ...topBand(0.05, -1.235, WT, WTOP, len, zc, CDROP));
         if (front) { CR.push([0.05, WT - 1.5, len, -1.235, y((WT + 1.5) / 2), zc, spec.paint]); continue; }
         CR.push([0.05, 0.08, len, -1.235, y(1.5), zc, 0x14171c]);
         for (let z = a0 + 0.9; z < b0 - 0.3; z += 1.5) CR.push([0.05, WT - 1.5, 0.05, -1.235, y((WT + 1.5) / 2), z, 0x14171c]);

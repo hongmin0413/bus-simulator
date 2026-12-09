@@ -314,3 +314,57 @@
 ## 2026-12-09
 - 使用者改了 school.js（南邊道路外緣往內 4.5 m 的試做，西端迴轉圈內側白線往內移），依此重畫駕訓班俯視圖 images/driving-school.png 與無標籤版 topdown-current.jpg；跟舊圖逐像素比，只有西端迴轉圈內側不同；LAYOUT ISSUES 為空。衛星疊圖 overlay-satellite.jpg 也照 satellite-rotated.jpg 重疊（北端沒變，north-loop-new.jpg 不用重畫）。未 commit。
 - school.js 那段註解拿掉 Trial 改中文說明，連同俯視圖 commit＋push 到 issue-11-city-roads。
+- 依 .agents/issue-11-performance-review.md 做 #11 效能：先做長期保留的效能診斷 `?performance`（舊 `?fps` 同義；`?performance=detail` 開分類與詳細頁）。新檔 js/perf.js（開關，沒加參數時是 null、不載入其他診斷模組）、perf-core.js、perf-stats.js、perf-gpu.js、perf-ui.js；main.js、view.js 加掛勾；world.js、peds.js、bus.js、school.js 加分類標籤（userData.perfCat，不影響繪製）。用法寫在 reference-testing-tips.md「效能診斷」。
+- 新測試：tests/perf-stats.mjs（單元 45 項）、tests/perf-diagnostics.cjs（check 整合、bench 基準、overhead 開銷）、tests/cull.js（逐像素等效）。phone-emulation.cjs 改讀 __perf.last，舊版仍讀 #fpsBox。
+- 診斷自身開銷（ASUS，同場景交錯 3 輪，每格 CPU 平均）：未開 24.40、精簡 25.16（+0.76）、詳細 25.80 ms（+1.4）。
+- 基準（c4cd4eb＋診斷，bench 6 場景×2 輪）發現：號誌與行人全城各一批，主畫面與每面鏡子每次都提交全部（第 4 關每次約 34 萬三角形，占主畫面 48 萬的七成）；這台 GPU 的鏡子每次比主畫面還久，GPU 時間跟三角形數成比例。另外每次 renderer.render 都重算整個場景（約 3500 個物件）的世界矩陣，一次約 2 ms。
+- 優化 1：js/cull.js，號誌（40 m 格）與行人（每個路口一格）每個鏡頭各一份子網格只放視野內的實例，draws 不變；`?nocull` 可關。逐像素比對 144 組全部 0 差（反向對照 2620 像素差，測試有效）。A/B 2 輪：每格三角形 −45～57%，GPU 整格 L4 6.89→5.54、車外 7.98→6.07、倒車 10.85→8.41、L3 6.04→4.17 ms；CPU 在雜訊內，cullFor 每格約 0.03 ms。
+- 優化 2：view.js 每格只在第一次繪製前更新一次世界矩陣，繪製期間關自動更新、畫完還原；`?matrixeach` 可恢復。檢查 200 格畫完再更新一次矩陣差 0。A/B 2 輪：繪製相關 CPU L4 −0.7、車外 −3.6、倒車 −1.5、L3 −2.1 ms/格。HUD 的「其他」因此多了矩陣更新時間（以前算在鏡子、主畫面裡）。
+- 回歸：city-roads、junctions、traffic（contacts 20、crossings 12、indexes 960 等）、right-of-way、turn-areas、routes、smallroad、tilt、rendering、駕訓班 FSD 100 分 0 熄火都過。traffic 的 junctionJams 失敗（最久 43.5 秒，門檻 40），原版 HEAD 也完全一樣，是既有問題；使用者說效能調整後再查。
+- 工作區很多檔被 autocrlf 寫成 CRLF，轉回 LF 後 git 一直顯示修改（實際內容雜湊相同）；對內容沒差的檔 git add 重新整理索引就消失了。
+- 基準與 A/B 原始資料在 issue11-benchmark-baseline/perf/（不提交）。手機實機、長時間發熱、切關資源趨勢待驗。
+- 兩項合計 A/B（bench --runs=3 --ab=nocull+matrixeach，每格，改前→改後）：L4 CPU 23.19→20.88（P99 34.9→31.6）、GPU 5.93→3.52（P95 13.5→6.4）、三角形 104→45 萬；車外 CPU 26.25→21.79、GPU 6.75→4.29；倒車 CPU 28.42→23.56、GPU 11.04→7.36；L2 CPU 14.53→12.02、GPU 4.67→3.35；L3 CPU 18.24→16.24、GPU 4.42→2.90；駕訓班 CPU 7.80→7.30、GPU 不變。draws 只少了沒有實例的子網格（L4 281→266）。桌面無頭模擬，手機待使用者用 ?performance 與 ?performance&nocull&matrixeach 實測比較。
+- 使用者問 git 工具裡很多檔「沒有變更或僅有換行字元差異」：autocrlf 寫成 CRLF 後轉回 LF，索引還記舊狀態；內容沒差的檔 git add 重新整理後消失。
+- 使用者要求 4 項：①總站出口斜坡、市區公車門口黃色區塊加防滑條：world.js depotRampStrips（斜坡上沿 z 每 0.2 m 一條深灰凸條，併進分隔島那批頂點色網格，不多繪製）、busmodel.js 每個門口黃色區塊上 5 條深灰條（併進車身網格）。②河堤遠端紅綠燈上方黑條：遠端燈的橫桿比燈頭中心多伸 0.8 m、從燈頭上方往路口凸出，改成只伸到吊桿（+0.1）。③方向燈打錯另外記：rules.js missName，該打的那側沒打、但同一段時間另一側亮過，就記「○○方向燈打錯（亮右燈／左燈）」，扣分不變；用在進站、出站、左右轉、變換車道（出總站兩側都算對，不變）。駕訓班的方向燈判定沒改。④junctionJams 既有失敗（最久 43.5 秒）原因：範圍外的車被後車叫醒後在斑馬線前讓行人，但行人離公車超過凍結距離（第 3 關 range 120 + 40 = 160 m，那人在 160.05 m）原地不動，車一直等。改成車讓行人時設 p.wake，peds.js 有 wake 的行人照樣走（每次更新後清掉）。
+- 回歸：traffic all() 全過（junctionJams 最久 43.5 → 20.5 秒，門檻 40）、right-of-way、turn-areas、smallroad、rendering、cull（144 組 0 差）都過；方向燈打錯在頁面直接呼叫 checkArrive／startDepart 驗過四種情況。截圖確認斜坡防滑條、門口防滑條（門關著隔玻璃也看得到）、遠端燈橫桿不再凸出。手機上看起來如何待使用者確認。
+- 使用者要求駕訓班方向燈判定同市區：school.js miss()，起駛前、路邊停車／倒車入庫倒車、左偏、路口轉彎、曲線進退倒車、駛出停車格、右彎、左彎都分「未打」與「打錯（亮○燈）」，扣分與冷卻 key 不變。頁面驗過起駛前兩種情況；FSD 整條 100 分、log 空、0 熄火。
+- 截河堤遠端紅綠燈三個角度給使用者看（暫存區 far-signal-river.png，不提交）。使用者問斜坡面顏色要不要不同：先回答、等他選。
+- 使用者：遠端紅綠燈不要吊桿，桿子降低、像固定在燈頭後方。world.js 遠端燈改成桿子頂在燈頭中心高度＋0.12、短橫桿在燈頭中心高度從桿子插進燈箱背面，不吊（hangHead 加 hang 參數），燈頭高度不變。斜坡照建議改：斜坡面淺水泥色 c4c3bb（人行道地磚 a3a39c），防滑改成溝紋感（9e9d96、寬 3 cm、只高 4 mm）。截圖確認（暫存區 far-signal-river-2.png）。
+- 使用者問斜坡頂端接人行道處通常有什麼：說明施工縫／伸縮縫最常見，收邊條次之，黃色警示磚是行人穿越的無障礙斜坡用、車輛出入口不用。使用者選加接縫：world.js depotRampSeams（寬 2 cm、5f5e59、高 3 mm，併進同一批頂點色網格）。斜坡淺水泥色建議維持不改回。
+- 使用者：接縫粗一點、看起來歪。原因是接縫與溝紋馬路邊用 DEPOT.w、斜坡用 warp，差 4 cm。新增 rampP（兩點間沿 z 內插，跟斜坡面一致），接縫與溝紋都用它；接縫改 4 cm 寬。截圖確認對齊（暫存區 ramp-seam-2.png）。
+- 使用者：第 4 關最後一站後提示「前方路口左轉，從黃網線進總站」，實際還要直行過一個路口。service.js 改成只寫「回總站」，路怎麼走交給轉彎提示。檢查各關：三條路線都是出庫往東、最後在北環大道往西回總站，「出庫後右轉」「○公尺後總站在左邊」「從黃網線左轉進總站」在每關都對；舊提示在第 3 關也一樣錯（第 2 關剛好是路口左轉）。
+- 接縫再加粗到 7 cm（2 → 4 → 7）。og-image 重拍：同樣新手練習第 1 站中央車站（placeBusAt(149, 111.17, π/2)，道路平面座標）、隱藏 #hud、光柱縮到極小、orbit yaw −2.88 pitch 0.34 dist 16；疊字用 DOM：左側深藍漸層 rgba(14,25,44) .97→0（0～52%）、白色粗體 84px「大客車／模擬器」（left 62、top 100、行高 120）、黃色 #f5c518 26px 兩行副標（left 64、top 352、行高 44），1200×630 截圖存 images/og-image.png。
+- 使用者：在總站看遠車道機車沒有圓弧感、出站後才有。原因是車流遠近模型（LOD_D 45 m，量公車中心到車），總站離遠車道 50～60 m 都用遠版，而機車遠版是直角方塊（484 三角形，近版 5388），落差最明顯。traffic.js 機車遠版改成一段倒角（boxGeo detail 1，1980 三角形）；轎車等遠版不變、切換距離不變。近看遠版與近版幾乎一樣。
+- 使用者：分隔島鼻端反光牌下面看起來是空的、柱子改圓柱。原因是四面方柱沒頂蓋、停在 2.1 m（牌子下緣），從上面看空心。world.js noseMarker 改 10 面圓柱、伸到牌子中心後面、加頂蓋，仍併在分隔島頂點色網格。
+- 使用者：機車遠版不要動，把遠近切換距離拉遠，各車種遠版大幅精簡，整體繪製量應會下降。traffic.js：LOD_D 45 → 65 m；機車遠版恢復直角方塊（boxGeo detail 0）；輪子清單抽成共用，遠版輪子 8 段、不含方向盤；雨刷遠版用直角；遠版合併時改用 userData.far 幾何。遠版三角形：轎車 3644 → 928、小貨車 3620 → 904、計程車 3764 → 1048、機車 484 → 356。同一畫面（主畫面＋鏡子）的車流三角形：L2 53.3 萬 → 32.8 萬、L3 74.2 萬 → 53.3 萬、L4 95.3 萬 → 90.7 萬。bench A/B 時兩版車流狀態（activeCars）不同，原因未查明，所以改用同畫面計數比較。回歸：traffic all（junctionJams worst 26.5 s）、cull 144 組 0 差、rendering 都通過。
+- 使用者：後照鏡支架從車內看會露出一截黑色、車外沒有貼齊 A 柱，左右都要確認；之後又要求確認支架和鏡子的接合處。busmodel.js：支架起點改在 A 柱（車角 1/4 圓柱，半徑 RC）45 度的外表面（ROOT），並加圓形底座（半徑 0.055，只比支架大一圈；第一版 0.07 時使用者說差太多），所以從擋風玻璃看不到管口。末端改從鏡殼背面上半部、靠車身那一側垂直插入（shellPt，mirrorUnit 回傳鏡殼群組）。原本支架停在鏡殼頂邊，右鏡支架急轉成尖角，左鏡也會繞到外側；改完後都消失。截圖確認了左右兩側的車外、車內、接合處。
+- 使用者：實際兩邊後照鏡掛在車頭上角（路線牌旁 A 柱頂端），兩種公車都要改，角度要讓鏡中視野和現在差不多。busmodel.js 改成牛角鏡：支架根部在 A 柱 45 度、高度 SIGN_YF（市區 2.87、教練車 2.91），往外往前伸出再往下彎，從鏡殼頂面插入。鏡子中心：左 (1.58, 2.3, zf + 0.25)，原本 (2.08, zf + 0.03)；右 (−1.58, 2.3, zf + 0.45)，原本 (2.15, zf + 0.4)。mirrorUnit 新增 was（原中心）：鏡中相機瞄準原本 24 m 外同一點，鏡面法線仍是往眼睛與往看點的角平分線。圓鏡隨右鏡上移 0.15、前移 0.05（RDY／RDZ），view.js 的 mirC 相機位置同步移動，瞄準點不變。在馬路上比對左、右、圓鏡的新舊畫面，幾乎一樣。駕訓班 FSD 100 分且沒有扣分，traffic contacts／bodyReach、rendering 都通過。
+- 使用者：牛角鏡支架不要有 S 形彎，只要「伸出去」和「往下」兩段。hornArm 改成 CurvePath：先從 A 柱水平直線伸到鏡殼正上方，轉一個半徑 0.08 的圓角，再垂直往下插進鏡殼頂面。arm() 改成可直接接受 Curve（管子 40 段）。市區公車和教練車左右四支都截圖確認過；FSD 100 分且沒有扣分，contacts／bodyReach、rendering 都通過。
+- 使用者：FSD 出倒車入庫後接右彎時，左前輪太靠左白線，右邊還有空間；要跑得順，不能有閃身步。新增量測腳本，記錄每格四輪離白線（含輪胎半寬）的最近距離，並檢查方向盤 0.5 秒內變化是否超過 0.35。原本左前輪最近 0.16 m，在右彎尾端；同段右後 0.52、右前 0.97。autopilot.js 新增 `sbR` 0.3：進彎前那段 follow 與南端右彎整段，沿路線法線往右挪；右彎結束 3 m 後，在 8 m 內收回，半圓不受影響。改後左前 0.40、右後 0.35，半圓各輪與原本相同，方向盤沒有急打，pace 0 整條跑 100 分。試過 0.4：右後剩 0.27，進彎前方向盤有一次 0.38 的變化，不採用。1／2／4 倍真實時間 FSD 沒跑。
+- 使用者：後照鏡從另一個角度看根部沒接上；支架要照 307 照片的樣子；左鏡實際上幾乎沒伸出去，跟右邊不一樣。busmodel.js：拿掉平的圓形底座（貼在 A 柱圓弧面上，斜看有縫），支架改從車角裡 6 cm 處直接穿出（這段在路線牌後面）。hornArm(sx, g, RAD) 先水平伸到鏡殼正上方，用圓弧轉下來，再插進鏡殼頂面中央；右鏡圓弧半徑 0.2，左鏡 0.12。左鏡中心改成 (1.46, 2.38, zf − 0.08)，貼在駕駛側窗前緣外；右鏡改成 (−1.5, 2.38, zf + 0.38)。圓鏡相機 mirC 移到 [−1.38, 2.03, 9.32]。新舊鏡中畫面差不多，左鏡因為往內收，車身在鏡中稍大。兩種公車都截圖確認；FSD 100 分且沒有扣分，contacts／bodyReach、rendering 都通過。
+- 使用者：支架跟鏡子上方一樣粗比較像。牛角鏡支架管半徑 0.045 → 0.04，管徑 0.08，跟鏡殼厚度一樣；碰撞膠囊跟著變。兩種公車正面截圖確認。
+- 使用者：支架要「整支跟鏡殼頂邊一樣粗」（問過後選整支，鏡殼頂邊約 28 cm），而且左支架在 A 柱上要再往前一點、角度要重調。改法：ROOT 新增 ang 參數，左支架根部從 45 度移到 70 度（L_ANG 1.22）；左鏡往前 0.1 到 zf + 0.02，mirrorUnit 照原本視野重新對準，新舊鏡中畫面差不多。支架管半徑 0.04 → 0.14，管徑 0.28；轉彎半徑左 0.2、右 0.22，不能小於管半徑。
+- 使用者看過 28 cm 後說再細一點、約 24、要置中：管半徑改 0.12（管徑 0.24），末端改在鏡殼頂面正中央（鏡殼座標 z 0.02 → 0）。
+- 使用者：支架不要完全是圓柱，前後才不會各凸出 8 cm。新增 flatTube：沿曲線掃出跑道形斷面（寬 0.24、厚 0.08、兩端半圓），寬的方向用 Gram-Schmidt 對齊鏡殼左右方向。正面看寬 24 cm，側面看厚 8 cm，跟鏡殼齊平。碰撞仍用半徑 0.12 的膠囊，範圍偏大。FSD 100 分，contacts／bodyReach、rendering 都通過。
+- 使用者：從另一個角度看，支架根部沒貼齊。原因是 24 cm 寬的扁支架比 A 柱圓角（半徑 0.13）還寬，會從車頭正面凸出去。使用者看過實車後，要求根部用另一個零件貼在 A 柱上（307 照片），兩邊都改。改法：flatTube 寬度改成沿曲線變化（wOf）；從底座出來是 8 cm 圓管，過轉角時漸漸放寬，往下那段是 24 cm。新增底座：包住 A 柱圓角的弧形厚片，高 0.16、內半徑 RC − 0.02、外半徑 RC + 0.035，弧的範圍是根部角度 ±20 度，不超過 0～90 度；用 ExtrudeGeometry 做。支架從底座中間伸出。FSD 100 分，contacts／bodyReach、rendering 都通過。
+- 使用者：右後照鏡往下轉的那段不要這麼彎。右支架轉角半徑 0.22 → 0.14，改成先水平直伸、再較急地轉下，截圖確認。使用者說改完不用再跑 FSD，但碰撞要測：contacts／bodyReach 通過。
+- 使用者補畫線說明：右支架要的是從 A 柱往外一路圓順地彎下來，不是先直伸再急轉（上一條改錯方向）。hornArm 的 RAD 傳 0 時改用一段三次貝茲曲線（控制點：根部往鏡殼正上方 60%、鏡殼頂往上 60% 落差），接到鏡殼頂後再直線插入；右鏡改用這種，左鏡仍是 RAD 0.2。截圖確認，contacts／bodyReach 通過。
+- 使用者：車頭兩端上角有黑黑的在閃。原因是路線牌兩端各多 1.5 cm 壓在車角 1/4 圓柱面上，兩面只差約 4 mm，遠看時 z-fighting（舊問題）。前後路線牌共用 signMat，加 polygonOffset（factor −1、units −2），固定畫在前面。
+- 使用者：圓鏡短支架沒接到右鏡。原因是起點寫死在搬家前的鏡殼位置。改成在 gR 建好之後，用鏡殼實際旋轉後的座標取底面靠車身那一側（鏡殼座標 x ±0.08、y −0.2）當起點，小方塊接頭跟著移。截圖確認已接上；contacts／bodyReach 通過。
+- 使用者：市區公車側面最上面的黑條和車角對不齊，問會不會是閃爍原因；要求側面黑條往下、後面跟著往下，多出的空間改成上面的顏色。黑條原本 2.68～3.08，車角黑色只到 3.06（capTop），差 2 cm。新增 BTOP 3.06 與 topBand()：黑條到 3.06，3.06～3.08 改車頂色 spec.paint。左右側牆、車門上方黑板、第一視角右側牆 CR（加 CDROP）都改用它。教練車不變。截圖確認前後上角。只是外觀，碰撞形狀不受影響，沒跑碰撞測試。
+- 使用者：轎車近版怎麼沒有雨刷。用 git stash 切回 HEAD 的 traffic.js 確認，HEAD 也看不到，是舊問題，跟 LOD 無關。原因：雨刷放在 z 0.87、y 1.05，但 sedanTop 的擋風玻璃下緣在 z 1.0（W0），雨刷其實在玻璃後面的車內、被儀表台遮住。轎車與計程車改成 wz 1.04，放在引擎蓋（頂面 1.02）上、擋風玻璃下緣前面；小貨車 2.52 不變。近版、遠版都截圖確認看得到。
+- 依使用者要求移除 .agents/issue-11-performance-review.md（效能審查需求檔，內容已做完並記在本日誌與 reference-traffic-performance.md），然後 commit（issue11-benchmark-baseline/ 照舊不提交，沒有 push）。
+- 使用者：忘了更新 og-image，更新後併進剛才的 commit。照舊法重拍：startLevel(1)、placeBusAt(149, 111.17, π/2)、隱藏 #hud、beam 縮小、orbit yaw −2.88 pitch 0.34 dist 16，DOM 疊字。這次 Playwright 的 Chrome 用 font-weight 900／bold 都畫不出粗體，標題加 -webkit-text-stroke 3px #fff、副標加 0.8px #f5c518 補粗。截圖時紅燈、乘客正在上車。1200×630 存 images/og-image.png，用 amend 併進 commit。
+- 使用者要 ?performance 教學。記憶 reference-testing-tips.md 只有給 AI 看的技術細節，新增給人看的 tests/performance.md（開法、精簡 7 行意義、詳細頁按鈕、手機實測流程、判斷 CPU／GPU／降頻／洩漏、A/B 開關 ?nocull ?matrixeach、自動化測試指令），README 開發與測試段加連結，amend 進同一個 commit。
+- 使用者：說明檔只有測試才用，移到 tests/performance.md（README、記憶連結一起改），amend 進同一個 commit。
+- 使用者要求拿掉 ?fps，只認 ?performance：perf.js 不再讀 fps，perf-diagnostics check 改成驗 ?fps 不會開診斷；phone-emulation.cjs 同時帶 performance 與 fps（fps 只給改前基準舊版用）；說明檔、註解、記憶一起改，amend 進同一個 commit。
+- 使用者同意把 tests/phone-emulation.cjs 併進 tests/perf-diagnostics.cjs（squash merge 後 #11 改前基準 4b56493 不在 main，讀舊版 #fpsBox 不再需要）：bench 加 --cpu=1,4（CPU 節流，結果帶 cpuRate、cpuBenchMs）與 --isolate（three.js 亂數另用一組，比 draws 用）、新增 calibrate <手機 ms>；draws 模式改用 bench --mode=detail 的分類；刪 phone-emulation.cjs，cpu-bench.html／js、tests/performance.md、記憶一起改。tests/performance.md 補「複製摘要（各段總結）與下載 JSON（另有每秒一筆，最多 2 小時、裝置資訊、分類）」的差別。
+- 使用者：估算容量點了像沒反應。原因是結果只加在詳細頁長文字中段（JS Heap 下一行），手機要往下捲才看得到；改成按下後在按鈕列下方訊息行直接顯示合計與分項。「HUD 大小」改成顯示目前狀態的「HUD：大／HUD：小」，按一下切換。說明檔與記憶同步，amend 進同一個 commit。
+- 使用者：估算容量訊息改成「容量估算已顯示在下方細項」；下載 JSON 時自動估算（exportData 直接呼叫 estimateMemory，之前沒按會是 null）；HUD 預設改小（之前預設大，localStorage 沒存過就是小，只有按過大才記 full）。說明檔、記憶同步，amend 進同一個 commit。
+- 使用者：HUD 小顯示前三行（FPS、CPU／GPU、模擬・鏡子・主畫面・其他），記錄狀態接在第三行。amend 進同一個 commit。
+- 使用者決定手機實測不填 commit／裝置欄，下載 JSON 後把檔名改成「版本＋手機」；寫進 tests/performance.md 實測流程與 reference-testing-tips.md，amend 進同一個 commit。
+- 使用者：詳細頁拿掉 commit／裝置輸入欄（網址參數仍可用）；HUD 記錄時間去掉「記錄」前綴，只顯示 m:ss。amend 進同一個 commit。
+- 使用者：網址參數 commit=、device= 也拿掉。perf-core 不再讀、meta 不寫 commit／device、摘要第一行只寫時間與環境、移除 __perf.setCommit／setDevice；perf-diagnostics 不再帶 device。
+- 下載 JSON 檔名改成 perf-關卡-本機日期-時分.json（之前是 UTC ISO 時間，台灣差 8 小時）。使用者不想補版本：分析時依 meta.url（線上 main／本機工作目錄）與 meta.time 對 git 紀錄找版本，手機型號不用填（JSON 有 UA、GPU 名稱）。
+- 使用者附圖說明「時間不用前綴字」指的是詳細頁按鈕：「記錄 60 秒」「長測 30 分」改成「60 秒」「30 分」；我誤改的 HUD「記錄 m:ss」改回來。
+- 使用者：切分支後通常會把 GitHub Pages 改成該分支測；貼分析時會說目前分支，忘了說就給選項、預設最新切的分支。寫進 reference-testing-tips.md 與 tests/performance.md。

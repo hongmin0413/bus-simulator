@@ -5,6 +5,7 @@ import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, EXT_LANE, blockAt, 
 import { app } from './state.js';
 import { buildMarkings, stopLayout, CURB_COLOR } from './markings.js';
 import { LEVELS } from './levels.js';
+import { CullGroup } from './cull.js';
 
 export { THREE };
 
@@ -19,6 +20,10 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x556070, 1.5));
 const sun = new THREE.DirectionalLight(0xfff2dd, 1.6);
 sun.position.set(120, 200, 60);
 scene.add(sun);
+
+// 效能診斷（?performance=detail）分類用：把上次標記之後加進場景的物件標上類別，只是 userData 標籤，不影響繪製
+let tagFrom = scene.children.length;
+function tagNew(cat) { for (let i = tagFrom; i < scene.children.length; i++) scene.children[i].userData.perfCat ??= cat; tagFrom = scene.children.length; }
 
 export const UNIT = new THREE.BoxGeometry(1, 1, 1);
 // 樹幹：直徑 1、高 1 的八角圓柱（跟 UNIT 一樣用 sx、sy、sz 縮放；2026-12-08 使用者：樹根是長方體，要圓柱）。8 邊、不封底，每棵 16 個三角形（方塊 12 個）
@@ -338,13 +343,15 @@ function noseMarker(x, z, fx, fz) {
   const tri = (a, b, c, k) => { for (const v of [a, b, c]) { pos.push(v[0], v[1], v[2]); col.push(k.r, k.g, k.b); } };
   const q = (a, b, c, d, k) => { tri(a, b, c, k); tri(a, c, d, k); };
   const W = warp(x, z), F = warp(x + fx, z + fz), ux = F.x - W.x, uz = F.z - W.z, ul = Math.hypot(ux, uz), f = [ux / ul, uz / ul], r = [f[1], -f[0]];   // r 取這個方向，四邊形照下面的順序正面才朝外、牌面朝 f
-  for (let y = 0.2, k = 0; y < TOP; y += 0.3, k++) {   // 桿子：四面，每 0.3 公尺換色
-    const y1 = Math.min(TOP, y + 0.3), c = k % 2 ? CURB_BLACK : CURB_YELLOW;
-    const P = (sx, sz, yy) => [W.x + (f[0] * sx + r[0] * sz) * R, yy, W.z + (f[1] * sx + r[1] * sz) * R];
-    q(P(1, -1, y), P(1, 1, y), P(1, 1, y1), P(1, -1, y1), c); q(P(1, 1, y), P(-1, 1, y), P(-1, 1, y1), P(1, 1, y1), c);
-    q(P(-1, 1, y), P(-1, -1, y), P(-1, -1, y1), P(-1, 1, y1), c); q(P(-1, -1, y), P(1, -1, y), P(1, -1, y1), P(-1, -1, y1), c);
+  // 桿子：圓柱（10 面）、每 0.3 公尺換色，一直伸到牌子中心後面、頂端加蓋，牌子像鎖在桿子上（2026-12-09 使用者：原本四面方柱、頂端沒蓋又停在牌子下緣，從上面看是空的）
+  const cy = TOP + S * 0.9, N = 10, P = (k, yy) => { const t = k / N * Math.PI * 2, c = Math.cos(t) * R, sn = Math.sin(t) * R; return [W.x + f[0] * c + r[0] * sn, yy, W.z + f[1] * c + r[1] * sn]; };
+  for (let y = 0.2, k = 0; y < cy - 1e-6; y += 0.3, k++) {
+    const y1 = Math.min(cy, y + 0.3), c = k % 2 ? CURB_BLACK : CURB_YELLOW;
+    for (let i = 0; i < N; i++) q(P(i, y), P(i + 1, y), P(i + 1, y1), P(i, y1), c);
   }
-  const cy = TOP + S * 0.9, at = (a, b, off) => [W.x + r[0] * a + f[0] * off, cy + b, W.z + r[1] * a + f[1] * off];
+  { const k = Math.floor((cy - 0.2 - 1e-6) / 0.3), c = k % 2 ? CURB_BLACK : CURB_YELLOW;   // 頂蓋跟最上面那段同色
+    for (let i = 0; i < N; i++) tri([W.x, cy, W.z], P(i, cy), P(i + 1, cy), c); }
+  const at = (a, b, off) => [W.x + r[0] * a + f[0] * off, cy + b, W.z + r[1] * a + f[1] * off];
   q(at(0, -S, R + 0.01), at(S, 0, R + 0.01), at(0, S, R + 0.01), at(-S, 0, R + 0.01), CURB_BLACK);   // 正面
   q(at(0, -S, R + 0.005), at(-S, 0, R + 0.005), at(0, S, R + 0.005), at(S, 0, R + 0.005), new THREE.Color(0x8a8a86));   // 背面（金屬灰）
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {   // 九個黃點排成菱形（方格轉 45 度）
@@ -464,7 +471,7 @@ function depotNotch(pts) {
   }
   throw Error('總站缺口找不到北環大道的路緣');
 }
-// 總站出入口：中間跟停車場同高（就是底下的柏油面，不另外做），兩側斜坡 ramp 公尺內從 0 升到人行道的 20 cm，人行道色，併進分隔島那批頂點色網格（不多一次繪製）。
+// 總站出入口：中間跟停車場同高（就是底下的柏油面，不另外做），兩側斜坡 ramp 公尺內從 0 升到人行道的 20 cm，淺水泥色（比人行道地磚淺，2026-12-09），併進分隔島那批頂點色網格（不多一次繪製）。
 // 馬路邊的點照 warp、靠停車場的點照 DEPOT.w，跟 depotNotch 的缺口頂點同一套，接縫才不會露出縫
 function depotDriveway() {
   const { xc, z0, walkZ, gateHalf: gx, ramp } = DEPOT;
@@ -475,6 +482,43 @@ function depotDriveway() {
     quad(P(x0, 0, z0), P(x0, h0, z0), P(x1, h1, z0), P(x1, 0, z0));            // 靠馬路的緣石面
     quad(P(x1, 0, walkZ), P(x1, h1, walkZ), P(x0, h0, walkZ), P(x0, 0, walkZ));   // 靠停車場那面
   }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+// 斜坡面上的點：在馬路邊（warp）與停車場側（DEPOT.w）兩點之間沿 z 內插，跟斜坡那個四邊形的面一致，貼上去的溝紋、接縫才不會歪
+function rampP(x, y, z) {
+  const { xc, z0, walkZ } = DEPOT, t = (z - z0) / (walkZ - z0), A = warp(xc + x, z0), B = DEPOT.w(xc + x, walkZ);
+  return [A.x + (B[0] - A.x) * t, y, A.z + (B[1] - A.z) * t];
+}
+// 總站出入口兩側斜坡的防滑溝紋（2026-12-09 使用者）：橫過行人走的方向（沿 z、從馬路邊到停車場），每 0.2 m 一條，寬 3 cm。
+// 真實的是水泥面刻溝、只比水泥暗一點：顏色比斜坡暗一階、只高 4 mm（幾乎貼平，避免遠處深度閃爍）；
+// 跟斜坡同一套座標，併進分隔島那批頂點色網格（不多一次繪製）
+function depotRampStrips() {
+  const { xc, z0, walkZ, gateHalf: gx, ramp } = DEPOT, za = z0 + 0.12, zb = walkZ - 0.12, a = 0.015, up = 0.004;
+  const P = rampP, pos = [];
+  const quad = (p, q, r, t) => pos.push(...p, ...q, ...r, ...p, ...r, ...t);
+  for (const [x0, h0, h1] of [[-gx - ramp, 0.2, 0], [gx, 0, 0.2]]) {
+    const hAt = (x) => h0 + (h1 - h0) * (x - x0) / ramp;
+    for (let d = 0.15; d < ramp - 0.1; d += 0.2) {
+      const xa = x0 + d - a, xb = x0 + d + a, ta = hAt(xa) + up, tb = hAt(xb) + up, sa = hAt(xa) - 0.002, sb = hAt(xb) - 0.002;
+      quad(P(xa, ta, za), P(xa, ta, zb), P(xb, tb, zb), P(xb, tb, za));   // 頂面
+      quad(P(xa, sa, zb), P(xa, ta, zb), P(xa, ta, za), P(xa, sa, za));   // 朝 -x 的側面
+      quad(P(xb, sb, za), P(xb, tb, za), P(xb, tb, zb), P(xb, sb, zb));   // 朝 +x 的側面
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+// 斜坡頂端跟人行道地磚交接的施工縫（2026-12-09 使用者）：寬 7 cm 的深色條，貼在 20 cm 高的交界上（高 4 mm；2 → 4 → 7 cm，使用者要粗一點），從馬路邊到停車場。
+// 頂點用 rampP（跟斜坡同一個面）；以前馬路邊也用 DEPOT.w，跟斜坡差 4 cm，看起來歪一點（使用者）
+function depotRampSeams() {
+  const { z0, walkZ, gateHalf: gx, ramp } = DEPOT, y = 0.204, a = 0.035, za = z0, zb = walkZ;
+  const P = (x, z) => rampP(x, y, z), pos = [];
+  for (const x of [-gx - ramp, gx + ramp]) { const p = P(x - a, za), q = P(x - a, zb), r = P(x + a, zb), t = P(x + a, za); pos.push(...p, ...q, ...r, ...p, ...r, ...t); }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.computeVertexNormals();
@@ -511,6 +555,7 @@ const STOP_LAYOUT = stopLayout(LEVELS);
   outer.holes.push(new THREE.Path(warpPoly(OUTLINE.pts)), new THREE.Path(warpPoly(river, 20)));
   scene.add(new THREE.Mesh(slab(outer), lambert(0x8a857a)));
   scene.add(new THREE.Mesh(cityWallGeo(), lambert(0x9c988f, { side: THREE.DoubleSide })));   // 雙面：牆面朝向不用管繞行方向
+  tagNew('地面');
 
   const tex = canvasTex(128, 256, (g) => {
     g.fillStyle = '#e9e6df'; g.fillRect(0, 0, 128, 256);
@@ -592,7 +637,7 @@ const STOP_LAYOUT = stopLayout(LEVELS);
   // 2026-12-07 使用者：整條鋪草皮像草地；改成一整條平頂綠色方塊的樹籬也不像，要真實一點
   // 2026-12-07 使用者：草叢太多，部分地方要換成照片那種窄分隔島（高雄，寬約 0.8 公尺、沒有草叢）；選中山路、建國路改窄（TYPES.N），
   // 北環大道、南興大道、斜向大道維持寬島種植栽；每個鼻端都漆黃底黑斜紋、立黃黑桿加菱形反光牌
-  const medianParts = [[depotDriveway(), new THREE.Color(0xa3a39c)]], BUSH_GREENS = [0x3c6630, 0x467536, 0x335a29, 0x55803d, 0x3f6e3a].map((c) => new THREE.Color(c));
+  const medianParts = [[depotDriveway(), new THREE.Color(0xc4c3bb)], [depotRampStrips(), new THREE.Color(0x9e9d96)], [depotRampSeams(), new THREE.Color(0x5f5e59)]]   /* 斜坡是現場澆的水泥，比人行道地磚（a3a39c）淺（2026-12-09 使用者選） */, BUSH_GREENS = [0x3c6630, 0x467536, 0x335a29, 0x55803d, 0x3f6e3a].map((c) => new THREE.Color(c));
   const NOSE_PAINT = 8;
   for (const isl of ISLANDS) {
     medianParts.push([slab(new THREE.Shape(warpPoly(isl.poly))), MEDIAN_CONCRETE]);
@@ -651,16 +696,20 @@ const STOP_LAYOUT = stopLayout(LEVELS);
   }
   scene.add(new THREE.Mesh(mergeGeos(paved), lambert(0xa3a39c)));
   scene.add(new THREE.Mesh(mergeGeos(parks), lambert(0x5f9e4c)));
+  tagNew('地面');
   // 分隔島網格依位置切成 MEDIAN_CHUNK 公尺見方的塊：主畫面與後照鏡只畫視野裡的塊（整個城市一塊的話每個視角都要畫全部灌木）
   { const groups = new Map(), v = new THREE.Vector3();
     for (const part of medianParts) { part[0].computeBoundingBox(); part[0].boundingBox.getCenter(v); const k = Math.floor(v.x / MEDIAN_CHUNK) + ',' + Math.floor(v.z / MEDIAN_CHUNK); let g = groups.get(k); if (!g) groups.set(k, g = []); g.push(part); }
     for (const g of groups.values()) { const m = new THREE.Mesh(mergeColored(g), vcMat); m.name = 'median'; scene.add(m); } }
+  tagNew('分隔島');
   instanced(UNIT, [wall, wall, roof, roof, wall, wall], buildings);
+  tagNew('建築');
   if (trunks.length) {
     instanced(TRUNK, lambert(0x6b4a2f), trunks);
     instanced(new THREE.ConeGeometry(2.4, 5, 7), lambert(0x3f7f3a, { side: THREE.DoubleSide }), crowns);   // 樹冠兩面都畫：車外鏡頭跑進樹冠裡時看到一片樹葉，不是整棵消失（2026-12-08 使用者選）
   }
   if (roundCrowns.length) instanced(new THREE.IcosahedronGeometry(1, 1), lambert(0x4a7a3a, { flatShading: true, side: THREE.DoubleSide }), roundCrowns);
+  tagNew('植栽');
 
   // ── 標線（線段在 markings.js，道路平面座標；這裡擺到世界座標）──
   const yellow = [], white = [], icons = [], fillPos = [], words = [];
@@ -745,6 +794,7 @@ const STOP_LAYOUT = stopLayout(LEVELS);
     }
     scene.add(title);
   }
+  tagNew('總站');
   for (const it of yellow) it.c ??= CURB_COLOR.yellow;   // 黃線、紅線同一個材質（白色乘上實例顏色）
   instanced(FLAT, markMat(0xffffff), yellow);
   instanced(FLAT, markMat(0xdddddd), white, true);
@@ -791,6 +841,7 @@ const STOP_LAYOUT = stopLayout(LEVELS);
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     scene.add(new THREE.Mesh(g, markMat(0xffffff, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide })));
   }
+  tagNew('標線');
 }
 // 到這裡為止加進場景的都是城市的東西（地面、街廓、標線）；駕訓班關卡會把它們全部藏起來
 const cityObjs = scene.children.filter((o) => o.isMesh);
@@ -915,11 +966,11 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     // 單面燈頭吊在橫桿下面（燈箱上緣離橫桿 0.25 m，用吊桿接上）：燈頭各自轉向時橫桿不會從燈面穿出來（2026-12-08 使用者：不規則路口有黑條岔到燈那邊）。
     // 燈箱下緣約 4.6 m，比公車高
     const HY = 6.5 - 0.675 * size - 0.25;
-    const hangHead = (slots, cx, cz, a) => {
+    const hangHead = (slots, cx, cz, a, hang = true) => {
       const part = partAt(cx, cz, HY);
       heads.push(part({ sx: slots.length * 1.35 / 4.05, x: cx, y: HY, z: cz, ry: a }));
       emitFace(slots, cx, cz, a, part, HY);
-      hangers.push({ x: cx, y: (HY + 0.675 * size + 6.5) / 2, z: cz, sy: 6.5 - HY - 0.675 * size });
+      if (hang) hangers.push({ x: cx, y: (HY + 0.675 * size + 6.5) / 2, z: cz, sy: 6.5 - HY - 0.675 * size });
     };
     let reach = arm;   // 橫桿從桿子伸到哪
     if (!odd) {
@@ -947,9 +998,12 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
         OBSTACLES.push({ x: F.x, z: F.z, r: 0.17, name: '撞到紅綠燈' });
         const q = warp(F.x, F.z), back = 2.2 * size;   // 燈頭中心離桿子（往路口那邊）
         const hx2 = q.x - fx * back, hz2 = q.z - fz * back;
-        poles.push({ x: q.x, y: 3.3, z: q.z });
-        arms.push({ x: q.x - fx * (back + 0.8) / 2, y: 6.5, z: q.z - fz * (back + 0.8) / 2, sx: back + 0.8, ry: hd - Math.PI / 2 });
-        hangHead(front, hx2, hz2, aimFrom(h, hx2, hz2));
+        // 不用吊桿：桿子降到燈頭中心高度（頂端多 0.12），短橫桿在燈頭中心高度從桿子伸到燈箱背面，像固定在紅綠燈後方（2026-12-09 使用者；
+        // 以前橫桿在 6.5 m、比燈頭中心多伸 0.8，從燈頭上方往路口凸出一截黑條，改到吊桿為止後使用者要拿掉吊桿）。燈頭高度不變
+        const top = HY + 0.12, armLen = back - 0.2 * size;   // 燈箱深 0.55，橫桿插進背面一點
+        poles.push({ x: q.x, y: top / 2, z: q.z, sy: top / 6.6 });
+        arms.push({ x: q.x - fx * armLen / 2, y: HY, z: q.z - fz * armLen / 2, sx: armLen, ry: hd - Math.PI / 2 });
+        hangHead(front, hx2, hz2, aimFrom(h, hx2, hz2), false);
       }
     }
 
@@ -1018,6 +1072,9 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     instanced(face, pedManMats[key], pedMen[key]);
   }
 }
+tagNew('號誌');
+// 2026-12-09 效能：號誌全城一批，每個鏡頭只畫視野內 40 m 格子的號誌（cull.js；draws 不變、畫面等效）
+{ const sig = new CullGroup('號誌'); for (const o of scene.children) if (o.isInstancedMesh && o.userData.perfCat === '號誌') sig.add(o); sig.gridCells(40); }
 cityObjs.push(...scene.children.filter((o) => o.isMesh && !cityObjs.includes(o)));   // 紅綠燈與行人號誌
 const shown = {};   // 各號誌目前顯示的內容，有變才重畫貼圖
 
@@ -1193,6 +1250,7 @@ function buildStop(st, k) {
   st.zoneMat = basic(0xffd54a, { transparent: true, opacity: 0.25, depthWrite: false });   // 材質留著給 service.js 設透明度用，不畫
   st.figLod = crowdGeo(k % CROWD_KINDS);
   st.figMesh = new THREE.Mesh(st.figLod[0][0], vcMat); st.figCum = st.figLod[0][1]; grp.add(st.figMesh);
+  grp.userData.perfCat = '站牌';   // 效能診斷分類用
   scene.add(grp); cityObjs.push(grp);
 }
 export function buildRoute(level) {
@@ -1217,4 +1275,5 @@ export const beam = new THREE.Mesh(
   new THREE.CylinderGeometry(1.3, 1.3, 50, 16, 1, true),
   basic(0x4dff9a, { transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }),
 );
+beam.userData.perfCat = '站牌';   // 效能診斷分類用
 scene.add(beam);

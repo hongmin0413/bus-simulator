@@ -174,8 +174,11 @@ export function buildMesh(kind, flashing) {   // export：測試時在主控台�
   const m = new THREE.Mesh(geo, vcMat);
   m.userData.lod = [geo, lo];
   {   // 圓形輪子（外側加淺色輪圈）
-    const wh = cached('wh' + kind, () => withSteer(kind, kind === 'scooter' ? wheelGeo([[0.26, 0.14, 0, 0.26, 0.9, 0x0c0d0f], [0.26, 0.14, 0, 0.26, -0.9, 0x0c0d0f], [0.15, 0.17, 0, 0.26, 0.9, 0xc9ced6], [0.15, 0.17, 0, 0.26, -0.9, 0xc9ced6]]) : kind === 'truck' ? wheelGeo([[0.8, 0.26, 0.88, 0.34, 1.6], [0.8, 0.26, -0.88, 0.34, 1.6], [0.8, 0.26, 0.88, 0.34, -1.5], [0.8, 0.26, -0.88, 0.34, -1.5]].map(([r, w, x, y, z]) => [0.34, w, x, y, z, 0x0c0d0f]).concat([[0.88, 1.6], [-0.88, 1.6], [0.88, -1.5], [-0.88, -1.5]].map(([x, z]) => [0.21, 0.28, x + Math.sign(x) * 0.01, 0.34, z, 0xc9ced6]))) : wheelGeo([[0.86, 1.35], [-0.86, 1.35], [0.86, -1.35], [-0.86, -1.35]].flatMap(([x, z]) => [[0.31, 0.24, x, 0.31, z, 0x0c0d0f], [0.19, 0.26, x + Math.sign(x) * 0.005, 0.31, z, 0xc9ced6]]))));
-    m.add(new THREE.Mesh(wh, vcMat));
+    const wl = cached('wl' + kind, () => kind === 'scooter' ? ([[0.26, 0.14, 0, 0.26, 0.9, 0x0c0d0f], [0.26, 0.14, 0, 0.26, -0.9, 0x0c0d0f], [0.15, 0.17, 0, 0.26, 0.9, 0xc9ced6], [0.15, 0.17, 0, 0.26, -0.9, 0xc9ced6]]) : kind === 'truck' ? ([[0.8, 0.26, 0.88, 0.34, 1.6], [0.8, 0.26, -0.88, 0.34, 1.6], [0.8, 0.26, 0.88, 0.34, -1.5], [0.8, 0.26, -0.88, 0.34, -1.5]].map(([r, w, x, y, z]) => [0.34, w, x, y, z, 0x0c0d0f]).concat([[0.88, 1.6], [-0.88, 1.6], [0.88, -1.5], [-0.88, -1.5]].map(([x, z]) => [0.21, 0.28, x + Math.sign(x) * 0.01, 0.34, z, 0xc9ced6]))) : ([[0.86, 1.35], [-0.86, 1.35], [0.86, -1.35], [-0.86, -1.35]].flatMap(([x, z]) => [[0.31, 0.24, x, 0.31, z, 0x0c0d0f], [0.19, 0.26, x + Math.sign(x) * 0.005, 0.31, z, 0xc9ced6]])));
+    const wh = cached('wh' + kind, () => withSteer(kind, wheelGeo(wl))), whm = new THREE.Mesh(wh, vcMat);
+    // 遠版（LOD_D 外）：輪子 8 面（只有幾個像素寬）、不含車內的方向盤（隔著車窗遠看不到）
+    whm.userData.far = cached('whlo' + kind, () => wheelGeo(wl, 8));
+    m.add(whm);
   }
   if (kind === 'truck') {   // 駕駛室：兩側窗框＋車門窗、擋風玻璃、後窗（原本是一整塊玻璃方塊）
     const t = cached('top' + kind, truckTop), pm = paintMat(paint);   // 2026-12-02 渲染優化：窗框併成一個、玻璃併成一個（同種車共用）
@@ -192,16 +195,17 @@ export function buildMesh(kind, flashing) {   // export：測試時在主控台�
   }
   if (kind !== 'scooter') {   // 雨刷（所有有擋風玻璃的車都有，雨刷開著的時候一起擺）：貼在擋風玻璃前面下緣，平常橫躺
     // 轎車的雨刷跟大客車不一樣：兩支細細的、前後兩支長短不同（駕駛側比較長），支點在擋風玻璃下緣偏中間，平常斜斜躺著、尖端朝副駕駛側（不是大客車那種朝左），不會動（按鈕只控制開的那台）
-    const wz = kind === 'truck' ? 2.52 : 0.87, wy = kind === 'truck' ? 1.22 : 1.05, big = kind === 'truck' ? 1.3 : 1.0;
-    const wiperOf = (len) => boxGeo([[0.05, 0.05, 0.035, 0, 0, 0, 0x1c2026, 0.02], [0.02, 0.4 * len * big, 0.016, 0, 0.2 * len * big, 0.003, 0x3a4048, 0.008], [0.035, 0.05, 0.026, 0, 0.38 * len * big, -0.008, 0x14171b, 0.012], [0.026, 0.66 * len * big, 0.014, 0, 0.4 * len * big, -0.02, 0x08090b, 0.006]]);   // 臂（灰）＋橡皮刷（黑）兩段
+    const wz = kind === 'truck' ? 2.52 : 1.04, wy = kind === 'truck' ? 1.22 : 1.05, big = kind === 'truck' ? 1.3 : 1.0;
+    const wiperOf = (len, detail = 2) => boxGeo([[0.05, 0.05, 0.035, 0, 0, 0, 0x1c2026, 0.02], [0.02, 0.4 * len * big, 0.016, 0, 0.2 * len * big, 0.003, 0x3a4048, 0.008], [0.035, 0.05, 0.026, 0, 0.38 * len * big, -0.008, 0x14171b, 0.012], [0.026, 0.66 * len * big, 0.014, 0, 0.4 * len * big, -0.02, 0x08090b, 0.006]], detail);   // 臂（灰）＋橡皮刷（黑）兩段
     const g1 = cached('wiperA' + kind, () => wiperOf(1)), g2 = cached('wiperB' + kind, () => wiperOf(0.82));
-    m.userData.wipers = [[0.5, g1, 1.5], [-0.12, g2, 1.47]].map(([x, g, rz]) => { const wp = new THREE.Mesh(g, vcMat); wp.position.set(x, wy, wz); wp.rotation.z = rz; m.add(wp); return wp; });
+    const f1 = cached('wiperAlo' + kind, () => wiperOf(1, 0)), f2 = cached('wiperBlo' + kind, () => wiperOf(0.82, 0));   // 遠版雨刷直角（幾公分粗，遠看不出圓角；圓角版一支 1100 個三角形）
+    m.userData.wipers = [[0.5, g1, 1.5, f1], [-0.12, g2, 1.47, f2]].map(([x, g, rz, fg]) => { const wp = new THREE.Mesh(g, vcMat); wp.position.set(x, wy, wz); wp.rotation.z = rz; wp.userData.far = fg; m.add(wp); return wp; });
   }
   {   // 2026-12-07 效能：輪子、雨刷不會動（只有玩家的公車雨刷會擺），跟車身（都是 vcMat）合併成一個網格；遠近細節各一份，同款同色共用。
     // 車窗框（雙面材質）、玻璃、後照鏡面、煞車燈與方向燈（會開關）、雙黃燈（會閃）材質不同，照舊分開
     const statics = m.children.filter((o) => o.material === vcMat);
-    const merge = (body) => mergeParts([[body], ...statics.map((o) => { o.updateMatrix(); return [o.geometry, o.matrix.clone()]; })]);
-    const hi = cached('pk' + key, () => merge(geo)), far = cached('pklo' + key, () => merge(lo));
+    const merge = (body, farOnes) => mergeParts([[body], ...statics.map((o) => { o.updateMatrix(); return [farOnes ? o.userData.far ?? o.geometry : o.geometry, o.matrix.clone()]; })]);
+    const hi = cached('pk' + key, () => merge(geo)), far = cached('pklo' + key, () => merge(lo, true));
     for (const o of statics) m.remove(o);
     m.geometry = hi; m.userData.lod = [hi, far]; delete m.userData.wipers;
   }
@@ -230,7 +234,7 @@ export function buildMesh(kind, flashing) {   // export：測試時在主控台�
 }
 const tmp = {};
 // 依離公車的距離換車身細節（refreshActive 每 0.2 秒呼叫）
-const LOD_D = 45;
+const LOD_D = 65;   // 2026-12-09 45 → 65（使用者：總站看遠車道 50～60 m 的機車要有圓弧）；同時遠版拿掉圓角雨刷、輪子 8 面、不含方向盤來抵銷
 function setLod(c, d) {
   const l = c.mesh.userData.lod; if (!l) return;
   const g = l[d < (c.mesh.geometry === l[0] ? LOD_D + 5 : LOD_D) ? 0 : 1];
@@ -787,6 +791,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       // 以前兩台車並排停在斑馬線上、行人卡在兩車中間，車等人、人等車，一卡一兩分鐘（2026-12-07 互卡）。往前時仍有碰撞檢查，不會撞到人
       if (p.waitingFor && Math.abs(side) > c.w / 2 + 0.4) continue;
       yielding = true;
+      p.wake = true;   // 我在等它走：它在凍結範圍外也要繼續走完（peds.js），不然被叫醒的遠處車會一直等一個不會動的人（2026-12-09 junctionJams 卡 43 秒）
       // 行人的下一步確實被本車擋住，才朝遠離行人的方向退。倒車同樣走 gapAt。
       if (p.waitingFor === c && forward < c.len / 2 + 1 && speed < 0.2) retreat = true;
     }

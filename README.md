@@ -68,3 +68,4 @@
 - [`js/levels.js`](js/levels.js) 的 `LEVELS` 定義各關的名稱、說明、三星分數、路線、站名、車流與行人數量、候車人潮及到站時限倍率，並依此產生選單卡片。
 - 新增或調整關卡：只要改 [`js/levels.js`](js/levels.js) 的 `LEVELS`。陣列順序就是選單與「下一關」的順序；`id` 用來存最佳紀錄，改了舊紀錄會對不上。
 - [`tests/rendering.js`](tests/rendering.js) 驗證換關、調整鏡框尺寸、重掛 R 檔的首格像素及鏡面更新次數。啟動本機版後，在獨立測試分頁停留於關卡選單，於開發者工具主控台執行 `(await import('./tests/rendering.js')).run()`。
+- 效能診斷：網址加 `?performance` 顯示 FPS、CPU／GPU 時間、繪製次數等，用法見 [`tests/performance.md`](tests/performance.md)。
