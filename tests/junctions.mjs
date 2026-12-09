@@ -9,11 +9,14 @@
 // 7. 指向線：要用實心三角形（條帶疊出來的箭頭邊緣鋸齒、彎的地方有縫），每個箭頭的三角形要連成一塊、不能有縫，三角形不能是退化的
 // 8. 路口導引線（保護左轉路口的左轉虛線）：不能壓到斑馬線、停止線、機車停等區、待轉區、分隔島，雙黃線、窄分隔島路口的星形導引線不能互相交叉
 // 9. 禁行機車字樣：在路面上，不能壓到車道線、斑馬線、停止線、停等區、待轉區、分隔島、指向線
+// 6c3. 路緣標線（白、紅、黃）換顏色的地方要接起來
 // 6d. 停止線（含機車停等區框線、讓路線）含線寬的四個角不能在人行道、分隔島上，也不能伸進對向車道
+// 6f. 疊在一起的標線要在不同深度層（不然會閃），world.js、school.js 的標線材質都要用 markOffset
 import assert from 'node:assert/strict';
 import { XWALK, MOTO_BOX, EDGE, STOP_LINE, BAY_L, DEPOT } from '../js/config.js';
 import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide, mainApproach } from '../js/roadnet.js';
-import { buildMarkings, stopLayout } from '../js/markings.js';
+import { buildMarkings, stopLayout, MARK_LAYER, markOffset } from '../js/markings.js';
+import { readFileSync } from 'node:fs';
 // 關卡模組載入時會建立選單；這裡只要站的位置（公車站前後的紅線）
 const element = () => ({ dataset: {}, append() {} });
 globalThis.document = { getElementById: element, createElement: element };
@@ -256,6 +259,41 @@ const pt = (x, z) => `(${x.toFixed(0)},${z.toFixed(0)})`;
       if (!seen.has(key)) { seen.add(key); issues.push(`線頭超出 ${a.c}${a.tag} 穿過${b.tag} ${over.toFixed(2)} m 在 ${pt(ex, ez)}`); }
     }
   }
+}
+// 6c3. 路緣標線換顏色的地方要接起來（2026-12-09 使用者：白線跟紅線沒接起來，白線離路緣比紅黃線遠 0.2 m，錯開一截）：
+//      白、紅、黃路緣標線（含街角圓弧、圓環）的每個端點，附近 0.6 m 內有別條路緣標線的端點的話，兩點要重合（差 3 cm 內）
+{
+  const curb = segs.filter((q) => ['edge', 'corner', 'ring'].includes(q.tag)), ends = [], G = 2, grid = new Map();
+  curb.forEach((q, i) => { for (const [x, z] of [[q.ax, q.az], [q.bx, q.bz]]) { const e = { x, z, i, q }; ends.push(e); const k = Math.floor(x / G) + ',' + Math.floor(z / G); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(e); } });
+  const seen = new Set();
+  for (const e of ends) {
+    let best = Infinity, other = null;
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const f of grid.get((Math.floor(e.x / G) + dx) + ',' + (Math.floor(e.z / G) + dz)) ?? []) { if (f.i === e.i) continue; const d = Math.hypot(f.x - e.x, f.z - e.z); if (d < best) { best = d; other = f; } }
+    if (best > 0.03 && best < 0.6) { const k = pt(e.x, e.z); if (!seen.has(k)) { seen.add(k); issues.push(`路緣標線沒接起來 ${e.q.c}${e.q.tag}→${other.q.c}${other.q.tag} 在 ${k} 差 ${best.toFixed(2)} m`); } }
+  }
+}
+// 6f. 標線深度分層（2026-12-09 使用者：停止線跟紅線接起來的地方在閃）：高度、深度偏移一樣的兩種標線疊在一起，遠近一動就輪流贏、會閃。
+//     疊在一起的標線要在不同層（markings.js MARK_LAYER），world.js、school.js 的標線材質都要經過 markOffset，不能自己寫深度偏移；
+//     同一層（紅、黃線同一批）裡顏色不同的線不能疊在一起
+{
+  const layers = Object.entries(MARK_LAYER), units = layers.map(([, l]) => markOffset(l).polygonOffsetUnits);
+  if (new Set(units).size !== units.length) issues.push(`標線深度分層重複 ${layers.map(([k, l]) => k + '=' + l).join(' ')}`);
+  const layerOf = { 白: MARK_LAYER.white, 黃: MARK_LAYER.curb, 紅: MARK_LAYER.curb };
+  const rect = (q) => { const dx = q.bx - q.ax, dz = q.bz - q.az, L = Math.hypot(dx, dz) || 1, nx = -dz / L * q.wid / 2, nz = dx / L * q.wid / 2; return [[q.ax + nx, q.az + nz], [q.bx + nx, q.bz + nz], [q.bx - nx, q.bz - nz], [q.ax - nx, q.az - nz]]; };
+  const G = 4, grid = new Map();
+  for (const q of segs) { q.r = rect(q); q.b = box(q.r); for (let x = Math.floor(q.b[0] / G); x <= Math.floor(q.b[2] / G); x++) for (let z = Math.floor(q.b[1] / G); z <= Math.floor(q.b[3] / G); z++) { const k = x + ',' + z; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(q); } }
+  let crossLayer = 0; const seen = new Set(), done = new Set();
+  for (const list of grid.values()) for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const a = list[i], b = list[j];
+    if (a.c === b.c || a.b[2] < b.b[0] || b.b[2] < a.b[0] || a.b[3] < b.b[1] || b.b[3] < a.b[1]) continue;
+    const pk = a.c < b.c ? a.ax + ',' + a.az + b.ax + ',' + b.az : b.ax + ',' + b.az + a.ax + ',' + a.az;
+    if (done.has(pk)) continue; done.add(pk);
+    if (!convexOverlap(a.r, b.r, -0.01)) continue;
+    if (layerOf[a.c] !== layerOf[b.c]) { crossLayer++; continue; }
+    const k = pt(a.ax, a.az); if (!seen.has(k)) { seen.add(k); issues.push(`同一層不同顏色的標線疊在一起（會閃）${a.c}${a.tag} × ${b.c}${b.tag} 在 ${k}`); }
+  }
+  if (!crossLayer) issues.push('找不到白線疊到紅、黃線的地方（檢查失效？停止線應該接到路緣標線）');
+  for (const f of ['js/world.js', 'js/school.js']) { const src = readFileSync(new URL('../' + f, import.meta.url), 'utf8'); if (/polygonOffsetUnits/.test(src)) issues.push(`${f} 自己寫了深度偏移，標線材質要用 markOffset(MARK_LAYER.…)`); }
 }
 console.log(issues.length ? issues.join('\n') : `ok：${HALVES.length} 個半邊、${shapes.length} 個標線與分隔島區塊、${BLOCKS.length} 個街廓`);
 assert.deepEqual(issues, []);

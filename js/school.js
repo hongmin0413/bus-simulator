@@ -10,6 +10,7 @@
 import { dims, clamp } from './config.js';
 import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, drawLed, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
+import { MARK_LAYER, markOffset } from './markings.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
 import { toast } from './ui.js';
 import { sfx } from './audio.js';
@@ -985,10 +986,10 @@ function buildSchoolScene() {
     if (bad) { ISSUES.push(`${id} ${x.toFixed(1)},${z.toFixed(1)}`); console.warn('駕訓班：線碰到安全島', id, x.toFixed(1), z.toFixed(1)); }
   }
 
-  const flat = (list, color) => {
+  const flat = (list, color, layer = MARK_LAYER.curb) => {   // layer：深度分層（markings.js MARK_LAYER），白線與黃線、黑管接在一起的地方才不會閃
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(list), 3));
-    group.add(new THREE.Mesh(geo, basic(color, { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+    group.add(new THREE.Mesh(geo, basic(color, { side: THREE.DoubleSide, ...markOffset(layer) })));
   };
   // 柏油路面：車道（跟邊線同一份座標）、曲線進退、曲巷、路口圓角、停車格、車庫、兩車道間的槽化線區
   {
@@ -1076,7 +1077,7 @@ function buildSchoolScene() {
   };
   flat(ASPHALT, 0x3b3e44);
   GREEN.length = 0;   // 緣石外面那一圈抬高的草地帶不畫了（使用者：草地不要凸出安全島；場地本來就是草地）
-  flat(GREEN, 0x5f9e4c); flat(DECK, 0x9a9fa6); flat(GREY, 0x26282c); flat(WHITE, 0xe2e2e2); flat(YELLOW, 0xf2c200); flat(BLACK, 0x050506);
+  flat(GREEN, 0x5f9e4c); flat(DECK, 0x9a9fa6); flat(GREY, 0x26282c); flat(WHITE, 0xe2e2e2, MARK_LAYER.white); flat(YELLOW, 0xf2c200, MARK_LAYER.curb); flat(BLACK, 0x050506, MARK_LAYER.bay);
 
   // 建物與擺設：圍牆、坡道旁的車棚（辦公室紅屋頂那棟 2026-12-01 使用者說不用留，拿掉）、停著的教練車、樹、紅綠燈、平交道標誌
   const B = [], WALL = 0x8d9299, POST = 0x59636e;

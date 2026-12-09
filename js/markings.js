@@ -61,11 +61,15 @@ export function stopLayout(levels) {
 //   巷道（S）：白色路面邊線（可以停車）；路口 10 m 內、公車停靠區前後改紅線
 //   路口裡面（斑馬線到街角圓弧、街角圓弧、圓環外緣）：紅線，跟著人行道畫過去，斑馬線那一段斷開
 //   公車停靠區那一段（前後兩條橫線之間）不畫，總站出入口的黃網線範圍不畫
-// 停止線靠路緣那端接到路緣標線（紅、黃線接到線中心，白線照舊接到白邊線）
+// 白、紅、黃線都離路緣 CURB_IN，換顏色的地方接在一起；停止線靠路緣那端接到線中心
 // 違停車（traffic.js）只放在兩線以上的直路段（紅、黃線），所以都是真的違規停車
 export const CURB_IN = 0.2;   // 紅、黃線中心離路緣（線寬 0.1，內緣離路緣 0.25，在 30 cm 內）
 export const CURB_W = 0.1;
 export const CURB_COLOR = { red: 0xc8372d, yellow: 0xe0b020 };
+// 標線深度分層（world.js、school.js 的材質用 polygonOffsetUnits = -2 × 層數）：疊在一起的兩種標線（停止線、白邊線壓到紅黃線，停靠區橫線壓到紅線，指向線、圖案壓到白線）
+// 高度一樣、深度偏移也一樣的話，遠近一動深度誤差就會輪流贏，看起來在閃（2026-12-09 使用者）；不同層就固定上層蓋過下層。tests/junctions.mjs 檢查
+export const MARK_LAYER = { curb: 1, white: 2, bay: 3, decal: 4 };
+export const markOffset = (layer) => ({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 * layer });
 const JUNC_RED = 10, BUS_RED = 10, MIN_RUN = 6;   // MIN_RUN：紅線之間剩下不到 6 m 的黃線、白線一起畫成紅線，不留碎段
 const BASE = { L: 'red', M: 'yellow', S: 'white' };
 // 半邊 h 的路緣從 a 到 b 依序是哪種線：[[s0, s1, 'red' | 'yellow' | 'white'], ...]；停靠區、黃網線那幾段挖掉
@@ -140,10 +144,10 @@ export function buildMarkings(stops = []) {   // stops：stopLayout().phys，公
     const P = ends ? (n > 1 ? (len - 4) / (n - 1) : 0) : span / n, a0 = ends && n === 1 ? b - 4 : a;
     for (let k = 0; k < n; k++) { const t = a0 + k * P; along(list, h, t, lat, t + 4, lat, wid); }
   };
-  // 街角的邊線：街角路緣往路面那邊（行進方向左手邊）退 EDGE（白線）或 CURB_IN（紅、黃線）
+  // 街角的邊線：街角路緣往路面那邊（行進方向左手邊）退 CURB_IN（白、紅、黃線同一個位置，換顏色的地方才接得起來；2026-12-09 使用者）
   const curbList = { white, yellow, red };
   const cornerLine = (pts, kind = 'white') => {
-    const d = kind === 'white' ? EDGE : CURB_IN;
+    const d = CURB_IN;
     const o = pts.map((p, i) => {
       const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
       let tx = b[0] - a[0], tz = b[1] - a[1]; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
@@ -155,8 +159,8 @@ export function buildMarkings(stops = []) {   // stops：stopLayout().phys，公
   // 沿半邊 h 從 a 到 b 的路緣線
   const curbAlong = (h, a, b, kind) => {
     if (b - a < 0.01) return;
-    if (kind === 'white') { const lat = h.type.half - EDGE; along(white, h, a, lat, b, lat, 0.12); }
-    else { const lat = h.type.half - CURB_IN; along(curbList[kind], h, a, lat, b, lat, CURB_W); }
+    const lat = h.type.half - CURB_IN;
+    along(curbList[kind], h, a, lat, b, lat, kind === 'white' ? 0.12 : CURB_W);
   };
 
   tag = 'center';
@@ -173,7 +177,7 @@ export function buildMarkings(stops = []) {   // stops：stopLayout().phys，公
     } else median(sA, sB);
   }
   for (const h of HALVES) {
-    const t = h.type, n = h.to, from = h.from, lat0 = t.half - EDGE;
+    const t = h.type, n = h.to, from = h.from;
     const s0 = h.sIn + (from.xwalk ? STOP_LINE : 0.8), stopCar = h.stopS(false), stopMoto = h.stopS(true);
     tag = 'lane';
     // 車道線：白虛線，接近路口最後 18 公尺改成雙白實線（禁止變換車道）
@@ -212,22 +216,27 @@ export function buildMarkings(stops = []) {   // stops：stopLayout().phys，公
     tag = 'edge';
     // 路面邊線（路緣標線，顏色見 curbRuns）：一路沿路緣畫到街角切點、接街角圓弧，經過斑馬線也不斷（斑馬線兩端離路緣 0.6 m 以上，不會壓到紅黃線；使用者）
     const cS = h.armOut.cornerNext, cE = h.armIn.cornerPrev;
-    // 街角切點（路緣標線從這裡接街角圓弧）；凸角是兩條路緣線的交點，紅黃線離路緣較近，交點不同
+    // 街角切點（路緣標線從這裡接街角圓弧）；凸角是兩條路緣線的交點
     const kS = cornerKind(from, h), kE = cornerKind(n, h);
-    const tanS = cS.kind === 'reflex' ? reflexT(cS, kS === 'white' ? EDGE : CURB_IN).a : cS.tTA ?? cS.tA ?? 0, tanE = h.len - (cE.kind === 'reflex' ? reflexT(cE, kE === 'white' ? EDGE : CURB_IN).b : cE.tTB ?? cE.tB ?? 0);
+    const tanS = cS.kind === 'reflex' ? reflexT(cS, CURB_IN).a : cS.tTA ?? cS.tA ?? 0, tanE = h.len - (cE.kind === 'reflex' ? reflexT(cE, CURB_IN).b : cE.tTB ?? cE.tB ?? 0);
     const eStart = tanS, eEnd = tanE;
     const runs = curbRuns(h, eStart, eEnd, stops);
     for (const [a, b, kind] of runs) curbAlong(h, a, b, kind);
     if (cE.kind === 'fillet') { tag = 'corner'; cornerLine(cE.pts, kE); }
-    // 停止線靠路緣那端要接到哪：紅、黃線中心（離路緣 CURB_IN），白邊線照舊（EDGE，扣邊線半寬）
+    // 路口沒有路臂的那一邊（straight，兩條路臂差 1～2 度）：兩邊的路緣線各自停在路口中心的橫線上，線頭錯開幾公分，補一小段接起來（2026-12-09 tests/junctions.mjs 6c3）
+    if (cE.kind === 'straight') {
+      const g = HALVES.find((q) => q.armOut?.cornerNext === cE), lat = t.half - CURB_IN;
+      if (g) { const p = h.P(h.len, lat), q = g.P(0, g.type.half - CURB_IN); if (Math.hypot(q.x - p.x, q.z - p.z) > 0.005) seg(curbList[kE], p.x, p.z, q.x, q.z, kE === 'white' ? 0.12 : CURB_W); }
+    }
+    // 停止線靠路緣那端要接到哪：路緣標線中心（白、紅、黃都離路緣 CURB_IN）
     const curbKind = (s) => s > eEnd ? kE : s < eStart ? kS : (runs.find(([a, b]) => s >= a - 0.01 && s <= b + 0.01) ?? [0, 0, 'white'])[2];
     // 停止線路緣那端的橫向位置：照實際路緣（號誌路口的停止線常在街角圓弧開始彎的地方），再由 clipLat 收到四個角都離路緣夠遠
     const curbEnd = (s) => Math.min(curbLat(h, s - 0.2), curbLat(h, s + 0.2)) - curbOff(s);
-    const curbOff = (s) => curbKind(s) === 'white' ? EDGE : CURB_IN, curbNeed = (s) => curbKind(s) === 'white' ? EDGE - 0.06 : CURB_IN - 0.01;
+    const curbOff = () => CURB_IN, curbNeed = () => CURB_IN - 0.01;
     tag = 'stop';
     // 停止線；有機車停等區的話，前面再多一個白框（框的後緣就是汽車的停止線，框前面另有機車的停止線，中間空 0.35 公尺）
     const inner = h.ext ? Math.min(h.ext.lo, extInner) : t.name === 'L' ? t.island : 0.3;
-    // 停止線（橫跨車道的線）：兩端含線寬的四個角離路緣至少要多遠才不會超出標線——路緣那端接到白色路面邊線（EDGE，扣邊線半寬），分隔島那端接到黃線中心（ISLAND_LINE）。
+    // 停止線（橫跨車道的線）：兩端含線寬的四個角離路緣至少要多遠才不會超出標線——路緣那端接到路緣標線中心（CURB_IN），分隔島那端接到黃線中心（ISLAND_LINE）。
     // 彎道、斜交、街角圓弧旁的路緣不跟車道平行，只看橫向位置會壓過邊線（2026-12-08 使用者要求全圖檢查，舊版 49 處碰到分隔島緣石、11 處壓過街角邊線），一端一端往內縮到符合
     const clipLat = (s, from, to, wid, need) => {
       const d = Math.sign(from - to); let lat = to;

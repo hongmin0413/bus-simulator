@@ -3,7 +3,7 @@ import * as THREE from '../lib/three.module.min.js';   // three 0.160.0 壓縮�
 import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
 import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, turnOf, phaseState, arrowOn, redLeftOf, walkLeftOf, walkWaitOf } from './roadnet.js';
 import { app } from './state.js';
-import { buildMarkings, stopLayout, CURB_COLOR } from './markings.js';
+import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset } from './markings.js';
 import { LEVELS } from './levels.js';
 import { CullGroup } from './cull.js';
 
@@ -723,7 +723,7 @@ const STOP_LAYOUT = stopLayout(LEVELS);
     for (const q of M.red) { const k = yellow.length; seg(yellow, q.ax, q.az, q.bx, q.bz, q.wid); for (let i = k; i < yellow.length; i++) yellow[i].c = CURB_COLOR.red; }
     for (const c of M.icons) { const p = warp(c.x, c.z); icons.push({ x: p.x, y: 0.035, z: p.z, sx: 0.9, sz: 2.5, ry: warpH(c.x, c.z, c.h) + Math.PI }); }
   }
-  const markMat = (color, extra) => basic(color, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...extra });
+  const markMat = (color, layer, extra) => basic(color, { ...markOffset(layer), ...extra });   // 深度分層見 markings.js MARK_LAYER
   {   // 總站車位維持七格，前牆中央留出共用出入口。
     const { xc, z0, A, D, bw, n, hw } = DEPOT, th = DEPOT.th();
     const rseg = (list, ax, az, bx, bz, wid, y) => { const p = DEPOT.w(ax, az), q = DEPOT.w(bx, bz); list.push({ x: (p[0] + q[0]) / 2, y, z: (p[1] + q[1]) / 2, sx: wid, sz: Math.hypot(q[0] - p[0], q[1] - p[1]), ry: Math.atan2(q[0] - p[0], q[1] - p[1]) }); };
@@ -796,8 +796,8 @@ const STOP_LAYOUT = stopLayout(LEVELS);
   }
   tagNew('總站');
   for (const it of yellow) it.c ??= CURB_COLOR.yellow;   // 黃線、紅線同一個材質（白色乘上實例顏色）
-  instanced(FLAT, markMat(0xffffff), yellow);
-  instanced(FLAT, markMat(0xdddddd), white, true);
+  instanced(FLAT, markMat(0xffffff, MARK_LAYER.curb), yellow);
+  instanced(FLAT, markMat(0xdddddd, MARK_LAYER.white), white, true);
   // 機車停等區裡的機車圖案：照交通部標線規定的圖樣（使用者給的圖）：寬 90 公分、長 250 公分，騎士俯視——安全帽（有面罩）、身體、斜的雙臂握龍頭，下面是座墊圓與兩條斜腿、中間一條直的車身；
   // 座標是照規定圖量出來的像素（圖上 1 公分約 1.11 像素），左半邊畫好後左右鏡射
   // 路面貼圖標記（指向線、機車停等區圖案、禁行機車字）畫在同一張貼圖、併成一個網格，全城一次繪製（2026-12-07 效能：原本三個網格各畫一次）
@@ -839,7 +839,7 @@ const STOP_LAYOUT = stopLayout(LEVELS);
     for (const it of words) quad(it, ATLAS.word);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    scene.add(new THREE.Mesh(g, markMat(0xffffff, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide })));
+    scene.add(new THREE.Mesh(g, markMat(0xffffff, MARK_LAYER.decal, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide })));
   }
   tagNew('標線');
 }
@@ -1146,7 +1146,7 @@ const bayMat = basic(0xffffff, { map: canvasTex(128, Math.round(128 * BAY_L / BA
   g.font = 'bold 96px "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   const chars = [...'公車停靠區'], step = (H - 4 * lw) / chars.length;   // 路面文字由遠到近排：第一個字在最遠（貼圖最上面），駕駛由上往下讀（2026-12-03 使用者：原本的字序不對），字本身拉長
   chars.forEach((c, i) => { g.save(); g.translate((lw + xe - 0.12 * k) / 2, 2 * lw + step * (i + 0.5)); g.scale(0.6, step / 104); g.fillText(c, 0, 4); g.restore(); });
-}), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+}), transparent: true, depthWrite: false, ...markOffset(MARK_LAYER.bay) });
 
 // 雙面看板（站牌、候車亭站名板、駕訓班項目牌）：一張貼圖切成幾塊，每塊貼在一個雙面矩形上，兩面都看得到正的字。
 // faces：{ c: [x, y, z] 中心, n: [nx, nz] 水平法線, w, h, uv: [u0, v0, u1, v1], g 這一塊的半厚（不給用 gap） }；兩面離中心 g，桿子穿進牌子中間時 g 要比桿子半粗大至少 2 公分，方桿斜放還要算對角線。字的右方 U 滿足 U × 上 = 法線，所以 U = (nz, −nx)，背面反過來
