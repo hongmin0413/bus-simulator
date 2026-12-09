@@ -7,7 +7,7 @@ import { busShape, capsule, rect as collisionRect } from './collide.js';
 // 教練車是 2008 年出廠、36 座的甲類大客車（黃底綠裙、黑黃斜紋），長度與軸距沒有資料，從照片與場地的格子大小估：長 9.2、軸距 4.4、前懸 2.2、後懸 2.6 公尺（使用者記得教練車比一般公車短）
 // 原點在後軸中心。區域 +z 為車頭，+x 為左側（駕駛座），-x 為右側（車門）。zr / zf 是車尾與車頭的 z 座標
 export const CITY = { zr: -3.3, zf: 8.7, wb: 6, sign: '2 市區環線', paint: 0xf4f4f0, stripe: 0xf4f4f0, band: 0xee7a22, skirt: 0xee7a22, citySeat: 0x2f55a0 };   // 座椅藍色（使用者給的低地板公車車內照片：一般座椅藍、優先座紅）   // 橘色柴油款（使用者：有些 307 比較橘）：白車頂與白色細帶，窗下與裙邊是大片橘色   // 市區公車照台北客運 307 的外觀：白底、下半橘色飄帶（stripe）、淺灰裙邊（使用者；照片在 .agents/memory/images/driving-school/307公車）
-export const SCHOOL_BUS = { zr: -2.9, zf: 7.3, wb: 5.0,   /* 2026-12-01 加長：照片上的教練車是 36 人座、總重 13.5 噸的甲類大客車，約 10～10.5 公尺；原本 9.2（−2.6～6.6、軸距 4.4） */ sign: '駕訓班', paint: 0xe3a41a, band: 0xe3a41a, skirt: 0x0f7f6a, stripes: true, oneDoor: true };
+export const SCHOOL_BUS = { zr: -2.9, zf: 7.3, wb: 5.0,   /* 2026-12-01 加長：照片上的教練車是 36 人座、總重 13.5 噸的甲類大客車，約 10～10.5 公尺；原本 9.2（−2.6～6.6、軸距 4.4） */ sign: '駕訓班', paint: 0xe3a41a, band: 0xe3a41a, skirt: 0x0f7f6a, roof: 0x0f7f6a, stripes: true, oneDoor: true };   // roof：車頂顏色（照片上教練車車頂是綠的，跟下面的裙邊同色，2026-12-09 使用者）
 // 對照教練車的鏡面：路面占大半、天空在上緣，車身沿內側收進去。
 const SIDE_MIRROR_VIEW = {
   L: { direction: [0.071, -0.345, -1], fov: 46 },
@@ -41,9 +41,9 @@ export function buildBus(spec, opts = {}) {
   const WHEELS = [[0, 0.55, 0.69], [wb, 0.58, 0.84]];   /* 2026-12-01 使用者：輪子跟上面的半圓差很多很怪。輪胎半徑 0.5，前輪洞原本 0.68 改 0.58（留轉向空間），後輪 0.55 */   // [輪軸 z, 洞半徑, 背板的 x]：背板要在中間地板板的外面，不然地板的綠色會從背板穿出來（後輪那一段中間地板板改窄）   /* 2026-12-01 輪距照真實大客車改窄：後輪雙胎中心 0.95、前輪 1.03，後輪背板跟著內移到 0.69 */
   const AY = 0.5, YTOP = 1.5, YBOT = 0.45;
   const RC = 0.13, FW = 2 * (1.26 - RC), zfR = zf - RC, zrR = zr + RC;
-  const SIGN_YF = spec.stripe ? 2.87 : 2.91, SIGN_YR = spec.stripe ? 2.87 : 2.91, SIGN_H = 0.38;   /* 2026-12-01 教練車上緣原本 3.29 伸到車頂板前緣、車角黑色只到 3.1，角上一半黑一半黃（使用者）；改成上緣 3.1 對齊車頂板下緣與車角黑色上緣 */   // 市區公車：下緣 2.68 對齊側面那條黑條、上緣 3.06 對齊上面的橘色帶（使用者：四個角對齊）   // 前後路線牌的中心高度與高度（車角圓柱面在路線牌那一段是黑色）   /* 2026-12-01 使用者：車身四個角都要圓弧。四個直角邊是半徑 RC 的 1/4 圓柱面（跟車頂、上面那條帶子的圓角一樣），側牆只做到圓角開始的地方，前後的板子寬 FW */
+  const SIGN_YF = spec.stripe ? 2.87 : 2.88, SIGN_YR = spec.stripe ? 2.87 : 2.88, SIGN_H = 0.38;   /* 2026-12-09 教練車 2.91 → 2.88：上緣 3.1 → 3.07 對齊車頂下緣（側窗上緣 3.075）（車頂四角是圓的，車角黑色高出車頂下緣那 3 公分從側面看得到，使用者） */   /* 2026-12-01 教練車上緣原本 3.29 伸到車頂板前緣、車角黑色只到 3.1，角上一半黑一半黃（使用者）；改成上緣 3.1 對齊車頂板下緣與車角黑色上緣 */   // 市區公車：下緣 2.68 對齊側面那條黑條、上緣 3.06 對齊上面的橘色帶（使用者：四個角對齊）   // 前後路線牌的中心高度與高度（車角圓柱面在路線牌那一段是黑色）   /* 2026-12-01 使用者：車身四個角都要圓弧。四個直角邊是半徑 RC 的 1/4 圓柱面（跟車頂、上面那條帶子的圓角一樣），側牆只做到圓角開始的地方，前後的板子寬 FW */
   // 市區公車側面最上面的黑條（2.68 起）上緣：跟車角黑色（路線牌下緣到 3.06）同高；黑條原本到 3.08，比車角高 2 公分、兩邊對不齊（2026-12-09 使用者），多出來的 3.06～3.08 改成上面車頂的顏色
-  const BTOP = 3.06, topBand = (w, x, y0, y1, len, zc, dy = 0) => [[w, BTOP - y0, len, x, (y0 + BTOP) / 2 + dy, zc, 0x14171c], [w, y1 - BTOP, len, x, (BTOP + y1) / 2 + dy, zc, spec.paint]];
+  const BTOP = 3.06, topBand = (w, x, y0, y1, len, zc, dy = 0, cap = true) => [[w, BTOP - y0, len, x, (y0 + BTOP) / 2 + dy, zc, 0x14171c], ...(cap ? [[w, y1 - BTOP, len, x, (BTOP + y1) / 2 + dy, zc, spec.paint]] : [])];   /* cap：上面補車身色到 y1（第一視角的牆用）；車外不補，改由車頂往下伸到 3.06 蓋住（補的那條跟車頂差 1 公分、在車角跟橘色帶疊在一起會閃，2026-12-09 使用者） */
   const bandsY = [[YBOT, 0.75, spec.skirt, true], [0.75, 1.0, spec.stripe ?? spec.paint, false], [1.0, YTOP, spec.band, true]];   // 裙邊、車身色、腰線帶
   const xr = (outer) => (spec.oneDoor ? [0, outer ? 1.26 : 1.25] : [1.19, outer ? 1.26 : 1.25]);   // 側板 x 範圍：教練車側面是實心塊，低地板是薄牆
   const WG = [];
@@ -77,9 +77,9 @@ export function buildBus(spec, opts = {}) {
   if (spec.oneDoor) for (const [b0, b1, col] of bandsY) for (const zc of [zf - RC / 2, zr + RC / 2]) E.push([FW, b1 - b0, RC, 0, (b0 + b1) / 2, zc, col]);   /* 教練車下半車身是實心的：側牆縮到圓角後，前後兩端補一塊（寬到圓角為止） */
   ext.add(new THREE.Mesh(prismGeo(WG), vcMat));
   { /* 四個角：1/4 圓柱面，每一段高度的顏色跟側牆一樣（裙邊、腰線、車身色帶、窗那一段是車身色），上緣到車頂（市區公車到上面那條橘色帶）為止 */
-    const capTop = spec.stripe ? 3.06 : 3.1, capMat = {};
+    const capTop = spec.stripe ? 3.06 : 3.07, capMat = {};   // 2026-12-09 教練車 3.1 → 3.07 到車頂下緣為止（車頂改綠色，伸進車頂的那 3 公分黃色會從圓角透出來閃）
     for (const [sz, sy] of [[1, SIGN_YF], [-1, SIGN_YR]]) {   // 路線牌下緣以上是黑色（跟路線牌兩端的黑色側板接在一起；使用者：黃色板子太長蓋住黑色）
-      const sb = sy - SIGN_H / 2, bands = [...bandsY.map(([b0, b1, col]) => [b0, b1, col]), [YTOP, sb, spec.paint], [sb, capTop, 0x0b0a08]];
+      const sb = sy - SIGN_H / 2, bands = [...bandsY.map(([b0, b1, col]) => [b0, b1, col]), [YTOP, sb, spec.paint], [sb, sy + SIGN_H / 2, 0x0b0a08], [sy + SIGN_H / 2, capTop, spec.paint]];   // 黑色只到路線牌上緣，再上去到車頂是車身色
       for (const [b0, b1, col] of bands) { if (b1 - b0 < 0.004) continue; const g0 = new THREE.CylinderGeometry(RC, RC, b1 - b0, 10, 1, true, 0, Math.PI / 2), m0 = capMat[col] ||= lambert(col, { side: THREE.DoubleSide });   /* 兩面都畫：從車外隔著車窗看到對面車角的內側時，單面的圓柱面是透明的，看起來車角斷掉（2026-12-03 使用者） */
         for (const [sx, th] of sz > 0 ? [[1, 0], [-1, -Math.PI / 2]] : [[1, Math.PI / 2], [-1, Math.PI]]) { const c = new THREE.Mesh(g0, m0); c.rotation.y = th; c.position.set(sx * (1.26 - RC), (b0 + b1) / 2, sz > 0 ? zfR : zrR); ext.add(c); } } } }
   if (!spec.oneDoor) {   // 低地板：地板是一片薄板（中間整條、兩側各自避開輪洞），兩端是前後板
@@ -87,15 +87,14 @@ export function buildBus(spec, opts = {}) {
     E.push([FW, 1.05, 0.04, 0, 0.975, zf - 0.02, spec.band ?? spec.paint], [FW, 1.05, 0.34, 0, 0.975, zr + 0.17, spec.band ?? spec.paint]);   // 前後下半的面板（角由圓柱面補）。車頭那塊是薄板（2026-12-01 使用者：要有、高度跟兩邊橘色一樣，但只是板子、裡面不佔空間），車尾維持實心
     for (const sx of [1, -1]) for (const [a, b] of [[zr, zf]]) { let cur = a; for (const [wz, R] of WHEELS) { const z0 = Math.max(a, wz - R - 0.15), z1 = Math.min(b, wz + R + 0.15); if (z1 <= z0) continue; if (z0 > cur) E.push([0.45, FL - 0.45, z0 - cur, sx * 1.025, (FL + 0.45) / 2, (cur + z0) / 2, spec.paint]); cur = z1; } if (b > cur) E.push([0.45, FL - 0.45, b - cur, sx * 1.025, (FL + 0.45) / 2, (cur + b) / 2, spec.paint]); }
   }
-  E.push([2.5, 0.28, LEN, 0, 3.21, zm, spec.paint, 0.12, 'y-'] /* 2026-12-02 使用者：車頂跟車身之間某些角度看得到縫（四邊）。車頂下緣 3.10 → 3.07，蓋過側牆頂（約 3.08） */, [FW, 0.8, 0.1, 0, 1.9, zr + 0.05, spec.paint]);
+  E.push(spec.stripe ? [2.51, 0.28, LEN - 0.62, 0, 3.2, zm, spec.paint, 0.12, 'y-,z-,z+'] : [2.52, 0.28, LEN, 0, 3.21, zm, spec.roof ?? spec.paint, 0.12, 'y-']   /* 教練車 2026-12-09：寬 2.5 → 2.52，側面跟車身 1.26 切齊（車門上方的板子跟車頂之間原本差 1 公分一階，使用者） */   /* 2026-12-09 市區公車：車頂下緣 3.07 → 3.06 接側面黑條上緣、寬 2.51（原本中間補一條車身色，看起來像多一條縫）；只做前後橘色帶中間那段、兩端平切接在橘色帶上（伸進橘色帶裡跟它的側面只差 5 公釐，車角會閃白，使用者）、高度跟橘色帶一樣 3.06～3.34 */ /* 2026-12-02 使用者：車頂跟車身之間某些角度看得到縫（四邊）。車頂下緣 3.10 → 3.07，蓋過側牆頂（約 3.08） */, [FW, 0.8, 0.1, 0, 1.9, zr + 0.05, spec.paint]);
   if (spec.stripe) E.push([2.52, 0.28, 0.34, 0, 3.2, zf - 0.14, spec.band, 0.13, 'x-,x+,y-'], [2.52, 0.28, 0.34, 0, 3.2, zr + 0.14, spec.band, 0.13, 'x-,x+,y-'] /* 2026-12-02 使用者：橘色下緣直接接路線牌，不要露出白色車頂（底邊改方角） */, [FW, 0.25, 0.11, 0, 0.875, zf - 0.05, spec.stripe], [FW, 0.25, 0.11, 0, 0.875, zr + 0.05, spec.stripe], [FW, 0.75, 0.1, 0, 2.675, zr + 0.05, spec.paint]);   // 前後面板下半的橘色帶；車尾上半是實心的白板（307 車尾沒有玻璃，使用者）
   for (const dz of doorZs) {
     /* 車門兩側沒有桿子（使用者 2026-12-01：市區公車、教練車都沒有） */
-    E.push(...(spec.oneDoor ? [[0.05, 0.42, 1.42, -1.25, 2.89, dz, spec.paint]] : topBand(0.05, -1.235, 2.68, 3.08, 1.42, dz)));   /* 2026-12-02 市區公車：外緣 1.26、高度 2.68～3.08，跟側面黑條同一個面同高（原本凸出 1.5 公分、上緣高 2 公分，看得到接縫） */   // 車門上方到車頂的那一段原本是空的：市區公車是黑色板子（前門、中門都有），教練車是車身的黃色板子（使用者）
+    E.push(...(spec.oneDoor ? [[0.05, 0.39, 1.3, -1.235, 2.875, dz, spec.paint]] : topBand(0.05, -1.235, 2.68, 3.08, 1.42, dz, 0, false)));   /* 2026-12-09 教練車：長 1.42 → 1.3 跟門口同寬（原本兩邊各多 6 公分蓋到側窗）、上緣 3.1 → 3.07 接車頂下緣；中心 x −1.25 → −1.235，外緣 1.26 跟側面同一個面（原本凸出 1.5 公分，使用者） */   /* 2026-12-02 市區公車：外緣 1.26、高度 2.68～3.08，跟側面黑條同一個面同高（原本凸出 1.5 公分、上緣高 2 公分，看得到接縫） */   // 車門上方到車頂的那一段原本是空的：市區公車是黑色板子（前門、中門都有），教練車是車身的黃色板子（使用者）
     if (spec.oneDoor) E.push([0.6, 0.3, 1.3, -0.95, 0.6, dz, GREY], [0.6, 0.67, 1.3, -0.35, 0.785, dz, GREY]);   // 教練車：兩階階梯
     // 市區公車（低地板）：門口沒有階梯，直接走進去（使用者）
   }
-  const CTOP = spec.stripe ? 3.06 : 3.1;
   if (spec.oneDoor) for (const [sx, sz] of [[1, 1], [1, -1], [-1, -1]]) { const sb = (sz > 0 ? SIGN_YF : SIGN_YR) - SIGN_H / 2; E.push([0.15, sb - YTOP, 0.23, sx * 1.17, (YTOP + sb) / 2, sz > 0 ? zf - 0.135 : zr + 0.135, spec.paint]); }   /* 教練車車角內側補一根車身色的柱子：車角只是一片 1/4 圓弧，斜著看會從擋風玻璃邊緣直接看穿到側窗外面，像斷了一條縫（2026-12-03 使用者）。右前是車門，不補 */
   for (const sx of [1, -1]) {   /* 原本的方角柱與補板拿掉，四個角改成圓柱面（下面 corner caps） */   /* 上緣到頂蓋下面為止（使用者：頂到橘色頂蓋裡多一塊怪怪的） */   /* 四個角：側窗到 ±0.15 為止、角柱只有 0.1 寬，中間空了一條看得到車內（使用者 2026-12-01），補一片車身色的板子 */   /* 車角的柱子頂到車頂裡面，不留縫（使用者圈的：車頂圓角跟柱子之間斷掉） */ if (!spec.oneDoor) continue; if (sx > 0) E.push([0.06, 0.55, LEN - 2 * RC, 1.22, 1.78, zm, spec.paint]); else for (const [a, b2] of dsegs) { const a1 = Math.max(a, zrR), b1 = Math.min(b2, zfR); if (b1 - a1 > 0.004) E.push([0.06, 0.55, b1 - a1, -1.22, 1.78, (a1 + b1) / 2, spec.paint]); } }   // 右側的腰牆在門口那一段斷開（使用者：開門時有東西卡在那）
   const DW = spec.oneDoor ? 1.1 : 1.6, DX = spec.oneDoor ? 0.6 : 0.35;   // 儀表台寬度與中心：教練車只到駕駛這一側（x 0.05～1.15），不要伸到右邊階梯上面（使用者：懸空在階梯上）
@@ -418,7 +417,7 @@ export function buildBus(spec, opts = {}) {
   const WY = spec.oneDoor ? 2.55 : 2.29, WH = spec.oneDoor ? 1.05 : 1.58, E2 = [];   // 側窗的高度位置：低地板的窗從 1.5 開始往上
   // 市區公車：側窗最上面一條（2.68～3.08，跟車門上方的黑板子同高）是黑色板子，兩側都是；前門前面到車角那一小段整段是黑板子（2026-12-01 使用者圈的）
   const WT = spec.oneDoor ? WY + WH / 2 : 2.68, GH = WT - (WY - WH / 2), GY = (WT + WY - WH / 2) / 2, WTOP = WY + WH / 2;
-  if (!spec.oneDoor) { E2.push(...topBand(0.03, 1.245, WT, WTOP, LEN - 2 * RC, zm));   /* 2026-12-02 外緣 1.285 → 1.26，跟車角圓柱面、車門上方黑板子、下面車身同一個面（使用者：黑色區塊跟旁邊沒對齊） */ for (const [sa, sb] of dsegs) { const a0 = Math.max(sa, zrR), b0 = Math.min(sb, zfR); if (b0 - a0 < 0.1) continue; const front = sb >= zf - 1e-6 && sa > zf - 1.2; E2.push(...topBand(0.03, -1.245, WT, WTOP, b0 - a0, (a0 + b0) / 2)); if (front) E2.push([0.03, WT - (WY - WH / 2), b0 - a0, -1.245, (WT + WY - WH / 2) / 2, (a0 + b0) / 2, spec.paint]);   /* 前門前面那一小段：上緣黑條、下面是白色（使用者） */ } ext.add(new THREE.Mesh(boxGeo(E2), vcMat)); }
+  if (!spec.oneDoor) { E2.push(...topBand(0.03, 1.245, WT, WTOP, LEN - 2 * RC, zm, 0, false));   /* 2026-12-02 外緣 1.285 → 1.26，跟車角圓柱面、車門上方黑板子、下面車身同一個面（使用者：黑色區塊跟旁邊沒對齊） */ for (const [sa, sb] of dsegs) { const a0 = Math.max(sa, zrR), b0 = Math.min(sb, zfR); if (b0 - a0 < 0.1) continue; const front = sb >= zf - 1e-6 && sa > zf - 1.2; E2.push(...topBand(0.03, -1.245, WT, WTOP, b0 - a0, (a0 + b0) / 2, 0, false));   /* 右側（車門那側）分段的黑條也不補車身色條（2026-12-09 使用者：右前角還在閃白） */ if (front) E2.push([0.03, WT - (WY - WH / 2), b0 - a0, -1.245, (WT + WY - WH / 2) / 2, (a0 + b0) / 2, spec.paint]);   /* 前門前面那一小段：上緣黑條、下面是白色（使用者） */ } ext.add(new THREE.Mesh(boxGeo(E2), vcMat)); }
   { const sideGl = new THREE.PlaneGeometry(LEN - 2 * RC, GH);
     { const g2 = new THREE.Mesh(sideGl, winMat); g2.position.set(1.265, GY, zm); g2.rotation.y = Math.PI / 2; g2.renderOrder = 2; ext.add(g2); }   // 左側（駕駛側）整片
     for (const [sa, sb] of dsegs) { const a0 = Math.max(sa, zrR), b0 = Math.min(sb, zfR); if (b0 - a0 < 0.1 || (!spec.oneDoor && sb >= zf - 1e-6 && sa > zf - 1.2)) continue; const g2 = new THREE.Mesh(new THREE.PlaneGeometry(b0 - a0, GH), winMat); g2.position.set(-1.265, GY, (a0 + b0) / 2); g2.rotation.y = -Math.PI / 2; g2.renderOrder = 2; ext.add(g2); }   // 右側（車門側）門口那一段不放玻璃（使用者：車門打開後不該有玻璃感）；門本身有自己的小窗
