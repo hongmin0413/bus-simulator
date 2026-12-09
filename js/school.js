@@ -452,6 +452,29 @@ const W_AO = 2.14 /* 2026-12-02 使用者：照空拍圖這段路寬約 3.9（1.
 { /* 2026-12-01 使用者：起點要在左右白線的正中間（外側加寬後中線不在兩條白線中間）。寬度算完才知道，所以在這裡把起點往兩條白線中間挪 */
   const p = PIECES.a1.reduce((b, q) => (Math.abs(q[1] - START.z) < Math.abs(b[1] - START.z) ? q : b)), d = ((LW.get(p) ?? H) - (RW.get(p) ?? H)) / 2;
   START.x += d * Math.cos(p[2]); }
+// 南端迴轉（south 接 b1 前段）：內側白線改成外緣往內 4.5 m 的平行線（沿外緣法線），前後漸變接回原本寬度
+{
+  const road = [...PIECES.south, ...PIECES.b1.slice(1, 25)];
+  const outer = road.map(p => [p[0]-RW.get(p)*Math.cos(p[2]), p[1]+RW.get(p)*Math.sin(p[2])]);
+  const target = outer.map((q,k) => {
+    const a=outer[Math.max(0,k-1)], b=outer[Math.min(outer.length-1,k+1)];
+    const dx=b[0]-a[0], dz=b[1]-a[1], len=Math.hypot(dx,dz);
+    return [q[0]+4.5*dz/len,q[1]-4.5*dx/len];
+  });
+  const d=[0]; for(let k=1;k<road.length;k++) d.push(d[k-1]+Math.hypot(road[k][0]-road[k-1][0],road[k][1]-road[k-1][1]));
+  road.forEach((p,k)=>{
+    const blend=ease(clamp((d[k]-d[78])/(d[90]-d[78]),0,1))*ease(clamp((d[142]-d[k])/(d[142]-d[132]),0,1));
+    if(!blend)return;
+    const nx=Math.cos(p[2]), nz=-Math.sin(p[2]); let best=Infinity, w=LW.get(p);
+    for(let j=0;j<target.length-1;j++){
+      const a=target[j], b=target[j+1], dx=b[0]-a[0], dz=b[1]-a[1], den=nx*dz-nz*dx;
+      if(Math.abs(den)<1e-9)continue;
+      const ax=a[0]-p[0], az=a[1]-p[1], t=(ax*dz-az*dx)/den, u=(ax*nz-az*nx)/den;
+      if(u>=0&&u<=1&&Math.abs(t-LW.get(p))<best){best=Math.abs(t-LW.get(p));w=t;}
+    }
+    LW.set(p,LW.get(p)+(w-LW.get(p))*blend);
+  });
+}
 // 西邊那條路（a1）某個 z 的左右半寬（外側加寬後橫跨車道的線要畫到兩邊白線）
 // 西邊那條路是斜的（DA）：橫跨車道的線要跟車道垂直（使用者：地上白線、黑管要垂直上下的白線）。A1P(u, s, zc)：從 z = zc 的中線點，往右（+x 那側）u、順著車道往 +z 走 s 的點
 const A1T = (() => { const dx = xA1(1) - xA1(0), l = Math.hypot(dx, 1); return [dx / l, 1 / l]; })(), A1R = [A1T[1], -A1T[0]];

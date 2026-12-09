@@ -310,3 +310,7 @@
 - commit＋push 路緣線等改動後，使用者要求重拍 og-image（同樣新手練習第 1 站中央車站、orbit yaw −2.88、pitch 0.34、dist 16、左側深藍漸層疊標題），amend 進同一個 commit 並 force-with-lease 推 issue-11-city-roads；commit message 註明路緣線顏色另見 #18。
 - 使用者給示意圖（紅線沿轉角延伸），說之前講過要這樣、其他線比照：路緣線經過斑馬線不再斷開，直線一路畫到街角切點接圓弧（cornerLine 拿掉 skip、onXwalk）。斑馬線附近的路緣線都是紅或黃，跟斑馬線白條最近空 0.16 m。junctions 6c 拿掉號誌路口與斑馬線的豁免，新增 6c2 斑馬線不可壓到路緣線。標線實例 10132 → 10343。
 - 路緣線穿過斑馬線的改動也 amend 進同一個 commit，force-with-lease 推 issue-11-city-roads。
+
+## 2026-12-09
+- 使用者改了 school.js（南邊道路外緣往內 4.5 m 的試做，西端迴轉圈內側白線往內移），依此重畫駕訓班俯視圖 images/driving-school.png 與無標籤版 topdown-current.jpg；跟舊圖逐像素比，只有西端迴轉圈內側不同；LAYOUT ISSUES 為空。衛星疊圖 overlay-satellite.jpg 也照 satellite-rotated.jpg 重疊（北端沒變，north-loop-new.jpg 不用重畫）。未 commit。
+- school.js 那段註解拿掉 Trial 改中文說明，連同俯視圖 commit＋push 到 issue-11-city-roads。
