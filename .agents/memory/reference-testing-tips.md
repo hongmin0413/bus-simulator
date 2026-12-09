@@ -50,6 +50,7 @@
 ## 其他
 - 測結算畫面會寫入 localStorage 的最佳紀錄；駕訓班的 `bus-best2` 不用刪（使用者說的），`bus-best`（舊）的假資料要刪。
 - 要把畫面存成圖檔：較簡單的做法是 Playwright 把視窗設成 1200×630、隱藏 `#hud` 並觸發 resize（後照鏡跟著關）、`world.js` 的 `beam.scale` 設成極小藏光柱、`app.camMode = 1` 調 `app.orbit`，標題用 DOM 疊上後直接 `page.screenshot`（2026-12-04 重拍 og-image 用這個）；2026-12-07 新路網重拍：新手練習第 1 站、orbit { yaw: -2.88, pitch: 0.34, dist: 16 }、左側深藍漸層＋白色大標＋黃色副標（startLevel(1) 後公車在總站，要用 state.js 的 placeBusAt(149, 111.17, Math.PI / 2) 放到中央車站站位；placeBusAt 吃道路平面座標、自己會 warp）；疊字的確切樣式（漸層、字級、位置）見 worklog 2026-12-09 最後一次重拍，直接用 browser_take_screenshot 的 filename 存到 images/og-image.png。Playwright 的 Chrome 中文粗體畫不出來時（字看起來偏細），標題加 -webkit-text-stroke 3px #fff、副標加 0.8px 同色補粗（2026-12-09）。另一種：把 `app.running` 暫時設成 false 後呼叫 `view.render(0)`，同一段程式裡立刻把 WebGL 畫布畫到另一張 2D 畫布，再用 fetch 把 data URL 送到暫時開的本機 Node 接收程式存檔。
+- 只看車身模型細節（車角、車門、階梯）：車外鏡頭 `app.orbit` 會慢慢追（每秒約 4 的指數趨近），改完要 `__sim.step(120)` 以上才到位；駕訓班起點右側緊貼停著的教練車，鏡頭繞到車門側會卡進別台車裡。較快的做法是在頁面裡另開一個固定位置的 canvas：`import` `/lib/three.module.min.js` 與 `/js/busmodel.js`，`buildBus(SCHOOL_BUS 或 CITY, { parent, noCabin: true })` 後把 `rig.cabin` 從場景拿掉，自己放燈與鏡頭渲染、截那個 canvas；開門用 `rig.doorMeshes` 的 `rotation.y = userData.sign * 1.45`。
 
 ## 測不到的項目
 - 手指實際的手感、旋轉手機、聲音、手機溫度與流暢度。回報時要明講。
