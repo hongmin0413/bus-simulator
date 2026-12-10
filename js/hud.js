@@ -291,10 +291,10 @@ export function updateHud() {
       depText = d > 14 ? r10(d) + '公尺後總站在左邊' : '從黃網線左轉進總站';
     }
   }
-  if (ring && (!nav || nav.dist < 10)) depText = `第 ${ring.exitNo} 個出口` + (ring.next === ring.exitNo ? '（下個出口）' : ring.next === ring.exitNo - 1 ? '（下下個出口）' : '');
+  if (ring && (!nav || nav.dist < 10)) depText = `第 ${ring.exitNo} 個出口出去` + (ring.next === ring.exitNo ? '（下個出口）' : ring.next === ring.exitNo - 1 ? '（下下個出口）' : '');
   const showTurn = !!depText || (!!nav && nav.dist < 100 && Math.round(nav.dist / 10) > 0);   // 剩 100 公尺才提示轉彎
   if ($('turn').hidden === showTurn) $('turn').hidden = !showTurn;
-  if (showTurn) text('turn', depText || Math.round(nav.dist / 10) * 10 + '公尺後' + (nav.exitNo ? `進圓環，第 ${nav.exitNo} 個出口` : nav.side === 'L' ? '左轉' : '右轉'));
+  if (showTurn) text('turn', depText || Math.round(nav.dist / 10) * 10 + '公尺後' + (nav.exitNo ? `進圓環，第 ${nav.exitNo} 個出口出去` : nav.side === 'L' ? '左轉' : '右轉'));
   let hint = '';
   const sv = game.service, still = Math.abs(bus.v) < 0.2;
   const parkedFinal = !sc && game.final && (() => { const c = busCenter(), p = DEPOT.pose(c.x, c.z, bus.h); return Math.abs(bus.v) < 0.15 && Math.abs(p.dx) < 1.0 && Math.abs(p.dz) < 1.5 && Math.abs(p.dh) < 0.18; })();   // 回總站停好了：接著要換 N 檔、拉手煞車、熄火才算結束
@@ -306,9 +306,9 @@ export function updateHud() {
   else if (game.final) hint = inDepot ? (bus.hazard ? '轉好車頭後，倒車入庫到中間那格' : '打雙黃燈，準備倒車入庫')
     : nearDepot() ? (signalOn('L') ? '禮讓來車，左轉進總站' : '打左燈，準備進總站') : '';
   else if (waitingDepart() && !signalOn('L')) hint = '出站先打左燈';
-  else if (zone.inZone) hint = still ? '按「車門」開門' : '請停在停靠區內';
+  else if (zone.inZone) hint = still ? '按「車門」開門' : '請停在公車停靠區內';
   else if (zone.dist < 45 && zone.along < 0 && !still && !signalOn('R')) hint = '進站先打右燈';
-  else if (zone.dist < 12 && still) hint = '對準黃色停靠區';
+  else if (zone.dist < 12 && still) hint = '對準公車停靠區';
   else if (bus.hand && (eng.gear !== 'N' || !still)) hint = '放開手煞車';
   text('hint', hint);
   {   // 轉頭鈕只有駕駛座視角有用，車外視角直接隱藏（並回正）

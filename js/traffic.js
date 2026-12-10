@@ -1,6 +1,6 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在道路平面座標上沿路網（roadnet.js）移動，畫的時候才轉成世界座標
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
-import { HALVES, laneAllows, laneFor, EXT_LANE, junctionPath, phaseState, yieldsTo, dualLeft, ringComing, lwaitPos } from './roadnet.js';
+import { HALVES, laneAllows, laneFor, EXT_LANE, junctionPath, phaseState, yieldsTo, dualLeft, ringComing, lwaitPos, protectedLeft } from './roadnet.js';
 import { THREE, scene, boxGeo, vcMat, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelBoxes, wheelGeo, basic, lightFor, PHYS, OBSTACLES, lodStops } from './world.js';
 import { app, bg, bus } from './state.js';
 import { peds } from './peds.js';
@@ -392,7 +392,7 @@ function proceed(c, dt) {
     c.phase = 2; c.node = n;
     return true;
   }
-  if (c.turn === 'L' && !n.protected && !n.rb && c.yieldT < 6 && oncoming(c)) { c.yieldT += dt; return false; }
+  if (c.turn === 'L' && !protectedLeft(c.hf) && !n.rb && c.yieldT < 6 && oncoming(c)) { c.yieldT += dt; return false; }
   if (!n.signal && !n.rb && c.yieldT < 6 && (busyCross(c) || priorityComing(c))) { c.yieldT += dt; return false; }
   if (n.rb && c.yieldT < 12 && ringBusy(c)) { c.yieldT += dt; return false; }   // 沒有紅綠燈的路口：橫向有車正在路口裡就先等它過
   const lw = c.turn === 'L' && c.hf.lwait && c.hf.signal && lightFor(c.hf, true) !== 'g' ? c.hf : null;   // 直行綠燈時開進左彎待轉區：到前端停止線前停住等左轉箭頭

@@ -8,8 +8,8 @@
 | project-status | 目前做到哪：分支與進度、待辦的診斷開關、市區交通、總站、關卡選單啟動與 HUD、駕訓班現況、尚未實測、待辦與想法 | [project-status.md](project-status.md) |
 | feedback-user-preferences | 使用者偏好與工作方式：溝通、GitHub Issues 網址與範圍指令、git／分支規矩、遊戲設計與操作圖示要求、功能要對應真實情況、駕訓班場地工作方式、示範停點 | [feedback-user-preferences.md](feedback-user-preferences.md) |
 | reference-driving-model | 動力、煞車、排檔、離合器、方向燈自動熄滅、平順度扣款與實測數據；調手感前先看 | [reference-driving-model.md](reference-driving-model.md) |
-| reference-city-roads | #11 道路圖、路線對照、標線、號誌燈面與指向線法規、車道介面、驗收、路網重規劃決定 | [reference-city-roads.md](reference-city-roads.md) |
-| reference-world-model | 道路與座標模型：格子座標與世界座標、三種道路規格、路口尺寸；改道路或新增場景物件前先看 | [reference-world-model.md](reference-world-model.md) |
+| reference-city-roads | #11 道路圖、路線對照、標線、號誌燈面與指向線法規、#21 各進口號誌及河岸、車道介面、驗收、路網重規劃決定 | [reference-city-roads.md](reference-city-roads.md) |
+| reference-world-model | 道路與座標模型：格子座標與世界座標、三種道路規格、路口尺寸與公車輪拱；改道路或新增場景物件前先看 | [reference-world-model.md](reference-world-model.md) |
 | reference-driving-school-map | 大新店駕訓班場地參考：路線順序、使用者描述的走法、衛星圖、兩端迴轉比對、俯視圖與照片位置（images/driving-school/，不提交）、場地形狀 | [reference-driving-school-map.md](reference-driving-school-map.md) |
 | reference-driving-test-spec | 大客車場考官方規格：S 型規格表、評分表（70 分及格）、沒查到的項目、資料來源 | [reference-driving-test-spec.md](reference-driving-test-spec.md) |
 | reference-driving-exam-steps | 大客車考照要領（使用者提供）：各步驟怎麼開、方向燈打在哪、方向盤轉幾圈 | [reference-driving-exam-steps.md](reference-driving-exam-steps.md) |

@@ -358,7 +358,7 @@ function updateModel(dt, braking) {
   syncBusMesh();
 }
 export function syncBusMesh() {
-  const { mesh: busMesh, ext, cabin, doorRoot } = rig;
+  const { mesh: busMesh, ext, cabin, doorRoot, axles } = rig;
   // 坡道：前後軸所在的地面高度決定車身的高度與仰角
   if (app.school) {
     const yr = groundY(bus.x - OX, bus.z - OZ), yf = groundY(bus.x - OX + Math.sin(bus.h) * dims.wb, bus.z - OZ + Math.cos(bus.h) * dims.wb);
@@ -370,5 +370,8 @@ export function syncBusMesh() {
   busMesh.position.set(bus.x, bus.viewY, bus.z);
   busMesh.rotation.y = bus.h;
   busMesh.rotation.x = -bus.viewPitch - bus.drivePitch + bus.impact * 0.004;
+  // 車身的加減速俯仰、轉彎側傾在懸吊上發生，車軸仍依地面坡度與路緣高度定位。
+  axles.rotation.x = bus.drivePitch - bus.impact * 0.004;
+  axles.rotation.z = bus.roll;
   ext.rotation.z = cabin.rotation.z = doorRoot.rotation.z = -bus.roll - cr;   // 整個車身繞著地面的縱軸傾斜
 }

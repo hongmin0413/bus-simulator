@@ -3,7 +3,7 @@
 // xwalk 斑馬線、turnBox 待轉區、islandLoop 分隔島外圍、ring 圓環）；指向線是 fills 裡的實心三角形 { pts, tag: 'arrow', h }。禁止跨越線（restrictedLine）也在這裡登記，跟畫出來的線同一組端點
 import { restrictedLine } from './road-markings.js';
 import { XWALK, STOP_LINE, DEPOT, BAY_L, BAY_SHIFT, warp, unwarp } from './config.js';
-import { NODES, EDGES, HALVES, ISLANDS, RB, perpK, perpS, curbLat, crosswalkReach, laneAllows, laneCenter, leftGuide, offRoad, solidLen, mainApproach, motoInner, motoSide, routeHalves, turnOf } from './roadnet.js';
+import { NODES, EDGES, HALVES, ISLANDS, RB, perpK, perpS, curbLat, crosswalkReach, laneAllows, laneCenter, leftGuide, leftWaitEdge, offRoad, solidLen, mainApproach, motoInner, motoSide, routeHalves, turnOf } from './roadnet.js';
 
 export const ARROW_TAIL = 10;   // 指向線從停止線往回畫多長（實際約 10.1 m）；world.js 擺停靠區要避開
 export const ISLAND_LINE = 0.15;   // 分隔島旁的黃線離緣石多遠
@@ -393,7 +393,7 @@ export function buildMarkings(stops = []) {   // stops：stopLayout().phys，公
     const g = leftGuide(h);
     if (!g?.drawn) continue;
     // 只畫內側（左邊）一條，標出左轉要繞過的路口中心；右側不畫（2026-12-07 使用者）。有左彎待轉區的，待轉區那段由待轉區線代替，導引線從前端停止線後面才開始
-    dashPoly(g.inner, 1, 1, 0.12, h.lwait ? h.lwait.d + 0.6 - h.xs(h.lwait.off) : 0, true);
+    dashPoly(g.inner, 1, 1, 0.12, 0, true);
   }
   // 汽車左彎待轉區（#11 追蹤項 15，設置規則第 184 條）：左轉車道兩側邊緣延伸進路口的兩條平行白虛線（線寬 10 cm、線段與間距 50 cm），
   // 前端白實線停止線（第 170 條，寬 0.3 m）
@@ -401,13 +401,8 @@ export function buildMarkings(stops = []) {   // stops：stopLayout().phys，公
   for (const h of HALVES) {
     const w = h.lwait;
     if (!w) continue;
-    const P = w.pts, side = (a) => P.map((p, i) => {   // 往右偏 a 公尺（跟道路的 lat 同方向）
-      const q = P[Math.max(0, i - 1)], r = P[Math.min(P.length - 1, i + 1)], tx = r[0] - q[0], tz = r[1] - q[1], l = Math.hypot(tx, tz) || 1;
-      return [p[0] - tz / l * a, p[1] + tx / l * a];
-    });
-    const L0 = side(w.inL - w.off), R0 = side(w.inR - w.off), c = P.at(-1), p = P.at(-2), tx = c[0] - p[0], tz = c[1] - p[1], l = Math.hypot(tx, tz) || 1, back = 0.15;
-    // 前端停止線在畫面上跟待轉區方向垂直：兩條邊線的終點各沿方向挪 fL、fR（roadnet.js 算好）
-    for (const [S, f] of [[L0, w.fL], [R0, w.fR]]) { const e = S.at(-1); S[S.length - 1] = [e[0] + tx / l * f, e[1] + tz / l * f]; }
+    const L0 = leftWaitEdge(w, true), R0 = leftWaitEdge(w, false);
+    const c = w.pts.at(-1), p = w.pts.at(-2), tx = c[0] - p[0], tz = c[1] - p[1], l = Math.hypot(tx, tz) || 1, back = 0.15;
     dashPoly(L0, 0.5, 0.5, 0.1); dashPoly(R0, 0.5, 0.5, 0.1);
     const a = L0.at(-1), b = R0.at(-1);   // 停止線中心退 0.15，線的前緣剛好在前端
     seg(white, a[0] - tx / l * back, a[1] - tz / l * back, b[0] - tx / l * back, b[1] - tz / l * back, 0.3, h);

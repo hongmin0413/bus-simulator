@@ -16,7 +16,7 @@
 // 6h. 橫跨道路的標線（停止線、斑馬線、停等區、待轉區、停靠區、總站黃網線）在畫面上跟道路垂直
 import assert from 'node:assert/strict';
 import { XWALK, MOTO_BOX, EDGE, STOP_LINE, BAY_L, DEPOT, warp, unwarp } from '../js/config.js';
-import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide, mainApproach } from '../js/roadnet.js';
+import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide, leftWaitEdge, mainApproach, signalFace, protectedLeft, phaseState, arrowOn, laneAllows, solidLen, turnOf } from '../js/roadnet.js';
 import { buildMarkings, stopLayout, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from '../js/markings.js';
 import { readFileSync } from 'node:fs';
 // 關卡模組載入時會建立選單；這裡只要站的位置（公車站前後的紅線）
@@ -26,6 +26,51 @@ const { LEVELS } = await import('../js/levels.js');
 
 const nm = (n) => `(${n.x.toFixed(0)},${n.z.toFixed(0)})`;
 const issues = [];
+// #21：各進口的燈訊要能指示真正的出路，河濱末端與斜交路口分別驗證。
+{
+  const signaled = HALVES.filter((h) => h.to.signal);
+  const tees = signaled.filter((h) => h.to.arms.length === 3 && !h.armIn.opp);
+  assert.ok(tees.length > 0);
+  for (const h of tees) assert.deepEqual(signalFace(h), { slots: ['r', 'y', 'L', 'R'], farVertical: true });
+  const angled = signaled.filter((h) => h.to.kind === 'ext' && h.edge.code === 'H3' || h.to.kind === 'ext' && h.edge.code === 'R1');
+  assert.equal(angled.length, 2);
+  for (const h of angled) {
+    assert.equal(turnOf(h, h.armIn.opp.out), 'S');
+    assert.deepEqual(signalFace(h), { slots: ['r', 'y', 'g'], farVertical: false });
+  }
+  for (const h of signaled.filter((h) => h.type.island)) assert.ok([4, 5].includes(signalFace(h).slots.length));
+  for (const h of signaled.filter((h) => signalFace(h).slots.length === 5)) {
+    assert.ok(protectedLeft(h));
+    const { cls } = h.to, g = h.armIn.group;
+    let sawGreen = false, sawArrow = false;
+    for (let t = 0; t < 128; t += 0.25) {
+      const light = phaseState(cls, g, t), arrow = arrowOn(cls, g, t);
+      sawGreen ||= light === 'g';
+      sawArrow ||= arrow;
+      assert.equal(phaseState(cls, g, t, true) === 'g', arrow);
+      if (arrow) {
+        assert.equal(light, 'r');
+        assert.equal(phaseState(cls, 1 - g, t), 'r');
+        assert.equal(arrowOn(cls, 1 - g, t), false);
+      }
+    }
+    assert.ok(sawGreen && sawArrow);
+  }
+  const jianguo = signaled.filter((h) => h.edge.code === 'V5' && h.to.arms.some((a) => a.edge.code === 'R1'));
+  assert.equal(jianguo.length, 2);
+  for (const h of jianguo) {
+    assert.ok(h.exits.some(({half, turn}) => half.edge.code === 'R1' && turn === 'R'));
+    assert.ok(laneAllows(h, h.type.n - 1, 'R'));
+    assert.deepEqual(signalFace(h).slots, ['r', 'y', 'L', 'S', 'R']);
+  }
+  for (const h of HALVES.filter((h) => h.type.n === 2 && h.to.arms.some((a) => a.edge.code === 'RV'))) {
+    assert.equal(h.leftRule, 'shr');
+    assert.equal(solidLen(h), 0);
+  }
+  const waiting = signaled.filter((h) => h.lwait && leftGuide(h)?.drawn);
+  assert.ok(waiting.length);
+  for (const h of waiting) assert.deepEqual(leftGuide(h).inner[0], leftWaitEdge(h.lwait, true).at(-1));
+}
 for (const e of EDGES) {
   const h = e.halves[0], need = h.sIn + (h.len - h.stopS(false)) + (h.from.xwalk ? XWALK + 3 : 0);
   if (need > h.len - 5) issues.push(`路段太短 ${e.code} ${nm(e.a)}→${nm(e.b)} 長 ${h.len.toFixed(0)} m，兩端路口佔 ${need.toFixed(0)} m`);
