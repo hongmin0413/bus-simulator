@@ -1,6 +1,6 @@
 // 市區路網：路口（節點）與路段（折線）組成。道路平面座標（公尺，x 往東、z 往南），畫到場景時才經過 config.js 的 warp。
 // 不依賴 DOM 與 three.js，node 測試可直接載入。規劃見 images/issue-11-city-v2.png 與 .agents/memory/reference-city-roads.md
-import { TYPES, EDGE, XWALK, STOP_LINE, MOTO_BOX, SINGLE_BACK, DEPOT, riverZ, alleyX, DU, DR, ARC_R, ARC_END, ARC0, ARC_C, EAST_Z, D301 } from './config.js';
+import { TYPES, EDGE, XWALK, STOP_LINE, MOTO_BOX, SINGLE_BACK, DEPOT, warp, riverZ, alleyX, DU, DR, ARC_R, ARC_END, ARC0, ARC_C, EAST_Z, D301 } from './config.js';
 
 const TAU = Math.PI * 2;
 const wrap2 = (a) => ((a % TAU) + TAU) % TAU;
@@ -307,9 +307,10 @@ for (const n of NODES) {
 // 路口邊緣離中心比較近的那條路臂往外退 0.5 m，直到不重疊；停止線、號誌桿、行人都從路口邊緣量，一起退
 const curbCache = new Map();
 // 斑馬線兩端伸到哪：斑馬線寬 3 m 的前後兩緣與中間取最窄的路緣，再退 0.6（彎的街角那邊，只看中間的話尾端會跑上人行道）
-export function crosswalkReach(h, sc) {
+// slant：斑馬線在畫面上跟道路垂直（平面上是斜的，h.xs），兩端照各自挪過的位置量
+export function crosswalkReach(h, sc, slant = false) {
   const r = (g, s) => Math.min(curbLat(g, s - 1.5), curbLat(g, s), curbLat(g, s + 1.5)) - 0.6;
-  return { rR: r(h, sc), rL: r(h.rev, h.len - sc) };
+  return { rR: r(h, slant ? sc + h.xs(h.type.half) : sc), rL: r(h.rev, h.len - (slant ? sc + h.xs(-h.rev.type.half) : sc)) };
 }
 function crosswalkQuad(a) {
   const h = a.in, sc = h.len - a.edgeT - XWALK - 1.5, { rR, rL } = crosswalkReach(h, sc);
@@ -444,9 +445,54 @@ for (const h of HALVES) {
   // 停止線（汽車；機車另外往前到停等區）：路口邊緣往外 STOP_LINE，有停等區再退 MOTO_BOX；巷道再退 SINGLE_BACK
   // 單線道（小路）再依大客車轉進這條路時車身壓進進口車道的範圍退縮（h.back，檔尾 smallRoadBack 算；#11 追蹤項 11），不是每條小路都退一樣多
   // lane：大道的機車停等區只畫在最外側車道，內側車道（含左轉延伸車道）的汽車停止線跟停等區前的機車停止線接成一條（2026-12-08 使用者選），停在那條線（線寬 0.4）後面
-  h.stopS = (scooter = false, lane = null) => !scooter && lane !== null && h.box && t.name === 'L' && lane < t.n - 1 ? h.sOut - STOP_LINE - 0.4 : h.sOut - Math.max(n.xwalk ? STOP_LINE + (!scooter && h.box ? MOTO_BOX : 0) : 0.8, t.n === 1 ? h.back ?? SINGLE_BACK : 0);
+  // 給 lane 時是那條車道中心實際的停止線位置（停止線在畫面上跟道路垂直，平面上是斜的，見 h.xs）
+  const base = (scooter, lane) => !scooter && lane !== null && h.box && t.name === 'L' && lane < t.n - 1 ? h.sOut - STOP_LINE - 0.4 : h.sOut - Math.max(n.xwalk ? STOP_LINE + (!scooter && h.box ? MOTO_BOX : 0) : 0.8, t.n === 1 ? h.back ?? SINGLE_BACK : 0);
+  // 給 lane 時是那條車道停止線（斜過去以後）的位置；沒畫停止線的（圓環、無號誌路口的幹道）不挪。
+  // h.stopBase 是斜之前的位置：車流在這裡才開始算進路口（traffic.js c.ts0），路權判斷跟以前一樣
+  h.stopBase = base;
+  h.stopS = (scooter = false, lane = null) => { const s = base(scooter, lane); return lane === null || h.to.rb || mainApproach(h) ? s : s + h.xs(laneCenter(h, lane), s); };
   h.xwalk = n.xwalk ? h.sOut - XWALK : null;   // 斑馬線靠路口那一側
 }
+// ───────── 橫跨道路的標線在畫面上跟道路垂直 ─────────
+// 道路平面經過 warp（兩次剪切）才是畫面，平面上跟道路垂直的線在畫面上會歪（全城進路口中位數 4 度、最大 12 度；2026-12-10 使用者：路面邊線是直線時停止線要跟它垂直）。
+// perpSlide：平面 A 點、道路方向 (tx, tz)（單位向量）；B 點沿道路方向挪 u 之後，畫面上 AB 才跟道路垂直。回傳 u
+export function perpSlide(ax, az, tx, tz, bx, bz) {
+  const wa = warp(ax, az), w0 = warp(ax - tx * 0.5, az - tz * 0.5), w1 = warp(ax + tx * 0.5, az + tz * 0.5), l = Math.hypot(w1.x - w0.x, w1.z - w0.z), ux = (w1.x - w0.x) / l, uz = (w1.z - w0.z) / l;
+  let u = 0;
+  for (let k = 0; k < 4; k++) {
+    const q = warp(bx + tx * u, bz + tz * u), q2 = warp(bx + tx * (u + 0.5), bz + tz * (u + 0.5)), e = (q.x - wa.x) * ux + (q.z - wa.z) * uz, d = ((q2.x - q.x) * ux + (q2.z - q.z) * uz) / 0.5;
+    u -= e / d;
+  }
+  return u;
+}
+// 半邊 h：過 (s, latRef) 在畫面上跟道路垂直的線，碰到橫向 lat 那條線（沿路走，彎路也對）的地方，s 要多多少
+export function perpS(h, s, latRef, lat) {
+  const A = h.P(s, latRef), wa = warp(A.x, A.z), a0 = h.P(s - 0.5, latRef), a1 = h.P(s + 0.5, latRef), w0 = warp(a0.x, a0.z), w1 = warp(a1.x, a1.z), l = Math.hypot(w1.x - w0.x, w1.z - w0.z), ux = (w1.x - w0.x) / l, uz = (w1.z - w0.z) / l;
+  let u = 0;
+  for (let k = 0; k < 4; k++) {
+    const p = h.P(s + u, lat), q = warp(p.x, p.z), p2 = h.P(s + u + 0.5, lat), q2 = warp(p2.x, p2.z), e = (q.x - wa.x) * ux + (q.z - wa.z) * uz, d = ((q2.x - q.x) * ux + (q2.z - q.z) * uz) / 0.5;
+    u -= e / d;
+  }
+  return u;
+}
+// 半邊 h 在 s 附近：畫面上垂直的線回到平面，橫向每往右 1 m，s 要多多少
+export function perpK(h, s) {
+  const A = h.P(s, 0), B = h.P(s, 3);
+  return perpSlide(A.x, A.z, A.tx, A.tz, B.x, B.z) / 3;
+}
+// h.xs(lat, s)：進路口那一組橫跨道路的標線（停止線、機車停等區、斑馬線、指向線）中，在 s 的那條線到橫向 lat 的地方要往前後挪多少。
+// 斜率照那條線自己的位置算（剪切量沿路會變，停止線跟斑馬線差十幾公尺就差 1～2 度），再往後退到最前面那一點還在原本的位置（斜過去的那一頭不會伸進路口）。
+// 不給 s 就是斑馬線那條（h.xk 也是斑馬線的斜率）。車流停車點（stopS 給 lane）、停止線判定、行人、分隔島鼻端、左轉導引線、左彎待轉區都照這個
+for (const h of HALVES) {
+  const sRef = Math.max(0.5, h.sOut - XWALK - 1.5), half = h.type.half, far = -h.rev.type.half, cache = new Map();
+  // warp 不是線性的（橫跨 10 幾公尺斜率會差 1 度多），每個橫向位置各自解：以路緣那端為準，挪到畫面上跟道路垂直
+  const slide = (s, lat) => perpS(h, s, half, lat);
+  const at = (s, lat) => { s = Math.max(0.5, Math.min(h.len - 0.5, Math.round(s * 4) / 4)); const key = s * 1e4 + Math.round(lat * 20); let v = cache.get(key); if (v === undefined) cache.set(key, v = slide(s, Math.round(lat * 20) / 20) - Math.max(0, slide(s, far))); return v; };
+  h.xk = (slide(sRef, 0) - slide(sRef, -3)) / 3; h.xB = Math.max(0, slide(sRef, far));   // 斑馬線附近的斜率與往後退多少（行人用）
+  h.xs = (lat, s = sRef) => at(s, lat);
+}
+// 從起點那個路口出來：那邊的斑馬線（h.rev 的 xs）在橫向 lat 比原本多伸進這個半邊幾公尺（≥ 0）；車道線、公車站要從這後面開始
+for (const h of HALVES) h.xin = (lat) => h.from.xwalk ? -h.rev.xs(-lat) : 0;
 // 左轉延伸車道：接近路口最後 EXT_LEN 公尺（前 15 公尺是分隔島漸縮），車道在分隔島讓出來的位置
 // 分隔島全寬只有 4 m，左轉車道吃掉幾乎整個島（越過道路中心線到 lo），對向那側只留約 0.75 m 細島（2026-12-07 使用者選，台灣大路常見做法）
 export const EXT_LO = -(TYPES.L.island - 0.8), EXT_LEN = 55, EXT_TAPER = 15, EXT_LANE = { off: (EXT_LO + TYPES.L.median) / 2, lo: EXT_LO, hi: TYPES.L.median };
@@ -536,7 +582,7 @@ function rawGuide(h) {
     const star = !n.arms.some((a) => (a.out.type.island ?? 0) > 1);
     let inner;
     if (star) {
-      const A = h.P(h.sOut - XWALK + 0.4, 0), B = out.P(out.sIn + XWALK - 0.4, 0), N = 24;   // 兩端也接到斑馬線
+      const A = h.P(h.sOut - XWALK + 0.4 + h.xs(0), 0), B = out.P(out.sIn + XWALK - 0.4 - out.rev.xs(0), 0), N = 24;   // 斑馬線斜過去（h.xs）也接到它的前緣   // 兩端也接到斑馬線
       inner = [];
       for (let k = 0; k <= N; k++) { const t = k / N, u = 1 - t; inner.push([u * u * A.x + 2 * u * t * n.x + t * t * B.x, u * u * A.z + 2 * u * t * n.z + t * t * B.z]); }
     } else {
@@ -544,8 +590,8 @@ function rawGuide(h) {
       // （2026-12-08 使用者：窄分隔島前合成一條的改成合在分隔島中間，轉彎弧度跟著調）
       const narrow = (hh) => (hh.type.island ?? 0) <= 1, a0 = narrow(h) ? 0 : inL, b0 = narrow(out) ? 0 : out.type.bounds[0];
       // 兩端接到斑馬線靠路口那一緣（路口邊緣往內 XWALK，留 0.4 m 不壓到斑馬線；以前從路口邊緣畫起，跟斑馬線之間空 3 m，2026-12-08 使用者：要完全畫到底）
-      const A = h.P(h.sOut - XWALK + 0.4, a0);
-      inner = [[A.x, A.z], ...junctionPath(h, a0, h.sOut - XWALK + 0.4, out, b0, out.sIn + XWALK - 0.4, 1)];
+      const sA = h.sOut - XWALK + 0.4 + h.xs(a0), A = h.P(sA, a0);
+      inner = [[A.x, A.z], ...junctionPath(h, a0, sA, out, b0, out.sIn + XWALK - 0.4 - out.rev.xs(-b0), 1)];
     }
     const R0 = h.P(h.sOut, inR);
     g = { out, inner, outer: [[R0.x, R0.z]], star, drawn: n.protected };   // outer 只留起點，guideSide 用來分左右
@@ -647,8 +693,9 @@ export function guideSide(g, p) {
 export const ISLANDS = [];
 for (const e of EDGES) {
   if (e.type.name !== 'L') continue;
-  const endGap = (n, arm) => n.rb ? arm.edgeT + XWALK + 3.5 :   // 圓環入口也有號誌與斑馬線，分隔島停在斑馬線外（以前伸進斑馬線）
-     continuousMedian(n) && arm.opp?.edge.type.name === 'L' ? 0 : arm.edgeT + (n.xwalk ? XWALK + 3.5 : 2);
+  const xBack = (arm) => { const w = e.type.island ?? 2; return -Math.min(arm.in.xs(-w), arm.in.xs(w)); };   // 斑馬線在分隔島那一段往後退多少（h.xs）
+  const endGap = (n, arm) => n.rb ? arm.edgeT + XWALK + 3.5 + xBack(arm) :   // 圓環入口也有號誌與斑馬線，分隔島停在斑馬線外（以前伸進斑馬線）
+     continuousMedian(n) && arm.opp?.edge.type.name === 'L' ? 0 : arm.edgeT + (n.xwalk ? XWALK + 3.5 + xBack(arm) : 2);
   const a0 = endGap(e.a, e.halves[0].armOut), b0 = e.len - endGap(e.b, e.halves[0].armIn);
   const spans = [[a0, b0]];
   if (e.code === 'H1' && e.a.x < 1) {   // 總站出入口
@@ -1026,8 +1073,12 @@ for (const h of HALVES) {
     pts.push(p); d += L;
   }
   if (LW_START + d < LW_MIN) continue;
-  const B = h.P(h.sOut - LW_START, off);
-  h.lwait = { pts: [[B.x, B.z], ...pts], d, len: LW_START + d, off, inL, inR, start: LW_START, exit: ex.half };
+  const start = LW_START - h.xs(off), B = h.P(h.sOut - start, off);   // 從斑馬線前緣開始（斑馬線斜過去也跟著，h.xs）
+  // 前端停止線在畫面上跟待轉區方向垂直：兩條邊線的終點各沿方向挪 fL、fR（平面上是斜的）；front(lat) 是橫向 lat 那裡前端停止線的前緣（沿中心線量）
+  const c = pts.at(-1), p = pts.at(-2), tl = Math.hypot(c[0] - p[0], c[1] - p[1]) || 1, tx = (c[0] - p[0]) / tl, tz = (c[1] - p[1]) / tl, lL = inL - off, lR = inR - off;
+  const fL = perpSlide(c[0], c[1], tx, tz, c[0] - tz * lL, c[1] + tx * lL), fR = perpSlide(c[0], c[1], tx, tz, c[0] - tz * lR, c[1] + tx * lR);
+  const len = start + d;
+  h.lwait = { pts: [[B.x, B.z], ...pts], d, len, off, inL, inR, start, exit: ex.half, fL, fR, front: (lat) => len + fL + (fR - fL) * (lat - lL) / (lR - lL) };
 }
 // 點 (x, z) 在待轉區 w 裡的位置：t = 從區域起點沿中心線多遠（區域前端是 w.len），lat = 離中心線往右多遠
 export function lwaitPos(w, x, z, out = {}) {

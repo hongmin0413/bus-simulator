@@ -255,9 +255,17 @@ function track(c) {   // 更新 c.s、c.lat
   c.hf.project(c.x, c.z, c.pk ?? -1, projTmp);
   c.s = projTmp.s; c.lat = projTmp.lat; c.pk = projTmp.k;
 }
+// c.ts：停等點（車頭剛好停在停止線前；大道內側車道的停止線比停等區那條車道前面；停止線斜過去的車道比較後面）。
+// c.ts0：停止線斜之前的停等點。可以走的時候先直直開到這裡才進路口（路口路線從這裡開始算、算在路口裡），路權判斷跟停止線沒斜時一樣
+function stopTargets(c) {
+  const h = c.hf, sc = c.kind === 'scooter', s = Math.min(c.s ?? 0, h.len);
+  c.ts = Math.max(s, h.stopS(sc, c.lane) - 0.6 - c.len / 2);
+  c.ts0 = Math.max(c.ts, h.stopBase(sc, c.lane) - 0.6 - c.len / 2);
+  c.go = false;
+}
 function targetExit(c) {
   const h = c.hf;
-  c.ts = Math.max(Math.min(c.s ?? 0, h.len), h.stopS(c.kind === 'scooter', c.lane) - 0.6 - c.len / 2);   // 車頭剛好停在停止線前（大道內側車道的停止線比停等區那條車道前面）
+  stopTargets(c);
   const p = h.P(c.ts, c.off); c.tx = p.x; c.tz = p.z;
   c.phase = 0; c.path = null;
   planNext(c);
@@ -667,7 +675,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     const dx = c.tx - c.x, dz = c.tz - c.z, dist = Math.hypot(dx, dz);
     const fx = c.fx, fz = c.fz;
     let want = c.phase === 1 ? Math.min(c.vmax, 6.5) : c.phase === 2 ? Math.min(7, 0.3 + dist * 1.5) : c.vmax;
-    const arrived = (c.phase !== 1 || c.pi >= c.path.length - 1) && (dist < (c.phase === 2 ? 0.25 : 2.5) || (dist < (c.phase === 2 ? 0.8 : 10) && dx * fx + dz * fz < 0));   // 待轉格位要停準（停在格位前面會擋到下一格）
+    const arrived = c.go && c.phase === 0 ? c.s >= c.ts0 - 2.5 : (c.phase !== 1 || c.pi >= c.path.length - 1) && (dist < (c.phase === 2 ? 0.25 : 2.5) || (dist < (c.phase === 2 ? 0.8 : 10) && dx * fx + dz * fz < 0));   // 待轉格位要停準（停在格位前面會擋到下一格）
 
     if (c.phase === 0 && dist < 20 && c.wantLane !== c.lane && c.kind !== 'scooter') {
       // 排隊時錯過虛線換道區：改走現在這條車道可以走的方向
@@ -681,6 +689,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       // 汽車左彎待轉區（#11 追蹤項 15）：左轉箭頭還沒亮、但直行綠燈時，區裡放得下就開進去等（黃燈、紅燈不進）
       const lwOk = c.turn === 'L' && !c.twoStage && c.hf.lwait && st === 'r' && lightFor(c.hf) === 'g' && lwaitUsed(c.hf, c) + c.len + 1 <= c.hf.lwait.len;
       mustStop = !lwOk && (st === 'r' || (st === 'y' && dist > c.v * 1.2));
+      if (mustStop && c.go && c.s < c.ts) { c.go = false; const p = c.hf.P(c.ts, c.off); c.tx = p.x; c.tz = p.z; }   // 往原本停等點開的途中轉紅燈、還沒過停止線：退回停止線前停
     }
     // 綠燈但路口還不能進（出口塞住、橫向還有車）：快到停止線時每 0.25 秒看一次，先在停止線前停好。
     // c.hold 是上一格到了停等點、proceed 說還要等。以前這時候車照樣往前開，衝過停等點後回頭瞄準它，在路口裡繞圈、橫著頂到號誌桿和別台車（2026-12-07 使用者截圖互卡）
@@ -691,7 +700,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     if (mustStop || hold || (c.phase === 0 && c.yieldT > 0)) want = arrived ? 0 : Math.min(want, Math.sqrt(7 * Math.max(dist - 1.5, 0)));
     if (c.phase === 1 && c.lwHold) {   // 在左彎待轉區裡：左轉箭頭亮了才走（保險：等超過 90 秒也放行）
       if (lightFor(c.lwH, true) === 'g' || (c.lwT += dt) > 90) c.lwHold = false;
-      else { const gap = c.lwH.lwait.len - 0.3 - (lwaitPos(c.lwH.lwait, c.x, c.z, lwq).t + c.len / 2); want = gap < 0.2 ? 0 : Math.min(want, Math.sqrt(7 * gap)); }
+      else { lwaitPos(c.lwH.lwait, c.x, c.z, lwq); const gap = c.lwH.lwait.front(lwq.lat) - 0.3 - (lwq.t + c.len / 2); want = gap < 0.2 ? 0 : Math.min(want, Math.sqrt(7 * gap)); }
     }
     else if (c.phase === 0 && dist < 14) want = Math.min(want, c.turn ? 5.5 : 8);   // 要轉彎的先慢下來
 
@@ -708,7 +717,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       if (clear && dist > 18) {
         c.lcSig = wantNow < c.lane ? 'L' : 'R'; c.lcT = 2.5;   // 變換車道時打 2.5 秒方向燈
         c.lane = wantNow; c.off = off;
-        c.ts = Math.max(Math.min(c.s ?? 0, c.hf.len), c.hf.stopS(c.kind === 'scooter', c.lane) - 0.6 - c.len / 2);
+        stopTargets(c);
         const p = c.hf.P(c.ts, off); c.tx = p.x; c.tz = p.z;
       }
     }
@@ -819,7 +828,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
         break;
       }
       if (c.kind === 'scooter') eff = Math.max(eff, scooterMin(c, c.hf.type));   // 大道的機車閃車也不進禁行機車的內側車道
-      const A = c.hf.P(Math.min(c.s + (busPass === null ? 8 : 3.5), c.ts), eff);
+      const A = c.hf.P(Math.min(c.s + (busPass === null ? 8 : 3.5), c.go ? c.ts0 + 3 : c.ts), eff);   // 開往原本停等點（c.go）時瞄準點在它前面，不能回頭瞄斜的停止線
       ax = A.x; az = A.z;
     }
     // 穿過路口：沿軌跡點一個一個瞄準（到了 3.2 公尺內或已經在後面就換下一個）
@@ -884,6 +893,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     if (arrived) {
       if (c.phase === 1) { c.pk = -1; track(c); targetExit(c); }
       else if (c.phase === 2) { c.phase = 3; c.v = 0; }   // 待轉先停住，綠燈後再按正常轉向進入新車道
+      else if (!mustStop && !c.go && c.s < c.ts0 - 2.5) { c.go = true; c.hold = false; const p = c.hf.P(c.ts0 + 3, c.off); c.tx = p.x; c.tz = p.z; }   // 過了斜的停止線，先沿車道開到原本的停等點（跟沒斜時一樣在離它 2.5 m 內才決定進路口）；目標放遠一點，方向不會猛轉
       else if (!mustStop) c.hold = !proceed(c, dt);
     } else c.hold = false;
     if (trafficTrace.enabled && (ox !== c.x || oz !== c.z)) {

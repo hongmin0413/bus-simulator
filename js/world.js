@@ -3,7 +3,7 @@ import * as THREE from '../lib/three.module.min.js';   // three 0.160.0 壓縮�
 import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
 import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, turnOf, phaseState, arrowOn, redLeftOf, walkLeftOf, walkWaitOf } from './roadnet.js';
 import { app } from './state.js';
-import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset } from './markings.js';
+import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from './markings.js';
 import { LEVELS } from './levels.js';
 import { CullGroup } from './cull.js';
 
@@ -739,13 +739,15 @@ const STOP_LAYOUT = stopLayout(LEVELS);
 
     // 黃網線從路緣到路中線，涵蓋往東的三個車道。裁切斜線並沿用標線批次。
     const { left, right, north, south } = DEPOT.box;
-    for (const z of [north, south]) seg(yellow, left, z, right, z, 0.14, 0.045);
-    for (const x of [left, right]) seg(yellow, x, north, x, south, 0.14, 0.045);
+    // 畫面上左右兩邊跟道路垂直：平面上的 x 照 z 挪（markings.js depotShift，紅線也在這裡斷開）
+    const dseg = (ax, az, bx, bz, wid, y) => seg(yellow, ax + depotShift(az), az, bx + depotShift(bz), bz, wid, y);
+    for (const z of [north, south]) dseg(left, z, right, z, 0.14, 0.045);
+    for (const x of [left, right]) dseg(x, north, x, south, 0.14, 0.045);
     for (const s of [-1, 1]) for (let k = -Math.floor(south - north); k < right - left; k += 2) {
       const a = Math.max(0, -k), b = Math.min(south - north, right - left - k);
       if (a >= b) continue;
       const z = s === 1 ? north : south;
-      seg(yellow, left + k + a, z + s * a, left + k + b, z + s * b, 0.1, 0.045);
+      dseg(left + k + a, z + s * a, left + k + b, z + s * b, 0.1, 0.045);
     }
 
     // 字面沿微弧排列，字形邊緣擠出側面，讓招牌在斜角仍有厚度。
@@ -931,7 +933,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     // 燈箱兩面都有燈：背面給對向（同一組號誌）的車看。對面沒有同一組的路臂（丁字路口的直線那邊、圓環）背面不放燈
     const both = !!(h.armIn.opp && h.armIn.opp.group === h.armIn.group);
     const ho = h.type.half, size = n.arms.some((a) => a.edge.type.name === 'L') ? 1.18 : 1;
-    const sa = h.sOut - (XWALK + 3.2), G = h.P(sa, curbLat(h, sa) + 1.1);   // 路口轉角的路緣是圓弧、往後退，桿子要跟著退到人行道上
+    const sa = h.sOut - (XWALK + 3.2) + h.xs(h.type.half), G = h.P(sa, curbLat(h, sa) + 1.1);   // 斑馬線斜過去（h.xs）時桿子跟著退   // 路口轉角的路緣是圓弧、往後退，桿子要跟著退到人行道上
     OBSTACLES.push({ x: G.x, z: G.z, r: 0.17, name: '撞到紅綠燈' });
     const p = warp(G.x, G.z), hd = warpH(G.x, G.z, Math.atan2(G.tx, G.tz));
     const fx = Math.sin(hd), fz = Math.cos(hd), lx = fz, lz = -fx;   // (lx, lz)：駕駛看過去的左邊
@@ -1008,7 +1010,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     }
 
     // 行人號誌：這條路臂的斑馬線兩端各一個，面向對面（站在退後的路緣內側）
-    const sq = h.sOut - (XWALK + 1.5), ends = [h.P(sq, curbLat(h, sq) + 0.9), h.P(sq, -(curbLat(h.rev, h.len - sq) + 0.9))];
+    const sq = h.sOut - (XWALK + 1.5), sR = sq + h.xs(h.type.half), sL = sq + h.xs(-h.rev.type.half), ends = [h.P(sR, curbLat(h, sR) + 0.9), h.P(sL, -(curbLat(h.rev, h.len - sL) + 0.9))];   // 斑馬線斜過去（h.xs），兩端照各自的位置
     for (let e = 0; e < 2; e++) {
       const Q = ends[e], O = ends[1 - e];
       // 擋車的範圍要包到燈箱（寬 0.62、高 2.3～3.6 m，比公車車頂低）與遮陽罩，不是只有 0.08 的桿子（2026-12-08 使用者：撞到行人號誌時車外看是融在一起的）：
@@ -1126,14 +1128,14 @@ const glassMat = lambert(0x9fc4dd, { transparent: true, opacity: 0.6 });
 // 公車停靠區標線（2026-12-03 使用者）：靠人行道那邊不畫（停靠區前後都是紅色路緣線，見 markings.js curbRuns），其餘三邊白實線圍起來，前後兩條橫線畫到紅線，中間寫「公車停靠區」。
 // 整塊畫在一張貼圖上、一個平面（每站只多一次繪製）。區域座標：+z 行駛方向、+x 車道那一側。停靠區中心離路緣 1.98（車道中心再往路緣 0.17，車道側的白線才不會壓到白虛線車道線，使用者），
 // 車道側白線外緣離路緣 3.73（車道線在 3.83～3.97），靠路緣那邊到 x = BAY_X0（離路緣 0.23，蓋到紅線內緣 0.25）
-const BAY_SHIFT = 0.17, BAY_X0 = -1.75, BAY_X1 = 1.75, BAY_W = BAY_X1 - BAY_X0;
+const BAY_X0 = -1.75, BAY_X1 = 1.75, BAY_W = BAY_X1 - BAY_X0;
 const bayGeo0 = new THREE.PlaneGeometry(BAY_W, BAY_L, 1, 12).rotateX(-Math.PI / 2).rotateY(Math.PI).translate((BAY_X0 + BAY_X1) / 2, 0.04, 0);   // 轉 180 度：貼圖上方朝行駛方向、貼圖左邊是車道那一側
 // 每一站複製一份，頂點照道路平面座標沿著停靠的半邊一個一個 warp 過去（跟路面標線一樣跟著路彎）
 function bayGeoAt(st, grp) {
   const g = bayGeo0.clone(), pos = g.attributes.position, v = new THREE.Vector3();
   grp.updateMatrixWorld(true);
   for (let k = 0; k < pos.count; k++) {   // 區域 +x 是左邊（車道那一側），半邊的橫向是右邊為正
-    const P = st.half.P(st.s + pos.getZ(k), st.lat - pos.getX(k)), w = warp(P.x, P.z);
+    const lat = st.lat - pos.getX(k), s = st.s + pos.getZ(k), P = st.half.P(s + bayShift(st, lat, s), lat), w = warp(P.x, P.z);   // 畫面上是長方形（前後橫線跟道路垂直，平面上是斜的）
     grp.worldToLocal(v.set(w.x, pos.getY(k), w.z)); pos.setXYZ(k, v.x, v.y, v.z);
   }
   return g;
@@ -1237,7 +1239,7 @@ export function setRouteLines() {
   PHYS.forEach(buildStop);
 }
 function buildStop(st, k) {
-  const h = st.half, lane = h.type.n - 1, lat = h.type.lanes[lane] + BAY_SHIFT;   // 停靠位置：外側車道中心再往路緣 0.17，車身右側離路緣約 0.7 公尺
+  const h = st.half, lat = bayLat(st);   // 停靠位置：外側車道中心再往路緣 0.17，車身右側離路緣約 0.7 公尺
   const P = h.P(st.s, lat), d = { x: P.tx, z: P.tz };
   Object.assign(st, { idx: -1, lat, d, r: rightOf(d), heading: Math.atan2(d.x, d.z), x: P.x, z: P.z, crowd: 1, max: 0, waiting: 0, regen: 0, figs: [] });   // x, z：停靠區中心（道路平面座標）
   const grp = new THREE.Group(), w = warp(st.x, st.z);

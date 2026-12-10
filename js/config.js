@@ -36,6 +36,7 @@ export const ARC0 = { x: ARC_END - ARC_R * DR.x }; ARC0.z = 492 + (ARC0.x - 300)
 export const ARC_C = { x: ARC0.x + DR.x * ARC_R, z: ARC0.z + DR.z * ARC_R };
 export const EAST_Z = ARC_C.z - ARC_R;   // 東興路（斜向大道彎成正東後接到東邊路）
 export const D301 = 228 + 299 / 1.5;   // 斜向大道與中華路（z = 301）的交點
+export const BAY_SHIFT = 0.17;   // 公車停靠位置：外側車道中心再往路緣這麼多（world.js 擺停靠區、markings.js 算停靠區橫線接紅線的位置）
 export const BAY_L = 15;   // 公車停靠區標線長度；world.js 的路面邊線在這一段會斷開
 // ───────── 總站（一般關卡的起點與終點）─────────
 // 在北環大道南側、中山路西邊的街廓挖一個缺口，裡面是七個並排的倒車入庫車位，中間那格是玩家的，

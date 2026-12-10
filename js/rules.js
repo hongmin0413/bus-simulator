@@ -75,8 +75,9 @@ export function checkDoors() {
 // 依車頭邊緣判定標線。世界座標先轉回道路平面，才會跟著彎路。
 const nose = [{}, {}, {}];
 const q = {};
-// 點 p 在半邊 h 上：e = 離路口邊緣還有多遠（進了路口是負的）、lat = 離中線往右多遠
-const edgeOf = (h, p) => { h.project(p.x, p.z, -1, q); return { e: h.sOut - q.s, lat: q.lat }; };
+// 點 p 在半邊 h 上：e = 離路口邊緣還有多遠（進了路口是負的）、lat = 離中線往右多遠。
+// 停止線、停等區、斑馬線在畫面上跟道路垂直，平面上是斜的（roadnet.js h.xs）：e 照這個橫向位置的標線量，跟 STOP_LINE 這些常數比就對得上
+const edgeOf = (h, p) => { h.project(p.x, p.z, -1, q); return { e: h.sOut + h.xs(q.lat, q.s) - q.s, lat: q.lat }; };
 // 這個橫向位置是不是可以左轉的車道（左轉延伸車道、保護左轉路口的最內側車道、雙左轉的中間車道）：看左轉箭頭；中間車道也能直行，出路口看實際轉向再判（redPending）
 const leftLane = (h, lat) => h.ext ? lat > h.ext.lo && lat < h.type.bounds[0] : h.leftRule === 'ded' && lat >= 0 && lat < h.type.bounds[dualLeft(h) ? 2 : 1];
 
@@ -117,8 +118,9 @@ function checkLwait(dt) {
   lwaitPos(w, nose[1].x, nose[1].z, lwp);
   if (Math.abs(lwp.lat) > 6 || lwp.t > w.len + 15 || lwp.t < -20) { lw = null; return; }
   const arrowRed = lightFor(lw.h, true) === 'r';
-  if (lwp.t > w.len + 0.2 && arrowRed && !lw.ran) { addPoints(-100, '闖紅燈'); lw.ran = true; }
-  if (!arrowRed && lwp.t > w.len) { lw = null; return; }   // 左轉箭頭亮了、已經開出前端：正常左轉
+  const front = w.front(lwp.lat);   // 前端停止線在畫面上跟待轉區方向垂直，平面上是斜的
+  if (lwp.t > front + 0.2 && arrowRed && !lw.ran) { addPoints(-100, '闖紅燈'); lw.ran = true; }
+  if (!arrowRed && lwp.t > front) { lw = null; return; }   // 左轉箭頭亮了、已經開出前端：正常左轉
   lw.st = bus.v < 0.3 ? (lw.st || 0) + dt : 0;
   if (lw.st > 1.5 && !lw.tail) {   // 在區裡停下來等了：車尾不能還在斑馬線上（擋行人）
     unwarp(bus.x + Math.sin(bus.h) * dims.zr, bus.z + Math.cos(bus.h) * dims.zr, tailP);
