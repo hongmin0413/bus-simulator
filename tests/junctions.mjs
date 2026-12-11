@@ -16,8 +16,8 @@
 // 6h. 橫跨道路的標線（停止線、斑馬線、停等區、待轉區、停靠區、總站黃網線）在畫面上跟道路垂直
 import assert from 'node:assert/strict';
 import { XWALK, MOTO_BOX, EDGE, STOP_LINE, BAY_L, DEPOT, warp, unwarp } from '../js/config.js';
-import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide, leftWaitEdge, mainApproach, signalFace, protectedLeft, phaseState, arrowOn, laneAllows, solidLen, turnOf } from '../js/roadnet.js';
-import { buildMarkings, stopLayout, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from '../js/markings.js';
+import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide, leftWaitEdge, mainApproach, signalFace, protectedLeft, phaseState, arrowOn, turnBoxConflicts, turnBoxCorners, laneAllows, solidLen, turnOf } from '../js/roadnet.js';
+import { buildMarkings, stopLayout, TURN_BOX_LINE, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from '../js/markings.js';
 import { readFileSync } from 'node:fs';
 // 關卡模組載入時會建立選單；這裡只要站的位置（公車站前後的紅線）
 const element = () => ({ dataset: {}, append() {} });
@@ -26,7 +26,7 @@ const { LEVELS } = await import('../js/levels.js');
 
 const nm = (n) => `(${n.x.toFixed(0)},${n.z.toFixed(0)})`;
 const issues = [];
-// #21：各進口的燈訊要能指示真正的出路，河濱末端與斜交路口分別驗證。
+// #21：各進口的燈訊要能指示真正的出路，海濱末端與斜交路口分別驗證。
 {
   const signaled = HALVES.filter((h) => h.to.signal);
   const tees = signaled.filter((h) => h.to.arms.length === 3 && !h.armIn.opp);
@@ -67,6 +67,10 @@ const issues = [];
     assert.equal(h.leftRule, 'shr');
     assert.equal(solidLen(h), 0);
   }
+  for (const { in: h } of NODES.find((n) => n.id === 12).arms) {
+    assert.equal(laneAllows(h, 1, 'S'), true);
+    assert.equal(laneAllows(h, 1, 'L'), false);
+  }
   const waiting = signaled.filter((h) => h.lwait && leftGuide(h)?.drawn);
   assert.ok(waiting.length);
   for (const h of waiting) assert.deepEqual(leftGuide(h).inner[0], leftWaitEdge(h.lwait, true).at(-1));
@@ -91,8 +95,8 @@ for (const h of HALVES) {
   shapes.push({ k: '停止線', h, at, q: quad(h, st - 0.2, st + 0.2, h.type.median + 0.2, h.type.half - 0.6) });
   if (st < h.sIn + 2) issues.push(`停止線跑進上一個路口 ${at}`);
   if (h.turnBox) {
-    const b = h.turnBox, P = (a, c) => [b.x + b.d.x * a + b.r.x * c, b.z + b.d.z * a + b.r.z * c];
-    const q = [P(-b.hl, -b.hw), P(b.hl, -b.hw), P(b.hl, b.hw), P(-b.hl, b.hw)];
+    const q = turnBoxCorners(h.turnBox);
+    if (turnBoxConflicts(h, h.turnBox)) issues.push(`待轉區和同相位車流軌跡重疊 ${at}`);
     shapes.push({ k: '待轉區', h, at, q });
     if (q.some(([x, z]) => offRoad(x, z) > -0.2)) issues.push(`待轉區壓到路緣 ${at}`);
   }
@@ -153,13 +157,42 @@ const wsegs = segs.flatMap((q) => { const n = Math.max(1, Math.ceil(Math.hypot(q
 {
   if (segs.some((q) => q.tag === 'arrow')) issues.push('指向線用條帶疊成（邊緣鋸齒、彎處有縫），要改用實心三角形');
   const groups = new Map();
-  for (const f of M.fills) { const k = f.h.id + ':' + f.lane; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }
+  for (const f of M.fills.filter((f) => f.tag === 'arrow')) { const k = f.h.id + ':' + f.lane; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }
   for (const list of groups.values()) {
     for (const f of list) { const [a, b, c] = f.pts, area = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2; if (area < 1e-4) issues.push(`指向線有退化三角形 ${pt(...a)}`); }
     const parent = list.map((_, i) => i), find = (i) => parent[i] === i ? i : (parent[i] = find(parent[i]));
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (convexOverlap(list[i].pts, list[j].pts, 0.01)) parent[find(i)] = find(j);
     const roots = new Set(list.map((_, i) => find(i)));
     if (roots.size > 1) issues.push(`指向線斷成 ${roots.size} 塊 ${list[0].h.edge.code}→(${list[0].h.to.x.toFixed(0)},${list[0].h.to.z.toFixed(0)}) 車道 ${list[0].lane}`);
+  }
+}
+// 機車待轉框：每區一個封閉環，八個角點、兩圈邊界，白漆面積等於四邊框線。
+{
+  const boxes = new Map();
+  for (const fill of M.fills.filter((f) => f.tag === 'turnBox')) {
+    if (!boxes.has(fill.h)) boxes.set(fill.h, []);
+    boxes.get(fill.h).push(fill.pts);
+  }
+  for (const h of HALVES.filter((h) => h.turnBox)) {
+    const triangles = boxes.get(h) ?? [], edges = new Map(), vertices = new Set();
+    let area = 0;
+    for (const tri of triangles) {
+      const keys = tri.map((p) => p.join(','));
+      keys.forEach((key) => vertices.add(key));
+      for (let i = 0; i < 3; i++) {
+        const edge = [keys[i], keys[(i + 1) % 3]].sort().join('|');
+        edges.set(edge, (edges.get(edge) ?? 0) + 1);
+      }
+      const [a, b, c] = tri.map(([x, z]) => warp(x, z));
+      area += Math.abs((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)) / 2;
+    }
+    const { hl, hw } = h.turnBox, w = TURN_BOX_LINE;
+    const expected = 4 * (hl * hw - (hl - w) * (hw - w));
+    const counts = [...edges.values()];
+    if (triangles.length !== 8 || vertices.size !== 8 || counts.length !== 16 || counts.filter((n) => n === 1).length !== 8 || counts.some((n) => n > 2) || Math.abs(area - expected) > 1e-6) {
+      issues.push(`待轉區框線未完整接合 ${h.edge.code} ${nm(h.to)}`);
+    }
+    if (triangles.some((tri) => tri.some(([x, z]) => offRoad(x, z) > 0.1))) issues.push(`待轉區框線凸出路面 ${h.edge.code} ${nm(h.to)}`);
   }
 }
 // 8. 路口導引線（左轉虛線）：不能壓到斑馬線、停止線、機車停等區、待轉區、分隔島
@@ -196,7 +229,7 @@ const wsegs = segs.flatMap((q) => { const n = Math.max(1, Math.ceil(Math.hypot(q
     const tx = Math.sin(w.h), tz = Math.cos(w.h), rx = tz, rz = -tx, q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [w.x + tx * a * w.len / 2 + rx * b * w.wid / 2, w.z + tz * a * w.len / 2 + rz * b * w.wid / 2]), b = box(q);
     if (q.some(([x, z]) => offRoad(x, z) > -0.3)) issues.push(`${at} 碰到路緣`);
     for (const s of shapes) if (!(s.b[2] < b[0] || b[2] < s.b[0] || s.b[3] < b[1] || b[3] < s.b[1]) && convexOverlap(q, s.q, 0.3)) issues.push(`${at} 壓到${s.k}[${s.at}]`);
-    for (const fl of M.fills) if (convexOverlap(q, fl.pts, 0.5)) { issues.push(`${at} 壓到指向線`); break; }
+    for (const fl of M.fills) if (convexOverlap(q, fl.pts, 0.5)) { issues.push(`${at} 壓到${fl.tag === 'turnBox' ? '待轉區框線' : '指向線'}`); break; }
     for (const sg of segs) {
       if (sg.tag !== 'lane' && sg.tag !== 'center' && sg.tag !== 'islandEdge') continue;
       const dx = sg.bx - sg.ax, dz = sg.bz - sg.az, L = Math.hypot(dx, dz) || 1, hw = sg.wid / 2, nx = -dz / L * hw, nz = dx / L * hw;

@@ -39,7 +39,8 @@ export function auditLevel(sim) {
       spans.push(Math.max(0, b - from));
     }
     const dash = spans.reduce((x, y) => x + y, 0);
-    rows.push({ stop: k + 1, name: st.name, left: `n${hl.to.id}（${li - st.leg} 個路口後）`, lanes: H[st.leg].type.n + '→' + hl.type.n, leftLanes: allowed.join(','), cross, dash: +dash.toFixed(0), spans: spans.map((v) => v.toFixed(0)).join('+'), ok: cross <= 1 && dash >= cross * BUS_CHANGE });
+    const maxCross = hl.to.id === 12 ? 2 : 1;   // #23 中山路／南興大道中線直行，醫院站需預留兩次換道。
+    rows.push({ stop: k + 1, name: st.name, left: `n${hl.to.id}（${li - st.leg} 個路口後）`, lanes: H[st.leg].type.n + '→' + hl.type.n, leftLanes: allowed.join(','), cross, dash: +dash.toFixed(0), spans: spans.map((v) => v.toFixed(0)).join('+'), ok: cross <= maxCross && dash >= cross * BUS_CHANGE });
   }
   return rows;
 }

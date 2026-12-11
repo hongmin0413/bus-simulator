@@ -16,9 +16,9 @@ function updateCamera(dt) {
   const snap = app.camMode !== lastCam;
   lastCam = app.camMode;
   if (app.camMode === 0) {
-    // 駕駛座：貼著左側車窗、在前輪前方，眼睛離地約 2.3 公尺
+    // 駕駛座貼著左側車窗，視點高度跟車型及座椅設定。
     // 車身側傾時，駕駛的頭跟著車身一起偏
-    // 眼睛在車身座標 [0.8, 2.3, 7.65]：離車身中線 0.8 公尺（離左側車壁約 0.45）、離擋風玻璃約 1.35 公尺、離地 2.3 公尺。
+    // 眼睛離車身中線 0.8 公尺、離擋風玻璃約 1.35 公尺。
     // 原本離擋風玻璃 1.7 公尺、垂直視角 66 度：平視就看到一大片儀表台與投幣箱，左 A 柱也太靠畫面中間（使用者）；真的駕駛坐得比較前面、視野也沒那麼廣
     // 2026-12-04：眼睛與視線直接用車內（cabin）的座標換算，車身怎麼仰、怎麼側傾，鏡頭都跟車內一起動，儀表板在畫面上的位置不會變。
     // 以前用公式近似：只有部分輪子壓上人行道時（車身前後仰或左右傾），儀表板會在畫面上偏移最多 30～40 像素（使用者：上人行道看到的儀表板比較多）
@@ -27,7 +27,7 @@ function updateCamera(dt) {
     // 轉頭：看向左（lookV > 0）或右（lookV < 0）最多約 46 度；駕駛的頭轉過去，車子的操作照常
     const ang = app.lookV * 0.8;
     cab.localToWorld(camPos.set(0.8 - cp.x, rig.eyeY - cp.y, ez - cp.z));
-    cab.localToWorld(camLook.set(0.8 - cp.x + 30 * Math.sin(ang), rig.eyeY - cp.y - 4.2, ez - cp.z + 30 * Math.cos(ang)));   // 視線往下約 8 度（2026-12-02 使用者：第一視角看得到一點儀表板與方向盤上緣，比較像真的坐在駕駛座；原本 1.5 度幾乎平視）
+    cab.localToWorld(camLook.set(0.8 - cp.x + 30 * Math.sin(ang), rig.eyeY - cp.y - 4.7, ez - cp.z + 30 * Math.cos(ang)));   // 往下約 9 度，保留儀表和車頭前方的視線。
     camera.up.set(0, 1, 0).transformDirection(cab.matrixWorld);   // 車身側傾時，駕駛的頭跟著車身一起偏
     // 半離合把引擎拖得發抖時畫面微微上下抖；撞到東西時頭往前點一下
     const shake = eng.lug * 0.012 * Math.sin(app.time * 70);

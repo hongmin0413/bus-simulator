@@ -404,9 +404,11 @@ function proceed(c, dt) {
 // 前排從右邊（b.d 正向，就是第一段前進方向的遠端）往左排滿再排後排；騎進去不用穿過已經停好的車
 function boxSlots(b) {
   if (b.slots) return b.slots;
-  const cols = Math.max(1, Math.floor((2 * b.hl - 0.2) / 1.5)), rows = Math.max(1, Math.floor((2 * b.hw + 0.3) / 2.2)), out = [];
+  const margin = KINDS.scooter.len / 2 + 0.08;
+  const cols = Math.max(1, 1 + Math.floor((2 * b.hl - 2 * margin) / 1.5));
+  const rows = Math.max(1, 1 + Math.floor((2 * b.hw - 2 * margin) / 2.2)), out = [];
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
-    const a = b.hl - 0.75 - i * 1.5, sDepth = -b.hw + 0.95 + j * 2.2;
+    const a = b.hl - margin - i * 1.5, sDepth = -b.hw + margin + j * 2.2;
     out.push({ x: b.x + b.d.x * a + b.r.x * sDepth, z: b.z + b.d.z * a + b.r.z * sDepth, col: i, row: j, occ: null });
   }
   b.u = { x: -b.r.x, z: -b.r.z };

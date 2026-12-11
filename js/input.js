@@ -46,7 +46,23 @@ const drivingKeys = new Set(), touchPedals = new Set();
 const IGNITION_KEYS = new Set(['Enter', 'NumpadEnter']);
 const heldIgnitionKeys = new Set();
 let keyboardHorn = false, pointerHorn = false;
-const syncHorn = () => setHorn(keyboardHorn || pointerHorn);
+// 按住式控制共用觸控／鍵盤的手部姿勢，放開其中一種輸入時仍保留另一種。
+const reach = (hand, key, t = 0.7, hold = false) => { Object.assign(app.reach, { hand, key, t, hold }); };
+const releaseReach = (key, time) => {
+  if (app.reach.key === key) { app.reach.hold = false; app.reach.t = Math.min(app.reach.t, time); }
+};
+const syncHorn = () => {
+  const on = keyboardHorn || pointerHorn;
+  setHorn(on);
+  $('horn').classList.toggle('on', on);
+  if (!on) releaseReach('horn', 0.2);
+};
+const beginIgnition = () => {
+  reach('R', 'ign', 1, true);
+  app.reach.dir = eng.on ? -1 : 1;
+  ignition(true);
+};
+const endIgnition = () => { releaseReach('ign', 0.3); ignition(false); };
 const cycleCam = () => { app.camMode = (app.camMode + 1) % 2; };   // 0 駕駛座、1 車外（車外視角的角度與遠近會記住，切回來還在原位）
 // Windows 同時按住左右 Shift 時常只送一次放開事件，另一個 Shift 會一直留在按住清單（2026-12-05 使用者：放開後離合器還踩著）。
 // 用 shiftKey 補掉漏送的放開事件。Windows 的數字鍵轉為導覽鍵時，會先暫時放開 Shift，再於數字鍵放開後還原。
@@ -100,7 +116,7 @@ addEventListener('keydown', (e) => {
   if (ignitionKey) {
     e.preventDefault();
     if (!e.repeat && !heldIgnitionKeys.has(code)) {
-      if (!heldIgnitionKeys.size) ignition(true);
+      if (!heldIgnitionKeys.size) beginIgnition();
       heldIgnitionKeys.add(code);
     }
     return;
@@ -113,19 +129,19 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
-  if (e.code === 'KeyG') { if (!e.repeat && app.running && !app.paused) { keyboardHorn = true; syncHorn(); } return; }   // 喇叭：按住才響
+  if (e.code === 'KeyG') { if (!e.repeat && app.running && !app.paused) { keyboardHorn = true; reach('R', 'horn', 0.6, true); syncHorn(); } return; }   // 喇叭：按住才響
   if (code === 'Space' || gearKey) e.preventDefault();
-  if (e.repeat || !app.running) return;
-  if (e.code === 'Space') toggleHand();
-  else if (e.code === 'KeyQ') setSignal('L');
-  else if (e.code === 'KeyE') setSignal('R');
-  else if (e.code === 'KeyH') toggleHazard();
+  if (e.repeat || !app.running || app.paused) return;
+  if (e.code === 'Space') { reach('L', 'hand'); toggleHand(); }
+  else if (e.code === 'KeyQ') { reach('L', 'sig'); setSignal('L'); }
+  else if (e.code === 'KeyE') { reach('L', 'sig'); setSignal('R'); }
+  else if (e.code === 'KeyH') { reach('R', 'hazard'); toggleHazard(); }
   else if (gearKey) shift(gearKey[1]);
   else if (e.code === 'KeyR') { if (eng.gear !== 'N' && eng.gear !== 'R') { if (!canShift('N')) { shift('N'); return; } shift('N'); } shift('R'); }   // 鍵盤：在別的檔位按 R 自動先回空檔再進 R（2026-12-03 使用者：鍵盤一個一個按很麻煩）；拖曳排檔桿照舊要先回空檔
   else if (e.code === 'KeyN') shift('N');
-  else if (e.code === 'KeyF') toggleDoors();
+  else if (e.code === 'KeyF') { reach('R', 'door'); toggleDoors(); }
   else if (e.code === 'KeyV') cycleCam();
-  else if (e.code === 'KeyX') toggleWiper();
+  else if (e.code === 'KeyX') { reach('R', 'wiper'); toggleWiper(); }
   else if (e.code === 'KeyM') { app.muted = !app.muted; toast(app.muted ? '靜音' : '開聲音'); }
 });
 addEventListener('keyup', (e) => {
@@ -133,7 +149,7 @@ addEventListener('keyup', (e) => {
   if (code !== 'ShiftLeft' && code !== 'ShiftRight') drivingKeys.delete(code);
   syncShift(e, code);
   if (e.code === 'KeyG') { keyboardHorn = false; syncHorn(); }
-  if (heldIgnitionKeys.delete(code) && !heldIgnitionKeys.size) ignition(false);
+  if (heldIgnitionKeys.delete(code) && !heldIgnitionKeys.size) endIgnition();
 });
 const resetListeners = [];
 export function resetDrivingInput(preserve = false) {
@@ -142,7 +158,7 @@ export function resetDrivingInput(preserve = false) {
   clearShift();
   if (heldIgnitionKeys.size) {
     heldIgnitionKeys.clear();
-    ignition(false);
+    endIgnition();
   }
   touchPedals.clear();
   keyboardHorn = false;
@@ -312,7 +328,6 @@ function toggleWiper() { if (app.running) bus.wiper = !bus.wiper; }
 // 方向燈（左手）、雙黃燈（儀表上方）、手煞車與發動鈕（儀表兩側）
 const tap = (el, fn, hand, key) => el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (hand) reach(hand, key); fn(); });
 // 按底下的按鈕時，司機要伸手去按（使用者）：方向燈與手煞車用左手，其他（喇叭、雙黃燈、車門、雨刷、發動）用右手
-const reach = (hand, key, t = 0.7) => { Object.assign(app.reach, { hand, key, t }); };
 document.querySelectorAll('#signals [data-sig]').forEach((b) => tap(b, () => setSignal(b.dataset.sig), 'L', 'sig'));
 // 喇叭：按住才響，手指放開就停（跟發動鈕一樣，不把滑出按鈕當成放開）
 {
@@ -321,22 +336,16 @@ document.querySelectorAll('#signals [data-sig]').forEach((b) => tap(b, () => set
   const release = () => {
     if (id === null) return;
     id = touchId = null; cancelled = pointerHorn = false;
-    if (app.reach.key === 'horn') {
-      app.reach.hold = false;
-      app.reach.t = Math.min(app.reach.t, 0.2);
-    }
     syncHorn();
-    b.classList.remove('on');
   };
   resetListeners.push(release);
   b.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     if (!app.running || app.paused || (id !== null && !cancelled)) return;
     id = e.pointerId; touchId = null; cancelled = false;
-    reach('R', 'horn', 0.6);
-    app.reach.hold = pointerHorn = true;
+    reach('R', 'horn', 0.6, true);
+    pointerHorn = true;
     syncHorn();
-    b.classList.add('on');
     try { b.setPointerCapture(id); } catch { /* 全頁 pointerup 仍可放開 */ }
   });
   addEventListener('pointerup', (e) => { if (e.pointerId === id) release(); });
@@ -381,11 +390,11 @@ tap($('calBtn'), () => calibrate(false));
     e.preventDefault();
     if (!manual()) return;
     id = e.pointerId;
-    reach('R', 'ign', 1.0); app.reach.hold = true; app.reach.dir = eng.on ? -1 : 1;   // 引擎是開著的就是往回轉熄火，熄火的就往前轉發動
     try { b.setPointerCapture(id); } catch { /* 非必要 */ }
-    ignition(true);
+    beginIgnition();
   });
-  b.addEventListener('pointerup', (e) => { if (e.pointerId === id) { id = null; app.reach.hold = false; app.reach.t = Math.min(app.reach.t, 0.3); ignition(false); } });
+  b.addEventListener('pointerup', (e) => { if (e.pointerId === id) { id = null; endIgnition(); } });
+  resetListeners.push(() => { if (id !== null) { id = null; endIgnition(); } });
 }
 
 // 在畫面上拖曳：車外視角時是繞著公車轉動鏡頭（兩指捏合或滑鼠滾輪可拉近拉遠）；駕駛座視角且沒有傾斜感應器時是轉方向盤

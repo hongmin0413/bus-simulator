@@ -36,7 +36,7 @@ const dummy = new THREE.Object3D(), tmpColor = new THREE.Color();
 // 2026-12-07 效能：手機瓶頸在 CPU 提交繪製指令，分塊越小同一種物件拆成越多次繪製。第 4 關每格繪製（主畫面／鏡子）：200 m 282／138、300 m 212／156、400 m 192／141（手機兩項各降 2～3 ms）、600 m 186／110、800 m 153／108。
 // 改成 600 m（使用者選）；分塊越大顯示卡要處理越多看不到的實例，手機 FPS 掉或發熱就退回 400 m
 const CHUNK = 600;
-// 城市 600 m 見方，邊界道路、河邊的東西會超出 0～600 一點點（世界座標變形約 3 m、外側路面與人行道）：以前照格線切，邊緣一條帶狀物件自成一塊，
+// 城市 600 m 見方，邊界道路、海邊的東西會超出 0～600 一點點（世界座標變形約 3 m、外側路面與人行道）：以前照格線切，邊緣一條帶狀物件自成一塊，
 // 同一種物件主畫面多畫一次（#11 新路網主畫面每格多約 17 次）。離城市 60 m 內都歸到城市那一塊
 const CITY_PAD = 60, chunkCell = (v) => v >= -CITY_PAD && v < CHUNK + CITY_PAD ? 0 : Math.floor(v / CHUNK);
 export function instanced(geo, mat, items, single = false) {
@@ -411,7 +411,7 @@ function warpPoly(pts, step = 7) {
 }
 // 把外框擠成 20 公分高的平台（人行道、草地、分隔島），頂面在 y = 0.2
 // 城市外圍的圍牆（2026-12-08 使用者：畫圍牆才知道開到哪裡會停）：公車車身超出外圈路緣 3.5 m 就擋住（bus.js curbPen），
-// 牆的內面就放在離路緣 3.6 m（外凸的角照擋車的範圍畫圓弧、內凹的角斜接），厚 0.3、高 1.8，整圈一個網格（一次繪製）
+// 牆的內面就放在離路緣 3.6 m（城市外框四角斜接成尖角、海岸上的緩彎沿路緣），厚 0.3、高 1.8，整圈一個網格（一次繪製）
 function cityWallGeo() {
   const R0 = 3.6, R1 = 3.9, H = 2.0, pts = OUTLINE.pts, n = pts.length, pos = [];
   const nrm = (i) => {   // 第 i 段（pts[i] → pts[i+1]）往城市外的法向量
@@ -427,7 +427,8 @@ function cityWallGeo() {
       const p = pts[i], a = N[(i - 1 + n) % n], b = N[i], prev = pts[(i - 1 + n) % n];
       const outward = b[0] * (p[0] - prev[0]) + b[1] * (p[1] - prev[1]) > 0;   // 下一段的法向量往前倒：兩條偏移線分開（往外凸的角），中間畫圓弧
       const ang = Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
-      if (Math.abs(ang) < 0.02 || !outward) {   // 幾乎直的或內凹：斜接（太尖的限制長度）
+      const corner = Math.abs(ang) >= Math.PI / 3;   // 四個外框角，沿兩邊的牆線延長到交點
+      if (corner || Math.abs(ang) < 0.02 || !outward) {   // 斜接，太尖時限制長度
         const mx = a[0] + b[0], mz = a[1] + b[1], d = Math.max(0.5, 1 + a[0] * b[0] + a[1] * b[1]);
         out.push([p[0] + mx / d * R, p[1] + mz / d * R, i]);
       } else {
@@ -445,7 +446,7 @@ function cityWallGeo() {
       const f0 = k / m, f1 = (k + 1) / m, L = (P, Q, f) => [P[0] + (Q[0] - P[0]) * f, P[1] + (Q[1] - P[1]) * f];
       const a0 = L(A[i], A[j], f0), a1 = L(A[i], A[j], f1), b0 = L(B[i], B[j], f0), b1 = L(B[i], B[j], f1);
       quad(v(a0, 0), v(a0, H), v(a1, H), v(a1, 0));   // 內面（朝城市）
-      quad(v(b1, 0), v(b1, H), v(b0, H), v(b0, 0));   // 外面（牆腳到地面：河邊牆外就是水面，不能露縫）
+      quad(v(b1, 0), v(b1, H), v(b0, H), v(b0, 0));   // 外面（牆腳到地面：海邊牆外就是水面，不能露縫）
       quad(v(a0, H), v(b0, H), v(b1, H), v(a1, H));   // 牆頂
     }
   }
@@ -594,7 +595,7 @@ function addGround(mesh) {
     trunks.push({ x: w.x, y: (0.25 + cy) / 2, z: w.z, sx: 0.3, sy: cy - 0.25, sz: 0.3 });
     roundCrowns.push({ x: w.x, y: cy, z: w.z, sx: 2.4 * s, sy: 1.9 * s, sz: 2.4 * s });
   };
-  const depotBlock = blockAt(DEPOT.xc, DEPOT.z0 + 5), parkBlock = blockAt(285, 570);   // 三角公園：斜向大道、民權路、南環路圍起來的那塊
+  const depotBlock = blockAt(DEPOT.xc, DEPOT.z0 + 5), parkBlock = blockAt(285, 570);   // 三角公園：斜向大道、民權路、南邊路圍起來的那塊
   const depotRect = { x0: DEPOT.xc - DEPOT.hw - 3, x1: DEPOT.xc + DEPOT.hw + 3, z0: DEPOT.z0 - 1, z1: DEPOT.z0 + DEPOT.D + 3 };
   for (const b of BLOCKS) {
     const isDepot = b === depotBlock, park = b === parkBlock || (!isDepot && b.area > 2500 && Math.random() < 0.13);
@@ -734,7 +735,7 @@ function addGround(mesh) {
   {
     const M = buildMarkings(STOP_LAYOUT.phys);
     for (const w of M.words) { const p = warp(w.x, w.z); words.push({ x: p.x, y: 0.003, z: p.z, sx: w.wid, sz: w.len, ry: warpH(w.x, w.z, w.h) + Math.PI }); }   // 禁行機車字樣
-    for (const f of M.fills) for (const [x, z] of f.pts) { const p = warp(x, z); fillPos.push(p.x, 0.002, p.z); }   // 指向線的實心三角形
+    for (const f of M.fills) for (const [x, z] of f.pts) { const p = warp(x, z); fillPos.push(p.x, 0.002, p.z); }   // 指向線與待轉區的白色實心三角形
     for (const q of M.white) seg(white, q.ax, q.az, q.bx, q.bz, q.wid);
     for (const q of M.yellow) seg(yellow, q.ax, q.az, q.bx, q.bz, q.wid);
     // 紅色路緣線跟黃線放在同一批（實例顏色分開），不多一次繪製
@@ -842,7 +843,7 @@ function addGround(mesh) {
     g.fillStyle = '#f2c200'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 58px sans-serif';
     ['禁', '行', '機', '車'].forEach((ch, i) => { g.save(); g.translate(32, i * 96 + 40); g.scale(1, 80 / 58); g.fillText(ch, 0, 0); g.restore(); });
     g.restore();
-    g.fillStyle = '#dddddd'; g.fillRect(...ATLAS.solid);   // 指向線的顏色（跟白色標線同色）
+    g.fillStyle = '#dddddd'; g.fillRect(...ATLAS.solid);   // 指向線和待轉區共用白色標線色
   }, 2);
   {
     const pos = [], uv = [], rect = ([px, py, w, h]) => [px / ATLAS.w, (px + w) / ATLAS.w, 1 - (py + h) / ATLAS.h, 1 - py / ATLAS.h];
@@ -1018,8 +1019,8 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       }
     }
     arms.push({ x: p.x + lx * (reach + 1.6) / 2, y: 6.5, z: p.z + lz * (reach + 1.6) / 2, sx: reach + 1.6, ry: hd });   /* 橫桿尾端在燈箱裡面（燈箱半寬 2.025、圓角 0.16） */
-    // 遠端號誌：對面沒有同一組路臂（丁字路口的支路，例如河濱路）時，沒有別人的燈箱背面給它看，停在停止線前時近端燈頭在頭頂上、從駕駛座看不到。
-    // 在正前方路口對面的路緣外立一根桿子，短橫桿伸回路面，吊一個單面燈頭對準這個進口的駕駛（2026-12-08 使用者：河堤那邊沒有遠紅綠燈）
+    // 遠端號誌：對面沒有同一組路臂（丁字路口的支路，例如海濱路）時，沒有別人的燈箱背面給它看，停在停止線前時近端燈頭在頭頂上、從駕駛座看不到。
+    // 在正前方路口對面的路緣外立一根桿子，短橫桿伸回路面，吊一個單面燈頭對準這個進口的駕駛（2026-12-08 使用者：海堤那邊沒有遠紅綠燈）
     if (!both) {
       const lat = h.type.half / 2, S0 = h.P(h.sOut, lat), tx0 = S0.tx, tz0 = S0.tz;
       let F = null;
@@ -1079,21 +1080,23 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   for (const id in lamps) { const [key, k] = id.split(':'); for (const it of lamps[id]) lampItems.push({ ...it, c: LAMP_OFF[+k], key, k: +k }); }
   const lampMeshes = instanced(sphere, basic(0xffffff), lampItems), lampGroups = groupByChunk(lampItems);
   lampMeshes.forEach((m, n) => lampGroups[n].forEach((it, k) => { const set = lampSets[it.key] ||= []; (set[it.k] ||= []).push([m, k]); }));
-  // 實車箭頭是細桿加開口箭頭，三個方向共用同一個圖形。
+  // 實車箭頭是細桿加開口箭頭，三個方向共用同一個圖形。用遮罩保留遠景燈色。
   for (const [kind, items] of Object.entries(arrowFaces)) {
     if (!items.length) continue;
     const tex = canvasTex(64, 64, (g) => {
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, 64, 64);
       g.translate(32, 32);
       g.rotate({ S: 0, L: -Math.PI / 2, R: Math.PI / 2 }[kind]);
       g.strokeStyle = '#fff';
-      g.lineWidth = 6;
+      g.lineWidth = 7;
       g.lineJoin = g.lineCap = 'round';
       g.beginPath();
-      g.moveTo(-16, -3); g.lineTo(0, -21); g.lineTo(16, -3);
-      g.moveTo(0, -21); g.lineTo(0, 21);
+      g.moveTo(-19, 0); g.lineTo(0, -22); g.lineTo(19, 0);
+      g.moveTo(0, -4); g.lineTo(0, 24);
       g.stroke();
     }, 2);
-    const meshes = instanced(face, basic(0xffffff, { map: tex, alphaTest: 0.45 }), items);
+    const meshes = instanced(face, basic(0xffffff, { alphaMap: tex, alphaTest: 0.12 }), items);
     groupByChunk(items).forEach((group, i) => group.forEach(({ key, phase }, index) => {
       const set = arrowSets[key] ||= [[], []];
       set[phase].push([meshes[i], index]);

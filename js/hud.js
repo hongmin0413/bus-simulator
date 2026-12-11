@@ -210,7 +210,8 @@ const nearDepot = () => Math.abs(bg.z - DEPOT.roadZ) < 16 && Math.abs(bg.x - DEP
 let frameNo = 0;
 export function updateHud() {
   const sc = app.school ? schoolInfo() : null;
-  const inDepot = !sc && game.final && DEPOT.contains(bus.x, bus.z);
+  const onDepotGround = !sc && DEPOT.contains(bus.x, bus.z);
+  const inDepot = game.final && onDepotGround;
   const s = sc ? null : stops[game.next], kmh = Math.round(Math.abs(bus.v) * 3.6);
   // 要去的地方：下一站，或駕訓班的下一個項目（tx, tz：相對於公車的位置；fx, fz：公車的朝向）
   let tx, tz, fx = bg.fx, fz = bg.fz;
@@ -275,7 +276,7 @@ export function updateHud() {
 
   const hs = busRoute.halves, endTarget = hs.length ? { leg: hs.length - 1, s: hs.at(-1).len - DEPOT.xc } : null;
   const navFrom = game.final ? (stops.length ? stops.at(-1).leg : 0) : game.next === 0 ? 0 : stops[game.next - 1]?.leg ?? 0, navTo = game.final ? endTarget : s;
-  const nav = sc ? null : navInfo(navTo, navFrom), ring = sc ? null : ringInfo(navTo, navFrom);
+  const nav = sc || onDepotGround ? null : navInfo(navTo, navFrom), ring = sc || onDepotGround ? null : ringInfo(navTo, navFrom);
   // 從總站出發到第一站之前的提示：還在總站裡要「出庫後右轉」，上了路就「直行過路口」（第一站在路口 (1,1) 之後；之後的轉彎照原本的提示）
   let depText = '';
   if (!sc && !game.final && game.next === 0 && game.served === 0 && hs.length) {
@@ -285,8 +286,7 @@ export function updateHud() {
   }
   if (!sc && game.final) {
     const r10 = (v) => Math.max(10, Math.round(v / 10) * 10);
-    if (inDepot) depText = '倒車入庫，車尾對準中間那格';
-    else if (Math.abs(bg.z - DEPOT.roadZ) < 24 && bg.x > DEPOT.xc - 10 && bg.x < hs.at(-1).from.x + 20 && bg.fx < -0.5) {
+    if (!inDepot && Math.abs(bg.z - DEPOT.roadZ) < 24 && bg.x > DEPOT.xc - 10 && bg.x < hs.at(-1).from.x + 20 && bg.fx < -0.5) {
       const d = bg.x - DEPOT.xc;
       depText = d > 14 ? r10(d) + '公尺後總站在左邊' : '從黃網線左轉進總站';
     }

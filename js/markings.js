@@ -1,11 +1,12 @@
 // 路面標線的線段（道路平面座標、不含 three.js）：world.js 拿去擺成世界座標的白線、黃線、紅線，tests/junctions.mjs 拿去檢查（短線段、跑上分隔島、邊線斷掉）
 // 每段 { ax, az, bx, bz, wid, tag }；tag 是哪一種標線（center 中線、lane 車道線、islandEdge 分隔島頭到停止線、edge 路面邊線、corner 街角邊線、stop 停止線與停等區、lwait 汽車左彎待轉區、
-// xwalk 斑馬線、turnBox 待轉區、islandLoop 分隔島外圍、ring 圓環）；指向線是 fills 裡的實心三角形 { pts, tag: 'arrow', h }。禁止跨越線（restrictedLine）也在這裡登記，跟畫出來的線同一組端點
+// xwalk 斑馬線、islandLoop 分隔島外圍、ring 圓環）；指向線和機車待轉區是 fills 裡的實心三角形 { pts, tag, h }。禁止跨越線（restrictedLine）也在這裡登記，跟畫出來的線同一組端點
 import { restrictedLine } from './road-markings.js';
 import { XWALK, STOP_LINE, DEPOT, BAY_L, BAY_SHIFT, warp, unwarp } from './config.js';
 import { NODES, EDGES, HALVES, ISLANDS, RB, perpK, perpS, curbLat, crosswalkReach, laneAllows, laneCenter, leftGuide, leftWaitEdge, offRoad, solidLen, mainApproach, motoInner, motoSide, routeHalves, turnOf } from './roadnet.js';
 
 export const ARROW_TAIL = 10;   // 指向線從停止線往回畫多長（實際約 10.1 m）；world.js 擺停靠區要避開
+export const TURN_BOX_LINE = 0.14;   // 機車待轉區的框線寬度
 export const ISLAND_LINE = 0.15;   // 分隔島旁的黃線離緣石多遠
 
 // ───────── 公車站的位置（道路平面座標）：world.js 照這個擺站牌與停靠區，路緣標線照這個畫站前後的紅線 ─────────
@@ -126,7 +127,7 @@ function reflexT(c, d) {
 }
 
 export function buildMarkings(stops = []) {   // stops：stopLayout().phys，公車站前後畫紅線
-  const yellow = [], white = [], red = [], icons = [], fills = [], words = [];   // words：路面黃色「禁行機車」字樣 { x, z, h, len, wid }   // fills：實心白色三角形（指向線）   // red：紅色路緣線（禁止臨時停車）
+  const yellow = [], white = [], red = [], icons = [], fills = [], words = [];   // words：路面黃色「禁行機車」字樣 { x, z, h, len, wid }   // fills：實心白色三角形（指向線和機車待轉區）   // red：紅色路緣線（禁止臨時停車）
   let tag = 'other';
   const seg = (list, ax, az, bx, bz, wid, h) => { list.push(h ? { ax, az, bx, bz, wid, tag, h } : { ax, az, bx, bz, wid, tag }); };   // h：沿半邊畫的線記住是哪個半邊（測試用）
   // 沿著半邊 h 從 s0 到 s1 的線（橫向位置 lat0 → lat1 線性變化），彎路切成 3 公尺小段
@@ -298,15 +299,21 @@ export function buildMarkings(stops = []) {   // stops：stopLayout().phys，公
       const sc = h.sOut - XWALK - 1.5, { rR: reachR, rL: reachL } = crosswalkReach(h, sc, true);
       for (let lat = -Math.floor(reachL); lat <= reachR; lat += 1) along(white, h, X(h, sc - 1.5, lat), lat, X(h, sc + 1.5, lat), lat, 0.5);   // 斑馬線整條在畫面上跟道路垂直
     }
-    tag = 'turnBox';
     // 機車待轉區：前方路口的右前角，橫向道路停止線的前面（大小依兩條路的車道數，見 roadnet.js turnBox）
     if (h.turnBox) {
       // 畫面上是長方形：中心照 warp，長邊沿畫面上的橫向道路方向（r）、短邊跟它垂直，四個角再轉回平面
       const { x, z, d, r, hl: ha, hw: hb } = h.turnBox, W = warp(x, z), r0 = warp(x - r.x * 0.5, z - r.z * 0.5), r1 = warp(x + r.x * 0.5, z + r.z * 0.5), d1 = warp(x + d.x, z + d.z);
       const rl = Math.hypot(r1.x - r0.x, r1.z - r0.z), Rx = (r1.x - r0.x) / rl, Rz = (r1.z - r0.z) / rl, sg = Math.sign((d1.x - W.x) * Rz - (d1.z - W.z) * Rx) || 1, Dx = Rz * sg, Dz = -Rx * sg;
       const Q = (a, b) => { const p = unwarp(W.x + Dx * a + Rx * b, W.z + Dz * a + Rz * b); return [p.x, p.z]; };
-      seg(white, ...Q(-ha, -hb), ...Q(ha, -hb), 0.14); seg(white, ...Q(-ha, hb), ...Q(ha, hb), 0.14);
-      seg(white, ...Q(-ha, -hb), ...Q(-ha, hb), 0.14); seg(white, ...Q(ha, -hb), ...Q(ha, hb), 0.14);
+      // 框線向內畫，四邊共用內外角點，避免獨立條帶在角落缺角或伸出框外。
+      const signs = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      const outer = signs.map(([a, b]) => Q(a * ha, b * hb));
+      const inner = signs.map(([a, b]) => Q(a * (ha - TURN_BOX_LINE), b * (hb - TURN_BOX_LINE)));
+      for (let i = 0; i < outer.length; i++) {
+        const j = (i + 1) % outer.length;
+        fills.push({ pts: [outer[i], outer[j], inner[j]], tag: 'turnBox', h },
+          { pts: [outer[i], inner[j], inner[i]], tag: 'turnBox', h });
+      }
     }
     /* 指向線（設置規則第 188 條）：有號誌路口每條車道依可走的方向畫直行、左轉、右轉或直行加左／右轉箭頭
        （2026-12-07 使用者：原本只有左轉專用道有箭頭；之後再照實拍照片改粗：桿寬 0.3、箭頭大而寬，轉彎專用是長直桿末端彎 90° 的勾、箭頭朝側邊，
