@@ -1180,6 +1180,8 @@ export function prepareSchoolScene() {
   try {
     buildSchoolScene();
     checkSigns();
+    group.updateMatrixWorld(true);
+    group.traverse((o) => { o.matrixAutoUpdate = false; });
     schoolSceneReady = true;
   } catch (error) { sceneError = error; throw error; }
 }

@@ -51,19 +51,21 @@ export const DEPOT = (() => {
   // 總站是一個正正方方的長方形（使用者：不要被城市的彎曲推歪）：用一個固定的平移加旋轉把格子座標轉成世界座標，
   // 原點取在玩家停好時的車身中心（那裡跟 warp 完全一致，玩家出庫、入庫的判定才對得上），旋轉角取那一點格子 +z 方向在世界的朝向。
   // 要在 warp 之後才能算，所以第一次用到才算並記下來
-  let c0 = null, th = 0;
+  let c0 = null, th = 0, sa = 0, ca = 1;
   const init = () => {
     if (c0) return;
     c0 = warp(d.xc, d.z0);   // 原點取在馬路邊、停車場中央：靠馬路的口跟實際路邊對得上（越往南越靠 warp 的推歪，但那裡是停車場裡面，用長方形就好）
     // 旋轉角取「馬路在這裡的走向」（往東的切線），不是格子 +z 方向的朝向：城市的彎曲對 x、z 兩個方向的推歪不一樣，用 +z 方向會讓停車場的邊跟馬路邊差到 3 公尺
     const a = warp(d.xc - 1, d.z0), b = warp(d.xc + 1, d.z0);
     th = -Math.atan2(b.z - a.z, b.x - a.x);
+    sa = Math.sin(th); ca = Math.cos(th);
   };
   d.th = () => { init(); return th; };
-  d.local = (wx, wz) => { init(); const sa = Math.sin(th), ca = Math.cos(th), ux = wx - c0.x, uz = wz - c0.z; return [d.xc + ux * ca - uz * sa, d.z0 + ux * sa + uz * ca]; };   // 世界座標轉回停車場座標（w 的反運算）
-  d.pose = (wx, wz, h) => { const [lx, lz] = d.local(wx, wz); return { dx: lx - d.cx, dz: lz - d.cz, dh: Math.atan2(Math.sin(h - th - d.h), Math.cos(h - th - d.h)) }; };   // 車身中心（世界座標）與朝向相對於中間車位的偏差
-  d.contains = (wx, wz, tol = 0) => { const [lx, lz] = d.local(wx, wz); return lx > d.xc - d.hw - tol && lx < d.xc + d.hw + tol && lz > d.z0 - tol && lz < d.z0 + d.D + tol; };   // 世界座標是不是在長方形停車場裡
-  d.w = (x, z) => { init(); const dx = x - d.xc, dz = z - d.z0, sa = Math.sin(th), ca = Math.cos(th); return [c0.x + dx * ca + dz * sa, c0.z - dx * sa + dz * ca]; };   // 格子 +x → 世界 (cos th, -sin th)，格子 +z → (sin th, cos th)
+  d.local = (wx, wz) => { init(); const ux = wx - c0.x, uz = wz - c0.z; return [d.xc + ux * ca - uz * sa, d.z0 + ux * sa + uz * ca]; };   // 世界座標轉回停車場座標（w 的反運算）
+  d.localInto = (wx, wz, out) => { init(); const ux = wx - c0.x, uz = wz - c0.z; out.x = d.xc + ux * ca - uz * sa; out.z = d.z0 + ux * sa + uz * ca; return out; };
+  d.pose = (wx, wz, h) => { const [lx, lz] = d.local(wx, wz); return { dx: lx - d.cx, dz: lz - d.cz, dh: angDiff(h - th, d.h) }; };   // 車身中心（世界座標）與朝向相對於中間車位的偏差
+  d.contains = (wx, wz, tol = 0) => { init(); const ux = wx - c0.x, uz = wz - c0.z, lx = d.xc + ux * ca - uz * sa, lz = d.z0 + ux * sa + uz * ca; return lx > d.xc - d.hw - tol && lx < d.xc + d.hw + tol && lz > d.z0 - tol && lz < d.z0 + d.D + tol; };   // 世界座標是不是在長方形停車場裡
+  d.w = (x, z) => { init(); const dx = x - d.xc, dz = z - d.z0; return [c0.x + dx * ca + dz * sa, c0.z - dx * sa + dz * ca]; };   // 格子 +x → 世界 (cos th, -sin th)，格子 +z → (sin th, cos th)
   d.box = { left: xc - d.gateHalf, right: xc + d.gateHalf, north: ROAD_Z + ROAD.median, south: ROAD_Z + ROAD.bounds[ROAD.n] };   // 黃網線：往東的三個車道（分隔島到外側車道線）
   d.island = [xc - d.gateHalf - 3, xc + d.gateHalf + 3];   // 分隔島在總站出入口斷開（往西的車左轉進站）
   // 前牆前面的人行道（2026-12-08 使用者：以前牆跟馬路之間是一條柏油空隙，要接回人行道、可以兩人並行）：淨寬 1.5 m（牆面在 z0 + 1.5），
@@ -121,7 +123,16 @@ export const CLUTCH_RANGE = 0.5;   // 從開始接合到完全接合的踏板行
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-export const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+const TAU = Math.PI * 2;
+export function angDiff(a, b) {
+  let d = a - b;
+  if (d > Math.PI || d < -Math.PI) {
+    d = (d + Math.PI) % TAU;
+    if (d < 0) d += TAU;
+    d -= Math.PI;
+  }
+  return d;
+}
 export const rightOf = (d) => ({ x: -d.z, z: d.x });
 export const leftOf = (d) => ({ x: d.z, z: -d.x });
 export const $ = (id) => document.getElementById(id);

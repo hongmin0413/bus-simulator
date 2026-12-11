@@ -67,23 +67,37 @@ export function busShape(zr, zf) {
 }
 SHAPES.bus = busShape(-3.3, 8.7);
 
-const boundsByShape = new WeakMap();
 function boundsOf(parts) {
-  const cached = boundsByShape.get(parts);
-  if (cached?.count === parts.length) return cached.bounds;
+  if (parts._bc === parts.length) return parts._b;
   let hw = 0, hl = 0;
-  for (const p of parts) {
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
     const w = p.hw - p.r, l = p.hl - p.r, c = Math.abs(p.cos), s = Math.abs(p.sin);
-    hw = Math.max(hw, Math.abs(p.lx) + w * c + l * s + p.r);
-    hl = Math.max(hl, Math.abs(p.lz) + l * c + w * s + p.r);
+    const cw = Math.abs(p.lx) + w * c + l * s + p.r;
+    const cl = Math.abs(p.lz) + l * c + w * s + p.r;
+    if (cw > hw) hw = cw;
+    if (cl > hl) hl = cl;
   }
   const bounds = { hw, hl, r: 0 };
-  boundsByShape.set(parts, { count: parts.length, bounds });
+  parts._b = bounds;
+  parts._bc = parts.length;
   return bounds;
 }
 export function body(shape, x, z, h, y = 0) {
   const parts = Array.isArray(shape) ? shape : [rect(shape.hw, shape.hl, shape.r, shape.y0, shape.y1)];
   return { x, z, y, fx: Math.sin(h), fz: Math.cos(h), parts, bounds: boundsOf(parts) };
+}
+export function bodyInto(out, shape, x, z, h, y = 0) {
+  const parts = Array.isArray(shape) ? shape : [rect(shape.hw, shape.hl, shape.r, shape.y0, shape.y1)];
+  out.x = x; out.z = z; out.y = y; out.fx = Math.sin(h); out.fz = Math.cos(h);
+  out.parts = parts; out.bounds = boundsOf(parts);
+  return out;
+}
+export function bodyIntoSC(out, shape, x, z, fx, fz, y = 0) {
+  const parts = Array.isArray(shape) ? shape : [rect(shape.hw, shape.hl, shape.r, shape.y0, shape.y1)];
+  out.x = x; out.z = z; out.y = y; out.fx = fx; out.fz = fz;
+  out.parts = parts; out.bounds = boundsOf(parts);
+  return out;
 }
 function place(o, p, out) {
   out.x = o.x + o.fz * p.lx + o.fx * p.lz;
@@ -92,7 +106,7 @@ function place(o, p, out) {
   out.fz = o.fz * p.cos - o.fx * p.sin;
   return out;
 }
-const poseA = {}, poseB = {};
+const poseA = { x: 0, z: 0, fx: 0, fz: 1 }, poseB = { x: 0, z: 0, fx: 0, fz: 1 };
 const P = new Float64Array(8), Q = new Float64Array(8);
 function corners(o, p, out) {
   const cl = p.hl - p.r, cw = p.hw - p.r;
@@ -104,28 +118,45 @@ function corners(o, p, out) {
 }
 function segDist2(px, pz, ax, az, bx, bz) {
   const dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz;
-  const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2)) : 0;
-  return (ax + dx * t - px) ** 2 + (az + dz * t - pz) ** 2;
+  let t = 0;
+  if (len2 > 0) {
+    t = ((px - ax) * dx + (pz - az) * dz) / len2;
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+  }
+  const ex = ax + dx * t - px, ez = az + dz * t - pz;
+  return ex * ex + ez * ez;
 }
 function projectionGap(A, a, B, b, nx, nz) {
-  const extent = (o, p) => Math.abs(o.fx * nx + o.fz * nz) * (p.hl - p.r)
-    + Math.abs(o.fz * nx - o.fx * nz) * (p.hw - p.r);
-  return Math.abs((B.x - A.x) * nx + (B.z - A.z) * nz) - extent(A, a) - extent(B, b);
+  const ea = Math.abs(A.fx * nx + A.fz * nz) * (a.hl - a.r) + Math.abs(A.fz * nx - A.fx * nz) * (a.hw - a.r);
+  const eb = Math.abs(B.fx * nx + B.fz * nz) * (b.hl - b.r) + Math.abs(B.fz * nx - B.fx * nz) * (b.hw - b.r);
+  return Math.abs((B.x - A.x) * nx + (B.z - A.z) * nz) - ea - eb;
 }
-function rectGap(A, a, B, b) {
-  const horizontal = Math.max(projectionGap(A, a, B, b, A.fx, A.fz), projectionGap(A, a, B, b, A.fz, -A.fx));
-  const vertical = Math.max(projectionGap(A, a, B, b, B.fx, B.fz), projectionGap(A, a, B, b, B.fz, -B.fx));
-  const sep = Math.max(horizontal, vertical);
-  if (sep <= 0) return sep - a.r - b.r;
+function rectGap(A, a, B, b, best) {
+  const g1 = projectionGap(A, a, B, b, A.fx, A.fz);
+  const g2 = projectionGap(A, a, B, b, A.fz, -A.fx);
+  const g3 = projectionGap(A, a, B, b, B.fx, B.fz);
+  const g4 = projectionGap(A, a, B, b, B.fz, -B.fx);
+  let sep = g1 > g2 ? g1 : g2;
+  if (g3 > sep) sep = g3;
+  if (g4 > sep) sep = g4;
+  const rSum = a.r + b.r;
+  if (sep <= 0) return sep - rSum;
+  // sep 是兩內矩形距離的下界，若已大於等於目前最佳間隙就不必算 32 次線段距離
+  if (sep - rSum >= best) return best;
   corners(A, a, P);
   corners(B, b, Q);
   let d2 = Infinity;
-  for (let i = 0; i < 8; i += 2) for (let j = 0; j < 8; j += 2) {
-    const k = (j + 2) % 8;
-    d2 = Math.min(d2, segDist2(P[i], P[i + 1], Q[j], Q[j + 1], Q[k], Q[k + 1]),
-      segDist2(Q[i], Q[i + 1], P[j], P[j + 1], P[k], P[k + 1]));
+  for (let i = 0; i < 8; i += 2) {
+    const px = P[i], pz = P[i + 1], qx = Q[i], qz = Q[i + 1];
+    for (let j = 0; j < 8; j += 2) {
+      const k = (j + 2) & 7;
+      const dA = segDist2(px, pz, Q[j], Q[j + 1], Q[k], Q[k + 1]);
+      if (dA < d2) d2 = dA;
+      const dB = segDist2(qx, qz, P[j], P[j + 1], P[k], P[k + 1]);
+      if (dB < d2) d2 = dB;
+    }
   }
-  return Math.sqrt(d2) - a.r - b.r;
+  return Math.sqrt(d2) - rSum;
 }
 // 兩物體在高度有重疊處的最小水平間隙（公尺）。負值代表重疊。
 export function gap(A, B, limit = Infinity) {
@@ -134,15 +165,19 @@ export function gap(A, B, limit = Infinity) {
       projectionGap(A, A.bounds, B, B.bounds, B.fx, B.fz) >= limit ||
       projectionGap(A, A.bounds, B, B.bounds, B.fz, -B.fx) >= limit)) return limit;
   let g = limit;
-  for (const a of A.parts) {
-    const ap = place(A, a, poseA);
-    for (const b of B.parts) {
-      if (A.y + a.y0 >= B.y + b.y1 || B.y + b.y0 >= A.y + a.y1) continue;
+  const aParts = A.parts, bParts = B.parts, aLen = aParts.length, bLen = bParts.length, ay = A.y, by = B.y;
+  for (let i = 0; i < aLen; i++) {
+    const a = aParts[i], ay0 = ay + a.y0, ay1 = ay + a.y1, ap = place(A, a, poseA);
+    for (let j = 0; j < bLen; j++) {
+      const b = bParts[j];
+      if (ay0 >= by + b.y1 || by + b.y0 >= ay1) continue;
       const bp = place(B, b, poseB);
-      const lower = Math.hypot(bp.x - ap.x, bp.z - ap.z) - a.reach - b.reach;
+      const dx = bp.x - ap.x, dz = bp.z - ap.z;
+      const bound = a.reach + b.reach + (g > 0 ? g : 0);
       // 外接圓只用來跳過不可能成為最小間隙的配對。
-      if (lower >= Math.max(0, g)) continue;
-      g = Math.min(g, rectGap(ap, a, bp, b));
+      if (bound >= 0 && dx * dx + dz * dz >= bound * bound) continue;
+      const d = rectGap(ap, a, bp, b, g);
+      if (d < g) g = d;
     }
   }
   return g;
@@ -150,12 +185,13 @@ export function gap(A, B, limit = Infinity) {
 // 號誌桿與柱子從地面立到高處，車身及鏡殼都可能碰到。
 export function postGap(A, px, pz, r) {
   let g = Infinity;
-  for (const a of A.parts) {
-    const p = place(A, a, poseA), dx = px - p.x, dz = pz - p.z;
+  const aParts = A.parts, aLen = aParts.length;
+  for (let i = 0; i < aLen; i++) {
+    const a = aParts[i], p = place(A, a, poseA), dx = px - p.x, dz = pz - p.z;
     const u = Math.abs(dx * p.fz - dz * p.fx) - (a.hw - a.r);
     const v = Math.abs(dx * p.fx + dz * p.fz) - (a.hl - a.r);
-    const d = u > 0 || v > 0 ? Math.hypot(Math.max(0, u), Math.max(0, v)) : Math.max(u, v);
-    g = Math.min(g, d - a.r - r);
+    const d = (u > 0 || v > 0 ? Math.hypot(u > 0 ? u : 0, v > 0 ? v : 0) : (u > v ? u : v)) - a.r - r;
+    if (d < g) g = d;
   }
   return g;
 }
