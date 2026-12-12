@@ -67,5 +67,19 @@
 - [`js/boot.js`](js/boot.js) 產生關卡選單後載入主程式 [`js/main.js`](js/main.js)。開頁時畫面先顯示「載入中…」，主程式準備好才顯示選單。
 - [`js/levels.js`](js/levels.js) 的 `LEVELS` 定義各關的名稱、說明、三星分數、路線、站名、車流與行人數量、候車人潮及到站時限倍率，並依此產生選單卡片。
 - 新增或調整關卡：只要改 [`js/levels.js`](js/levels.js) 的 `LEVELS`。陣列順序就是選單與「下一關」的順序；`id` 用來存最佳紀錄，改了舊紀錄會對不上。
-- [`tests/rendering.js`](tests/rendering.js) 驗證換關、調整鏡框尺寸、重掛 R 檔的首格像素及鏡面更新次數。啟動本機版後，在獨立測試分頁停留於關卡選單，於開發者工具主控台執行 `(await import('./tests/rendering.js')).run()`。
 - 效能診斷：網址加 `?performance` 顯示 FPS、CPU／GPU 時間、繪製次數等，用法見 [`tests/performance.md`](tests/performance.md)。
+
+### 測試
+
+都不需要安裝套件。瀏覽器測試與效能腳本要先在專案目錄執行 `node server.js`（或點 `start.bat`），效能腳本另需本機 Chrome（Node 22 內建 WebSocket 走 CDP，自己開無頭 Chrome）。
+
+| 類別 | 指令／入口 | 內容 |
+| --- | --- | --- |
+| Node：路網幾何 | `node tests/junctions.mjs` | 全城路口、標線、待轉區、車道用途與號誌燈面檢查，印出 `ok` 為通過 |
+| Node：路網幾何 | `node tests/city-roads.mjs` | 座標變形、各車道車輪掃掠、禁止跨越線、三關路線大客車軌跡 |
+| Node：效能統計 | `node tests/perf-stats.mjs` | `?performance` 的分位數、分段、GPU 計時器單元測試 |
+| 瀏覽器：遊戲回歸 | 開 `http://localhost:8765/`，停在關卡選單，主控台執行 `(await import('./tests/檔名.js')).all()` | `traffic.js`（車流碰撞、補車、索引、路口互卡）、`right-of-way.js`（無號誌路口與圓環路權）、`turn-areas.js`（汽車左彎待轉區、機車待轉區）、`smallroad.js`、`tilt.js`；`routes.js` 用 `audit()`／`legs(關卡)`；`rendering.js`、`cull.js` 用 `run()` |
+| 效能與長跑 | `node tests/perf-diagnostics.cjs <模式>` | `check`、`bench`、`overhead`、`calibrate`、`cpu`（CPU-only、GC、切關資源）、`traffic-run`（車流長跑），參數見 [`tests/performance.md`](tests/performance.md) |
+| 手機實測 | `?performance` | 觸控、傾斜轉向、聲音、發熱與實際 FPS 只能在手機上測 |
+
+瀏覽器測試會回傳結果物件，失敗時丟出錯誤；各檔第一段註解寫了每個函式測什麼。自動化分頁的 FPS 與鏡面 Hz 不代表實機。

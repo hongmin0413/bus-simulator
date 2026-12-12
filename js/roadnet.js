@@ -383,6 +383,13 @@ export function arrowOn(cls, g, time) {
   const t = tOf(cls, g, time);
   return t >= P_ARROW && t < P_ARROW_END;
 }
+// 目前通行時窗到下一個衝突時相的秒數。直行可用黃燈清尾，箭頭可用末段全紅清尾；不變更顯示燈色。
+export function clearanceWindow(cls, group, time, arrow = false) {
+  const t = tOf(cls, group, time), phases = PROTECTED_PHASES[cls];
+  if (arrow) return phases?.[group] === P_LEFT && t >= P_ARROW && t < P_ARROW_END ? P_LEFT - t : 0;
+  const end = phases ? (phases[group] === P_LEFT ? P_ARROW : P_THROUGH) : cls === 't' ? T_GREEN + YELLOW : GREEN + YELLOW;
+  return Math.max(0, end - t);
+}
 // 紅燈還剩幾秒（不是紅燈回傳 0）
 // 到站時限裡給這個路口的等燈時間：紅燈長度的一半（從 hin 開進、往 hout 出去；保護左轉路口左轉要等左轉箭頭）
 export function signalAllowance(hin, hout) {
@@ -552,8 +559,7 @@ for (const e of EDGES) {
     h.ext.s0 = Math.max(h.ext.s0, s0); h.ext.s1 = h.ext.s0 + EXT_TAPER;
   }
 }
-// 斜向大道彎道那段（中華路口與建國路口之間，兩端都是延伸車道路口）不做延伸車道，改成跟其他保護左轉三線道一樣的雙左轉（見 dualLeft）：
-// 第 3 關海濱公園站開出來要跨三條線才進得了延伸車道（2026-12-08 #11 追蹤項 14，使用者選雙左轉）
+// 斜向大道兩個延伸車道路口間的短彎道保留內側左轉專用，不再額外開延伸車道。
 for (const h of HALVES) if (h.ext && h.from.kind === 'ext' && h.edge.name === '斜向大道') { h.ext = null; h.leftRule = 'ded'; }
 // 從這個半邊開到路口後可以往哪些半邊走：不迴轉；連續分隔島（無號誌路口大道穿過）擋住穿越；銳角急彎（超過 115 度的右轉）不開放
 for (const h of HALVES) {
@@ -594,23 +600,20 @@ for (const h of HALVES) {
   if (dead()) h.leftRule = 'shr';
 }
 // 車道線接近路口最後多長畫雙白實線（禁止變換車道）：最多 18 公尺、不超過整段可畫車道線的三分之一（markings.js 畫線、world.js 擺站牌、city-lanes.js、tests/route-audit.js 共用）。
-// 只有分方向的車道（左轉專用、雙左轉、右轉專用、直左共用＋右轉專用）才畫；各車道方向都一樣的（共用車道、無號誌路口、圓環）整段白虛線
+// 只有分方向的車道才畫；共用車道、無號誌路口、圓環整段白虛線。
 // （2026-12-08 #11 追蹤項 13：全圖雙白線太多，只留有禁止換道必要的）
 export function solidLen(h) {
   if (h.leftRule === 'shr') return 0;
   const s0 = h.sIn + (h.from.xwalk ? STOP_LINE : 0.8);
   return Math.min(18, Math.max(0, (h.stopS(false) - s0) / 3));
 }
-// 雙左轉：保護左轉路口的三線道進口（沒有延伸車道），內側左轉專用、中間直行左轉共用（↰↑）、外側直右。
-// 中山路與南興大道交會處中間車道直行，讓等待左轉箭頭的車集中在內側。
-// 從外側停靠區出來到左轉只要跨一條車道線（2026-12-08 #11 追蹤項 14：離站到下一個左轉最多跨一條線，使用者選雙左轉）
-export function dualLeft(h) { return h.leftRule === 'ded' && h.type.n >= 3 && h.to.protected && !h.to.rb && h.to.id !== 12; }
+// 號誌判定與車流共用實際車道用途；圓環不適用市區左轉車道規則。
+export function dualLeft(h) { return !h.to.rb && h.type.n >= 3 && laneAllows(h, 0, 'L') && laneAllows(h, 1, 'L'); }
 // 這個半邊的第 lane 條車道（由內往外，-1 是左轉延伸車道）能不能往 turn 方向走
 export function laneAllows(h, lane, turn) {
   if (h.to.rb) return true;
   const n = h.type.n;
   if (h.leftRule === 'ext') return lane === -1 ? turn === 'L' : turn !== 'L' && (turn !== 'R' || lane === n - 1);
-  if (dualLeft(h)) return lane === 0 ? turn === 'L' : lane === 1 ? turn !== 'R' : turn !== 'L' && (turn !== 'R' || lane === n - 1);
   if (h.leftRule === 'ded' || h.leftRule === 'exc' && !h.rightOnly) return lane === 0 ? turn === 'L' : turn !== 'L' && (turn !== 'R' || lane === n - 1);
   if (h.rightOnly) return lane === n - 1 ? turn === 'R' : turn !== 'R';
   return turn === 'S' || (turn === 'L' ? lane === 0 : lane === n - 1);
@@ -1053,7 +1056,7 @@ export function turnBoxConflicts(h, box) {
       for (const { half: to, turn } of from.exits) {
         for (let lane = from.ext ? -1 : 0; lane < from.type.n; lane++) {
           if (!laneAllows(from, lane, turn)) continue;
-          const dest = turn === 'L' ? (dualLeft(from) && lane === 1 ? 1 : 0) : turn === 'R' ? to.type.n - 1 : lane;
+          const dest = turn === 'L' ? 0 : turn === 'R' ? to.type.n - 1 : lane;
           const off = laneCenter(from, lane), start = from.sOut - 7, first = from.P(start, off);
           const path = [[first.x, first.z], ...junctionPath(from, off, start, to, laneCenter(to, dest), to.sIn + 9, 1)];
           for (let i = 1; i + 1 < path.length; i++) {
@@ -1166,11 +1169,12 @@ const LW_START = XWALK - 0.2, LW_MIN = 14;
 for (const h of HALVES) {
   h.lwait = null;
   const n = h.to, ex = h.exits.find((x) => x.turn === 'L');
-  if (!n.signal || !protectedLeft(h) || n.rb || !ex || dualLeft(h) || turnAngle(h, ex.half) >= -1.05) continue;
+  // 既有汽車待轉區在民權路 25→41；變更車道用途不能自動增設待轉區。
+  if (h.from.id !== 25 || n.id !== 41 || !n.signal || !protectedLeft(h) || n.rb || !ex || turnAngle(h, ex.half) >= -1.05) continue;
   const lane = h.ext ? -1 : 0, off = laneCenter(h, lane), inL = lane === -1 ? h.ext.lo : h.type.bounds[0], inR = lane === -1 ? h.type.bounds[0] : h.type.bounds[1];
   const path = junctionPath(h, off, h.sOut, ex.half, laneCenter(ex.half, 0), ex.half.sIn, 1);
   const opp = h.armIn.opp?.in, oex = opp?.exits.find((x) => x.turn === 'L'), others = [];
-  if (oex) for (const l of dualLeft(opp) ? [0, 1] : [opp.ext ? -1 : 0]) others.push(junctionPath(opp, laneCenter(opp, l), opp.sOut, oex.half, laneCenter(oex.half, l === 1 ? 1 : 0), oex.half.sIn, 1));
+  if (oex) others.push(junctionPath(opp, laneCenter(opp, opp.ext ? -1 : 0), opp.sOut, oex.half, laneCenter(oex.half, 0), oex.half.sIn, 1));
   const th0 = Math.atan2(-h.armIn.u.x, -h.armIn.u.z);   // 開進路口的方向
   let prev = null, dc0 = Infinity;
   const ok = ([x, z]) => {

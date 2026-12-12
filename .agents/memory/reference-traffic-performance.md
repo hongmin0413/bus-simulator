@@ -17,7 +17,7 @@
 
 ## #16 剩餘項目（基準 fd95f45）
 
-- 正式迴圈 CPU 基準：`node tests/frame-benchmark.cjs <首頁網址> <Chrome CDP 埠>`。基準版另開 git worktree 與另一埠的 server.js（環境變數 PORT），兩版交錯跑。腳本輸出車流初態雜湊，兩版需相同（本次 340e7296f745）。桌面無頭 Chrome，不含 WebGL 繪製，不代表手機 FPS。
+- 正式迴圈 CPU 基準：`node tests/frame-benchmark.cjs <首頁網址> <Chrome CDP 埠>`（2026-12-12 #22 起併入 `node tests/perf-diagnostics.cjs cpu [--url=...]`，自己開無頭 Chrome，畫面改模擬 844×390，數字不要直接跟更早的紀錄比）。基準版另開 git worktree 與另一埠的 server.js（環境變數 PORT），兩版交錯跑。腳本輸出車流初態雜湊，兩版需相同（本次 340e7296f745）。桌面無頭 Chrome，不含 WebGL 繪製，不代表手機 FPS。
 - 三輪交錯平均（ms，平均／P99）：公車靜止 2.70／12.5 降為 2.36／10.8；公車移動 4.21／20.2 降為 3.45／13.5。前一輪另一次量測為移動 2.63／12.8 降為 2.30／10.9，絕對值隨機器負載變動，只比相對值。
 - 改動：分桶隨車輛新增、移動、移除與行人重設增量維護；柱子只建一次。公車 bodyHit 查車輛用公車格子座標 29 m 範圍（原 16 m 粗篩加總站公車後軸偏移與 warp 偏移），柱子與行人查 10 m；多個命中時取陣列最前者，與完整掃描結果一致。只在位置或朝向改變時重算 fx/fz 與同步模型。
 - 補車：清除與生成失敗的車進待補佇列。每 0.1 秒最多補一台，失敗後 0.5 秒再試，STATS 記 removed／retries／failures／pending。resetTraffic 清空佇列。
@@ -59,3 +59,16 @@
 - 候選（未做）：其他全城批次（標線約 2 萬三角形）也可用 cull.js；靜態物件 matrixAutoUpdate；建築材質群組 6→2（每次只省 4 draws，建築才 4k 三角形）。手機實機確認瓶頸後再決定。
 - 凍結範圍的坑（2026-12-09）：車在 range + 30 外凍結、行人在 range + 40 外凍結，但範圍外的車會被後車叫醒。被叫醒的車讓行人時，行人可能還凍結著，車就一直等（junctionJams 卡 43 秒）。現在車讓行人時設 p.wake，peds.js 照樣讓它走。新增凍結或分批更新的邏輯時，要確認「等的一方」與「被等的一方」不會一個動一個不動。
 - 車流遠近模型（traffic.js setLod）：LOD_D 65 m，從公車中心量，回切時多 5 m 緩衝。遠版用 `userData.far` 幾何（輪子 8 段、沒有方向盤、雨刷用直角），機車遠版維持直角方塊（使用者決定：機車遠版不改，改拉遠切換距離）。比較 LOD 時，bench A/B 的車流狀態可能不同，請在同一畫面計數主畫面＋鏡子的三角形。
+
+## #22 效能審查（2026-12-12，基準 20ed777，worktree 在暫存區 opencode/base22，埠 8775）
+- 範圍與原始審查文件：GitHub #22 附件 issue-22-performance-review.md（四項正文＋使用者補充：綠燈末段預判停等、左轉專用道旁中間車道只直行）。
+- 後照鏡：使用者決定維持原排程（左右 24、圓 12 Hz @60 FPS），不做 30/30/20 A/B，測試用 `?mirrorHz` 已移除。之後若要再談鏡面更新率，先問使用者。
+- 「其他」拆分：`?performance=detail` 的 JSON 每秒 `cpuPartsMsPerFrame`（busRulesService、vehiclesIncludingVisuals、pedestriansIncludingVisuals、hudMap、audio、lights、cameraLayout、worldMatrix）與 steps／farBatches／simMsPerStep。只在詳細模式量（perf.measuring）。
+- 車流：roadnet.clearanceWindow 給目前時窗到下一衝突時相的秒數；traffic.windowTooShort 用車種加速度、速度上限、進口到出口的軌跡長度（approachLength，每條軌跡量一次、重用物件）估算，來不及就在停止線前停（c.windowHold，STATS.windowHolds 計次）。禮讓逾時（6／12／90 秒硬闖）取消；綠燈禮讓連續 45 秒視為死結，不算 waiting，交給 unjam（STATS.deadHolds）。exitBlocked 也看玩家公車與他車實際朝向；待轉格位 slotTaken 改為只看 occ，離開／清除／重置都 releaseSlot。
+- 左轉專用道旁中間車道一律只直行（laneAllows 移除雙左轉分支，dualLeft 依實際車道用途算，目前全城為 false）；汽車左彎待轉區固定只在民權路 25→41（原本靠 dualLeft 排除，不寫死會在其他進口自動長出來）。三線道出站到左轉要跨兩條線：markings.snapStops 每跨一條預留 25 m，tests/routes.js audit 上限改為三線道 2 條；第 1、2 關國小、公園、大學城、海濱公園、體育館站位因此移動（levels.js）。
+- 量測（桌面無頭，自動化，非實機）：traffic-run 900 秒三種子（1614／7／41）新版 crashes 23／17／20、removed 121／92／105；基準 22／18／17、131／99／125（初態雜湊 1614、41 兩版不同，只能看趨勢）。junctionJams 同分頁連跑三次：基準 75–80 秒（超過 40 秒門檻），新版 25–34 秒。cpu 模式兩輪交錯（ms 平均）：靜止新 4.08／3.28、舊 2.64／3.31；移動新 4.84／5.83、舊 5.45／5.88；GC 新 146／166、舊 87／135 ms，雜訊大，未下結論。
+- 靜態矩陣（已做）：world.js freezeStatic 在 loadLevel 尾端凍結不動分類（matrixWorldAutoUpdate=false，走訪直接跳過子樹），scene 根節點必須 matrixAutoUpdate=false，否則 r160 每格把根標成要更新、強制走全樹，凍結無效。車輛根節點只在 traffic.syncMesh 呼叫 updateMatrix＋updateMatrixWorld(true)。之後若要搬動凍結物件（或在凍結父節點下加子物件，例如 cull.js 相機複本），得自己 updateMatrixWorld(true)。`?nofreeze` 回到每格全算。量測：updateMatrixWorld 300→22 μs；detail worldMatrix 1.7～7.3→0.15～0.7 ms。驗證法：所有節點 compose(位置,旋轉,縮放) 乘父世界矩陣，和 matrixWorld 比（零差）。
+- 行人外觀（已做）：updatePeds 只設 p.vis，view.js render 開頭 syncPeds 寫一次 instanceMatrix（detail 分項 `pedestrianVisuals`）。全部 150 人重寫約 0.35 ms（桌機）。
+- cull.js 子網格共用 master 的 boundingSphere：Three.js 用 InstancedMesh 包圍球中心排序透明物件，子網格自己的球是建立當下的部分實例，倒數字面跟其他透明物件先後會變（cull 測試偶發後照鏡 6 像素差，跟號誌時相有關，所以以前有時 0 差）。
+- 號誌／標線繪製稽核（2026-12-12，桌機自動化，隱藏該分類比整格 render＋readPixels 同步時間，含 GPU）：L4 駕駛座每格（主畫面＋輪拍一面鏡）號誌 54 draws、15.4 萬三角形（全場約 72 萬的 21%），隱藏省約 1.5 ms／11.6 ms；L2 省 1.4 ms；L4 車外約 0.7 ms。標線 8 draws、6.3 萬三角形，省 0～0.4 ms（已是 2 個實例批次＋1 個圖集網格，不用動）。號誌三角形來源（全城一份）：行人號誌外殼圓角盒 166×300、遮陽罩 332×156、車用燈頭圓角盒 97×300、帽簷 656×40、燈框 656×28、燈 408×28；行人號誌兩項占一半以上。37 個 master 裡 24 個是倒數／行人秒數／小人字面（8 組時相各 3 個材質，每個 8～36 個實例），各一個 draw。方案 A 遠距 LOD（約 60 m 外外殼／罩子改 12 三角形方盒，估號誌三角形 −60～70%，屬畫質取捨要先同意）未做。B 已做：字面 3 個網格＋WebGL2 貼圖陣列（world.js LayerTex／layerMat，cellLayer 屬性；不可用拼接大圖集，mipmap 與邊緣取樣會讓遠處字面不同）。站牌已合併：候車亭、站牌板（LayerTex 每站一層）、停靠區標線各一網格，玻璃與候車人每站保留（玻璃透明要依距離排序）。
+- 未做：手機 60 秒與 30 分長測。。

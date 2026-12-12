@@ -71,7 +71,7 @@ function openBrowser(tries) {
     if (tries < 20) setTimeout(() => openBrowser(tries + 1), 250);
     else console.log('  連不上 ' + url + '，沒有開啟瀏覽器。請檢查防火牆或防毒軟體是否擋住。');
   };
-  const req = http.get({ host: '127.0.0.1', port: HTTP_PORT, path: '/', timeout: 2000 }, (res) => {
+  const req = http.get({ host: 'localhost', port: HTTP_PORT, path: '/', timeout: 2000 }, (res) => {
     res.resume();
     if (res.statusCode !== 200) return retry();
     exec(process.platform === 'win32' ? 'start "" "' + url + '"' : (process.platform === 'darwin' ? 'open' : 'xdg-open') + ' "' + url + '"');

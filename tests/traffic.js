@@ -2,10 +2,7 @@
 import { resetTraffic, resetPedIndex, updateCars } from '../js/traffic.js';
 import { resetPeds } from '../js/peds.js';
 import { placeBusAt } from '../js/state.js';
-
-function seeded(seed) {
-  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-}
+import { seeded } from './helpers.js';
 
 const patterns = [[4], [3], [2], [1], [1, 3, 2]];
 

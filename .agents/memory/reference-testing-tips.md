@@ -2,7 +2,7 @@
 
 ## 啟動與關閉
 - 先看 8765 埠有沒有被占用。被使用者自己開的 `start.bat` 占用時直接用它測，測完不要關。
-- 若首頁尚未可連線且埠未被占用，背景執行 `node server.js`。用已掛載的 Playwright 列出 Chrome 分頁，再開 `http://127.0.0.1:8765/`。伺服器啟動後若首次連線失敗，等就緒再重試。測完關掉自己啟動的伺服器和自己開的分頁。2026-12-04 已驗證 Chrome 可連線、關卡選單正常顯示。
+- 若首頁尚未可連線且埠未被占用，背景執行 `node server.js`。用已掛載的 Playwright 列出 Chrome 分頁，再開 `http://localhost:8765/`。伺服器啟動後若首次連線失敗，等就緒再重試。測完關掉自己啟動的伺服器和自己開的分頁。2026-12-04 已驗證 Chrome 可連線、關卡選單正常顯示。
 - Playwright MCP 使用使用者層級設定。Codex 與 Claude Code 的自動命名輸出分別在 `%LOCALAPPDATA%/PlaywrightMCP/codex` 與 `%LOCALAPPDATA%/PlaywrightMCP/claude`。修改 MCP 設定後需重新啟動對應工作階段。
 - 瀏覽器分頁被 45 秒逾時卡住後狀態會怪（結果一直是舊的），開新分頁再測。
 - Playwright 回報「Browser is already in use」（Chrome 被別的工作階段占用）時，可改用 Node 22 內建的 WebSocket 走 CDP：自己以 `--headless=new --remote-debugging-port --user-data-dir=<暫存資料夾>` 開一個 Chrome，`Runtime.evaluate` 執行測試、`Page.captureScreenshot` 截圖。腳本放工作階段暫存區，不提交。
@@ -38,7 +38,7 @@
 - **改完場地的檢查清單**：①載入頁面後 `(await import('./js/school.js')).ISSUES` 要是空陣列（`park`／`alley` 等是線碰到安全島；草地已不畫，`LAYOUT.checkGreen()` 用不到）②真 FSD 整條跑完 100 分、`school.log` 沒有扣分 ③重畫俯視圖 ④用駕駛座畫面對照該項資料夾的照片。
 - **俯視圖畫法**（2026-12-07 起成品是 `images/driving-school.png`：同樣畫法，上方留 70 px 寫標題，編號畫在 `school.js` 的 `SIGNS`（項目立牌位置，順序同畫面編號），場地上只畫白底深藍圈的編號（①～⑪），圖下方另列「編號＋項目名稱」兩排（使用者要求）；只有柏油用同色 1.2 px 描邊填補接縫。黃黑分隔島、黑管與白黃標線只填色，跳過垂直面投影成的零面積三角形；否則黃塊會被黑色邊線蓋住，平交道黃條與行人穿越道會變粗。用 2 倍解析度繪製再縮回成品尺寸。用 browser_evaluate 的 filename 把 dataURL 存成檔案再用 node 解碼）：用 `LAYOUT.lists`（平面三角形陣列 x,y,z）在頁面畫 canvas（z 往右、x 往上，寬 2100、高約 580，`BOUND` 四邊各留 6 公尺灰色；寬 1049 時黑管旁黃線會糊掉），轉 base64 POST 給臨時 node 小伺服器（收完自己結束）寫到 `.agents/memory/images/driving-school/俯視圖/topdown-current.jpg`；不要複製截圖暫存檔（會複製到舊的）。顏色用實際材質色（場外 8a857a、場地草地 6f9d5b、柏油 3b3e44、白線 e2e2e2、黃線 f2c200、黑管 050506）。**三個坑**：①先 `await __sim.startLevel(0)` 讓場地建好再讀 `LAYOUT.lists`（只 import 模組時 `GREEN` 還沒清掉，會多畫遊戲裡不畫的草地帶）；②`GREEN` 不要畫；③合併同色三角形前先統一投影繞向，再以 nonzero 填色；相反繞向會互相抵消。要求見 feedback-user-preferences.md。
 - **衛星疊圖的坑**：疊圖工具每次頁面重新載入後對位會歸零，畫之前一定要先套「整張轉 +2.6 度」（以遊戲座標 (20, 0) 為軸，見 reference-driving-school-map.md）；忘了的話北端會偏好幾公尺（2026-12-01 踩過，使用者問「對照圖怎麼突然差這麼多」）。
-- **檔案換行**：這台電腦 core.autocrlf=true，checkout、stash／stash pop 會把工作區的檔案寫成 CRLF（版本庫裡還是 LF），用 node 字串比對改檔會對不上，也違反「除了 start.bat 都用 LF」。遇到就把 git 追蹤的文字檔（start.bat 以外）轉回 LF。Edit 工具不受影響。要比較改前改後的效能，量「看得見的網格數」比較穩（繪製次數會隨鏡頭、車流、輪到哪面後照鏡變動）。
+- **檔案換行**：這台電腦 core.autocrlf=true，checkout、stash／stash pop 會把工作區的檔案寫成 CRLF（版本庫裡還是 LF），用 node 字串比對改檔會對不上，也違反「除了 start.bat 都用 LF」。遇到就把 git 追蹤的文字檔（start.bat 以外）轉回 LF。轉完 git status 會把內容沒變的檔也列成 M（使用者的 Git 介面顯示「僅有換行字元差異」，2026-12-12 一次 88 個），`update-index --refresh` 清不掉；對 `git diff --name-only` 以外的那些檔 `git add`（內容跟 HEAD 一樣，不會出現在待提交清單）就乾淨了。Edit 工具不受影響。要比較改前改後的效能，量「看得見的網格數」比較穩（繪製次數會隨鏡頭、車流、輪到哪面後照鏡變動）。
 - 載入時間：先下載約 20 個 JS（含 1.2 MB 的 three.js）再執行，電腦約 0.7 秒、手機會慢好幾倍；`performance.mark('app-ready')` 方便量。
 
 ## 改檔的陷阱（都真的踩過）
@@ -93,7 +93,7 @@
   - `bench --cpu=1,4 [--scenes=L4] [--runs=2]`：各 CPU 放慢倍數各跑一次，結果帶 cpuRate 與 cpuBenchMs（該倍數下的 CPU 基準）。
   - `calibrate <手機基準 ms>`：手機先開 `https://<電腦 IP>:8766/tests/cpu-bench.html` 按「開始」得到基準 ms（`tests/cpu-bench.js`，3 千萬次 `Math.sqrt` 累加、取最快一次）；腳本在電腦跑同一段，二分找出讓電腦基準接近手機（±10%）的放慢倍數，再用 1 倍與該倍數各跑一次 L4。
   - 以前的 `draws`（繪製來源清單）改用 `bench --mode=detail` 的 categories；改模型比 draws 時加 `--isolate`（three.js generateUUID 另用一組亂數，車流才相同；每次取亂數看呼叫堆疊，CPU 計時會大幅變慢，不能拿來比 CPU）。
-  - 共用選項：`--url=`（預設 http://127.0.0.1:8765/）、`--port=`（預設 9441）、`--chrome=`（或環境變數 CHROME）。
+  - 共用選項：`--url=`（預設 http://localhost:8765/）、`--port=`（預設 9441）、`--chrome=`（或環境變數 CHROME）。
 - 為什麼倍數要校準、不能寫死：每台電腦 CPU 不同；而且放慢是週期性暫停執行緒，倍數與實際變慢的比例不是線性（2026-12-07 實測：倍數 1.5 時基準慢了 7 倍、倍數 4 時慢 5.6 倍），所以用二分逼近。這台電腦不放慢時基準本身就會在 45～94 ms 間跳（筆電省電、背景工作），校準出的倍數只當大概值。
 - 不能用「模擬」分段校準：每格的模擬只有 1～2 ms，比暫停的週期短，放慢後幾乎量不出變化。
 - 限制：
@@ -119,3 +119,7 @@
   - perf 第 4 關不放慢（#11 改前／改後各兩次平均）：每格中位數 19.6／17.3 ms、P95 30.2／23.6、P99 42.8／28.6，模擬 3.3／2.8、鏡子 7.9／6.9、主畫面 9.1／7.9 ms。
   - 這台放慢 4 倍每格中位數 224～266 ms，遠比手機實測（工作 29～40 ms）慢，倍數 4 太重，不代表手機；要接近手機得用手機 cpu-bench 跑 calibrate。這台只做同一時段改前改後的相對比較。
 - 2026-12-07 手機參考（改號誌燈與公車合併之前，第 4 關）：FPS 20～30、工作 29～40 ms、模擬 1～5、鏡子 13～18（倒車 24）、主畫面 15～20、其他 0.4 ms。手機的 CPU 基準還沒量。
+- 瀏覽器回歸共用小工具在 `tests/helpers.js`（seeded 固定種子亂數、tick）。city 建築每次載入都是亂數，`routes.legs` 測試駕駛轉角會切到人行道，碰到路角剛好生成較大的樓就會撞建築（2026-12-12 L3 第 5→6 段），換分頁重載就不同；判斷回歸要在同一份城市下比，或重載幾次。`startLevel` 不重設 `app.time`，號誌相位會跟前面跑過的測試有關。
+- `perf-diagnostics.cjs` 在這台電腦偶爾連不上 CDP（connect EADDRINUSE，系統 TIME_WAIT 兩萬多個，多是其他程式的 443／53），openGame 已加重試；仍失敗就換 `--port`。
+- **一律用 `http://localhost:8765/`，不用 127.0.0.1**（2026-12-12 使用者）：本機其他程式常把 IPv4 臨時連接埠用光（ERR_ADDRESS_IN_USE、EADDRINUSE），localhost 會先走 IPv6 ::1，連接埠另外計算。IPv6 也被用光時一樣會失敗，等一下再試。IndexedDB、localStorage 依網址分開。
+- **逐像素前後比對**：Math.random 要在初始化腳本固定種子，且要攔截 lib/three.module.min.js 把 `4294967295*Math.random()`（uuid）換成另一個亂數來源，否則改動增減 three 物件數就讓城市、行人、車流的亂數序列偏移；主迴圈的 rAF（函式名 frame）攔住，自己呼叫 updateLights／render，光柱透明度固定。

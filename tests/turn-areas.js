@@ -12,8 +12,8 @@ import { HALVES, laneCenter, junctionPath, lwaitPos } from '../js/roadnet.js';
 import { scene, lightFor } from '../js/world.js';
 import { dims, angDiff } from '../js/config.js';
 import { resetBusContacts } from '../js/bus.js';
+import { tick, seeded } from './helpers.js';
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
 const H = () => HALVES.find((h) => h.lwait);
 // 把時間調到這個進口直行綠燈剛亮
 function toGreen(sim, h, lead = 0) {
@@ -129,7 +129,7 @@ export async function lwaitAll() {
 
 export async function boxRun(seconds = 240, seed = 11, frames = 1) {
   const sim = window.__sim, orig = Math.random;
-  let s = seed; Math.random = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
+  Math.random = seeded(seed);
   try {
     await sim.startLevel(3);
     Object.assign(sim.bus, { v: 0, hand: true });

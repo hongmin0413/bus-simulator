@@ -67,7 +67,12 @@ export class CullGroup {
         c.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         c.frustumCulled = false; c.count = 0; c.visible = false; c.layers.set(cams.get(cam));
         c.renderOrder = mesh.renderOrder; c.userData.cullCopy = true;
+        // 透明物件的繪製先後依 InstancedMesh 包圍球中心的深度排序。子網格自己的包圍球只在第一次算（當時的部分實例），
+        // 跟 master（全部實例）不同，倒數字面和其他透明物件的先後就會跟全部提交不一樣（#22 cull 測試抓到後照鏡 6 個像素）。共用 master 的包圍球
+        if (!mesh.boundingSphere) mesh.computeBoundingSphere();
+        c.boundingSphere = mesh.boundingSphere;
         mesh.add(c);
+        c.updateMatrixWorld(true);   // 父網格可能已凍結（world.js freezeStatic），每格的全場景更新不會走到這裡
         v.copies.push(c); v.matVer.push(-1); v.colVer.push(-1); v.count.push(-1);
       }
       this.views.set(cam, v);

@@ -7,8 +7,8 @@ import { placeBusAt } from '../js/state.js';
 import { HALVES, turnOf, laneCenter, junctionPath } from '../js/roadnet.js';
 import { scene } from '../js/world.js';
 import { dims } from '../js/config.js';
+import { tick } from './helpers.js';
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
 // 兩個有向矩形（中心、航向、半長、半寬）的最近距離：取各自邊上取樣點對另一個矩形的距離（重疊回傳負值）
 function boxGap(a, b) {
   const local = (r, x, z) => { const dx = x - r.x, dz = z - r.z, fx = Math.sin(r.h), fz = Math.cos(r.h); return [dx * fx + dz * fz, dx * fz - dz * fx]; };

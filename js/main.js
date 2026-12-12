@@ -2,7 +2,7 @@
 import { $, DEPOT, dims } from './config.js';
 import * as net from './roadnet.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
-import { renderer, scene, updateLights, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
+import { renderer, scene, updateLights, beam, stops, route, buildRoute, setCityVisible, setRouteLines, freezeStatic } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
 import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
@@ -80,6 +80,7 @@ function loadLevel(n, background = false) {
   setGear('N');
   syncBusMesh();
   resetHud();
+  freezeStatic();   // 新建的靜態物件（第一次載入的城市、站牌、行人）只算一次矩陣
   invalidateMirrors();
 }
 
@@ -344,15 +345,20 @@ function tick(dt) {
 }
 // 遠處車流合併最多三步。近車、行人與公車在每次碰撞查詢前都已完成上一步。
 function simulateSteps(count, stopAtResult) {
+  const detail = perf?.measuring;
   for (let i = 0; i < count;) {
     const batch = Math.min(3, count - i);
     for (let j = 1; j <= batch; j++) {
+      let t = detail ? performance.now() : 0;
       tick(SIM_STEP);
+      if (detail) t = perf.mark('busRulesService', t);
       const stop = stopAtResult && (game.lapDone || game.failPop);
       if (!app.school) {
         const farDt = j === batch || stop ? j * SIM_STEP : 0;
         updateCars(SIM_STEP, farDt, j === 1);
+        if (detail) t = perf.mark('vehiclesIncludingVisuals', t);
         updatePeds(SIM_STEP, farDt, j === 1);
+        if (detail) perf.mark('pedestriansIncludingVisuals', t);
       }
       i++;
       if (stop) return i;
@@ -367,7 +373,12 @@ function advanceFrame(elapsed) {
   simTime = Math.min(want, MAX_STEPS * SIM_STEP);
   if (perf && want > simTime) perf.simDropped((want - simTime) * 1000);   // 一格最多補 6 步，超過的模擬時間丟掉（遊戲變慢）
   const steps = Math.floor((simTime + 1e-9) / SIM_STEP);
-  simTime = Math.max(0, simTime - simulateSteps(steps, true) * SIM_STEP);
+  const advanced = simulateSteps(steps, true);
+  if (perf) {
+    perf.sec.steps += advanced;
+    if (!app.school) perf.sec.farBatches += Math.ceil(advanced / 3);
+  }
+  simTime = Math.max(0, simTime - advanced * SIM_STEP);
   perf?.backlog(simTime * 1000);
 }
 
@@ -423,13 +434,18 @@ function frame(now) {
       advanceFrame(elapsed);
       if (perf) simMs = performance.now() - t;
     }
+    let t = perf?.measuring ? performance.now() : 0;
     updateHud();
+    if (perf?.measuring) t = perf.mark('hudMap', t);
     updateAudio(dt);
+    if (perf?.measuring) perf.mark('audio', t);
     if (game.lapDone) { game.lapDone = false; showResult(); }
     else if (game.failPop) { game.failPop = false; if (!school.done) showResult(true); }
   }
   if (idle) simTime = 0;
+  const lightsStart = perf?.measuring ? performance.now() : 0;
   updateLights();
+  if (perf?.measuring) perf.mark('lights', lightsStart);
   beam.material.opacity = 0.16 + 0.08 * Math.sin(now / 300);
   render(dt);
   perf?.frameEnd(performance.now() - workStart, simMs, renderTime.mirrors, renderTime.main);

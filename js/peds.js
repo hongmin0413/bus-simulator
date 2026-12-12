@@ -140,6 +140,7 @@ export function resetPeds(count, rng = 220) {
   for (const m of [torsoM, headM, hairM, legM, armM]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
   resetPedIndex();
   updatePeds(0);
+  syncPeds();
   pedCells();
 }
 
@@ -182,6 +183,16 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
     if (p.walking && !halt) p.ph += dt * p.speed * 4.6;   // 步伐：走得越快擺得越快
     place(p);
     movePedIndex(p, oldX, oldZ);
+    p.vis = true;   // 外觀（instanceMatrix）等畫面更新前由 syncPeds 寫一次
+  });
+}
+// #22：外觀移出固定步長。一格最多補 6 步，以前每步都把移動中的人六個部位重寫一次、標記上傳；
+// 現在只在繪製前寫最後狀態，結果與每步都寫相同（最後一步的值勝出）。view.js render 開頭呼叫
+export function syncPeds() {
+  let dirty = false;
+  peds.forEach((p, k) => {
+    if (!p.vis) return;
+    p.vis = false; dirty = true;
     const y = Math.abs(p.s) > p.half ? 0.2 : 0;   // 站在人行道上時高一階
     warp(p.x, p.z, tmp);
     // 面向：往前走的方向（站著等的人面向要走去的那一側）；轉成世界座標的朝向
@@ -197,6 +208,6 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
       q = at(e * 0.11, 0.66, 0); set(legM, idx, q[0], q[1], q[2], e * sw, ry);       // 兩條腿反向擺
       q = at(e * 0.3, 1.27, 0); set(armM, idx, q[0], q[1], q[2], -e * sw * 0.9, ry);   // 手跟對側的腳一起擺
     }
-    for (const m of [torsoM, headM, hairM, eyeM, legM, armM]) m.instanceMatrix.needsUpdate = true;
   });
+  if (dirty) for (const m of [torsoM, headM, hairM, eyeM, legM, armM]) m.instanceMatrix.needsUpdate = true;
 }

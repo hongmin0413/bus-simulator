@@ -34,7 +34,7 @@
 - 所有 md 檔（含 AGENTS.md、memory/）不可寫入機密資訊（帳號、密碼、token、API key、憑證內容、電腦的實際 IP 等）。寫入前與修改後都要檢查。
 
 ## 測試
-- 測試前先確認 `http://127.0.0.1:8765/` 是否已可連線。需要啟動時，在背景執行 `node server.js`。用已掛載的 Playwright 呼叫 `browser_tabs`（`action: "list"`）確認 Chrome 可控，再用 `browser_navigate` 開啟該網址。測試時不用截圖（要確認版面時才截）。**測完要把自己開的背景伺服器關掉；使用者自己開的（埠已被占用、或網頁已經連得上）不要關，除非改了 `server.js` 或 `start.bat` 一定要重啟，才先說一聲再重啟。**
+- 測試前先確認 `http://localhost:8765/` 是否已可連線。需要啟動時，在背景執行 `node server.js`。用已掛載的 Playwright 呼叫 `browser_tabs`（`action: "list"`）確認 Chrome 可控，再用 `browser_navigate` 開啟該網址。測試時不用截圖（要確認版面時才截）。**測完要把自己開的背景伺服器關掉；使用者自己開的（埠已被占用、或網頁已經連得上）不要關，除非改了 `server.js` 或 `start.bat` 一定要重啟，才先說一聲再重啟。**
 - 自動化的分頁畫面更新率很低（約每秒 1 格），不能靠真實時間測行駛。改用主控台的 `__sim.step(n)` 同步推進模擬，細節見 `.agents/memory/reference-testing-tips.md`。
 - 觸控手感、旋轉手機轉向、聲音只能由使用者在手機上實測，回報時要明講哪些沒測到。
 

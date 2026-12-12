@@ -427,3 +427,21 @@
 - 依使用者要求整理 #23 成單一提交，連同先前只改提交訊息的 #21，以 --force-with-lease 更新 issue-11-city-roads 遠端分支。暫存效能基準資料夾留在本機。
 - 依駕駛訓練手冊修正兩款大客車的握盤動畫。小轉跟隨輪緣，大轉雙手交替推拉換握，快速反打時保留手掌滑握與換握的速度上限。修正掌心朝向及袖口接點。Chrome 844×390 檢查左右各三圈、回正、反打、排檔、方向燈恢復握盤及切關。以 03ccd87 為基準，獨立量測駕駛動畫，固定 160 格三角波轉向輸入，每批 1,600 格，前後各交錯取 16 批。每次動畫 CPU 中位時間約市區車 50.5→48.3 μs、教練車 54.6→48.9 μs。單獨渲染駕駛艙各為 24 次／7,244 三角形、33 次／8,504 三角形，前後一致。手機橫向的整格效能、GPU、GC、長時間穩定性、觸控與轉向手感、聲音待實機驗證，後續改成交叉換手。
 - 依使用者指定，兩款車改成交叉換手。Chrome 844×390 檢查交叉及分開姿勢，驗證左右各三圈、回正、換手途中停下、反打、排檔、方向燈及切關。各段慢轉中每格至少有一手隨輪緣等角速度移動。以本機暫存目錄的 `bus-simulator-steering-push-pull-20261211-r3d264y.js` 為前版基準，將相對匯入改成當前遊戲網址的絕對匯入，即可在同頁載入兩版模型。以相同 160 格三角波轉向、每批 1,600 格交錯比對，暖機 6 批並取 16 批。兩款車駕駛艙皆維持 33 次繪製、8,504 個三角形，每次動畫 CPU 中位時間市區車 40.4→46.0 μs、教練車 36.1→41.4 μs。手機橫向的整格效能、GPU、GC、長時間穩定性、觸控手感、手機旋轉轉向與聲音仍待實機驗證。依使用者要求併入最新的 #23 提交，更新提交說明，並以 --force-with-lease 推送 issue-11-city-roads。
+
+## 2026-12-12
+- 接手 Codex 在 issue-22-performance-review 未完成的 #22（依 GitHub #22 附件審查文件）。Codex 已做：`?performance=detail` 的 CPU 分項、號誌末段預判停等、左轉專用道旁中間車道改只直行（11 個進口，箭頭、判定、NPC 選道共用 laneAllows）、出口阻塞含公車、待轉格位釋放、取消禮讓逾時、車輛子物件關閉 matrixAutoUpdate、測試用鏡面 30/30/20 參數；沒寫工作日誌也沒更新文件，並給 9 個檔加了結尾換行（已拿掉）。
+- 補：綠燈禮讓連續 45 秒視為死結交給 unjam（STATS.deadHolds），STATS.windowHolds 記末段預判次數；approachLength 重用物件。tests/routes.js audit 三線道允許跨兩條（體育館→n31 虛線 54 m）。perf-diagnostics.cjs：traffic-run 公車每 60 秒換到號誌路口旁（原本只有總站附近約 9 台車在動，300 秒後數字就不變）；`tests/frame-benchmark.cjs` 併入成 `cpu` 模式；CDP 連線加重試。新增 tests/helpers.js 收 seeded／tick，五個瀏覽器測試改用。README 補測試總表，tests/performance.md 補分項、cpu、traffic-run。
+- 使用者決定後照鏡先不調整、不做 A/B，維持原排程，`?mirrorHz` 與對應測試移除。
+- 工作區所有文字檔原本是 CRLF（autocrlf），轉回 LF 後內容沒變的 71 個檔用 git add 清掉狀態（使用者 Git 介面顯示 88 個僅換行差異）。
+- 測試：junctions、city-roads、perf-stats 45／45；瀏覽器 traffic.all（三輪，junctionJams 23.5～37 秒）、right-of-way.all、turn-areas.all、routes audit 全過、legs 三關（L3 5→6 撞建築為亂數城市＋測試駕駛切彎，重載後通過；其餘扣分與基準相同）、rendering.run、cull.run 144 組零差、perf-diagnostics check 全部通過。量測數字見 reference-traffic-performance.md #22。
+- 使用者確認出站左轉跨兩條車道只要空間夠：原站位下公園 32 m、海濱公園 28 m 虛線不夠（legs 實跑壓雙白線 ×4），Codex 移站必要；新站位 audit 最緊醫院 51 m、體育館 54 m，三關 legs 無壓雙白線。
+- 效能：「其他」幾乎全是 worldMatrix（每格走訪約 3700 節點）。world.js 新增 freezeStatic（main.js loadLevel 尾端呼叫）：地面、分隔島、建築、植栽、總站、標線、號誌、站牌、行人、總站公車算好一次世界矩陣後 matrixWorldAutoUpdate=false；scene 根節點 matrixAutoUpdate=false（不然每格強制走全樹）；車輛根節點只在 syncMesh 更新矩陣；cull.js 新建的相機複本建立時補算。光柱、公車、駕訓班照舊。`?nofreeze` 恢復舊做法供 A/B。純量 updateMatrixWorld 300→22 μs；遊戲內 detail 同輪交錯 worldMatrix 1.7～7.3→0.15～0.7 ms、「其他」2.85～4.65→0.6～1.31 ms（桌機負載高、自動化）。五次切關約 1.2 萬節點世界矩陣零差；traffic.all、cull、rendering、right-of-way（38/38）、turn-areas、junctions、city-roads、perf-stats、perf-diagnostics check（第二次才連上）通過。
+- 未做／待驗（前一段）：js 其他檔整併（markings／road-markings、perf 五檔維持分工）、駕訓班 FSD 回歸、手機 60 秒與 30 分長測、觸控與聲音。未提交。
+- 行人外觀移出固定步長：peds.js updatePeds 只標記，view.js render 開頭 syncPeds 寫一次（detail 新分項 pedestrianVisuals）；走動中的人矩陣與位置比對一致。
+- 駕訓班 FSD 整條（pace 0）100 分、log 空、熄火 0、ISSUES 空。
+- cull 測試出現 1 組後照鏡 6 像素差，還原行人改動與 ?nofreeze 都一樣，追到號誌倒數字面（透明）排序：子網格包圍球過時，改共用 master 的包圍球後 144 組零差。
+- 號誌／標線繪製稽核完成（數字與方案見 reference-traffic-performance.md #22）；回歸：traffic.all、cull、rendering 通過。
+- 使用者選 B＋站牌合併：號誌倒數／行人秒數／小人 24 個網格併成 3 個（WebGL2 貼圖陣列，每實例 cellLayer 選層；秒數變時 texSubImage3D 只傳一層），不進 cull 群組。先試拼大圖集，遠處字面因 mipmap／邊緣取樣差幾十個像素，改貼圖陣列後最大 1～8 灰階。站牌：候車亭、站牌板（貼圖陣列，每站一層）、停靠區標線全城各併一個網格；玻璃（透明要逐站排序）與候車人（人數各自變）每站保留。同畫面完整繪製一次（主畫面＋全部鏡子）號誌 75～114→54～63、站牌 46～82→30～46 次（高中那個畫面站牌多在畫面外，10→16）。逐像素比對 29 張：站牌邊緣次像素差（頂點烘成世界座標的浮點捨入），最大 63、數百像素。回歸 traffic、cull 144 零差、rendering、right-of-way 38/38、駕訓班站牌全隱藏。CPU 前後比較使用者說不用測。
+- 本機其他程式把 IPv4 臨時連接埠用光（443／DNS 約 1.4 萬 TIME_WAIT），127.0.0.1 連不上時改用 http://localhost:8765/（走 IPv6 ::1）。逐像素工具要攔截 three 把 uuid 的 Math.random 換掉，不然物件數一變亂數序列就偏移。
+- 依使用者要求提交到 issue-22-performance-review（未推送）。
+- 使用者規定測試一律用 http://localhost:8765/：AGENTS.md、README、tests/performance.md、perf-diagnostics.cjs 預設網址與 CDP 端點、server.js 開瀏覽器前的連線檢查都改成 localhost（server.js 要重啟才生效）。

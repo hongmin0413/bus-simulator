@@ -5,6 +5,7 @@ import { rig, rigs } from './bus.js';
 import { bus, bg, eng, app, busCenter } from './state.js';
 import { perf } from './perf.js';
 import { cullFor } from './cull.js';
+import { syncPeds } from './peds.js';
 
 // ───────── 主鏡頭：0 = 駕駛座（左駕）, 1 = 車外（可拖曳繞著看、捏合縮放） ─────────
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tmpV = new THREE.Vector3();
@@ -171,6 +172,9 @@ export const renderTime = { mirrors: 0, main: 0 };
 // 所以每格只在第一次繪製前算一次，繪製期間關掉自動更新、畫完還原（測試自己呼叫 renderer.render 不受影響）。網址加 ?matrixeach 恢復每次都算（A/B 用）
 const MATRIX_EACH = new URLSearchParams(location.search).has('matrixeach');
 export function render(dt) {
+  let detailStart = perf?.measuring ? performance.now() : 0;
+  syncPeds();   // 行人外觀：模擬步只記哪些人動了，這裡寫一次矩陣
+  if (perf?.measuring) detailStart = perf.mark('pedestrianVisuals', detailStart);
   if (app.camMode !== lastCam) invalidateMirrors();
   updateCamera(dt);
   // 每格輪流拍一面，主畫面 60 Hz 時左右各 24 Hz，圓鏡 12 Hz。
@@ -182,7 +186,9 @@ export function render(dt) {
     layout();   // 畫面出現或消失後，貼圖的位置要重算
   }
   // 世界矩陣更新算在「其他」（不在鏡子、主畫面的提交時間裡）
+  if (perf?.measuring) detailStart = perf.mark('cameraLayout', detailStart);
   if (!MATRIX_EACH) { scene.updateMatrixWorld(); scene.matrixWorldAutoUpdate = false; }
+  if (perf?.measuring) perf.mark('worldMatrix', detailStart);
   let t0 = performance.now(), t1 = t0;
   try {
     if (app.running) {

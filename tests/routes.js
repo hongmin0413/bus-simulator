@@ -11,8 +11,8 @@ import { placeBusAt } from '../js/state.js';
 import { turnOf, laneAllows, laneCenter, junctionPath, solidLen, dualLeft } from '../js/roadnet.js';
 import { lightFor } from '../js/world.js';
 import { dims, STOP_LINE, BAY_L } from '../js/config.js';
+import { tick } from './helpers.js';
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
 const BUS_CHANGE = 25;   // 公車換一次車道大約要的距離（約 30 km/h、3 秒）
 // 半邊 h 上可以換道的白虛線範圍（跟 markings.js 一樣：起點停止線後、終點前 solid 公尺是雙白實線）
 export function dashRange(h) {
@@ -39,7 +39,8 @@ export function auditLevel(sim) {
       spans.push(Math.max(0, b - from));
     }
     const dash = spans.reduce((x, y) => x + y, 0);
-    const maxCross = hl.to.id === 12 ? 2 : 1;   // #23 中山路／南興大道中線直行，醫院站需預留兩次換道。
+    // #22：有左轉專用道時中間車道只准直行，三線道出站到左轉要跨兩條線；虛線長度仍須夠每次換道（markings.js 依跨幾條線預留）。
+    const maxCross = hl.type.n >= 3 ? 2 : 1;
     rows.push({ stop: k + 1, name: st.name, left: `n${hl.to.id}（${li - st.leg} 個路口後）`, lanes: H[st.leg].type.n + '→' + hl.type.n, leftLanes: allowed.join(','), cross, dash: +dash.toFixed(0), spans: spans.map((v) => v.toFixed(0)).join('+'), ok: cross <= maxCross && dash >= cross * BUS_CHANGE });
   }
   return rows;

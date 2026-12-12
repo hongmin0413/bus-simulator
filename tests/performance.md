@@ -9,7 +9,7 @@
 | `https://hongmin0413.github.io/bus-simulator/?performance` | 線上版，精簡顯示 |
 | `…/?performance=detail` | 一開始就打開詳細頁，並開啟「分類」統計（較耗效能，只在找問題時用） |
 
-本機測試時把網址換成 `http://127.0.0.1:8765/`（電腦）或伺服器列出的 HTTPS 網址（手機，埠 8766）。
+本機測試時把網址換成 `http://localhost:8765/`（電腦）或伺服器列出的 HTTPS 網址（手機，埠 8766）。
 
 ## 精簡畫面怎麼看
 
@@ -17,7 +17,7 @@
 
 1. **FPS｜影格 P95・P99**：每秒幾格，以及最近 600 格裡最慢的 5%、1% 那一格花了幾毫秒。FPS 看平均，P95／P99 看卡頓；60 FPS 時一格約 16.7 ms。
 2. **CPU 工作（最長）｜GPU**：一格裡 JavaScript 跟送出繪製指令花的時間；GPU 是顯示卡實際畫這一格的時間。兩者**不能相加**，它們是同時在跑的。
-3. **模擬・鏡子・主畫面・其他**：CPU 工作拆成四塊，看是哪一塊變重。
+3. **模擬・鏡子・主畫面・其他**：CPU 工作拆成四塊，看是哪一塊變重。「其他」是整格工作減去前三塊的剩餘，不是單獨量的；它包含 HUD／小地圖、音效、號誌、鏡頭與畫面配置、每格一次的全場景世界矩陣等。開 `?performance=detail` 時，JSON 每秒那筆的 `cpuPartsMsPerFrame` 會拆出公車與規則（`busRulesService`）、車流（`vehiclesIncludingVisuals`）、行人移動（`pedestriansIncludingVisuals`，名稱沿用；行人外觀矩陣已移到繪製前的 `pedestrianVisuals`）、`hudMap`、`audio`、`lights`、`pedestrianVisuals`、`cameraLayout`、`worldMatrix`（每格平均 ms；前三項屬「模擬」，其餘屬「其他」）；另有 `steps`（這一秒實際跑幾個 1/60 秒物理步）、`farBatches`、`simMsPerSecond`、`simMsPerStep`。FPS 低時每格要補好幾步，比模擬成本要看每步或每秒，不要只看每格。
 4. **Draws／三角形**：每格總共送出幾次繪製、畫了多少三角形（含所有後照鏡）。數字越大，手機越吃力。
 5. **GPU 主・左・右・圓・倒車**：每個鏡頭各自在顯示卡上花的時間。顯示 `N/A` 表示這台裝置不支援 GPU 計時，`—` 表示那個鏡頭目前沒在畫。
 6. **鏡面 Hz**：各後照鏡、倒車螢幕每秒更新幾次（鏡子輪流更新，不會每格都畫）。
@@ -68,6 +68,7 @@
 
 - `?nocull`：號誌與行人不依鏡頭裁切，全部送出繪製（改善前的做法）。
 - `?matrixeach`：每次繪製都重新計算世界矩陣（改善前的做法）。
+- `?nofreeze`：不動的物件（地面、建築、號誌、標線、站牌、行人網格）與車輛根節點照舊每格重組矩陣（#22 改善前的做法）。
 
 例如 `?performance&nocull` 跟 `?performance` 在同一支手機、同一段路各記錄一次，就能看出裁切省了多少。
 
@@ -85,5 +86,7 @@
   - `--isolate`：three.js 建物件用另一組亂數，改模型前後車流照樣相同，比較繪製次數用（會拖慢 CPU 計時，不要拿來比 CPU）
 - `node tests/perf-diagnostics.cjs calibrate <手機的基準 ms>`：手機先開 `tests/cpu-bench.html` 按「開始」得到一個數字，電腦用它找出要放慢幾倍才接近這支手機，之後 `bench --cpu=1,<倍數>` 比較改前改後。
 - `node tests/perf-diagnostics.cjs overhead`：比較未開／精簡／詳細三種模式的診斷本身成本。
+- `node tests/perf-diagnostics.cjs cpu`：CPU-only（原 `tests/frame-benchmark.cjs`）。正式遊戲迴圈但跳過 WebGL 繪製，第 4 關靜止與移動各 1000 格的每格 CPU 平均與 P50／P95／P99、車流初態雜湊（兩個版本雜湊相同才可比）、量測期間 GC 次數與耗時、切關 5 輪後的 JS 堆積與幾何／貼圖數。比較兩個 git 版本時，舊版另開 worktree 與另一埠的 `server.js`，加 `--url=` 交錯跑。
+- `node tests/perf-diagnostics.cjs traffic-run --seeds=1614,7,41,77,2026 --seconds=1800`：車流長跑，不繪製。第 4 關每個種子用固定步長推進指定的模擬秒數，公車每 60 秒換到下一個號誌路口旁（不然只有總站附近幾台車在動）；每 300 秒輸出各車種台數、啟用數與累計 `blocks`（被擋的步數）、`crashes`（互卡擦撞）、`removed`（清除）、`retries`／`failures`／`pending`（補車）、`windowHolds`（預判綠燈剩餘時間不夠而在停止線前停等的次數）、`deadHolds`（路口禮讓連續 45 秒以上、改交給清除機制的次數）。改前改後要用相同種子比較。
 
 自動化測試的影格間隔與鏡面 Hz 是模擬時鐘算的，只有 CPU、GPU、draws、三角形是真實量到的。CPU 放慢只影響 JavaScript，繪製在另一個 GPU 程序不受影響；發熱降頻也模擬不出來，所以電腦上只能比改前改後的比例。

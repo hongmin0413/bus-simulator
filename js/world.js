@@ -13,6 +13,10 @@ export { THREE };
 export const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 export const scene = new THREE.Scene();
+// #22：不動的物件只算一次世界矩陣（見 freezeStatic）。網址加 ?nofreeze 恢復每格都算（A/B 用）
+export const FREEZE = !(typeof location !== 'undefined' && new URLSearchParams(location.search).has('nofreeze'));
+// 場景根節點不會動。保持自動更新的話，每次 updateMatrixWorld 都會把自己標成要更新，強制走訪所有子樹，freezeStatic 的跳過就沒效
+if (FREEZE) scene.matrixAutoUpdate = false;
 scene.background = new THREE.Color(0xbcd8ee);
 scene.fog = new THREE.Fog(0xbcd8ee, 160, 520);
 export const camera = new THREE.PerspectiveCamera(66, 1, 0.3, 520);   // 看到 520 公尺就好：霧在 520 公尺完全蓋住，再遠畫了也看不到（2026-12-04 效能，原本 700）
@@ -866,12 +870,65 @@ function addGround(mesh) {
 }
 // 到這裡為止加進場景的都是城市的東西（地面、街廓、標線）；駕訓班關卡會把它們全部藏起來
 const cityObjs = scene.children.filter((o) => o.isMesh);
+// #22 效能：view.js 每格算一次全場景世界矩陣，要走訪約 3700 個節點（量到主要成本是走訪本身，不是矩陣運算）。
+// 這些分類建好後位置不再改變（號誌換燈只改 instanceColor、候車人只改 drawRange、行人改 instanceMatrix）：算好一次世界矩陣後
+// 設 matrixWorldAutoUpdate = false，每格走訪直接跳過整棵子樹。之後要搬動這些物件，得自己呼叫 updateMatrixWorld(true)。
+// 指示光柱（beam）會移動，不凍結；駕訓班不在清單內，照舊每格算。
+const STATIC_CATS = new Set(['地面', '分隔島', '建築', '植栽', '總站', '標線', '號誌', '站牌', '行人', '總站公車']);
+export function freezeStatic() {
+  if (!FREEZE) return;
+  for (const o of scene.children) {
+    if (o.userData.frozen || o === beam || !STATIC_CATS.has(o.userData.perfCat)) continue;
+    o.traverse((x) => { x.updateMatrix(); x.matrixAutoUpdate = false; });
+    o.updateMatrixWorld(true);
+    o.matrixWorldAutoUpdate = false;
+    o.userData.frozen = true;
+  }
+}
 export function setCityVisible(on) { for (const o of cityObjs) o.visible = on; beam.visible = on; }
 export const LAMP_ON = [0xff1408, 0xffaa00, 0x00f0a8], LAMP_OFF = [0x1e0705, 0x201705, 0x03201a];   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）。沒亮的燈壓暗、亮的燈更飽和，對比大才不會糊（使用者：顏色有點糊）   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）
 export const HOUSING = 0x1e4a3a;   // 號誌外殼是深綠色
 const arrowSets = {};
-const lampSets = {}, countMats = {}, pedNumMats = {}, pedManMats = {};   // lampSets[群組方向]：[網格, 紅燈索引, 黃燈索引, 綠燈索引]
-const digitTex = () => canvasTex(64, 64, null, 2);   // 2 倍解析度：64 像素放大到 1 公尺的燈面上數字邊緣會糊
+const lampSets = {};   // lampSets[群組方向]：[網格, 紅燈索引, 黃燈索引, 綠燈索引]
+// ── 號誌字面（#22 效能）：紅燈倒數、行人秒數、行人小人原本每組時相各一個材質（8 組 × 3 = 24 個網格、各一次 draw），
+// 改成三個網格，貼圖改成 WebGL2 貼圖陣列：每個實例用 cellLayer 指定自己那一層。每一層有自己的 mipmap、邊緣夾取，取樣跟原本一張張的貼圖完全一樣
+// （試過拼成一張大圖集，遠處的字面因 mipmap 與邊緣取樣不同差了幾十個像素）。秒數改變時只重傳那一層（64 KB，跟原本一樣）。
+const CELL = 128;   // 64 單位、2 倍解析度（64 像素放大到 1 公尺的燈面上數字邊緣會糊）
+function cellCanvas() { const cv = document.createElement('canvas'); cv.width = cv.height = CELL; return { cv, g: cv.getContext('2d', { willReadFrequently: true }) }; }
+function fillCell({ g }, draw) { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, CELL, CELL); g.setTransform(CELL / 64, 0, 0, CELL / 64, 0, 0); draw(g); }
+class LayerTex {
+  constructor(layers, w = CELL, h = CELL) {
+    this.w = w; this.h = h;
+    this.data = new Uint8Array(w * h * 4 * layers);   // CPU 這份一直同步（context 遺失重建時整份重傳）
+    const t = this.tex = new THREE.DataArrayTexture(this.data, w, h, layers);
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;   // 跟 CanvasTexture 的預設相同
+    t.needsUpdate = true;
+    t.onUpdate = () => { this.uploaded = true; };
+  }
+  // 第 i 層換成畫布內容。畫布第一列放在 t = 0（著色器取 1 − v，等於原本 flipY 的貼圖）
+  put(i, cell) {
+    const { w, h } = this, n = w * h * 4, px = this.data.subarray(i * n, i * n + n);
+    px.set(cell.g.getImageData(0, 0, w, h).data);
+    if (!this.uploaded) { this.tex.needsUpdate = true; return; }
+    const gl = renderer.getContext();
+    renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, renderer.properties.get(this.tex).__webglTexture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+    renderer.state.unbindTexture();
+  }
+}
+function layerMat(layers, extra) {
+  const m = basic(0xffffff, { map: layers.tex, ...extra });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('void main() {', 'attribute float cellLayer;\nflat varying float vLayer;\nvoid main() {\n\tvLayer = cellLayer;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_pars_fragment>', 'uniform highp sampler2DArray map;\nflat varying float vLayer;')
+      .replace('#include <map_fragment>', 'diffuseColor *= texture( map, vec3( vMapUv.x, 1.0 - vMapUv.y, vLayer ) );');
+  };
+  m.customProgramCacheKey = () => 'cellLayer';
+  return m;
+}
 // 7 段式 LED 數字（真實的倒數秒數就是這種）：不亮的段用很淡的同色顯示，像真的 LED 面板。g 是 64×64 的畫布，數字置中
 const SEG7 = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
 export function drawLedRound(g, text, color) { g.save(); g.translate(32, 32); g.scale(0.78, 0.78); g.translate(-32, -32); drawLed(g, text, color); g.restore(); }   // 圓形燈面裡放得下的縮小版
@@ -886,17 +943,16 @@ export function drawLed(g, text, color) {
     g.globalAlpha = 1;
   }
 }
-function drawDigits(tex, text, color, round = false) {
-  const g = tex.userData.g;
-  g.clearRect(0, 0, 64, 64);
-  if (text === '') { tex.needsUpdate = true; return; }   // 空的就透明，露出後面的燈
+function drawDigits(cell, text, color, round = false) {
+  fillCell(cell, (g) => {
+  if (text === '') return;   // 空的就透明，露出後面的燈
   if (round) { g.fillStyle = '#' + LAMP_OFF[1].toString(16).padStart(6, '0'); g.beginPath(); g.arc(32, 32, 31, 0, 7); g.fill(); drawLedRound(g, text, color); }   // 秒數寫在黃燈的圓形燈面上，底色就是黃燈沒亮的顏色（使用者：背景色跟其它燈一樣）
   else { g.fillStyle = '#050807'; g.fillRect(0, 0, 64, 64); drawLed(g, text, color); }   // 行人號誌的秒數：黑底比較清楚
-  tex.needsUpdate = true;
+  });
 }
 // 行人號誌的小人（真實的：紅燈是正面站著；綠燈是側面走路，腳與手一圈四格輪流擺，最後幾秒閃爍並走得更快）
-function manTex(color, phase) {
-  return canvasTex(64, 64, (g) => {
+function manDraw(color, phase) {
+  return (g) => {
     g.fillStyle = '#04080a'; g.fillRect(0, 0, 64, 64);
     g.strokeStyle = g.fillStyle = color; g.lineCap = 'round'; g.lineJoin = 'round';
     if (phase === null) {   // 站著：正面
@@ -919,7 +975,7 @@ function manTex(color, phase) {
       const ar = -0.55 * Math.sin(p), [elb, hand] = limb(sh[0], sh[1] + 2, 8, ar, 8, ar + 0.5);
       g.beginPath(); g.moveTo(sh[0], sh[1] + 2); g.lineTo(...elb); g.lineTo(...hand); g.stroke();
     }
-  }, 2);
+  };
 }
 function scaledPart(it, x, y, z, scale) {
   it.x = x + (it.x - x) * scale;
@@ -930,7 +986,9 @@ function scaledPart(it, x, y, z, scale) {
   it.sz = (it.sz ?? 1) * scale;
   return it;
 }
-const MAN_RED = manTex('#ff2a2a', null), MAN_GREEN = [0, 1, 2, 3].map((i) => manTex('#00e8a8', i * Math.PI / 2));
+// 小人：第 0 層紅燈站著，1～4 層綠燈走路四格
+const MAN_LAYERS = new LayerTex(5);
+[manDraw('#ff2a2a', null), ...[0, 1, 2, 3].map((i) => manDraw('#00e8a8', i * Math.PI / 2))].forEach((d, i) => { const c = cellCanvas(); fillCell(c, d); MAN_LAYERS.put(i, c); });
 // ───────── 紅綠燈 ─────────
 // 時相在 js/roadnet.js：同一類路口（一般兩相位分奇偶、保護左轉、圓環三相位）的同一組燈一起變，材質才能共用
 export const lightFor = (h, left = false) => phaseState(h.to.cls, h.armIn.group, app.time, left && protectedLeft(h));   // 從半邊 h 開進路口看到的燈
@@ -938,6 +996,8 @@ export const redLeftFor = (h) => redLeftOf(h.to.cls, h.armIn.group, app.time);
 export const arrowFor = (h) => protectedLeft(h) && arrowOn(h.to.cls, h.armIn.group, app.time);
 export const walkLeftFor = (arm) => walkLeftOf(arm.node.cls, arm.group, app.time);   // 行人能不能開始過這條路臂（那條路的車紅燈，而且至少還有 1 秒）
 const KEYS = [];   // { key, cls, g }
+let DIGIT_LAYERS = null;
+const FACES = {}, SLOTS = {};   // FACES：count／ped／man 三個字面網格與各組實例範圍；SLOTS[key]：這組倒數與行人秒數的畫布
 const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key === key)) KEYS.push({ key, cls: h.to.cls, g: h.armIn.group }); return key; };
 {
   const arrowFaces = { L: [], S: [], R: [] };
@@ -1102,25 +1162,34 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       set[phase].push([meshes[i], index]);
     }));
   }
-  for (const { key } of KEYS) {
-    countMats[key] = basic(0xffffff, { map: digitTex(), transparent: true });
-    pedNumMats[key] = basic(0xffffff, { map: digitTex() });
-    pedManMats[key] = basic(0xffffff, { map: MAN_RED });
-    instanced(face, countMats[key], counts[key]);
-    instanced(face, pedNumMats[key], pedNums[key]);
-    instanced(face, pedManMats[key], pedMen[key]);
-  }
+  // 字面：三個網格，實例照 KEYS 順序排（跟原本每組一個網格的繪製先後相同）；每組記下自己的實例範圍
+  DIGIT_LAYERS = new LayerTex(KEYS.length * 2);
+  const faces = (list, layers, mat, layerOf) => {
+    const items = [], ranges = {};
+    KEYS.forEach(({ key }) => { const a = list[key] ?? []; ranges[key] = [items.length, items.length + a.length]; items.push(...a); });
+    const geo = face.clone(), cells = new Float32Array(Math.max(1, items.length));
+    KEYS.forEach(({ key }, ki) => { const [a, b] = ranges[key]; cells.fill(layerOf(ki), a, b); });
+    geo.setAttribute('cellLayer', new THREE.InstancedBufferAttribute(cells, 1));
+    const m = instanced(geo, layerMat(layers, mat), items, true);
+    m.userData.noCull = true;   // 全城約 170 個實例、各一個方塊，整批畫比依鏡頭裁切（每組各一次 draw）便宜
+    return { mesh: m, ranges, cells: geo.attributes.cellLayer };
+  };
+  FACES.count = faces(counts, DIGIT_LAYERS, { transparent: true }, (ki) => ki * 2);
+  FACES.ped = faces(pedNums, DIGIT_LAYERS, {}, (ki) => ki * 2 + 1);
+  FACES.man = faces(pedMen, MAN_LAYERS, {}, () => 0);
+  { const m = FACES.man.mesh; for (let n = 0; n < m.count; n++) m.setColorAt(n, tmpColor.set(0xffffff)); }
+  KEYS.forEach(({ key }) => { SLOTS[key] = { count: cellCanvas(), ped: cellCanvas() }; });
 }
 tagNew('號誌');
 // 2026-12-09 效能：號誌全城一批，每個鏡頭只畫視野內 40 m 格子的號誌（cull.js；draws 不變、畫面等效）
-{ const sig = new CullGroup('號誌'); for (const o of scene.children) if (o.isInstancedMesh && o.userData.perfCat === '號誌') sig.add(o); sig.gridCells(40); }
+{ const sig = new CullGroup('號誌'); for (const o of scene.children) if (o.isInstancedMesh && o.userData.perfCat === '號誌' && !o.userData.noCull) sig.add(o); sig.gridCells(40); }
 cityObjs.push(...scene.children.filter((o) => o.isMesh && !cityObjs.includes(o)));   // 紅綠燈與行人號誌
 const shown = {};   // 各號誌目前顯示的內容，有變才重畫貼圖
 
 export function updateLights() {   // 每格呼叫；燈色、小人顏色有變才設
   const time = app.time;
-  for (const { key, cls, g } of KEYS) {
-    const st = phaseState(cls, g, time), on = 'ryg'.indexOf(st), left = redLeftOf(cls, g, time), arrow = arrowOn(cls, g, time);
+  for (let ki = 0; ki < KEYS.length; ki++) {
+    const { key, cls, g } = KEYS[ki], st = phaseState(cls, g, time), on = 'ryg'.indexOf(st), left = redLeftOf(cls, g, time), arrow = arrowOn(cls, g, time);
     if (shown[key + 'l'] !== on) { shown[key + 'l'] = on; for (let k = 0; k < 3; k++) { tmpColor.set(k === on ? LAMP_ON[k] : LAMP_OFF[k]); for (const [m, n] of (lampSets[key][k] ?? [])) { m.setColorAt(n, tmpColor); m.instanceColor.needsUpdate = true; } } }
     const arrowState = (arrow ? 2 : 0) | (st === 'g' ? 1 : 0);
     if (arrowSets[key] && shown[key + 'a'] !== arrowState) {
@@ -1132,15 +1201,15 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
     }
     // 車用號誌：紅燈倒數（左轉箭頭亮的時候不顯示）
     const cv = st === 'r' && !(arrow && arrowSets[key]?.[1].length) ? String(Math.ceil(left)) : '';
-    if (shown[key + 'v'] !== cv) { shown[key + 'v'] = cv; drawDigits(countMats[key].map, cv, '#ff4030', true); }
+    if (shown[key + 'v'] !== cv) { shown[key + 'v'] = cv; const c = SLOTS[key].count; drawDigits(c, cv, '#ff4030', true); DIGIT_LAYERS.put(ki * 2, c); }
     // 行人號誌：橫越這條路的行人，在車子紅燈時是綠燈（最後 5 秒閃爍），其餘時間紅燈並倒數還要等多久
     const walkTime = walkLeftOf(cls, g, time), walk = walkTime > 0;
     const num = Math.ceil(walk ? walkTime : walkWaitOf(cls, g, time));
     const pv = (walk ? 'g' : 'r') + num;
-    if (shown[key + 'p'] !== pv) { shown[key + 'p'] = pv; drawDigits(pedNumMats[key].map, String(num), walk ? '#ffc400' : '#ff4030'); }   // 行人綠燈時的秒數是黃色（使用者）
-    const man = pedManMats[key], blinkOff = walk && walkTime < 5 && (time * 2) % 1 < 0.5;
-    { const want = walk ? MAN_GREEN[Math.floor(time * (walkTime < 5 ? 8 : 4)) % 4] : MAN_RED; if (man.map !== want) { man.map = want; man.needsUpdate = true; } }   // 綠燈的小人會走：四格一圈，每秒 4 格，最後幾秒每秒 8 格
-    if (shown[key + 'b'] !== blinkOff) { shown[key + 'b'] = blinkOff; man.color.setHex(blinkOff ? 0x202020 : 0xffffff); }
+    if (shown[key + 'p'] !== pv) { shown[key + 'p'] = pv; const c = SLOTS[key].ped; drawDigits(c, String(num), walk ? '#ffc400' : '#ff4030'); DIGIT_LAYERS.put(ki * 2 + 1, c); }   // 行人綠燈時的秒數是黃色（使用者）
+    const blinkOff = walk && walkTime < 5 && (time * 2) % 1 < 0.5, [m0, m1] = FACES.man.ranges[key];
+    { const want = walk ? 1 + Math.floor(time * (walkTime < 5 ? 8 : 4)) % 4 : 0; if (shown[key + 'm'] !== want) { shown[key + 'm'] = want; const c = FACES.man.cells; c.array.fill(want, m0, m1); c.needsUpdate = true; } }   // 綠燈的小人會走：四格一圈，每秒 4 格，最後幾秒每秒 8 格
+    if (shown[key + 'b'] !== blinkOff) { shown[key + 'b'] = blinkOff; const m = FACES.man.mesh; tmpColor.setHex(blinkOff ? 0x202020 : 0xffffff); for (let n = m0; n < m1; n++) m.setColorAt(n, tmpColor); m.instanceColor.needsUpdate = true; }
   }
 }
 // ───────── 路線與站牌（依關卡重建）─────────
@@ -1219,7 +1288,9 @@ const BOARD_FONT = '"Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-se
 const SIGN_W = 384, SIGN_H = 192, ROOF_PX = [0, 0, 384, 48], POLE_PX = [0, 48, 120, 192];
 const ROUTES = ['12', '36', '207', '235', '306', '518', '605', '紅9'];
 function stopBoard(name, idx, lines) {
-  const tex = canvasTex(SIGN_W, SIGN_H, (g) => {
+  const cv = document.createElement('canvas'); cv.width = SIGN_W; cv.height = SIGN_H;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  {
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = '#1d5fa8'; g.fillRect(...ROOF_PX);   // 屋頂站名板：藍底白字
     g.fillStyle = '#fff'; g.font = 'bold 32px ' + BOARD_FONT; g.fillText(name, 192, 26, 360);
@@ -1234,14 +1305,14 @@ function stopBoard(name, idx, lines) {
       g.fillStyle = '#9aa0a6'; g.fillRect(x0 + 52, y - 2, 58, 4);
     }
     g.strokeStyle = '#59636e'; g.lineWidth = 3; g.strokeRect(x0 + 1.5, y0 + 1.5, x1 - x0 - 3, y1 - y0 - 3);
-  });
+  }
   // 站牌掛在站牌桿上（桿子在區域 x 0.6 + SHELTER_X、z 3.2，牌面朝行駛方向，坐在桿頂）；站名板立在屋頂靠車道那一邊、面向車道
   const geo = boardGeo([
     { c: [SHELTER_X + 0.6, 2.6, 3.2], n: [0, -1], w: 0.75, h: 0.9, uv: pxUV(...POLE_PX, SIGN_W, SIGN_H), g: 0.01 },   // 桿子只到牌子下緣，不會穿進牌面（2026-12-07 使用者：立牌不能有桿子穿出來的細黑條）
     { c: [SHELTER_X + 0.86, 3.15, 0], n: [1, 0], w: 4.0, h: 0.5, uv: pxUV(...ROOF_PX, SIGN_W, SIGN_H), g: 0.02 },   // 下緣 2.9 在屋頂頂面 2.875 上面，屋頂邊不會從牌面穿出來
   ], 0.06);
-  const mat = basic(0xffffff, { map: tex });
-  return new THREE.Mesh(geo, mat);
+  geo.setAttribute('cellLayer', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count).fill(idx), 1));
+  return { geo, cell: { cv, g } };
 }
 
 // 依離公車的距離換候車人的細節（traffic.js 每 0.2 秒呼叫）
@@ -1277,10 +1348,19 @@ function crowdGeo(k) {
   return CROWDS[k].map(([g, c]) => [view(g), c]);
 }
 // 實體站（位置在 markings.js stopLayout 算好）：同一個半邊、停靠區中心相距 30 m 內的各關站合成一站
+const STOP_PARTS = { shelter: [], board: [], bay: [], cells: [] };
 export function setRouteLines() {
   PHYS.push(...STOP_LAYOUT.phys);
   lineSpots.push(...STOP_LAYOUT.lines);
   PHYS.forEach(buildStop);
+  // 站牌板：每站一張 384×192 的貼圖放進貼圖陣列的一層（取樣跟原本一張張的貼圖相同），頂點的 cellLayer 是站的編號
+  const boards = new LayerTex(PHYS.length, SIGN_W, SIGN_H);
+  STOP_PARTS.cells.forEach((c, k) => boards.put(k, c));
+  for (const m of [new THREE.Mesh(mergeParts(STOP_PARTS.shelter), vcMat), new THREE.Mesh(mergeParts(STOP_PARTS.board), layerMat(boards)), new THREE.Mesh(mergeParts(STOP_PARTS.bay), bayMat)]) {
+    m.userData.perfCat = '站牌';
+    scene.add(m); cityObjs.push(m);
+  }
+  STOP_PARTS.cells.length = 0;
 }
 function buildStop(st, k) {
   const h = st.half, lat = bayLat(st);   // 停靠位置：外側車道中心再往路緣 0.17，車身右側離路緣約 0.7 公尺
@@ -1289,10 +1369,11 @@ function buildStop(st, k) {
   const grp = new THREE.Group(), w = warp(st.x, st.z);
   grp.position.set(w.x, 0, w.z);
   grp.rotation.y = warpH(st.x, st.z, st.heading);   // 區域 +z = 行駛方向，區域 +x = 左邊（車道那一側），候車亭在 -x
-  grp.add(new THREE.Mesh(shelterGeo, vcMat));
+  // #22：候車亭、站牌板、停靠區標線全城各併成一個網格（setRouteLines 最後建），每站只剩玻璃（透明，要逐站排序）與候車的人（人數各自變）
+  grp.updateMatrixWorld(true);
+  const M = grp.matrixWorld.clone(), board = stopBoard(st.name, k, st.lines.sort((a, b) => a - b));
+  STOP_PARTS.shelter.push([shelterGeo, M]); STOP_PARTS.board.push([board.geo, M]); STOP_PARTS.bay.push([bayGeoAt(st, grp), M]); STOP_PARTS.cells.push(board.cell);
   box(grp, glassMat, 0.08, 2.1, 4, SHELTER_X - 0.75, 1.6, 0);
-  grp.add(stopBoard(st.name, k, st.lines.sort((a, b) => a - b)));
-  grp.add(new THREE.Mesh(bayGeoAt(st, grp), bayMat));
   st.zoneMat = basic(0xffd54a, { transparent: true, opacity: 0.25, depthWrite: false });   // 材質留著給 service.js 設透明度用，不畫
   st.figLod = crowdGeo(k % CROWD_KINDS);
   st.figMesh = new THREE.Mesh(st.figLod[0][0], vcMat); st.figCum = st.figLod[0][1]; grp.add(st.figMesh);

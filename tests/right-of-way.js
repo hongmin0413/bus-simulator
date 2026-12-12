@@ -8,10 +8,8 @@ import { scene } from '../js/world.js';
 import { resetPeds } from '../js/peds.js';
 import { placeBusAt } from '../js/state.js';
 import { NODES, RB, junctionPath, laneCenter } from '../js/roadnet.js';
+import { seeded } from './helpers.js';
 
-function seeded(seed) {
-  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-}
 const exitOf = (hin, turn) => hin.exits.find((x) => x.turn === turn)?.half;
 
 // 公車從 busIn 直行、另一台車從 carIn 往 carTurn 開；carForce：車不讓（模擬支道車硬闖），只測玩家扣分
@@ -109,7 +107,7 @@ export async function ringRun(n, busIn, ahead, carV = 6, inner = false) {   // i
   const sim = window.__sim, random = Math.random;
   await sim.startLevel(3);
   resetPeds(0);
-  let s = 3; Math.random = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
+  Math.random = seeded(3);
   resetTraffic({ cars: 1, range: 1000 });
   Math.random = random;
   const car = sim.cars[0];
