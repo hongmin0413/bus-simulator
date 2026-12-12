@@ -11,10 +11,9 @@ import { placeBusAt } from '../js/state.js';
 import { turnOf, laneAllows, laneCenter, junctionPath, solidLen } from '../js/roadnet.js';
 import { lightFor } from '../js/world.js';
 import { dims, STOP_LINE, BAY_L } from '../js/config.js';
+import { tick } from './helpers.js';
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
 const BUS_CHANGE = 25;   // 公車換一次車道大約要的距離（約 30 km/h、3 秒）
-const EXIT_SPEED = 4;   // 同一路段要從站位換兩線進左轉專用道：低速出站，4 m/s × 3 秒 × 2 線 = 24 m
 // 半邊 h 上可以換道的白虛線範圍（跟 markings.js 一樣：起點停止線後、終點前 solid 公尺是雙白實線）
 export function dashRange(h) {
   return [h.sIn + (h.from.signal ? STOP_LINE : 0.8), h.stopS(false) - solidLen(h)];
@@ -40,10 +39,9 @@ export function auditLevel(sim) {
       spans.push(Math.max(0, b - from));
     }
     const dash = spans.reduce((x, y) => x + y, 0);
-    const slowExit = li === st.leg && cross === 2 && hl.leftRule === 'ded';
-    const maxCross = hl.to.id === 12 ? 2 : 1;   // 醫院站上移一個街廓，跨路口後有兩次換道空間。
-    const ok = slowExit ? dash >= Math.max(BUS_CHANGE, cross * EXIT_SPEED * 3) : cross <= maxCross && dash >= cross * BUS_CHANGE;
-    rows.push({ stop: k + 1, name: st.name, left: `n${hl.to.id}（${li - st.leg} 個路口後）`, lanes: H[st.leg].type.n + '→' + hl.type.n, leftLanes: allowed.join(','), cross, dash: +dash.toFixed(0), spans: spans.map((v) => v.toFixed(0)).join('+'), slowExit, ok });
+    // 三線道出站左轉可能跨兩條線，仍須每次都有 25 m 虛線。
+    const maxCross = hl.type.n >= 3 ? 2 : 1;
+    rows.push({ stop: k + 1, name: st.name, left: `n${hl.to.id}（${li - st.leg} 個路口後）`, lanes: H[st.leg].type.n + '→' + hl.type.n, leftLanes: allowed.join(','), cross, dash: +dash.toFixed(0), spans: spans.map((v) => v.toFixed(0)).join('+'), ok: cross <= maxCross && dash >= cross * BUS_CHANGE });
   }
   return rows;
 }
@@ -73,12 +71,9 @@ function plan(sim, a, b, opt = {}) {
     const s0 = i === A.leg ? A.s : h.sIn + 3, sEnd = i === B.leg ? B.s : h.stopS(false) - 0.5;
     const want = i < B.leg ? laneFrom(h, lane, turn) : h.type.n - 1;
     const dashEnd = h.stopS(false) - solidLen(h) - 2;
-    // 連換兩線時，車頭出站就開始低速換道，避免照一般速度規劃到雙白實線上。
-    const steps = Math.abs(want - lane), slowExit = i === A.leg && turn === 'L' && steps === 2;
-    const need = steps * (slowExit ? EXIT_SPEED * 3 : 22), leave = slowExit ? 6 : 12;
-    const cStart = Math.max(s0 + (i === A.leg ? leave : 6), Math.min(dashEnd - need, s0 + 25));
+    const steps = Math.abs(want - lane), need = steps * 22, cStart = Math.max(s0 + (i === A.leg ? 12 : 6), Math.min(dashEnd - need, s0 + 25));
     const latAt = (s) => {
-      if (i === A.leg && s < A.s + leave) return A.lat + (laneCenter(h, lane) - A.lat) * Math.max(0, (s - A.s) / leave);   // 出站：停靠區接到外側車道
+      if (i === A.leg && s < A.s + 12) return A.lat + (laneCenter(h, lane) - A.lat) * Math.max(0, (s - A.s) / 12);   // 出站：停靠區接到外側車道
       if (i === B.leg && s > B.s - 22) { const f = Math.min(1, (s - (B.s - 22)) / 18); return laneCenter(h, lane) + (B.lat - laneCenter(h, lane)) * f; }   // 進站
       if (s <= cStart) return laneCenter(h, lane);
       const f = Math.min(1, (s - cStart) / Math.max(1, need)), l = lane + (want - lane) * f, k = Math.floor(l), t = l - k;
@@ -87,12 +82,15 @@ function plan(sim, a, b, opt = {}) {
     for (let s = s0; s <= sEnd; s += 2) {
       const sig = i === A.leg && s < A.s + 14 ? 'L' : i === B.leg && s > B.s - 45 ? 'R'
         : steps && s > cStart - 30 && s < cStart + need ? (want < lane ? 'L' : 'R') : turn !== 'S' && s > sEnd - 40 ? turn : null;
-      push(h.P(s, latAt(s)), { sig, half: h, s, slowExit: slowExit && s <= cStart + need, gate: i < B.leg && s >= sEnd - 2.1 ? { h, left: turn === 'L' } : null });
+      push(h.P(s, latAt(s)), { sig, half: h, s, gate: i < B.leg && s >= sEnd - 2.1 ? { h, left: turn === 'L' } : null });
     }
     lane = want;
     if (i < B.leg) {
       const outLane = turn === 'L' ? (opt.wideLeft ? next.type.n - 1 : 0) : turn === 'R' ? next.type.n - 1 : Math.min(lane, next.type.n - 1);
-      for (const [x, z] of junctionPath(h, laneCenter(h, lane), h.stopS(false), next, laneCenter(next, outLane), next.sIn + 3)) pts.push({ x, z, sig: turn === 'S' ? null : turn, inJ: true });
+      // 跟 city-roads.mjs 一樣，右轉先往前帶一個軸距，避免在退縮的停止線就切向街角。
+      const stop = h.stopS(false), from = turn === 'R' && !h.to.rb ? Math.min(h.sOut, stop + dims.wb) : stop;
+      for (let s = stop; s < from; s += 2) push(h.P(s, laneCenter(h, lane)), { sig: turn, inJ: true });
+      for (const [x, z] of junctionPath(h, laneCenter(h, lane), from, next, laneCenter(next, outLane), next.sIn + 3)) pts.push({ x, z, sig: turn === 'S' ? null : turn, inJ: true });
       lane = outLane;
     }
   }
@@ -124,7 +122,7 @@ export async function leg(level, a, b, { maxSteps = 9000, wideLeft = false } = {
     sim.input.drag = Math.max(-1, Math.min(1, -dh * 2.2));   // 跟 hold() 一樣：drag 正的是往航向角變小的方向轉
     sim.bus.signal = P.sig ?? null;
     // 目標車速：路口 5、一般 8；前方停止點（紅燈停止線、終點）照 1.2 m/s² 減速
-    let target = P.slowExit ? EXIT_SPEED : P.inJ ? 5 : 8, stopDist = Infinity, hard = false;
+    let target = P.inJ ? 5 : 8, stopDist = Infinity, hard = false;
     for (let m = k; m < Math.min(pts.length, k + 40); m++) {
       const G = pts[m];
       if (G.gate) {

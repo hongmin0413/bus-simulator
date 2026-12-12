@@ -4,7 +4,7 @@
 //   node tests/phone-emulation.cjs calibrate <手機的基準 ms>           手機先開 tests/cpu-bench.html 按開始得到基準 ms；依這台電腦換算放慢倍數，再用該倍數跑一次第 4 關
 //   node tests/phone-emulation.cjs draws                               主畫面與鏡子每次的繪製次數與來源（與裝置無關）
 //   node tests/phone-emulation.cjs frames [--frames=600] [--rate=1]    依 rAF 節奏測影格間隔、CPU 提交、GPU 執行、鏡面間隔和資源
-// 共用選項：--url=http://127.0.0.1:8765/  --port=9440（CDP 埠；連不上就自己開一個無頭 Chrome，測完關掉）  --chrome=<chrome 執行檔>（也可用環境變數 CHROME）
+// 共用選項：--url=http://localhost:8765/  --port=9440（CDP 埠；連不上就自己開一個無頭 Chrome，測完關掉）  --chrome=<chrome 執行檔>（也可用環境變數 CHROME）
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { spawn } = require('node:child_process');
 
@@ -204,7 +204,7 @@ async function measureFrames(frames) {
 // ── Node 端 ──
 const args = process.argv.slice(2), mode = args[0] ?? 'perf';
 const opt = (name, fallback) => args.find(a => a.startsWith('--' + name + '='))?.split('=').slice(1).join('=') ?? fallback;
-const url = opt('url', 'http://127.0.0.1:8765/'), port = Number(opt('port', 9440)), endpoint = 'http://127.0.0.1:' + port;
+const url = opt('url', 'http://localhost:8765/'), port = Number(opt('port', 9440)), endpoint = 'http://localhost:' + port;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function findChrome() {

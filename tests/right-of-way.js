@@ -3,15 +3,13 @@
 //   看玩家該不該被扣「未禮讓」、車流會不會讓路權大的車
 // ringAll()：無號誌圓環。每個入口：環內車放在會經過這個入口的路徑上（入口上游 ahead 公尺，正的是還沒到），公車從入口前開進環。
 //   上游近處有車要扣「圓環未禮讓環內車輛」，車已經過去或還很遠不扣；同一處改放內圈的車不扣（只讓外圈）
-import { resetTraffic, addTrafficCar, act } from '../js/traffic.js';
+import { resetTraffic, addTrafficCar, act, stopTargets, enterRoad } from '../js/traffic.js';
 import { scene } from '../js/world.js';
 import { resetPeds } from '../js/peds.js';
 import { placeBusAt } from '../js/state.js';
 import { NODES, RB, junctionPath, laneCenter } from '../js/roadnet.js';
+import { seeded } from './helpers.js';
 
-function seeded(seed) {
-  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-}
 const exitOf = (hin, turn) => hin.exits.find((x) => x.turn === turn)?.half;
 
 // 公車從 busIn 直行、另一台車從 carIn 往 carTurn 開；carForce：車不讓（模擬支道車硬闖），只測玩家扣分
@@ -30,13 +28,13 @@ export async function yieldRun(nodeId, busIn, carIn, carTurn, { carForce = false
     Math.random = random;
     resetTraffic({ cars: 0, range: 1000 });   // 清掉格子索引，改好位置再放回去
     const out = exitOf(carIn, carTurn);
-    // 車放到 carIn 停止線前 18 公尺、外側車道，往路口開
-    const lane = carTurn === 'R' ? carIn.type.n - 1 : 0, off = carIn.type.lanes[lane], s0 = carIn.stopS(false) - carBack, P = carIn.P(s0, off);
-    Object.assign(car, { hf: carIn, s: s0, lane, wantLane: lane, off, x: P.x, z: P.z, h: Math.atan2(P.tx, P.tz), fx: P.tx, fz: P.tz, v: 8, vmax: 12, phase: 0, next: out, turn: carTurn === 'S' ? null : carTurn, twoStage: false, yieldT: carForce ? 99 : 0, parked: false, react: 0, active: true, pk: -1, path: null });
-    car.ts = carIn.stopS(false) - 0.6 - car.len / 2; { const T = carIn.P(car.ts, off); car.tx = T.x; car.tz = T.z; }
+    // 從所在車道的停止線往回量，右轉用最外側車道。
+    const lane = carTurn === 'R' ? carIn.type.n - 1 : 0, off = carIn.type.lanes[lane], s0 = carIn.stopS(false, lane) - carBack, P = carIn.P(s0, off);
+    Object.assign(car, { hf: carIn, s: s0, lane, wantLane: lane, off, x: P.x, z: P.z, h: Math.atan2(P.tx, P.tz), fx: P.tx, fz: P.tz, v: 8, vmax: 12, phase: 0, next: out, turn: carTurn === 'S' ? null : carTurn, twoStage: false, parked: false, react: 0, active: true, pk: -1, path: null });
+    stopTargets(car);
     scene.add(car.mesh); addTrafficCar(car); act.push(car);
     // 公車放到 busIn 停止線前 24 公尺，直行車道
-    const bl = Math.min(busLane, busIn.type.n - 1), bs = busEdge !== null ? busIn.sOut - busEdge : busIn.stopS(false) - busBack, B = busIn.P(bs, busIn.type.lanes[bl]);
+    const bl = Math.min(busLane, busIn.type.n - 1), bs = busEdge !== null ? busIn.sOut - busEdge : busIn.stopS(false, bl) - busBack, B = busIn.P(bs, busIn.type.lanes[bl]);
     placeBusAt(B.x, B.z, Math.atan2(B.tx, B.tz));
     sim.bus.hand = false; sim.bus.v = 8; sim.bus.signal = busSignal; sim.eng.on = true; sim.bus.gear = 'D';
     sim.app.time = 100;
@@ -44,6 +42,8 @@ export async function yieldRun(nodeId, busIn, carIn, carTurn, { carForce = false
     let carWaited = 0, minGap = 99;
     const n = NODES.find((x) => x.id === nodeId);
     for (let i = 0; i < (lowFps ? 50 : 300); i++) {
+      // 正式車流已取消等太久就硬闖。只有這個測試在停止線前直接指定進路口。
+      if (carForce && car.hf === carIn && car.phase === 0 && car.s >= car.ts - 3) enterRoad(car, out, out.type.n - 1);
       sim.hold(busIn.type.lanes[bl], true);
       sim.step(lowFps ? 6 : 1);
       if (i === 2) sim.game.stats.penalties = {};   // 換位置那一格的雜項（出總站、壓路緣）不算   // 低 FPS：一次推 6 步（模擬 10 FPS 時每格補 6 個固定步）
@@ -52,6 +52,7 @@ export async function yieldRun(nodeId, busIn, carIn, carTurn, { carForce = false
       if (Math.hypot(sim.bg.x - n.x, sim.bg.z - n.z) > 40 && i > 60) break;
     }
     sim.input.throttle = 0;
+    if (carForce && car.hin !== carIn) throw Error('未重現巷道車硬闖');
     const p = sim.game.stats.penalties;
     return { fined: !!p['無號誌路口未禮讓來車'], penalties: Object.keys(p).join('、'), carWaited, minGap: +minGap.toFixed(1) };
   } finally { Math.random = random; }
@@ -109,7 +110,7 @@ export async function ringRun(n, busIn, ahead, carV = 6, inner = false) {   // i
   const sim = window.__sim, random = Math.random;
   await sim.startLevel(3);
   resetPeds(0);
-  let s = 3; Math.random = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
+  Math.random = seeded(3);
   resetTraffic({ cars: 1, range: 1000 });
   Math.random = random;
   const car = sim.cars[0];

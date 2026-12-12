@@ -343,15 +343,20 @@ function tick(dt) {
 }
 // 遠處車流合併最多三步。近車、行人與公車在每次碰撞查詢前都已完成上一步。
 function simulateSteps(count, stopAtResult) {
+  const detail = perf?.measuring;
   for (let i = 0; i < count;) {
     const batch = Math.min(3, count - i);
     for (let j = 1; j <= batch; j++) {
+      let t = detail ? performance.now() : 0;
       tick(SIM_STEP);
+      if (detail) t = perf.mark('busRulesService', t);
       const stop = stopAtResult && (game.lapDone || game.failPop);
       if (!app.school) {
         const farDt = j === batch || stop ? j * SIM_STEP : 0;
         updateCars(SIM_STEP, farDt, j === 1);
+        if (detail) t = perf.mark('vehiclesIncludingVisuals', t);
         updatePeds(SIM_STEP, farDt, j === 1);
+        if (detail) perf.mark('pedestriansIncludingVisuals', t);
       }
       i++;
       if (stop) return i;
@@ -366,7 +371,12 @@ function advanceFrame(elapsed) {
   simTime = Math.min(want, MAX_STEPS * SIM_STEP);
   if (perf && want > simTime) perf.simDropped((want - simTime) * 1000);   // 一格最多補 6 步，超過的模擬時間丟掉（遊戲變慢）
   const steps = Math.floor((simTime + 1e-9) / SIM_STEP);
-  simTime = Math.max(0, simTime - simulateSteps(steps, true) * SIM_STEP);
+  const advanced = simulateSteps(steps, true);
+  if (perf) {
+    perf.sec.steps += advanced;
+    if (!app.school) perf.sec.farBatches += Math.ceil(advanced / 3);
+  }
+  simTime = Math.max(0, simTime - advanced * SIM_STEP);
   perf?.backlog(simTime * 1000);
 }
 
@@ -426,13 +436,18 @@ function frame(now) {
       advanceFrame(elapsed);
       if (measure) simMs = performance.now() - t;
     }
+    let t = perf?.measuring ? performance.now() : 0;
     updateHud();
+    if (perf?.measuring) t = perf.mark('hudMap', t);
     updateAudio(dt);
+    if (perf?.measuring) perf.mark('audio', t);
     if (game.lapDone) { game.lapDone = false; showResult(); }
     else if (game.failPop) { game.failPop = false; if (!school.done) showResult(true); }
   }
   if (idle) simTime = 0;
+  const lightsStart = perf?.measuring ? performance.now() : 0;
   updateLights();
+  if (perf?.measuring) perf.mark('lights', lightsStart);
   if (!app.school) {
     // 用世界座標算到光柱的距離，末站回總站時也能淡出（zone.dist 仍指向末站）。
     const dist = Math.hypot(bus.x - beam.position.x, bus.z - beam.position.z);

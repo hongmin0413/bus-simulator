@@ -2,11 +2,12 @@
 
 ## 啟動與關閉
 - 先看 8765 埠有沒有被占用。被使用者自己開的 `start.bat` 占用時直接用它測，測完不要關。
-- 若首頁尚未可連線且埠未被占用，背景執行 `node server.js`。用已掛載的 Playwright 列出 Chrome 分頁，再開 `http://127.0.0.1:8765/`。伺服器啟動後若首次連線失敗，等就緒再重試。測完關掉自己啟動的伺服器和自己開的分頁。2026-12-04 已驗證 Chrome 可連線、關卡選單正常顯示。
+- 若首頁尚未可連線且埠未被占用，背景執行 `node server.js`。用已掛載的 Playwright 列出 Chrome 分頁，再開 `http://localhost:8765/`。伺服器啟動後若首次連線失敗，等就緒再重試。測完關掉自己啟動的伺服器和自己開的分頁。統一用 localhost，避免 IPv4 暫用埠耗盡與網站儲存空間分開。
 - Playwright MCP 使用使用者層級設定。Codex 與 Claude Code 的自動命名輸出分別在 `%LOCALAPPDATA%/PlaywrightMCP/codex` 與 `%LOCALAPPDATA%/PlaywrightMCP/claude`。修改 MCP 設定後需重新啟動對應工作階段。
 - 瀏覽器分頁被 45 秒逾時卡住後狀態會怪（結果一直是舊的），開新分頁再測。
 - Playwright 回報「Browser is already in use」（Chrome 被別的工作階段占用）時，可改用 Node 22 內建的 WebSocket 走 CDP：自己以 `--headless=new --remote-debugging-port --user-data-dir=<暫存資料夾>` 開一個 Chrome，`Runtime.evaluate` 執行測試、`Page.captureScreenshot` 截圖。腳本放工作階段暫存區，不提交。
 - 改前改後比畫面：城市是 Math.random 隨機產生的，要先用 `Page.addScriptToEvaluateOnNewDocument` 換成固定種子的亂數，兩邊的建築才會一樣（車流仍會不同）。原版用 `git worktree add --detach <暫存路徑> HEAD`，在那裡以 `PORT=8775 HTTPS_PORT=8776 node server.js` 開，測完關掉並 `git worktree remove`。
+- 瀏覽器回歸共用 `tests/helpers.js` 的 `seeded`、`tick`。`startLevel` 不重設 `app.time`，測號誌要指定起始秒數。手工車輛設好半邊、車道、偏移和車長後呼叫 `stopTargets`，讓斜停止線的 `ts`、`ts0` 和目標座標一致。測試支道車硬闖要直接 `enterRoad`，車流已無 `yieldT` 逾時放行。
 - 開發模式：使用者的 8765 通常不是開發模式（沒有 `__DEBUG__`）。不要動它，另外用 `NODE_ENV=development PORT=8785 HTTPS_PORT=8786 node server.js` 開一個，測完關掉。`__DEBUG__.fps` 在自動化分頁永遠約 1（rAF 每秒約 1.5 格），不能當流暢度；位置與物件數可信。
 - 第一視角畫面是否跟車內同步：把車內頂點用 `camera` 投影到螢幕，比較不同姿態（路上、單側上人行道、前或後輪上去）下的像素位移；鏡頭若真的固定在車內，位移應為 0。
 - 模擬手機瀏海／挖孔的安全區：Playwright 開 CDP session，`Emulation.setSafeAreaInsetsOverride({ insets: { left: 32, right: 0, top: 0, bottom: 0 } })`，`env(safe-area-inset-*)` 就會生效；測完送空的 insets 還原。
@@ -79,7 +80,8 @@
   - `node tests/phone-emulation.cjs draws`：主畫面與鏡子每次的繪製次數與來源。`draws`、`perf` 和 `frames` 建立場景時把 Three.js 建物件用的亂數（generateUUID）跟遊戲亂數分開。後兩者在正式計時前切回同一個遊戲亂數產生器，避免取呼叫堆疊干擾計時。
   - `node tests/phone-emulation.cjs frames --frames=1200`：先以 `testFrame(0)` 畫出起點，避免進關到開始計時的差異改變補步格號。每次 rAF 推進固定 16.7 ms，暖機 120 格，每 100 格換位置。加 `--rate=4` 可放慢 CPU 並記錄 `benchMs`。同一支腳本、相同格數先核對 `hash`（建築、車流、行人初態）及 `endHash`（車流、行人、公車位置和得分終態）；若修改了行為，須追查差異首次出現的位置。`interval` 是 rAF 間隔，`cpu` 含提交指令，`gpu` 為 WebGL 2 非同步計時，三者不能相加。檢查 `glError`、`over50`、逐鏡 `mirrorGapFrames`、`gpu.n`；計時擴充不可用或 `disjoint` 時 GPU 資料為空。實際螢幕呈現時間與手機發熱需另外實測。
   - 遇到超過 50 ms 的間隔，先看 `gaps`。`frame` 是間隔後的格號，`callbackDelay` 是上一格 rAF 時戳到回呼開始的時間，`cpu`、`gpu` 也是上一格，`betweenCallbacks` 是上一格量測結束到本格回呼開始的時間。P99 正常仍可能有少數長間隔。
-  - 共用選項：`--url=`（預設 http://127.0.0.1:8765/）、`--port=`（預設 9440）、`--chrome=`（或環境變數 CHROME）。
+  - 共用選項：`--url=`（預設 http://localhost:8765/）、`--port=`（預設 9440）、`--chrome=`（或環境變數 CHROME）。
+- `tests/perf-diagnostics.cjs` 預設 CDP 埠 9441，連線重試後仍有 `EADDRINUSE` 可換 `--port`。`check` 驗證進階診斷，`cpu` 接手原 `frame-benchmark.cjs`（GC 和五輪切關），`traffic-run` 跑多種子長時間車流。這支腳本的 FPS 為合成時鐘；`phone-emulation.cjs frames` 才量實際 rAF，不能同時用 `?performance` 啟動第二個 GPU 計時器。詳見 [診斷說明](../../tests/performance.md)。
 - 為什麼倍數要校準、不能寫死：每台電腦 CPU 不同；而且放慢是週期性暫停執行緒，倍數與實際變慢的比例不是線性（2026-12-07 實測：倍數 1.5 時基準慢了 7 倍、倍數 4 時慢 5.6 倍），所以用二分逼近。這台電腦不放慢時基準本身就會在 45～94 ms 間跳（筆電省電、背景工作），校準出的倍數只當大概值。
 - 不能用「模擬」分段校準：每格的模擬只有 1～2 ms，比暫停的週期短，放慢後幾乎量不出變化。
 - 限制：
