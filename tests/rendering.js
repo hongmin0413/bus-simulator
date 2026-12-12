@@ -1,14 +1,30 @@
 // 在獨立測試分頁的關卡選單，執行 (await import('./tests/rendering.js')).run()
-import { renderer } from '../js/world.js';
+import { boxGeoTint, indexGeometry, renderer, updateFigs } from '../js/world.js';
 import { invalidateMirrors, layout, render } from '../js/view.js';
 import { placeBusAt } from '../js/state.js';
 
-const samePixels = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+const sameValues = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
+
+// 同位置的面可能有不同法線、顏色或染色槽。還原後每一個三角形和乘客分段都要保持原樣。
+function verifyIndexing() {
+  const parts = [[0xff0000, 0], [0xffffff, 1], [0xffffff, 2]];
+  const original = boxGeoTint(parts.map(([color, slot]) => [1, 1, 1, 0, 0, 0, color, 0, '', slot]));
+  original.setDrawRange(36, 72);
+  const packed = indexGeometry(original.clone());
+  assert(packed.index && packed.attributes.position.count < original.attributes.position.count, '未共用重複頂點');
+  assert(packed.drawRange.start === 36 && packed.drawRange.count === 72, '索引化後繪製範圍改變');
+  const expanded = packed.toNonIndexed();
+  for (const key in original.attributes) {
+    assert(sameValues(original.attributes[key].array, expanded.attributes[key].array), '索引化後頂點屬性改變：' + key);
+  }
+  original.dispose(); packed.dispose(); expanded.dispose();
+}
 
 export function run() {
   const sim = window.__sim;
   assert(sim && !sim.app.running, '請從測試分頁的關卡選單執行');
+  verifyIndexing();
   const { app, eng, stops } = sim, initialLevel = app.level;
   const hud = document.getElementById('hud'), oldRender = renderer.render;
   const layoutStyle = document.getElementById('hudIn').style, mirrorWidth = layoutStyle.getPropertyValue('--mw');
@@ -31,9 +47,9 @@ export function run() {
   const verifyRefresh = (old, first, fresh, label) => {
     assert(first.size === fresh.size, label + '：首格拍攝數量錯誤');
     for (const [target, pixels] of fresh) {
-      assert(first.has(target) && samePixels(first.get(target), pixels), label + '：首格跟強制重繪不同');
+      assert(first.has(target) && sameValues(first.get(target), pixels), label + '：首格跟強制重繪不同');
     }
-    assert([...first].some(([target, pixels]) => old.has(target) && !samePixels(old.get(target), pixels)),
+    assert([...first].some(([target, pixels]) => old.has(target) && !sameValues(old.get(target), pixels)),
       label + '：測試的新舊場景像素必須不同');
   };
   try {
@@ -78,13 +94,28 @@ export function run() {
     assert(first && fresh, '恢復 R 檔後應立即拍攝');
     verifyRefresh(new Map([[rear, reverse.get(rear)]]), new Map([[rear, first]]), new Map([[rear, fresh]]), '重新入 R 檔');
 
+    // 鏡子先於主畫面繪製。人數改變時，第一拍就必須用新的候車名單。
+    sim.loadLevel(3);
+    eng.gear = 'R';
+    const busy = stops[2];
+    placeBusAt(busy.x, busy.z, busy.heading);
+    sim.step(1);
+    busy.waiting = 0; updateFigs();
+    invalidateMirrors();
+    const empty = snapshot();
+    busy.waiting = 12; updateFigs();
+    invalidateMirrors();
+    const full = snapshot();
+    invalidateMirrors();
+    verifyRefresh(empty, full, snapshot(), '候車人數改變');
+
     app.paused = false;
     readPixels = false;
     captures.clear();
     for (let i = 0; i < 60; i++) render(0);
     const counts = [...captures.values()].sort((a, b) => a - b);
     assert(counts.join() === '12,24,24,30', '60 格捕捉次數有誤：' + counts.join());
-    return { levelChange: true, resize: true, reverseRefresh: true, captures: counts };
+    return { levelChange: true, resize: true, reverseRefresh: true, waitingRefresh: true, captures: counts };
   } finally {
     renderer.render = oldRender;
     layoutStyle.setProperty('--mw', mirrorWidth);

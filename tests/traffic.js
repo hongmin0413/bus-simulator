@@ -77,22 +77,24 @@ export async function crossings() {
   const { carBody, roadBody } = await import('../js/traffic.js');
   const { SHAPES, gap } = await import('../js/collide.js');
   try {
-    for (const lead of [0.9, 10, 18]) {
+    // 最後一組模擬被後車喚醒的遠方貨車。行人在更新範圍外，仍須走完正在被讓行的斑馬線。
+    for (const [lead, speed, far] of [[0.9, 0], [10, 13], [18, 13], [6, 0, true]]) {
       for (const [count] of patterns.slice(0, 4)) {
         await sim.startLevel(3);
         Math.random = seeded(41);
         resetPeds(0);
         resetTraffic({ cars: 1, range: 1000 });
-        resetPeds(1, 1000);
+        resetPeds(1, far ? 1 : 1000);
         const car = sim.cars[0], ped = sim.peds[0], fx = Math.sin(car.h), fz = Math.cos(car.h);
-        placeBusAt(car.x - 20 * fx, car.z - 20 * fz, car.h);
+        const back = far ? 60 : 20;
+        placeBusAt(car.x - back * fx, car.z - back * fz, car.h);
         Object.assign(ped, { cx: car.x + fx * lead, cz: car.z + fz * lead,
           px: -fz, pz: fx, ux: fx, uz: fz, s: -2, off: 0, offT: 0,
           half: 6, edge: 7, dir: 1, walking: true, speed: 1.7 });
         ped.x = ped.cx + ped.px * ped.s;
         ped.z = ped.cz + ped.pz * ped.s;
         resetPedIndex();
-        car.v = lead < 1 ? 0 : 13;
+        car.v = speed;
         sim.app.time = 0;
         updateCars(0);
         let minGap = Infinity;

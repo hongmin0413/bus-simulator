@@ -3,6 +3,7 @@
 //   node tests/phone-emulation.cjs perf [--rates=1,4] [--runs=2]      每個放慢倍數的每格時間（中位數、P95、P99）與 ?fps 分段平均
 //   node tests/phone-emulation.cjs calibrate <手機的基準 ms>           手機先開 tests/cpu-bench.html 按開始得到基準 ms；依這台電腦換算放慢倍數，再用該倍數跑一次第 4 關
 //   node tests/phone-emulation.cjs draws                               主畫面與鏡子每次的繪製次數與來源（與裝置無關）
+//   node tests/phone-emulation.cjs frames [--frames=600] [--rate=1]    依 rAF 節奏測影格間隔、CPU 提交、GPU 執行、鏡面間隔和資源
 // 共用選項：--url=http://127.0.0.1:8765/  --port=9440（CDP 埠；連不上就自己開一個無頭 Chrome，測完關掉）  --chrome=<chrome 執行檔>（也可用環境變數 CHROME）
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -11,7 +12,8 @@ const { spawn } = require('node:child_process');
 function beforeLoad(isolate) {
   let seed = 1614, uuid = 1;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  // isolate：three.js 建物件（generateUUID）另用一組亂數，改模型多建或少建幾何體時，車流照樣相同，改前改後才能比（每次呼叫要看呼叫堆疊，較慢，只給 draws 用）
+  // isolate：three.js 建物件（generateUUID）另用一組亂數，改模型多建或少建幾何體時，車流照樣相同，改前改後才能比。計時前要停用慢速的堆疊檢查。
+  window.useSceneRandom = () => { Math.random = random; };
   Math.random = !isolate ? random : () => new Error().stack.split('\n').slice(2, 5).some((line) => line.includes('three.module'))
     ? (uuid = (Math.imul(uuid, 1664525) + 1013904223) >>> 0) / 4294967296 : random();
   const raf = window.requestAnimationFrame.bind(window);
@@ -25,8 +27,10 @@ function beforeLoad(isolate) {
 async function setup() {
   const sim = window.__sim;
   await sim.startLevel(3);   // 第 4 關下班尖峰
+  // 以零耗時畫出起點。若用 performance.now() 接手，進關後幾十微秒的差異就會讓補步出現在不同格。
+  window.testFrame(0);
   window.emu = {
-    time: performance.now(),
+    time: 0,
     state: await import('./js/state.js'),
     spots: sim.cars.filter(c => !c.parked).slice(0, 12).map(c => ({ x: c.x, z: c.z, h: c.h })),   // 開局時行駛中的車
   };
@@ -98,6 +102,103 @@ async function countDraws(frames, every) {
     out[which] = { renders: renders[which], perRender: +rows.reduce((a, r) => a + r[1], 0).toFixed(0), top: rows.slice(0, 40) };
   }
   return out;
+}
+
+// 每次 rAF 送一格相同輸入；間隔是瀏覽器排程時間，不是遊戲的合成時鐘，也不等於螢幕呈現時間。
+async function measureFrames(frames) {
+  window.useSceneRandom();
+  const { renderer, scene, camera, BUILDINGS } = await import('./js/world.js');
+  const { renderTime } = await import('./js/view.js');
+  const gl = renderer.getContext(), timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  const sim = window.__sim, mirrors = new Map(), pending = [], draw = renderer.render;
+  const samples = { interval: [], cpu: [], main: [], mirror: [], gpu: [], mainCalls: [], mirrorCalls: [], mainTriangles: [], mirrorTriangles: [] };
+  const summary = a => {
+    if (!a.length) return null;
+    a.sort((a, b) => a - b);
+    const q = p => +a[Math.ceil(a.length * p) - 1].toFixed(3);
+    return { n: a.length, mean: +(a.reduce((s, x) => s + x) / a.length).toFixed(3), median: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1) };
+  };
+  const hashOf = values => {
+    const text = JSON.stringify(values);
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+    return hash;
+  };
+  const hash = hashOf([BUILDINGS.map(b => [b.x, b.z]), sim.cars.map(c => [c.kind, c.x, c.z, c.h, c.v]), sim.peds.map(p => [p.x, p.z, p.speed])]);
+  let prev = 0, prevStart = 0, prevEnd = 0, disjoint = false, frame;
+  const gaps = [];
+  // 只取已完成的舊格，不同步等候 GPU。計時器失效時整輪 GPU 數據作廢。
+  const collect = () => {
+    if (gl.getParameter(timer.GPU_DISJOINT_EXT)) disjoint = true;
+    while (pending.length && gl.getQueryParameter(pending[0], gl.QUERY_RESULT_AVAILABLE)) {
+      const q = pending.shift();
+      samples.gpu.push(gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6);
+      gl.deleteQuery(q);
+    }
+  };
+  renderer.render = function (sc, cam) {
+    draw.call(this, sc, cam);
+    if (frame < 0 || sc !== scene) return;
+    const key = cam === camera ? 'main' : 'mirror';
+    samples[key + 'Calls'].push(this.info.render.calls);
+    samples[key + 'Triangles'].push(this.info.render.triangles);
+    if (cam !== camera) {
+      if (!mirrors.has(cam)) mirrors.set(cam, []);
+      mirrors.get(cam).push(frame);
+    }
+  };
+  try {
+    for (frame = -120; frame < frames; frame++) {
+      const now = await new Promise(requestAnimationFrame), received = performance.now();
+      if (frame >= 0) {
+        const interval = now - prev;
+        samples.interval.push(interval);
+        if (interval > 50) {
+          // rAF 時戳可能早於回呼開始。分開記前一格的排程延遲、遊戲耗時和回呼間隔。
+          gaps.push({ frame, interval, callbackDelay: prevStart - prev, betweenCallbacks: received - prevEnd, hidden: document.hidden, cpu: samples.cpu.at(-1) });
+        }
+      }
+      prev = now; prevStart = received;
+      if (frame === -120 || frame % 100 === 0) {
+        const c = emu.spots[Math.max(0, frame / 100) % emu.spots.length];
+        emu.state.placeBusAt(c.x - Math.sin(c.h) * 20, c.z - Math.cos(c.h) * 20, c.h);
+        sim.bus.hand = false; sim.bus.v = 10;
+      }
+      sim.hold(3);
+      const query = timer && frame >= 0 && gl.createQuery();
+      if (query) gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
+      const start = performance.now();
+      window.testFrame(emu.time += 16.7);
+      if (frame >= 0) {
+        samples.cpu.push(performance.now() - start);
+        samples.main.push(renderTime.main); samples.mirror.push(renderTime.mirrors);
+      }
+      if (query) {
+        gl.endQuery(timer.TIME_ELAPSED_EXT);
+        pending.push(query);
+        if (pending.length >= 8) collect();
+      }
+      prevEnd = performance.now();
+    }
+    for (let i = 0; pending.length && i < 8 && !disjoint; i++) {
+      await new Promise(requestAnimationFrame);
+      collect();
+    }
+  } finally {
+    renderer.render = draw;
+    for (const q of pending) gl.deleteQuery(q);
+  }
+  if (samples.mainCalls.length !== frames || sim.app.paused) throw Error('遊戲中斷，主畫面未完成指定格數');
+  if (disjoint) samples.gpu.length = 0;
+  for (const gap of gaps) gap.gpu = samples.gpu[gap.frame - 1];
+  const endHash = hashOf([sim.cars.map(c => [c.kind, c.x, c.z, c.h, c.v, c.phase]), sim.peds.map(p => [p.x, p.z, p.walking]), sim.bus.x, sim.bus.z, sim.game.score]);
+  return {
+    hash, endHash, fps: +(samples.mainCalls.length * 1000 / samples.interval.reduce((s, x) => s + x)).toFixed(2),
+    over50: gaps.length, gaps, disjoint,
+    stats: Object.fromEntries(Object.entries(samples).map(([key, a]) => [key, summary(a)])),
+    mirrorGapFrames: [...mirrors.values()].map(a => summary(a.slice(1).map((v, i) => v - a[i]))),
+    memory: renderer.info.memory, programs: renderer.info.programs.length, glError: gl.getError(),
+  };
 }
 
 // ── Node 端 ──
@@ -194,8 +295,11 @@ async function main() {
     if (mode === 'perf') {
       const rates = opt('rates', '1,4').split(',').map(Number), runs = Number(opt('runs', 2));
       for (let run = 1; run <= runs; run++) {
-        const game = await openGame();   // 每輪重新開頁：車流位置受載入時的真實時間影響，多跑幾輪取平均
-        try { for (const rate of rates) console.log(JSON.stringify({ run, ...await runAt(game, rate) })); } finally { await game.close(); }
+        const game = await openGame(true);   // 和 frames 一樣，建立城市與車流時隔離 Three.js 的亂數
+        try {
+          await game.evaluate('window.useSceneRandom()');
+          for (const rate of rates) console.log(JSON.stringify({ run, ...await runAt(game, rate) }));
+        } finally { await game.close(); }
       }
     } else if (mode === 'calibrate') {
       const phoneBench = Number(args[1]);
@@ -217,6 +321,16 @@ async function main() {
         console.log(JSON.stringify(await runAt(game, rate)));
         console.log(`之後比較改前改後可用：node tests/phone-emulation.cjs perf --rates=1,${rate}。鏡子與主畫面在另一個 GPU 程序執行、不受放慢影響，只能比較改前改後的比例`);
       } finally { await game.close(); }
+    } else if (mode === 'frames') {
+      const frames = Number(opt('frames', 600)), rate = Number(opt('rate', 1));
+      if (!Number.isSafeInteger(frames) || frames < 1) throw Error('frames 必須是正整數');
+      if (!Number.isFinite(rate) || rate < 1) throw Error('rate 必須是至少 1 的 CPU 放慢倍數');
+      const game = await openGame(true);
+      try {
+        const benchMs = rate > 1 ? await benchAt(game, rate) : undefined;
+        const result = await game.evaluate('(' + measureFrames + ')(' + frames + ')');
+        console.log(JSON.stringify({ rate, benchMs, ...result }));
+      } finally { await game.close(); }
     } else if (mode === 'draws') {
       const game = await openGame(true);
       try {
@@ -227,7 +341,7 @@ async function main() {
           for (const [label, n] of r.top) console.log(`  ${String(n).padStart(5)}  ${label}`);
         }
       } finally { await game.close(); }
-    } else throw Error('不認得的模式：' + mode + '（perf、calibrate、draws）');
+    } else throw Error('不認得的模式：' + mode + '（perf、calibrate、draws、frames）');
   } finally { await stopChrome(); }
 }
 main().catch(error => { console.error(error.message ?? error); process.exitCode = 1; });

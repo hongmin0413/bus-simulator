@@ -8,7 +8,8 @@
 // 場地用自己的一套座標（公尺；x 往東、z 往北；朝向 h = 0 朝北、π 朝南、π/2 朝東），整塊擺在離城市很遠的地方：
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
-import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, drawLed, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
+import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, drawLed, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
+import { asphalt, groundUV, vehicleShade } from './scenery.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
 import { toast } from './ui.js';
@@ -902,7 +903,7 @@ function buildSchoolScene() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
     geo.computeVertexNormals();
-    group.add(new THREE.Mesh(geo, basic(0x3b3e44, { side: THREE.DoubleSide })));
+    group.add(new THREE.Mesh(groundUV(geo), basic(0x43474e, { side: THREE.DoubleSide, map: asphalt })));
     const gs = new THREE.BufferGeometry();
     gs.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PS), 3));
     gs.computeVertexNormals();
@@ -984,10 +985,11 @@ function buildSchoolScene() {
     if (bad) { ISSUES.push(`${id} ${x.toFixed(1)},${z.toFixed(1)}`); console.warn('駕訓班：線碰到安全島', id, x.toFixed(1), z.toFixed(1)); }
   }
 
-  const flat = (list, color) => {
+  const flat = (list, color, map = null) => {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(list), 3));
-    group.add(new THREE.Mesh(geo, basic(color, { side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+    if (map) groundUV(geo);
+    group.add(new THREE.Mesh(geo, basic(color, { map, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
   };
   // 柏油路面：車道（跟邊線同一份座標）、曲線進退、曲巷、路口圓角、停車格、車庫、兩車道間的槽化線區
   {
@@ -1073,7 +1075,7 @@ function buildSchoolScene() {
     }
     return ISSUES.filter((x) => x.startsWith('green'));
   };
-  flat(ASPHALT, 0x3b3e44);
+  flat(ASPHALT, 0x43474e, asphalt);
   GREEN.length = 0;   // 緣石外面那一圈抬高的草地帶不畫了（使用者：草地不要凸出安全島；場地本來就是草地）
   flat(GREEN, 0x5f9e4c); flat(DECK, 0x9a9fa6); flat(GREY, 0x26282c); flat(WHITE, 0xe2e2e2); flat(YELLOW, 0xf2c200); flat(BLACK, 0x050506);
 
@@ -1181,7 +1183,10 @@ export function prepareSchoolScene() {
     buildSchoolScene();
     checkSigns();
     group.updateMatrixWorld(true);
-    group.traverse((o) => { o.matrixAutoUpdate = false; });
+    group.traverse((o) => {
+      o.matrixAutoUpdate = false;
+      if (o.isMesh) indexGeometry(o.geometry);
+    });
     schoolSceneReady = true;
   } catch (error) { sceneError = error; throw error; }
 }
@@ -1191,7 +1196,10 @@ export function setSchoolVisible(on) {
   // 不放的話玩過駕訓班後，城市關卡一直多占這些顯示記憶體（2026-12-08 #11 追蹤項 16）
   if (!on && group.visible) group.traverse((o) => {
     o.geometry?.dispose();
-    for (const m of [o.material].flat()) if (m) for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
+    // 市區也在用的柏油和車底陰影留在 GPU，避免剛切回市區又上傳。
+    for (const m of [o.material].flat()) if (m && m !== vehicleShade) {
+      for (const v of Object.values(m)) if (v?.isTexture && v !== asphalt) v.dispose();
+    }
   });
   group.visible = on;
 }

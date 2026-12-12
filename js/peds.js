@@ -1,7 +1,7 @@
 // 行人：在有斑馬線的路口（號誌路口、圓環）走斑馬線過馬路。號誌路口要行人綠燈、而且剩下的時間夠走完才會起步；圓環沒有號誌，看兩邊沒車開過來才走
 import { XWALK, warp, warpH, rand, pick } from './config.js';
 import { NODES, curbLat } from './roadnet.js';
-import { THREE, scene, lambert, walkLeftFor, boxGeo, multiTintMat, multiTintMat4, freezeStatic } from './world.js';
+import { THREE, scene, lambert, walkLeftFor, boxGeo, multiTintMat, freezeStatic, indexGeometry, standingCrowd } from './world.js';
 import { bg, bus, app } from './state.js';
 import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, setPedWalking, carBody, roadBodyInto, busBody } from './traffic.js';
 import { SHAPES, body, gap } from './collide.js';
@@ -56,7 +56,7 @@ const limbMat = lambert(0xffffff);
 const limbGeo = (w, h, d) => boxGeo([[w, h, d, 0, -h / 2, 0, 0xffffff, w * 0.45]], 1);   // 軸在頂端；圓角方塊（使用者：行人要有點圓弧）。2026-12-04 效能：行人一次上百個，圓角只切一刀（每塊 300 降到 108 個三角形）
 const legBaseGeo = limbGeo(0.17, 0.66, 0.17), armBaseGeo = limbGeo(0.11, 0.54, 0.11);
 
-// 站立等候的行人（佔 85%+）四肢不擺動，合併為單一靜態全身 InstancedMesh，僅在起步／停下時更新，每格零 bufferSubData
+// 站立等候的行人（佔 85%+）四肢不擺動，合併為單一全身網格，僅在名單或視野改變時上傳。
 function buildStandingPedGeo() {
   const specs = [
     { geo: upperBaseGeo, slot: null, owned: false },
@@ -83,48 +83,23 @@ function buildStandingPedGeo() {
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   out.setAttribute('color', new THREE.BufferAttribute(col, 3));
   out.setAttribute('aTint', new THREE.BufferAttribute(tint, 1));
-  const cBuf = new THREE.InstancedInterleavedBuffer(new Float32Array(MAX * 12), 12).setUsage(THREE.DynamicDrawUsage);
-  out.setAttribute('aC0', new THREE.InterleavedBufferAttribute(cBuf, 3, 0));
-  out.setAttribute('aC1', new THREE.InterleavedBufferAttribute(cBuf, 3, 3));
-  out.setAttribute('aC2', new THREE.InterleavedBufferAttribute(cBuf, 3, 6));
-  out.setAttribute('aC3', new THREE.InterleavedBufferAttribute(cBuf, 3, 9));
-  return { geo: out, cBuf };
+  return indexGeometry(out);
 }
-const { geo: standPedGeo, cBuf: standPedCBuf } = buildStandingPedGeo();
-const standingPedM = new THREE.InstancedMesh(standPedGeo, multiTintMat4, MAX);
-standingPedM.frustumCulled = false; standingPedM.count = 0; standingPedM.visible = false;
-standingPedM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-freezeStatic(standingPedM); scene.add(standingPedM);
+const standingPeds = standingCrowd(buildStandingPedGeo(), MAX);
+// 全身模型先用展開的零件組好，走路用的零件才各自建立索引。
+indexGeometry(upperBaseGeo); indexGeometry(legBaseGeo); indexGeometry(armBaseGeo);
 const walkingPeds = [];
 let standingDirty = false;
 
 function rebuildStandingPeds() {
   standingDirty = false;
-  if (app.school || !peds.length) { standingPedM.count = 0; standingPedM.visible = false; return; }
-  const matArr = standingPedM.instanceMatrix.array, ca = standPedCBuf.array;
-  let n = 0;
-  for (let i = 0; i < peds.length; i++) {
-    const p = peds[i];
-    if (p.walking) continue;
-    writeUpperMat(matArr, n, p.wx, p.wy, p.wz, p.cs, p.sn);
-    const c12 = n * 12;
-    ca[c12] = p.sr; ca[c12 + 1] = p.sg; ca[c12 + 2] = p.sb;
-    ca[c12 + 3] = p.kr; ca[c12 + 4] = p.kg; ca[c12 + 5] = p.kb;
-    ca[c12 + 6] = p.hr; ca[c12 + 7] = p.hg; ca[c12 + 8] = p.hb;
-    ca[c12 + 9] = p.pr; ca[c12 + 10] = p.pg; ca[c12 + 11] = p.pb;
-    n++;
-  }
-  standingPedM.count = n;
-  standingPedM.visible = n > 0;
-  if (n > 0) {
-    standingPedM.instanceMatrix.clearUpdateRanges(); standingPedM.instanceMatrix.addUpdateRange(0, n * 16); standingPedM.instanceMatrix.needsUpdate = true;
-    standPedCBuf.clearUpdateRanges(); standPedCBuf.addUpdateRange(0, n * 12); standPedCBuf.needsUpdate = true;
-  }
+  standingPeds.clear();
+  for (const p of peds) if (!p.walking) standingPeds.people.push(p);
 }
 
 // 鏡子（pass 0）與主畫面（pass 1）各自獨立動態緩衝，僅處理正在過馬路的行人
 function makePedPass() {
-  const g = new THREE.BufferGeometry();
+  const g = new THREE.BufferGeometry().setIndex(upperBaseGeo.index);
   for (const k in upperBaseGeo.attributes) g.setAttribute(k, upperBaseGeo.attributes[k]);
   const cBuf = new THREE.InstancedInterleavedBuffer(new Float32Array(MAX * 9), 9).setUsage(THREE.DynamicDrawUsage);
   g.setAttribute('aC0', new THREE.InterleavedBufferAttribute(cBuf, 3, 0));
@@ -148,7 +123,6 @@ const pedPasses = [makePedPass(), makePedPass()];
 
 const tmpColor = new THREE.Color(), tmp = {};
 const pedBodyA = {}, pedBodyO = {};
-const frustum = new THREE.Frustum(), projMat = new THREE.Matrix4();
 
 function writeUpperMat(arr, idx, wx, wy, wz, cs, sn) {
   const o = idx * 16;
@@ -165,25 +139,22 @@ function writeLimbMat(arr, idx, px, py, pz, cs, sn, rx) {
   arr[o + 12] = px; arr[o + 13] = py; arr[o + 14] = pz; arr[o + 15] = 1;
 }
 
-export function preparePedsForCamera(cam, pass = 1) {
+export function preparePedsForCamera(cam, pass, frustum) {
   const cur = pedPasses[pass], oth = pedPasses[1 - pass];
   oth.upper.visible = oth.leg.visible = oth.arm.visible = false;
   if (app.school || !peds.length) {
-    standingPedM.visible = false;
     cur.upper.count = cur.leg.count = cur.arm.count = 0;
     cur.upper.visible = cur.leg.visible = cur.arm.visible = false;
     return;
   }
   if (standingDirty) rebuildStandingPeds();
-  else standingPedM.visible = standingPedM.count > 0;
+  standingPeds.prepare(frustum, pass);
   const total = walkingPeds.length;
   if (!total) {
     cur.upper.count = cur.leg.count = cur.arm.count = 0;
     cur.upper.visible = cur.leg.visible = cur.arm.visible = false;
     return;
   }
-  projMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
-  frustum.setFromProjectionMatrix(projMat);
   const pl = frustum.planes;
   const p0x = pl[0].normal.x, p0y = pl[0].normal.y, p0z = pl[0].normal.z, p0c = pl[0].constant + 1.3;
   const p1x = pl[1].normal.x, p1y = pl[1].normal.y, p1z = pl[1].normal.z, p1c = pl[1].constant + 1.3;
@@ -321,7 +292,7 @@ export function resetPeds(count, rng = 220) {
     const p = {
       arm, node: arm.node.id, half, edge,
       cx: C.x, cz: C.z, px: -u.z, pz: u.x, ux: u.x, uz: u.z, off, offT: off, grp,
-      s: side * edge, dir: -side, walking: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
+      s: side * edge, dir: -side, walking: false, yieldedTo: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
       wx: 0, wy: 0, wz: 0, ry: 0, cs: 1, sn: 0, sw: 0,
     };
     place(p);
@@ -334,6 +305,7 @@ export function resetPeds(count, rng = 220) {
     tmpColor.set(skin); p.kr = tmpColor.r; p.kg = tmpColor.g; p.kb = tmpColor.b;
     tmpColor.set(pants); p.pr = tmpColor.r; p.pg = tmpColor.g; p.pb = tmpColor.b;
     tmpColor.set(hair); p.hr = tmpColor.r; p.hg = tmpColor.g; p.hb = tmpColor.b;
+    p.tints = new Float32Array([p.sr, p.sg, p.sb, p.kr, p.kg, p.kb, p.hr, p.hg, p.hb, p.pr, p.pg, p.pb]);
     p.ph = rand(0, 6.28);
     syncPedWorld(p);
     peds.push(p); grp.push(p);
@@ -356,7 +328,7 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
     const oldX = p.x, oldZ = p.z;
     // 凍結距離要蓋過車流的啟用範圍（車：直線距離 range，已啟用的到 range + 30 才凍結）。以前用 |dx|+|dz| > 1.3 range，斜角方向車還在動、前面的行人已經凍結，車就一直等它（2026-12-07 互卡）
     const dpx = p.x - bx, dpz = p.z - bz;
-    if (dt > 0 && dpx * dpx + dpz * dpz > maxD2) continue;
+    if (dt > 0 && !p.yieldedTo && dpx * dpx + dpz * dpz > maxD2) continue;
     const was = p.walking;
     if (was && !p._inWalk) { p._inWalk = true; walkingPeds.push(p); setPedWalking(p, true); standingDirty = true; }
     let halt = false;
@@ -379,7 +351,7 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
       p.haltT = car?.kind && car === previousBlocker ? (p.haltT || 0) + dt : 0;
       if (p.haltT > 4) { p.dir = -p.dir; p.haltT = 0; }
       if (p.s * p.dir >= p.edge) {
-        p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p._inWalk = false; setPedWalking(p, false); p.wait = rand(4, 25);
+        p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p.yieldedTo = false; p._inWalk = false; setPedWalking(p, false); p.wait = rand(4, 25);
         const wi = walkingPeds.indexOf(p); if (wi >= 0) { const last = walkingPeds.pop(); if (wi < walkingPeds.length) walkingPeds[wi] = last; }
         standingDirty = true;
       }

@@ -1,6 +1,7 @@
 // 公車車身模型（駕訓班教練車與市區公車共用；也給場地裡停著的別台大客車用）
-import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, winMatIn, mirrorStatic, mirrorGeo, prismGeo, sitter, person, seatOnly, eyes, mergeParts, mergeStatic } from './world.js';
+import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, winMatIn, mirrorStatic, mirrorGeo, prismGeo, sitter, person, seatOnly, eyes, mergeParts, mergeStatic, indexGeometry } from './world.js';
 import { busShape, capsule, rect as collisionRect } from './collide.js';
+import { vehicleShade } from './scenery.js';
 
 // 兩台車：城市關卡的 12 公尺市區公車，與駕訓班關卡專用的教練車。各自一個 rig，換關卡時切換（setBusModel）
 // 城市公車取甲類大客車（12 公尺級市區公車）常見的數值：長 12、寬 2.5、高約 3.5（含車頂冷氣）、軸距 6、前懸 2.7、後懸 3.3 公尺
@@ -16,6 +17,7 @@ const SIDE_MIRROR_VIEW = {
 export const WIPER_REST = -1.45, WIPER_SWEEP = 1.75;
 export const PEDAL_REST = 0.8, PEDAL_TRAVEL = 0.35;   // 踏板沒踩時往前斜的角度、踩到底再往前倒多少（弧度）   // 雨刷橫躺的角度、一次擺多少（弧度）
 const TRIM = 0x2b3038, DARK = 0x14171c, RIM = 0x3a4049, GREY = 0x6b727c, YELLOW = 0xf2c200, ARCH = 0x101317, WINDOW = 0x1a2733, PLATE = 0xf5f5f5;
+const cabSkinMat = vcMat.clone();   // 骨架和靜態街景分開快取，避免每面鏡子重選著色器
 
 export function buildBus(spec, opts = {}) {
   const { zr, zf, wb } = spec, k = (zf - zr) / 12;
@@ -396,7 +398,7 @@ export function buildBus(spec, opts = {}) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('aLamp', new THREE.BufferAttribute(slotArr, 1));
-    geo.computeBoundingSphere();
+    indexGeometry(geo).computeBoundingSphere();
     const mat = basic(0xffffff);
     mat.customProgramCacheKey = () => 'busLamps5';
     mat.onBeforeCompile = (shader) => {
@@ -462,7 +464,7 @@ export function buildBus(spec, opts = {}) {
     if (z) frontWheels.push(w);
     else rearWheels.push(w);
   }
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 12.8 * k), basic(0x000000, { transparent: true, opacity: 0.28, depthWrite: false }));
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 14.2 * k), vehicleShade);
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.set(0, 0.04, L(3));
   shadow.name = 'shadow';   // 後照鏡畫面不畫它（view.js 用名字找）
@@ -508,8 +510,9 @@ export function buildBus(spec, opts = {}) {
   // 乘客依序出現：先坐滿所有座位（含前面博愛座、車尾長椅），再來才是站著的
   // 乘客合併成一個物件、一次畫完（手機上繪圖指令的次數比三角形多寡更吃力，44 個人原本是 44 個物件）：
   // 每位乘客的形狀依出現順序接在一起，目前車上有 n 人就只畫前 n 位（setDrawRange），所以出現的順序跟以前一樣
-  const paxGeos = spec.oneDoor ? [] : [...seatPos.map((p) => [p, true]), ...standPos.map((p) => [p, false])].map(([p, seated], n) => { const { parts, limbs } = paxParts(n, p, seated); const g = boxGeo(parts); return limbs.length ? joinGeos([g, ...limbs.map(([A, B, w, c]) => limbGeo(A, B, w, c))]) : g; });
-  const paxOff = [0];   // 前 k 位乘客共有幾個頂點
+  // 停在總站的空車不載客。玩家公車只保留合併後的網格，setPax 不抓住每位乘客的暫存陣列。
+  const paxGeos = spec.oneDoor || opts.noCabin ? [] : [...seatPos.map((p) => [p, true]), ...standPos.map((p) => [p, false])].map(([p, seated], n) => { const { parts, limbs } = paxParts(n, p, seated); const g = boxGeo(parts); return limbs.length ? joinGeos([g, ...limbs.map(([A, B, w, c]) => limbGeo(A, B, w, c))]) : g; });
+  const paxOff = [0];   // 前 k 位乘客共有幾個索引
   let setPax = () => {};
   if (paxGeos.length) {
     let total = 0; for (const g of paxGeos) { total += g.attributes.position.count; paxOff.push(total); }
@@ -517,9 +520,9 @@ export function buildBus(spec, opts = {}) {
     paxGeos.forEach((g, k) => { pos.set(g.attributes.position.array, paxOff[k] * 3); nor.set(g.attributes.normal.array, paxOff[k] * 3); col.set(g.attributes.color.array, paxOff[k] * 3); g.dispose(); });
     const pg = new THREE.BufferGeometry();
     pg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); pg.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); pg.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const pm = new THREE.Mesh(pg, vcMat); pm.frustumCulled = false; pm.visible = false; ext.add(pm);
+    const pm = new THREE.Mesh(indexGeometry(pg), vcMat); pm.frustumCulled = false; pm.visible = false; ext.add(pm);
     let shown = -1;
-    setPax = (n) => { const k = Math.max(0, Math.min(n, paxGeos.length)); if (k === shown) return; shown = k; pm.visible = k > 0; pg.setDrawRange(0, paxOff[k]); };
+    setPax = (n) => { const k = Math.max(0, Math.min(n, paxOff.length - 1)); if (k === shown) return; shown = k; pm.visible = k > 0; pg.setDrawRange(0, paxOff[k]); };
   }
   const pax = { length: paxGeos.length, seats: seatPos.length, stand: standPos.length };   // 給 CAP 對照用
 
@@ -799,7 +802,7 @@ export function buildBus(spec, opts = {}) {
     sGeo.setAttribute('color', new THREE.Float32BufferAttribute(sCol, 3));
     sGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sIdx, 4));
     sGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sWt, 4));
-    const cabSkin = new THREE.SkinnedMesh(sGeo, vcMat);
+    const cabSkin = new THREE.SkinnedMesh(indexGeometry(sGeo), cabSkinMat);
     cabSkin.frustumCulled = false;
     cabGrp.add(cabSkin);
     cabSkin.bind(new THREE.Skeleton(skinBones));
