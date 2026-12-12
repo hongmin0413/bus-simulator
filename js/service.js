@@ -16,6 +16,8 @@ export function setNextStop(i) {
   game.timeLeft = legTime(i) * game.timeMul;
   stops.forEach((o) => (o.zoneMat.opacity = o === s ? 0.5 : 0.15));
   beam.position.set(w.x, 25, w.z);
+  beam.updateMatrix();
+  beam.updateMatrixWorld(true);
 }
 
 // 第 i 站的時限（秒，未乘倍率）：沿路線要開的距離（上一站或總站門口到這一站）每 6 公尺 1 秒，加 25 秒，
@@ -66,6 +68,8 @@ function finishStop() {
     const w = DEPOT.w(DEPOT.cx, DEPOT.cz);   // 總站是不跟著城市彎的長方形，要用 DEPOT.w 轉世界座標（用 warp 光柱會偏掉）
     stops.forEach((o) => (o.zoneMat.opacity = 0.15));
     beam.position.set(w[0], 25, w[1]);
+    beam.updateMatrix();
+    beam.updateMatrixWorld(true);
     setBusSign('不載客');   // 最後一站之後路線牌改成「不載客」（回總站；真實客運的寫法查不到，先用意思最明確的字）；下次開始關卡時 main.js 會換回路線牌
     toast('前方路口左轉，從黃網線進總站', 'good');
   } else setNextStop(game.next + 1);

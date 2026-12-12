@@ -20,10 +20,12 @@ export function restrictedLine(x, z, endX, endZ, reason) {
 const side = (line, p) => (p.x - line.x) * -line.dz + (p.z - line.z) * line.dx;
 const along = (line, p) => (p.x - line.x) * line.dx + (p.z - line.z) * line.dz;
 
-const previous = [{}, {}, {}, {}], current = [{}, {}, {}, {}], active = new Map();
-let ready = false;
-export function resetWheelTrace() { ready = false; active.clear(); }
+const previous = [{ x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }], current = [{ x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }], active = new Map();
+let ready = false, lastBusX = NaN, lastBusZ = NaN, lastBusH = NaN;
+export function resetWheelTrace() { ready = false; lastBusX = lastBusZ = lastBusH = NaN; active.clear(); }
 export function checkWheelTrace(bus, fine) {
+  if (ready && bus.x === lastBusX && bus.z === lastBusZ && bus.h === lastBusH) return;
+  lastBusX = bus.x; lastBusZ = bus.z; lastBusH = bus.h;
   const sin = Math.sin(bus.h), cos = Math.cos(bus.h);
   for (let k = 0; k < 4; k++) {
     const front = k >= 2, offset = (k % 2 ? 1 : -1) * (front ? 1.03 : 0.95), axle = front ? dims.wb : 0;
@@ -31,15 +33,20 @@ export function checkWheelTrace(bus, fine) {
   }
   if (ready) for (let k = 0; k < 4; k++) {
     const p = previous[k], q = current[k];
-    for (let i = bin(Math.min(p.x, q.x)); i <= bin(Math.max(p.x, q.x)); i++)
-      for (let j = bin(Math.min(p.z, q.z)); j <= bin(Math.max(p.z, q.z)); j++) {
+    const i0 = bin(p.x < q.x ? p.x : q.x), i1 = bin(p.x > q.x ? p.x : q.x);
+    const j0 = bin(p.z < q.z ? p.z : q.z), j1 = bin(p.z > q.z ? p.z : q.z);
+    for (let i = i0; i <= i1; i++)
+      for (let j = j0; j <= j1; j++) {
         const lines = bins.get(key(i, j));
         if (!lines) continue;
-        for (const line of lines) {
+        for (let m = 0; m < lines.length; m++) {
+          const line = lines[m];
           if (active.has(line)) continue;
           const a = side(line, p), b = side(line, q);
           if ((a < 0) === (b < 0)) continue;
-          const t = a / (a - b), u = along(line, { x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t });
+          const t = a / (a - b);
+          const ux = p.x + (q.x - p.x) * t - line.x, uz = p.z + (q.z - p.z) * t - line.z;
+          const u = ux * line.dx + uz * line.dz;
           if (u < 0 || u > line.len) continue;
           active.set(line, Math.sign(a));
           fine(line.reason === '跨越雙黃實線' ? -30 : -40, line.reason);
@@ -47,7 +54,7 @@ export function checkWheelTrace(bus, fine) {
       }
   }
   // 同一次跨線只扣一次：四輪都回到原來那側（或離開線段範圍）才解除；雙白實線整台車越過去也解除
-  for (const [line, s] of active) {
+  if (active.size) for (const [line, s] of active) {
     const through = line.reason === '跨越雙白實線' && current.every((p) => side(line, p) * s < -0.08);
     if (through || current.every((p) => { const u = along(line, p); return u < 0 || u > line.len || side(line, p) * s > 0.08; })) active.delete(line);
   }

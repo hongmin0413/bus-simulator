@@ -51,12 +51,21 @@ export const RB_FILLET = 12;   // 圓環進出口的街角圓弧半徑
 export const RB = { x: 300, z: 492, island: 34.6, apron: 1.5, lanes: [36.85, 40.35], bounds: [35.1, 38.6, 42.1], outer: 42.5 };
 
 // ───────── 折線 ─────────
-// 點 (x, z) 投影到線段 a → b：回傳 [沿線比例 t（0～1）, 距離平方]
-function projSeg(x, z, ax, az, bx, bz) {
+// 點 (x, z) 投影到線段 a → b（零配置版供熱路徑使用）
+let _psT = 0;
+function projSegD2(x, z, ax, az, bx, bz) {
   const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1e-9;
-  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)), px = ax + dx * t - x, pz = az + dz * t - z;
-  return [t, px * px + pz * pz];
+  let t = ((x - ax) * dx + (z - az) * dz) / l2;
+  if (t < 0) t = 0; else if (t > 1) t = 1;
+  _psT = t;
+  const px = ax + dx * t - x, pz = az + dz * t - z;
+  return px * px + pz * pz;
 }
+function projSeg(x, z, ax, az, bx, bz) {
+  const d2 = projSegD2(x, z, ax, az, bx, bz);
+  return [_psT, d2];
+}
+const _atTmp = { x: 0, z: 0, tx: 0, tz: 0 };
 class Line {
   constructor(pts) {
     this.pts = pts; this.cum = [0];
@@ -66,6 +75,7 @@ class Line {
     const seg = []; for (let k = 0; k + 1 < pts.length; k++) { const dx = pts[k + 1][0] - pts[k][0], dz = pts[k + 1][1] - pts[k][1], l = hyp(dx, dz) || 1; seg.push([dx / l, dz / l]); }
     this.tan = pts.map((_, k) => { const a = seg[Math.max(0, k - 1)], b = seg[Math.min(seg.length - 1, k)], x = a[0] + b[0], z = a[1] + b[1], l = hyp(x, z) || 1; return [x / l, z / l]; });
     this.seg = seg;
+    this.straight = pts.length === 2;
   }
   index(s) {   // 沿線 s 所在的線段
     const c = this.cum; if (s <= 0) return 0; if (s >= this.len) return c.length - 2;
@@ -74,7 +84,16 @@ class Line {
   }
   // 沿線 s、往右 lat（右手邊為正）的點；out 另外帶切線 tx, tz
   at(s, lat = 0, out = {}) {
-    const k = this.index(s), p = this.pts, l = this.cum[k + 1] - this.cum[k] || 1, t = Math.max(0, Math.min(1, (s - this.cum[k]) / l));
+    if (this.straight) {
+      const p0 = this.pts[0], t0 = this.tan[0], tx = t0[0], tz = t0[1];
+      out.x = p0[0] + tx * s - tz * lat;
+      out.z = p0[1] + tz * s + tx * lat;
+      out.tx = tx; out.tz = tz;
+      return out;
+    }
+    const k = this.index(s), p = this.pts, l = this.cum[k + 1] - this.cum[k] || 1;
+    let t = (s - this.cum[k]) / l;
+    if (t < 0) t = 0; else if (t > 1) t = 1;
     const a = this.tan[k], b = this.tan[k + 1];
     let tx = a[0] + (b[0] - a[0]) * t, tz = a[1] + (b[1] - a[1]) * t; const tl = hyp(tx, tz) || 1; tx /= tl; tz /= tl;
     const ex = s < 0 ? s : s > this.len ? s - this.len : 0;   // 超出兩端時沿端點切線延長
@@ -85,13 +104,25 @@ class Line {
   }
   // 點投影到折線：回傳 { s, lat, d2 }；hint 是上次的線段，從附近找起
   project(x, z, hint = -1, out = {}) {
-    const p = this.pts, n = p.length - 1;
+    const p = this.pts;
+    if (this.straight) {
+      const p0 = p[0], t0 = this.tan[0], tx = t0[0], tz = t0[1], dx = x - p0[0], dz = z - p0[1];
+      const along = dx * tx + dz * tz, lat = -dx * tz + dz * tx;
+      let ex = 0;
+      if (along < 0) ex = along; else if (along > this.len) ex = along - this.len;
+      out.s = along; out.lat = lat; out.d2 = ex * ex + lat * lat; out.k = 0;
+      return out;
+    }
+    const n = p.length - 1;
     let best = Infinity, bk = 0, bt = 0;
     const from = hint < 0 ? 0 : Math.max(0, hint - 3), to = hint < 0 ? n : Math.min(n, hint + 4);
-    for (let k = from; k < to; k++) { const [t, d2] = projSeg(x, z, p[k][0], p[k][1], p[k + 1][0], p[k + 1][1]); if (d2 < best) { best = d2; bk = k; bt = t; } }
+    for (let k = from; k < to; k++) {
+      const d2 = projSegD2(x, z, p[k][0], p[k][1], p[k + 1][0], p[k + 1][1]);
+      if (d2 < best) { best = d2; bk = k; bt = _psT; }
+    }
     if (hint >= 0 && (bk === from && from > 0 || bk === to - 1 && to < n)) return this.project(x, z, -1, out);
     const s = this.cum[bk] + bt * (this.cum[bk + 1] - this.cum[bk]);
-    const q = this.at(s);
+    const q = this.at(s, 0, _atTmp);
     out.s = s; out.lat = (x - q.x) * -q.tz + (z - q.z) * q.tx; out.d2 = best; out.k = bk;
     // 端點外側：沿切線延伸
     if (bt === 0 && bk === 0) { const along = (x - p[0][0]) * q.tx + (z - p[0][1]) * q.tz; if (along < 0) out.s = along; }
@@ -718,11 +749,12 @@ export let OUTLINE = null;
     else if (!OUTLINE || block.area < OUTLINE.area) OUTLINE = block;   // 其他面積為負的是被路面蓋滿的小三角形（例如南興大道、建國路、重劃區二路圍起來那塊），整塊都是路面
   }
 }
-// 點在多邊形內（射線法）
+// 點在多邊形內（射線法，零配置）
 export function inPoly(x, z, pts) {
   let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const [xi, zi] = pts[i], [xj, zj] = pts[j];
+  const n = pts.length;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const pi = pts[i], pj = pts[j], xi = pi[0], zi = pi[1], xj = pj[0], zj = pj[1];
     if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
   }
   return inside;
@@ -735,7 +767,19 @@ export const blockAt = (x, z) => BLOCKS.find((b) => x > b.box[0] && x < b.box[2]
 const SOLIDS = [...BLOCKS.map((b) => ({ pts: b.pts, box: b.box })), ...ISLANDS.map((i) => ({ pts: i.poly, island: true }))];
 { const pts = []; for (let k = 0; k < 48; k++) { const a = k / 48 * TAU; pts.push([RB.x + Math.cos(a) * (RB.island - RB.apron), RB.z + Math.sin(a) * (RB.island - RB.apron)]); } SOLIDS.push({ pts, rb: true }); }   // 護坡不算路緣
 for (const s of SOLIDS) if (!s.box) { const xs = s.pts.map((p) => p[0]), zs = s.pts.map((p) => p[1]); s.box = [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)]; }
-const CURB_CELL = 8, curbBuckets = new Map(), ck = (i, j) => i * 4096 + j;
+// 城市安全內框：在內框裡保證位於 OUTLINE 內部，跳過 250 頂點多邊形射線法
+const SAFE_BOX = [20, 20, 580, 540];
+const inOutlineFast = (x, z) => (x > SAFE_BOX[0] && x < SAFE_BOX[2] && z > SAFE_BOX[1] && z < SAFE_BOX[3]) || inPoly(x, z, OUTLINE.pts);
+// SOLIDS 32 m 空間分桶：isSolid / solidKind 僅查當地 1～3 個多邊形
+const SOLID_CELL = 32, solidBuckets = new Map();
+const ck = (i, j) => i * 4096 + j;
+for (const s of SOLIDS) {
+  for (let ix = Math.floor(s.box[0] / SOLID_CELL); ix <= Math.floor(s.box[2] / SOLID_CELL); ix++)
+    for (let iz = Math.floor(s.box[1] / SOLID_CELL); iz <= Math.floor(s.box[3] / SOLID_CELL); iz++) {
+      const k = ck(ix, iz); let b = solidBuckets.get(k); if (!b) solidBuckets.set(k, b = []); b.push(s);
+    }
+}
+const CURB_CELL = 8, curbBuckets = new Map();
 const curbSegs = [];
 for (const poly of [...SOLIDS.map((s) => s.pts), OUTLINE.pts]) for (let i = 0; i < poly.length; i++) {
   const p = poly[i], q = poly[(i + 1) % poly.length];
@@ -746,13 +790,23 @@ for (const poly of [...SOLIDS.map((s) => s.pts), OUTLINE.pts]) for (let i = 0; i
     }
 }
 export function isSolid(x, z) {
-  if (!inPoly(x, z, OUTLINE.pts)) return true;
-  for (const s of SOLIDS) if (x > s.box[0] && x < s.box[2] && z > s.box[1] && z < s.box[3] && inPoly(x, z, s.pts)) return true;
+  if (!inOutlineFast(x, z)) return true;
+  const b = solidBuckets.get(ck(Math.floor(x / SOLID_CELL), Math.floor(z / SOLID_CELL)));
+  if (!b) return false;
+  for (let i = 0; i < b.length; i++) {
+    const s = b[i];
+    if (x > s.box[0] && x < s.box[2] && z > s.box[1] && z < s.box[3] && inPoly(x, z, s.pts)) return true;
+  }
   return false;
 }
 // 這個點在哪一種實體上（輪子壓上去時寫訊息用）：'island' 分隔島、'rb' 圓環中心島、null 其他（人行道、街廓、城外）
 export function solidKind(x, z) {
-  for (const s of SOLIDS) if (x > s.box[0] && x < s.box[2] && z > s.box[1] && z < s.box[3] && inPoly(x, z, s.pts)) { if (s.rb) return 'rb'; if (s.island) return 'island'; }
+  const b = solidBuckets.get(ck(Math.floor(x / SOLID_CELL), Math.floor(z / SOLID_CELL)));
+  if (!b) return null;
+  for (let i = 0; i < b.length; i++) {
+    const s = b[i];
+    if (x > s.box[0] && x < s.box[2] && z > s.box[1] && z < s.box[3] && inPoly(x, z, s.pts)) { if (s.rb) return 'rb'; if (s.island) return 'island'; }
+  }
   return null;
 }
 export function offRoad(x, z) {
@@ -760,7 +814,10 @@ export function offRoad(x, z) {
   const ci = Math.floor(x / CURB_CELL), cj = Math.floor(z / CURB_CELL);
   for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) {
     const b = curbBuckets.get(ck(i, j)); if (!b) continue;
-    for (const s of b) { const d2 = projSeg(x, z, s[0], s[1], s[2], s[3])[1]; if (d2 < best) best = d2; }
+    for (let k = 0; k < b.length; k++) {
+      const s = b[k], d2 = projSegD2(x, z, s[0], s[1], s[2], s[3]);
+      if (d2 < best) best = d2;
+    }
   }
   const d = Math.sqrt(best);
   return isSolid(x, z) ? d : -d;
@@ -775,35 +832,42 @@ for (const e of EDGES) {
     const r = e.type.half + 4;
     for (let x = Math.floor((Math.min(p[k][0], p[k + 1][0]) - r) / LANE_CELL); x <= Math.floor((Math.max(p[k][0], p[k + 1][0]) + r) / LANE_CELL); x++)
       for (let z = Math.floor((Math.min(p[k][1], p[k + 1][1]) - r) / LANE_CELL); z <= Math.floor((Math.max(p[k][1], p[k + 1][1]) + r) / LANE_CELL); z++) {
-        const key = ck(x, z); let b = laneBuckets.get(key); if (!b) laneBuckets.set(key, b = new Set()); b.add(e);
+        const key = ck(x, z); let b = laneBuckets.get(key); if (!b) laneBuckets.set(key, b = []); if (!b.includes(e)) b.push(e);
       }
   }
 }
-const qtmp = {};
+const qtmp = { s: 0, lat: 0, d2: 0, k: 0 }, ltmp = { x: 0, z: 0, tx: 0, tz: 0 };
 // 點 (x, z) 朝 h 行駛時在哪個半邊上：回傳 { half, s, lat }（lat 是離中線往右多遠）或 null。路口裡面可能落在好幾條路上，取離中線最近的
 export function locate(x, z, h, out = {}) {
   const b = laneBuckets.get(ck(Math.floor(x / LANE_CELL), Math.floor(z / LANE_CELL)));
   if (!b) return null;
-  let best = Infinity, found = null;
+  let best = Infinity, bestE = null, bestS = 0, bestLat = 0, bestDot = 0;
   const fx = Math.sin(h), fz = Math.cos(h);
-  for (const e of b) {
+  for (let i = 0; i < b.length; i++) {
+    const e = b[i];
     e.line.project(x, z, -1, qtmp);
     if (qtmp.s < -2 || qtmp.s > e.len + 2 || Math.abs(qtmp.lat) > e.type.half + 1.5) continue;
-    const p = e.line.at(qtmp.s), dot = p.tx * fx + p.tz * fz;
+    const p = e.line.at(qtmp.s, 0, ltmp), dot = p.tx * fx + p.tz * fz;
     const score = Math.abs(qtmp.lat) - Math.abs(dot) * 0.5;
-    if (score < best) { best = score; found = { e, s: qtmp.s, lat: qtmp.lat, dot }; }
+    if (score < best) { best = score; bestE = e; bestS = qtmp.s; bestLat = qtmp.lat; bestDot = dot; }
   }
-  if (!found) return null;
-  const fwd = found.dot >= 0, half = found.e.halves[fwd ? 0 : 1];
-  out.half = half; out.s = fwd ? found.s : found.e.len - found.s; out.lat = fwd ? found.lat : -found.lat;
+  if (!bestE) return null;
+  const fwd = bestDot >= 0, half = bestE.halves[fwd ? 0 : 1];
+  out.half = half; out.s = fwd ? bestS : bestE.len - bestS; out.lat = fwd ? bestLat : -bestLat;
   return out;
 }
 // 離 (x, z) 最近的路口，以及點是不是在路口範圍內（離中心不到路口半徑加 extra）
 export function nodeNear(x, z, extra = 0) {
-  let best = null, bd = Infinity;
+  let best = null, bd = extra;
   // 比離路口邊緣（radius）多遠，不是離中心：圓環半徑 40 幾公尺，車頭已經進環了，上游小路口的中心反而比較近（2026-12-08 #11 追蹤項 05：圓環未禮讓判不到）
-  for (const n of NODES) { const d = hyp(n.x - x, n.z - z) - n.radius; if (d < bd) { bd = d; best = n; } }
-  return best && bd < extra ? best : null;
+  for (let i = 0; i < NODES.length; i++) {
+    const n = NODES[i], lim = n.radius + bd;
+    const dx = n.x - x, dz = n.z - z;
+    if (dx > lim || dx < -lim || dz > lim || dz < -lim) continue;
+    const d = Math.sqrt(dx * dx + dz * dz) - n.radius;
+    if (d < bd) { bd = d; best = n; }
+  }
+  return best;
 }
 export const nodeAtXZ = (x, z) => NODES.reduce((b, n) => (hyp(n.x - x, n.z - z) < hyp(b.x - x, b.z - z) ? n : b));
 
@@ -950,12 +1014,12 @@ for (let i = 0; i < OUTLINE.pts.length; i++) {
     }
 }
 export function outsideCity(x, z) {
-  if (inPoly(x, z, OUTLINE.pts)) return 0;
+  if (inOutlineFast(x, z)) return 0;
   let best = Infinity;
   const ci = Math.floor(x / 16), cj = Math.floor(z / 16);
   for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) {
     const b = outlineBuckets.get(ck(i, j)); if (!b) continue;
-    for (const s of b) { const d2 = projSeg(x, z, s[0], s[1], s[2], s[3])[1]; if (d2 < best) best = d2; }
+    for (let k = 0; k < b.length; k++) { const s = b[k], d2 = projSegD2(x, z, s[0], s[1], s[2], s[3]); if (d2 < best) best = d2; }
   }
   return best === Infinity ? 99 : Math.sqrt(best);
 }

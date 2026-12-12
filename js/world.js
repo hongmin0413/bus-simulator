@@ -15,10 +15,19 @@ export const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xbcd8ee);
 scene.fog = new THREE.Fog(0xbcd8ee, 160, 520);
 export const camera = new THREE.PerspectiveCamera(66, 1, 0.3, 520);   // 看到 520 公尺就好：霧在 520 公尺完全蓋住，再遠畫了也看不到（2026-12-04 效能，原本 700）
-scene.add(new THREE.HemisphereLight(0xffffff, 0x556070, 1.5));
+const hemi = new THREE.HemisphereLight(0xffffff, 0x556070, 1.5);
+hemi.updateMatrixWorld(true); hemi.matrixAutoUpdate = false;
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2dd, 1.6);
 sun.position.set(120, 200, 60);
+sun.updateMatrixWorld(true); sun.matrixAutoUpdate = false;
 scene.add(sun);
+
+export function freezeStatic(obj) {
+  obj.updateMatrixWorld(true);
+  obj.traverse((o) => { o.matrixAutoUpdate = false; });
+  return obj;
+}
 
 export const UNIT = new THREE.BoxGeometry(1, 1, 1);
 // 樹幹：直徑 1、高 1 的八角圓柱（跟 UNIT 一樣用 sx、sy、sz 縮放；2026-12-08 使用者：樹根是長方體，要圓柱）。8 邊、不封底，每棵 16 個三角形（方塊 12 個）
@@ -55,6 +64,7 @@ function instancedOne(geo, mat, items) {
     if (it.c !== undefined) m.setColorAt(k, tmpColor.set(it.c));
   });
   m.frustumCulled = false;   // 散在整個城市，不能用單一包圍球裁切（切塊的由 instanced 改回裁切）
+  freezeStatic(m);
   scene.add(m);
   return m;
 }
@@ -70,8 +80,28 @@ export function box(parent, mat, sx, sy, sz, x, y, z) {
 // 把很多個方塊合併成一個幾何體（顏色寫在頂點上），一台車、一座候車亭只要畫一次，手機負擔小很多
 // parts：[sx, sy, sz, x, y, z, 顏色]
 export const vcMat = lambert(0xffffff, { vertexColors: true });
+export const vcMatInst = lambert(0xffffff, { vertexColors: true });
+// 3 槽多色染色材質（車流車身／騎士外套／安全帽；行人上衣／膚色／頭髮）：單一著色器批量繪製所有配色，零額外繪製呼叫
+function makeMultiTintMat(slots) {
+  const m = lambert(0xffffff, { vertexColors: true });
+  m.customProgramCacheKey = () => 'multiTint_' + slots;
+  const attrs = slots === 4
+    ? 'attribute float aTint;\nattribute vec3 aC0;\nattribute vec3 aC1;\nattribute vec3 aC2;\nattribute vec3 aC3;\n'
+    : 'attribute float aTint;\nattribute vec3 aC0;\nattribute vec3 aC1;\nattribute vec3 aC2;\n';
+  const pickTint = slots === 4
+    ? 'if (aTint > 3.5) vColor.rgb *= aC3; else if (aTint > 2.5) vColor.rgb *= aC2; else if (aTint > 1.5) vColor.rgb *= aC1; else if (aTint > 0.5) vColor.rgb *= aC0;'
+    : 'if (aTint > 2.5) vColor.rgb *= aC2; else if (aTint > 1.5) vColor.rgb *= aC1; else if (aTint > 0.5) vColor.rgb *= aC0;';
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\n' + attrs)
+      .replace('#include <color_vertex>', '#include <color_vertex>\n' + pickTint);
+  };
+  return m;
+}
+export const multiTintMat = makeMultiTintMat(3);
+export const multiTintMat4 = makeMultiTintMat(4);
 /* 2026-12-02 渲染優化：把一組「不會動」的模型（停著的車）裡的網格依材質合併成少數幾個。每個網格每格畫面都要單獨畫一次（draw call），
-   一台車原本八、九十個網格。不透明、沒貼圖、單面的 Lambert 材質全部把顏色烘進頂點色、併成一個 vcMat 網格；其他材質（玻璃、路線牌貼圖等）同材質的才合併。
+   一台車原本八、九十個網格。不透明、沒貼圖、單面或雙面的 Lambert 材質全部把顏色烘進頂點色、併成一個 vcMat 網格；其他材質（玻璃、路線牌貼圖等）同材質的才合併。
    看不見的網格（例如沒亮的燈）留著不動。回傳合併後的網格數 */
 // mergeParts：幾個幾何合併成一個（各自先套 matrix；鏡像的三角形會反過來）。同一種車共用的窗框、玻璃、後照鏡用它併成一份（2026-12-02 渲染優化）
 export function mergeParts(items) {
@@ -79,7 +109,33 @@ export function mergeParts(items) {
   const names = Object.keys(list[0].attributes).filter((k) => list.every((g) => g.attributes[k] && g.attributes[k].itemSize === list[0].attributes[k].itemSize));
   const out = new THREE.BufferGeometry(), total = list.reduce((s2, g) => s2 + g.attributes.position.count, 0);
   for (const k of names) { const n = list[0].attributes[k].itemSize, arr = new Float32Array(total * n); let off = 0; for (const g of list) { const at = g.attributes[k]; for (let v = 0; v < at.count; v++) for (let c = 0; c < n; c++) arr[(off + v) * n + c] = at.getComponent ? at.getComponent(v, c) : at.array[v * n + c]; off += at.count; } out.setAttribute(k, new THREE.BufferAttribute(arr, n)); }
+  for (const g of list) g.dispose();
   out.computeBoundingSphere();
+  return out;
+}
+export function bakeDoubleSide(g) {
+  const p = g.attributes.position.array, nr = g.attributes.normal.array, cl = g.attributes.color?.array;
+  const len = p.length, np = new Float32Array(len * 2), nn = new Float32Array(len * 2), nc = cl ? new Float32Array(len * 2) : null;
+  np.set(p, 0); nn.set(nr, 0); if (nc) nc.set(cl, 0);
+  for (let i = 0; i < len; i += 9) {
+    const o = len + i;
+    np[o] = p[i]; np[o + 1] = p[i + 1]; np[o + 2] = p[i + 2];
+    np[o + 3] = p[i + 6]; np[o + 4] = p[i + 7]; np[o + 5] = p[i + 8];
+    np[o + 6] = p[i + 3]; np[o + 7] = p[i + 4]; np[o + 8] = p[i + 5];
+    nn[o] = -nr[i]; nn[o + 1] = -nr[i + 1]; nn[o + 2] = -nr[i + 2];
+    nn[o + 3] = -nr[i + 6]; nn[o + 4] = -nr[i + 7]; nn[o + 5] = -nr[i + 8];
+    nn[o + 6] = -nr[i + 3]; nn[o + 7] = -nr[i + 4]; nn[o + 8] = -nr[i + 5];
+    if (nc) {
+      nc[o] = cl[i]; nc[o + 1] = cl[i + 1]; nc[o + 2] = cl[i + 2];
+      nc[o + 3] = cl[i + 6]; nc[o + 4] = cl[i + 7]; nc[o + 5] = cl[i + 8];
+      nc[o + 6] = cl[i + 3]; nc[o + 7] = cl[i + 4]; nc[o + 8] = cl[i + 5];
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(np, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
+  if (nc) out.setAttribute('color', new THREE.BufferAttribute(nc, 3));
+  g.dispose();
   return out;
 }
 // accept：只合併它回傳 true 的網格（例如玩家的公車只併車身上不會動的零件）
@@ -87,19 +143,21 @@ export function mergeStatic(root, accept = null) {
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), M = new THREE.Matrix4(), groups = new Map(), victims = [];
   root.traverse((o) => {
-    if (!o.isMesh || o.isInstancedMesh || o === root || Array.isArray(o.material)) return;
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o === root || Array.isArray(o.material)) return;
     if (accept && !accept(o)) return;
     for (let p = o; p && p !== root; p = p.parent) if (!p.visible) return;
-    const m = o.material, bake = m.isMeshLambertMaterial && !m.map && !m.transparent && m.side === THREE.FrontSide && !m.emissiveMap;
+    const m = o.material, bake = m.isMeshLambertMaterial && !m.map && !m.transparent && (m.side === THREE.FrontSide || m.side === THREE.DoubleSide) && !m.emissiveMap;
     const key = bake ? 'vc' : m.uuid + '|' + o.renderOrder;
     let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
     M.multiplyMatrices(inv, o.matrixWorld); g.applyMatrix4(M);
     if (M.determinant() < 0) for (const k in g.attributes) { const at = g.attributes[k], n = at.itemSize, ar = at.array; for (let t = 0; t + 2 < at.count; t += 3) for (let c = 0; c < n; c++) { const p1 = (t + 1) * n + c, p2 = (t + 2) * n + c, v = ar[p1]; ar[p1] = ar[p2]; ar[p2] = v; } }   // 鏡像（scale −1）的三角形要反過來，不然單面材質會看不到
-    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!g.attributes.normal || m.flatShading) g.computeVertexNormals();
     if (bake) {
       const n = g.attributes.position.count, col = new Float32Array(n * 3), src = m.vertexColors ? g.attributes.color : null;
       for (let k = 0; k < n; k++) { col[k * 3] = (src ? src.getX(k) : 1) * m.color.r; col[k * 3 + 1] = (src ? src.getY(k) : 1) * m.color.g; col[k * 3 + 2] = (src ? src.getZ(k) : 1) * m.color.b; }
-      g = new THREE.BufferGeometry().setAttribute('position', g.attributes.position).setAttribute('normal', g.attributes.normal).setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const ng = new THREE.BufferGeometry().setAttribute('position', g.attributes.position).setAttribute('normal', g.attributes.normal).setAttribute('color', new THREE.BufferAttribute(col, 3));
+      g.dispose();
+      g = m.side === THREE.DoubleSide ? bakeDoubleSide(ng) : ng;
     }
     if (!groups.has(key)) groups.set(key, { mat: bake ? vcMat : m, ro: o.renderOrder, list: [] });
     groups.get(key).list.push(g); victims.push(o);
@@ -110,6 +168,7 @@ export function mergeStatic(root, accept = null) {
     const names = Object.keys(list[0].attributes).filter((k) => list.every((g) => g.attributes[k] && g.attributes[k].itemSize === list[0].attributes[k].itemSize));
     const out = new THREE.BufferGeometry(), total = list.reduce((s2, g) => s2 + g.attributes.position.count, 0);
     for (const k of names) { const n = list[0].attributes[k].itemSize, arr = new Float32Array(total * n); let off = 0; for (const g of list) { const at = g.attributes[k]; for (let v = 0; v < at.count; v++) for (let c = 0; c < n; c++) arr[(off + v) * n + c] = at.array[v * n + c]; off += at.count; } out.setAttribute(k, new THREE.BufferAttribute(arr, n)); }
+    for (const g of list) g.dispose();
     out.computeBoundingSphere();
     const mm = new THREE.Mesh(out, mat); mm.renderOrder = ro; root.add(mm); made++;
   }
@@ -125,7 +184,7 @@ export const mirrorStatic = basic(0xffffff, { map: new THREE.CanvasTexture(mirCv
 // 第一視角（從駕駛座往外看）的玻璃：很淡的一層色加上斜斜的反光，有玻璃的感覺但不擋視線
 const winCv2 = document.createElement('canvas'); winCv2.width = winCv2.height = 64;
 { const g = winCv2.getContext('2d'); g.fillStyle = 'rgba(40,70,90,0.12)'; g.fillRect(0, 0, 64, 64); const gr = g.createLinearGradient(0, 64, 64, 0); gr.addColorStop(0.2, 'rgba(255,255,255,0)'); gr.addColorStop(0.32, 'rgba(220,235,245,0.22)'); gr.addColorStop(0.44, 'rgba(255,255,255,0)'); gr.addColorStop(0.7, 'rgba(220,235,245,0.12)'); gr.addColorStop(0.78, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); }
-export const winMatIn = basic(0xffffff, { map: new THREE.CanvasTexture(winCv2), transparent: true, depthWrite: false, side: THREE.DoubleSide });
+export const winMatIn = basic(0xffffff, { map: new THREE.CanvasTexture(winCv2), transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
 export const winMat = basic(0xffffff, { map: new THREE.CanvasTexture(winCv), transparent: true, depthWrite: false });   // 擋風玻璃：透明，看得到裡面的司機與乘客（使用者）
 // 司機與乘客（方塊小人，貼在座位上）：座椅、身體、頭。x,z：座位中心；y0：座位面的高度；shirt：衣服顏色
 // 沒有人的座椅（駕訓班別台大客車的司機座、乘客座）
@@ -189,6 +248,40 @@ export function boxGeo(parts, detail = 2) {
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+// 支援每個零件指定第 10 欄（索引 9）的染色槽位 aTint（0=原色，1=aC0，2=aC1，3=aC2）
+export function boxGeoTint(parts, detail = 2) {
+  const P = boxTpl.attributes.position.array, Nm = boxTpl.attributes.normal.array, n = P.length;
+  const rp = parts.map((p) => (p[7] > 0 && detail > 0 ? roundedPart(p[0], p[1], p[2], p[7], p[8] || '', detail) : null));
+  const total = parts.reduce((t, p, k) => t + (rp[k] ? rp[k].pos.length : n), 0);
+  const pos = new Float32Array(total), nor = new Float32Array(total), col = new Float32Array(total), tint = new Float32Array(total / 3);
+  let o = 0;
+  parts.forEach((part, k) => {
+    const [sx, sy, sz, x, y, z, c] = part, slot = part[9] || 0;
+    tmpColor.set(slot ? 0xffffff : c);
+    if (rp[k]) {
+      const { pos: rpos, nor: rnor } = rp[k];
+      for (let i = 0; i < rpos.length; i += 3, o += 3) {
+        pos[o] = rpos[i] + x; pos[o + 1] = rpos[i + 1] + y; pos[o + 2] = rpos[i + 2] + z;
+        nor[o] = rnor[i]; nor[o + 1] = rnor[i + 1]; nor[o + 2] = rnor[i + 2];
+        col[o] = tmpColor.r; col[o + 1] = tmpColor.g; col[o + 2] = tmpColor.b;
+        tint[o / 3] = slot;
+      }
+      return;
+    }
+    for (let i = 0; i < n; i += 3, o += 3) {
+      pos[o] = P[i] * sx + x; pos[o + 1] = P[i + 1] * sy + y; pos[o + 2] = P[i + 2] * sz + z;
+      nor[o] = Nm[i]; nor[o + 1] = Nm[i + 1]; nor[o + 2] = Nm[i + 2];
+      col[o] = tmpColor.r; col[o + 1] = tmpColor.g; col[o + 2] = tmpColor.b;
+      tint[o / 3] = slot;
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('aTint', new THREE.BufferAttribute(tint, 1));
   return g;
 }
 // 圓形輪子（軸朝左右）：每個 [半徑, 厚度, x, y, z, 顏色]，全部合成一個幾何體
@@ -493,24 +586,157 @@ function rectsOverlap(a, b, margin) {
 const rectCorners = (r) => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => [r.cx + r.ux * r.hl * a - r.uz * r.hw * b, r.cz + r.uz * r.hl * a + r.ux * r.hw * b]);
 // 各關公車站的位置（markings.js）：標線要在站前後畫紅線，所以在畫標線前先算好；setRouteLines 照這個擺站牌與停靠區
 const STOP_LAYOUT = stopLayout(LEVELS);
+
+// 200 m 空間分塊靜態合併器：把城市內所有靜態不透明 Lambert 物件（人行道、公園、分隔島灌木、圍牆、樹木、號誌桿與燈箱）合併成約 9 個網格，
+// 主畫面與 150 m 後照鏡都能以緊密包圍球視錐裁切，同時將繪製呼叫從 40+ 降至個位數
+const CITY_CHUNK = 200;
+function makeChunkBuilder(chunkSize) {
+  const chunks = new Map(), cTmp = new THREE.Color();
+  const clampCell = (v) => { const c = Math.floor(v / chunkSize); return c < 0 ? 0 : c > 2 ? 2 : c; };
+  const bucket = (cx, cz) => {
+    const k = clampCell(cx) + ',' + clampCell(cz);
+    let b = chunks.get(k);
+    if (!b) chunks.set(k, b = { pos: [], nor: [], col: [] });
+    return b;
+  };
+  const prep = (geo, colorOrNull, doubleSide, flat, mat) => {
+    let g = geo.index ? geo.toNonIndexed() : geo.clone();
+    if (mat) {
+      g.applyMatrix4(mat);
+      if (mat.determinant() < 0) {
+        const pa = g.attributes.position.array, na = g.attributes.normal?.array, ca = g.attributes.color?.array;
+        for (let i = 0; i < pa.length; i += 9) {
+          for (let c = 0; c < 3; c++) { let t = pa[i + 3 + c]; pa[i + 3 + c] = pa[i + 6 + c]; pa[i + 6 + c] = t; }
+          if (na) for (let c = 0; c < 3; c++) { let t = na[i + 3 + c]; na[i + 3 + c] = na[i + 6 + c]; na[i + 6 + c] = t; }
+          if (ca) for (let c = 0; c < 3; c++) { let t = ca[i + 3 + c]; ca[i + 3 + c] = ca[i + 6 + c]; ca[i + 6 + c] = t; }
+        }
+      }
+    }
+    if (!g.attributes.normal || flat) g.computeVertexNormals();
+    if (colorOrNull !== null) {
+      cTmp.set(colorOrNull);
+      const n = g.attributes.position.count, ca = new Float32Array(n * 3);
+      const r = cTmp.r, gg = cTmp.g, b = cTmp.b;
+      for (let i = 0; i < n * 3; i += 3) { ca[i] = r; ca[i + 1] = gg; ca[i + 2] = b; }
+      g.setAttribute('color', new THREE.BufferAttribute(ca, 3));
+    }
+    if (doubleSide) g = bakeDoubleSide(g);
+    return g;
+  };
+  const pushBuf = (b, pa, na, ca) => {
+    for (let i = 0; i < pa.length; i++) { b.pos.push(pa[i]); b.nor.push(na[i]); b.col.push(ca[i]); }
+  };
+  return {
+    addGeo(geo, colorOrNull, { doubleSide = false, flat = false, splitTris = false, mat = null, dispose = true } = {}) {
+      const g = prep(geo, colorOrNull, doubleSide, flat, mat);
+      if (dispose) geo.dispose();
+      const pa = g.attributes.position.array, na = g.attributes.normal.array, ca = g.attributes.color.array;
+      if (splitTris) {
+        for (let i = 0; i < pa.length; i += 9) {
+          const b = bucket((pa[i] + pa[i + 3] + pa[i + 6]) / 3, (pa[i + 2] + pa[i + 5] + pa[i + 8]) / 3);
+          for (let j = i; j < i + 9; j++) { b.pos.push(pa[j]); b.nor.push(na[j]); b.col.push(ca[j]); }
+        }
+      } else if (pa.length) {
+        let sx = 0, sz = 0, cnt = pa.length / 3;
+        for (let i = 0; i < pa.length; i += 3) { sx += pa[i]; sz += pa[i + 2]; }
+        pushBuf(bucket(sx / cnt, sz / cnt), pa, na, ca);
+      }
+      g.dispose();
+    },
+    addInstances(templateGeo, colorOrNull, items, { doubleSide = false, flat = false, dispose = true } = {}) {
+      if (!items.length) { if (dispose) templateGeo.dispose(); return; }
+      const g = prep(templateGeo, colorOrNull, doubleSide, flat, null);
+      if (dispose) templateGeo.dispose();
+      const pa = g.attributes.position.array, na = g.attributes.normal.array, ca = g.attributes.color.array, len = pa.length;
+      for (let m = 0; m < items.length; m++) {
+        const it = items[m], tx = it.x, ty = it.y, tz = it.z;
+        const sx = it.sx ?? 1, sy = it.sy ?? 1, sz = it.sz ?? 1, ry = it.ry ?? 0;
+        const cs = Math.cos(ry), sn = Math.sin(ry);
+        const isx = 1 / (sx || 1), isy = 1 / (sy || 1), isz = 1 / (sz || 1);
+        const b = bucket(tx, tz), bp = b.pos, bn = b.nor, bc = b.col;
+        for (let i = 0; i < len; i += 3) {
+          const lx = pa[i] * sx, ly = pa[i + 1] * sy, lz = pa[i + 2] * sz;
+          bp.push(lx * cs + lz * sn + tx, ly + ty, -lx * sn + lz * cs + tz);
+          let nx = na[i] * isx, ny = na[i + 1] * isy, nz = na[i + 2] * isz;
+          const rnx = nx * cs + nz * sn, rnz = -nx * sn + nz * cs;
+          const nl = Math.hypot(rnx, ny, rnz) || 1;
+          bn.push(rnx / nl, ny / nl, rnz / nl);
+          bc.push(ca[i], ca[i + 1], ca[i + 2]);
+        }
+      }
+      g.dispose();
+    },
+    flush() {
+      const out = [];
+      for (const b of chunks.values()) {
+        if (!b.pos.length) continue;
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(b.pos), 3));
+        g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(b.nor), 3));
+        g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(b.col), 3));
+        g.computeBoundingSphere();
+        const m = new THREE.Mesh(g, vcMat);
+        freezeStatic(m);
+        scene.add(m);
+        out.push(m);
+      }
+      chunks.clear();
+      return out;
+    },
+  };
+}
+const cityChunker = makeChunkBuilder(CITY_CHUNK);
+
+// 建築拆為 4 面牆（wallGeo）與頂面（roofGeo），由 6 次繪製降至 2 次（省略看不見的底面）
+function makeBuildingGeos() {
+  const mk = (groups) => {
+    const pos = [], nor = [], uv = [];
+    const pa = UNIT.attributes.position, na = UNIT.attributes.normal, ua = UNIT.attributes.uv, idx = UNIT.index;
+    for (const gi of groups) {
+      const gr = UNIT.groups[gi];
+      for (let i = gr.start; i < gr.start + gr.count; i++) {
+        const v = idx.getX(i);
+        pos.push(pa.getX(v), pa.getY(v), pa.getZ(v));
+        nor.push(na.getX(v), na.getY(v), na.getZ(v));
+        uv.push(ua.getX(v), ua.getY(v));
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    return g;
+  };
+  return { wallGeo: mk([0, 1, 4, 5]), roofGeo: mk([2]) };
+}
 {
-  const asphalt = new THREE.Mesh(new THREE.PlaneGeometry(WORLD + 200, WORLD + 200), lambert(0x3b3e44));
-  asphalt.rotation.x = -Math.PI / 2;
-  asphalt.position.set(WORLD / 2, 0, WORLD / 2);
-  scene.add(asphalt);
+  // 外圍背景（柏油底板、河流、城外草地）合併為單一靜態頂點色網格（3 → 1 次繪製）
+  const bgParts = [];
+  {
+    const ag = new THREE.PlaneGeometry(WORLD + 200, WORLD + 200).rotateX(-Math.PI / 2).translate(WORLD / 2, 0, WORLD / 2);
+    bgParts.push([ag, new THREE.Color(0x3b3e44)]);
+  }
   // 河：從河濱路外側圍牆的外面（離路緣 3.85 m，蓋到牆腳）往南、往東西兩邊延伸出城市。牆外直接是河，不留水泥岸（2026-12-08 使用者：圍牆外不要有人行道或水泥地）
   const rv = EDGES.filter((e) => e.code === 'RV').sort((a, b) => a.a.x - b.a.x), river = [];
   for (const e of rv) { const h = e.a.x < e.b.x ? e.halves[0] : e.halves[1]; for (let s = 0; s < h.len; s += 4) { const p = h.P(s, e.type.half + 3.85); river.push([p.x, p.z]); } }
   { const e = rv.at(-1), h = e.a.x < e.b.x ? e.halves[0] : e.halves[1], p = h.P(h.len, e.type.half + 3.85); river.push([p.x, p.z]); }
   river.push([WORLD + 1100, river.at(-1)[1]], [WORLD + 1100, 690], [-1100, 690], [-1100, river[0][1]]);   // 不碰到外圍草地的邊（洞貼著外框會三角化失敗）
-  const water = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(warpPoly(river, 20))).rotateX(Math.PI / 2), lambert(0x4f86a8, { side: THREE.DoubleSide }));
-  water.position.y = 0.06;
-  scene.add(water);
+  {
+    const wg = new THREE.ShapeGeometry(new THREE.Shape(warpPoly(river, 20))).rotateX(Math.PI / 2).translate(0, 0.06, 0).toNonIndexed();
+    wg.computeVertexNormals();
+    bgParts.push([bakeDoubleSide(wg), new THREE.Color(0x4f86a8)]);
+  }
   // 城市外圍的草地：一大片挖掉城市範圍（外圈道路外緣）與河
   const outer = new THREE.Shape([new THREE.Vector2(-1200, -1200), new THREE.Vector2(WORLD + 1200, -1200), new THREE.Vector2(WORLD + 1200, WORLD + 1200), new THREE.Vector2(-1200, WORLD + 1200)]);
   outer.holes.push(new THREE.Path(warpPoly(OUTLINE.pts)), new THREE.Path(warpPoly(river, 20)));
-  scene.add(new THREE.Mesh(slab(outer), lambert(0x8a857a)));
-  scene.add(new THREE.Mesh(cityWallGeo(), lambert(0x9c988f, { side: THREE.DoubleSide })));   // 雙面：牆面朝向不用管繞行方向
+  bgParts.push([slab(outer), new THREE.Color(0x8a857a)]);
+  {
+    const bgMesh = new THREE.Mesh(mergeColored(bgParts), vcMat);
+    bgMesh.frustumCulled = false;
+    freezeStatic(bgMesh);
+    scene.add(bgMesh);
+  }
+  cityChunker.addGeo(cityWallGeo(), 0x9c988f, { doubleSide: true, splitTris: true });   // 雙面：牆面朝向不用管繞行方向
 
   const tex = canvasTex(128, 256, (g) => {
     g.fillStyle = '#e9e6df'; g.fillRect(0, 0, 128, 256);
@@ -649,18 +875,19 @@ const STOP_LAYOUT = stopLayout(LEVELS);
     const ag = new THREE.ExtrudeGeometry(apron, { depth: 0.07, bevelEnabled: false, curveSegments: 1 }); ag.rotateX(Math.PI / 2); ag.translate(0, 0.07, 0); medianParts.push([ag, MEDIAN_CONCRETE]);
     for (let k = 0; k < 14; k++) { const a = k / 14 * Math.PI * 2 + rand(-0.15, 0.15), r = rand(8, RB.island - 6); tree(n.x + Math.cos(a) * r, n.z + Math.sin(a) * r); }
   }
-  scene.add(new THREE.Mesh(mergeGeos(paved), lambert(0xa3a39c)));
-  scene.add(new THREE.Mesh(mergeGeos(parks), lambert(0x5f9e4c)));
-  // 分隔島網格依位置切成 MEDIAN_CHUNK 公尺見方的塊：主畫面與後照鏡只畫視野裡的塊（整個城市一塊的話每個視角都要畫全部灌木）
-  { const groups = new Map(), v = new THREE.Vector3();
-    for (const part of medianParts) { part[0].computeBoundingBox(); part[0].boundingBox.getCenter(v); const k = Math.floor(v.x / MEDIAN_CHUNK) + ',' + Math.floor(v.z / MEDIAN_CHUNK); let g = groups.get(k); if (!g) groups.set(k, g = []); g.push(part); }
-    for (const g of groups.values()) { const m = new THREE.Mesh(mergeColored(g), vcMat); m.name = 'median'; scene.add(m); } }
-  instanced(UNIT, [wall, wall, roof, roof, wall, wall], buildings);
-  if (trunks.length) {
-    instanced(TRUNK, lambert(0x6b4a2f), trunks);
-    instanced(new THREE.ConeGeometry(2.4, 5, 7), lambert(0x3f7f3a, { side: THREE.DoubleSide }), crowns);   // 樹冠兩面都畫：車外鏡頭跑進樹冠裡時看到一片樹葉，不是整棵消失（2026-12-08 使用者選）
+  for (const g of paved) cityChunker.addGeo(g, 0xa3a39c);
+  for (const g of parks) cityChunker.addGeo(g, 0x5f9e4c);
+  for (const [g, c] of medianParts) cityChunker.addGeo(g, c);
+  {
+    const { wallGeo, roofGeo } = makeBuildingGeos();
+    instanced(wallGeo, wall, buildings);
+    instanced(roofGeo, roof, buildings);
   }
-  if (roundCrowns.length) instanced(new THREE.IcosahedronGeometry(1, 1), lambert(0x4a7a3a, { flatShading: true, side: THREE.DoubleSide }), roundCrowns);
+  if (trunks.length) {
+    cityChunker.addInstances(TRUNK, 0x6b4a2f, trunks, { dispose: false });
+    cityChunker.addInstances(new THREE.ConeGeometry(2.4, 5, 7), 0x3f7f3a, crowns, { doubleSide: true });   // 樹冠兩面都畫：車外鏡頭跑進樹冠裡時看到一片樹葉，不是整棵消失（2026-12-08 使用者選）
+  }
+  if (roundCrowns.length) cityChunker.addInstances(new THREE.IcosahedronGeometry(1, 1), 0x4a7a3a, roundCrowns, { doubleSide: true, flat: true });
 
   // ── 標線（線段在 markings.js，道路平面座標；這裡擺到世界座標）──
   const yellow = [], white = [], icons = [], fillPos = [], words = [];
@@ -680,13 +907,14 @@ const STOP_LAYOUT = stopLayout(LEVELS);
     const rseg = (list, ax, az, bx, bz, wid, y) => { const p = DEPOT.w(ax, az), q = DEPOT.w(bx, bz); list.push({ x: (p[0] + q[0]) / 2, y, z: (p[1] + q[1]) / 2, sx: wid, sz: Math.hypot(q[0] - p[0], q[1] - p[1]), ry: Math.atan2(q[0] - p[0], q[1] - p[1]) }); };
     for (let k = 0; k <= n; k++) { const x = xc + (k - n / 2) * bw; rseg(k === (n - 1) / 2 || k === (n + 1) / 2 ? yellow : white, x, z0 + A, x, z0 + D - 0.3, 0.16, 0.04); }
     rseg(white, xc - n * bw / 2, z0 + D - 0.35, xc + n * bw / 2, z0 + D - 0.35, 0.16, 0.04);
-    const wallMat = lambert(0xb8b2a6), wk = (x, z, sx, sz, h) => { const p = DEPOT.w(x, z), m = new THREE.Mesh(UNIT, wallMat); m.scale.set(sx, h, sz); m.position.set(p[0], h / 2, p[1]); m.rotation.y = th; scene.add(m); };
+    const depotWalls = [], wk = (x, z, sx, sz, h) => { const p = DEPOT.w(x, z); depotWalls.push({ x: p[0], y: h / 2, z: p[1], sx, sy: h, sz, ry: th }); };
     const WH = 2.6;   // 三面圍牆一樣高、四個角接在一起（使用者：高低不一的牆看起來像斷掉）
     wk(xc, z0 + D + 0.2, 2 * hw + 0.8, 0.4, WH);   // 後牆（寬度包到兩側圍牆的外緣）
     const sideStart = DEPOT.wallZ + 0.2, sideEnd = z0 + D + 0.4;
     for (const s of [-1, 1]) wk(xc + s * (hw + 0.2), (sideStart + sideEnd) / 2, 0.4, sideEnd - sideStart, WH);
     const span = hw + 0.4 - DEPOT.gateHalf;
     for (const s of [-1, 1]) wk(xc + s * (DEPOT.gateHalf + span / 2), DEPOT.wallZ, span, 0.4, WH);
+    cityChunker.addInstances(UNIT, 0xb8b2a6, depotWalls, { dispose: false });
 
     // 黃網線從路緣到路中線，涵蓋往東的三個車道。裁切斜線並沿用標線批次。
     const { left, right, north, south } = DEPOT.box;
@@ -699,19 +927,21 @@ const STOP_LAYOUT = stopLayout(LEVELS);
       seg(yellow, left + k + a, z + s * a, left + k + b, z + s * b, 0.1, 0.045);
     }
 
-    // 字面沿微弧排列，字形邊緣擠出側面，讓招牌在斜角仍有厚度。
-    const title = new THREE.Group();
+    // 字面沿微弧排列，字形邊緣擠出側面併進城市靜態網格；兩字正面合為單張貼圖與單一網格。
+    const titleM = new THREE.Matrix4(), letterM = new THREE.Matrix4(), frontM = new THREE.Matrix4(), worldM = new THREE.Matrix4();
     const sign = DEPOT.w(xc - DEPOT.gateHalf - span / 2, DEPOT.wallZ - 0.2);
-    title.position.set(sign[0], 1.62, sign[1]); title.rotation.y = th + Math.PI;
+    titleM.compose(new THREE.Vector3(sign[0], 1.62, sign[1]), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, th + Math.PI, 0)), new THREE.Vector3(1, 1, 1));
     const size = 96, scale = 1.3 / size, depth = 0.14;
-    const glyph = new THREE.PlaneGeometry(1.3, 1.3);
-    const sideMat = lambert(0x415d70, { side: THREE.DoubleSide });
+    const titleTex = canvasTex(size * 2, size, (g) => {
+      g.font = 'bold 80px "Microsoft JhengHei", "PingFang TC", sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff';
+      g.fillText('總', 48, 50);
+      g.fillText('站', size + 48, 50);
+    });
+    const titleCtx = titleTex.image.getContext('2d');
+    const frontPos = [], frontUv = [], vTmp = new THREE.Vector3();
     for (const [k, char] of [...'總站'].entries()) {
-      const tex = canvasTex(size, size, (g) => {
-        g.font = 'bold 80px "Microsoft JhengHei", "PingFang TC", sans-serif';
-        g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(char, 48, 50);
-      });
-      const pixels = tex.image.getContext('2d').getImageData(0, 0, size, size).data;
+      const pixels = titleCtx.getImageData(k * size, 0, size, size).data;
       const filled = (x, y) => x >= 0 && x < size && y >= 0 && y < size && pixels[(y * size + x) * 4 + 3] >= 128;
       const sides = [];
       const side = (x0, y0, x1, y1) => {
@@ -733,21 +963,30 @@ const STOP_LAYOUT = stopLayout(LEVELS);
           else if (start >= 0) { side(x, start, x, y); start = -1; }
         }
       }
+      const x = (k - 0.5) * 1.15;
+      letterM.compose(new THREE.Vector3(x, 0, 0.07), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, x * 0.16, 0)), new THREE.Vector3(1, 1, 1));
+      worldM.multiplyMatrices(titleM, letterM);
       const edgeGeo = new THREE.BufferGeometry();
       edgeGeo.setAttribute('position', new THREE.Float32BufferAttribute(sides, 3));
       edgeGeo.computeVertexNormals();
-      const letter = new THREE.Mesh(edgeGeo, sideMat);
-      const front = new THREE.Mesh(glyph, basic(0xfff3d6, { map: tex, alphaTest: 0.5 }));
-      front.position.z = depth;
-      const x = (k - 0.5) * 1.15;
-      letter.position.set(x, 0, 0.07); letter.rotation.y = x * 0.16;
-      letter.add(front); title.add(letter);
+      cityChunker.addGeo(edgeGeo, 0x415d70, { doubleSide: true, mat: worldM });
+      frontM.copy(worldM).multiply(new THREE.Matrix4().makeTranslation(0, 0, depth));
+      const u0 = k * 0.5, u1 = u0 + 0.5, hs = 0.65;
+      const pts = [[-hs, -hs], [hs, -hs], [hs, hs], [-hs, hs]].map(([px, py]) => { vTmp.set(px, py, 0).applyMatrix4(frontM); return [vTmp.x, vTmp.y, vTmp.z]; });
+      frontPos.push(...pts[0], ...pts[1], ...pts[2], ...pts[0], ...pts[2], ...pts[3]);
+      frontUv.push(u0, 0, u1, 0, u1, 1, u0, 0, u1, 1, u0, 1);
     }
-    scene.add(title);
+    const fg = new THREE.BufferGeometry();
+    fg.setAttribute('position', new THREE.Float32BufferAttribute(frontPos, 3));
+    fg.setAttribute('uv', new THREE.Float32BufferAttribute(frontUv, 2));
+    fg.computeBoundingSphere();
+    const fm = new THREE.Mesh(fg, basic(0xfff3d6, { map: titleTex, alphaTest: 0.5 }));
+    freezeStatic(fm);
+    scene.add(fm);
   }
-  for (const it of yellow) it.c ??= CURB_COLOR.yellow;   // 黃線、紅線同一個材質（白色乘上實例顏色）
-  instanced(FLAT, markMat(0xffffff), yellow);
-  instanced(FLAT, markMat(0xdddddd), white, true);
+  for (const it of yellow) it.c ??= CURB_COLOR.yellow;   // 黃線、紅線、白線合為同一批次（白色乘上實例顏色，2 → 1 次繪製）
+  for (const it of white) it.c = 0xdddddd;
+  instanced(FLAT, markMat(0xffffff), [...yellow, ...white], true);
   // 機車停等區裡的機車圖案：照交通部標線規定的圖樣（使用者給的圖）：寬 90 公分、長 250 公分，騎士俯視——安全帽（有面罩）、身體、斜的雙臂握龍頭，下面是座墊圓與兩條斜腿、中間一條直的車身；
   // 座標是照規定圖量出來的像素（圖上 1 公分約 1.11 像素），左半邊畫好後左右鏡射
   // 路面貼圖標記（指向線、機車停等區圖案、禁行機車字）畫在同一張貼圖、併成一個網格，全城一次繪製（2026-12-07 效能：原本三個網格各畫一次）
@@ -789,7 +1028,9 @@ const STOP_LAYOUT = stopLayout(LEVELS);
     for (const it of words) quad(it, ATLAS.word);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    scene.add(new THREE.Mesh(g, markMat(0xffffff, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide })));
+    const m = new THREE.Mesh(g, markMat(0xffffff, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
+    freezeStatic(m);
+    scene.add(m);
   }
 }
 // 到這裡為止加進場景的都是城市的東西（地面、街廓、標線）；駕訓班關卡會把它們全部藏起來
@@ -797,9 +1038,8 @@ const cityObjs = scene.children.filter((o) => o.isMesh);
 export function setCityVisible(on) { for (const o of cityObjs) o.visible = on; beam.visible = on; }
 export const LAMP_ON = [0xff1408, 0xffaa00, 0x00f0a8], LAMP_OFF = [0x1e0705, 0x201705, 0x03201a];   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）。沒亮的燈壓暗、亮的燈更飽和，對比大才不會糊（使用者：顏色有點糊）   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）
 export const HOUSING = 0x1e4a3a;   // 號誌外殼是深綠色
-const arrowMats = {};
-const lampSets = {}, countMats = {}, pedNumMats = {}, pedManMats = {};   // lampSets[群組方向]：[網格, 紅燈索引, 黃燈索引, 綠燈索引]
-const digitTex = () => canvasTex(64, 64, null, 2);   // 2 倍解析度：64 像素放大到 1 公尺的燈面上數字邊緣會糊
+const arrowSlots = {}, lampSets = {}, countSlots = {}, pedNumSlots = {}, pedManSlots = {};
+const SIG_CELL = 128;   // 每格 64×64 的 2 倍解析度（128×128），與原 digitTex / manTex 解析度完全一致
 // 7 段式 LED 數字（真實的倒數秒數就是這種）：不亮的段用很淡的同色顯示，像真的 LED 面板。g 是 64×64 的畫布，數字置中
 const SEG7 = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
 export function drawLedRound(g, text, color) { g.save(); g.translate(32, 32); g.scale(0.78, 0.78); g.translate(-32, -32); drawLed(g, text, color); g.restore(); }   // 圓形燈面裡放得下的縮小版
@@ -814,41 +1054,86 @@ export function drawLed(g, text, color) {
     g.globalAlpha = 1;
   }
 }
-function drawDigits(tex, text, color, round = false) {
-  const g = tex.userData.g;
+function drawDigitsInAtlas(tex, cols, cellIdx, text, color, round = false) {
+  const g = tex.userData.g, cx = (cellIdx % cols) * 64, cy = Math.floor(cellIdx / cols) * 64;
+  g.save();
+  g.translate(cx, cy);
   g.clearRect(0, 0, 64, 64);
-  if (text === '') { tex.needsUpdate = true; return; }   // 空的就透明，露出後面的燈
-  if (round) { g.fillStyle = '#' + LAMP_OFF[1].toString(16).padStart(6, '0'); g.beginPath(); g.arc(32, 32, 31, 0, 7); g.fill(); drawLedRound(g, text, color); }   // 秒數寫在黃燈的圓形燈面上，底色就是黃燈沒亮的顏色（使用者：背景色跟其它燈一樣）
-  else { g.fillStyle = '#050807'; g.fillRect(0, 0, 64, 64); drawLed(g, text, color); }   // 行人號誌的秒數：黑底比較清楚
+  if (text !== '') {
+    if (round) { g.fillStyle = '#' + LAMP_OFF[1].toString(16).padStart(6, '0'); g.beginPath(); g.arc(32, 32, 31, 0, 7); g.fill(); drawLedRound(g, text, color); }   // 秒數寫在黃燈的圓形燈面上，底色就是黃燈沒亮的顏色（使用者：背景色跟其它燈一樣）
+    else { g.fillStyle = '#050807'; g.fillRect(0, 0, 64, 64); drawLed(g, text, color); }   // 行人號誌的秒數：黑底比較清楚
+  }
+  g.restore();
   tex.needsUpdate = true;
 }
 // 行人號誌的小人（真實的：紅燈是正面站著；綠燈是側面走路，腳與手一圈四格輪流擺，最後幾秒閃爍並走得更快）
-function manTex(color, phase) {
-  return canvasTex(64, 64, (g) => {
-    g.fillStyle = '#04080a'; g.fillRect(0, 0, 64, 64);
-    g.strokeStyle = g.fillStyle = color; g.lineCap = 'round'; g.lineJoin = 'round';
-    if (phase === null) {   // 站著：正面
-      g.beginPath(); g.arc(32, 10, 6.5, 0, 7); g.fill();
-      g.lineWidth = 8; g.beginPath(); g.moveTo(32, 20); g.lineTo(32, 38); g.stroke();
-      g.lineWidth = 6; g.beginPath(); g.moveTo(32, 38); g.lineTo(27, 58); g.moveTo(32, 38); g.lineTo(37, 58); g.moveTo(32, 23); g.lineTo(25, 38); g.moveTo(32, 23); g.lineTo(39, 38); g.stroke();
-      return;
-    }
-    // 走路：側面。畫面上面向左（使用者：方向相反了，所以整張左右翻過來）。髖 (30, 37)、肩 (32, 22)；兩條腿相位差 180 度，手跟對側的腿反向擺
-    g.translate(64, 0); g.scale(-1, 1);
-    const hip = [30, 37], sh = [32, 22];
-    g.beginPath(); g.arc(34, 11, 6.5, 0, 7); g.fill();
-    g.lineWidth = 8; g.beginPath(); g.moveTo(...sh); g.lineTo(...hip); g.stroke();
-    const limb = (x, y, l1, a1, l2, a2) => { const kx = x + l1 * Math.sin(a1), ky = y + l1 * Math.cos(a1); return [[kx, ky], [kx + l2 * Math.sin(a2), ky + l2 * Math.cos(a2)]]; };
-    g.lineWidth = 6;
-    for (const k of [0, 1]) {
-      const p = phase + k * Math.PI, th = 0.6 * Math.sin(p), sk = th - 0.7 * Math.max(0, Math.cos(p)) - 0.1;   // 大腿前後擺；腿往前跨之後小腿往後收
-      const [knee, foot] = limb(hip[0], hip[1], 11, th, 12, sk);
-      g.beginPath(); g.moveTo(...hip); g.lineTo(...knee); g.lineTo(...foot); g.lineTo(foot[0] + 3, foot[1]); g.stroke();   // 腳尖往前
-      const ar = -0.55 * Math.sin(p), [elb, hand] = limb(sh[0], sh[1] + 2, 8, ar, 8, ar + 0.5);
-      g.beginPath(); g.moveTo(sh[0], sh[1] + 2); g.lineTo(...elb); g.lineTo(...hand); g.stroke();
-    }
-  }, 2);
+function drawManAt(g, ox, oy, color, phase) {
+  g.save();
+  g.translate(ox, oy);
+  g.fillStyle = '#04080a'; g.fillRect(0, 0, 64, 64);
+  g.strokeStyle = g.fillStyle = color; g.lineCap = 'round'; g.lineJoin = 'round';
+  if (phase === null) {   // 站著：正面
+    g.beginPath(); g.arc(32, 10, 6.5, 0, 7); g.fill();
+    g.lineWidth = 8; g.beginPath(); g.moveTo(32, 20); g.lineTo(32, 38); g.stroke();
+    g.lineWidth = 6; g.beginPath(); g.moveTo(32, 38); g.lineTo(27, 58); g.moveTo(32, 38); g.lineTo(37, 58); g.moveTo(32, 23); g.lineTo(25, 38); g.moveTo(32, 23); g.lineTo(39, 38); g.stroke();
+    g.restore();
+    return;
+  }
+  // 走路：側面。畫面上面向左（使用者：方向相反了，所以整張左右翻過來）。髖 (30, 37)、肩 (32, 22)；兩條腿相位差 180 度，手跟對側的腿反向擺
+  g.translate(64, 0); g.scale(-1, 1);
+  const hip = [30, 37], sh = [32, 22];
+  g.beginPath(); g.arc(34, 11, 6.5, 0, 7); g.fill();
+  g.lineWidth = 8; g.beginPath(); g.moveTo(...sh); g.lineTo(...hip); g.stroke();
+  const limb = (x, y, l1, a1, l2, a2) => { const kx = x + l1 * Math.sin(a1), ky = y + l1 * Math.cos(a1); return [[kx, ky], [kx + l2 * Math.sin(a2), ky + l2 * Math.cos(a2)]]; };
+  g.lineWidth = 6;
+  for (const k of [0, 1]) {
+    const p = phase + k * Math.PI, th = 0.6 * Math.sin(p), sk = th - 0.7 * Math.max(0, Math.cos(p)) - 0.1;   // 大腿前後擺；腿往前跨之後小腿往後收
+    const [knee, foot] = limb(hip[0], hip[1], 11, th, 12, sk);
+    g.beginPath(); g.moveTo(...hip); g.lineTo(...knee); g.lineTo(...foot); g.lineTo(foot[0] + 3, foot[1]); g.stroke();   // 腳尖往前
+    const ar = -0.55 * Math.sin(p), [elb, hand] = limb(sh[0], sh[1] + 2, 8, ar, 8, ar + 0.5);
+    g.beginPath(); g.moveTo(sh[0], sh[1] + 2); g.lineTo(...elb); g.lineTo(...hand); g.stroke();
+  }
+  g.restore();
 }
+function cellUv(cols, rows, cellIdx, texW, texH) {
+  const c = cellIdx % cols, r = Math.floor(cellIdx / cols);
+  const px = 0.5 / texW, py = 0.5 / texH;
+  return new THREE.Vector4(c / cols + px, 1 - (r + 1) / rows + py, 1 / cols - 2 * px, 1 / rows - 2 * py);
+}
+function makeSignalAtlasMesh(items, tex, transparent, uUv, uTint) {
+  const N = uUv.length;
+  const g = new THREE.PlaneGeometry(1, 1);
+  const slots = new Float32Array(items.length);
+  for (let i = 0; i < items.length; i++) slots[i] = items[i].slot;
+  g.setAttribute('aSlot', new THREE.InstancedBufferAttribute(slots, 1));
+  const mat = basic(0xffffff, { map: tex, transparent });
+  mat.customProgramCacheKey = () => 'sigAtlas_' + N + '_' + (transparent ? 1 : 0);
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uUv = { value: uUv };
+    shader.uniforms.uTint = { value: uTint };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nattribute float aSlot;\nuniform vec4 uUv[${N}];\nuniform vec3 uTint[${N}];\nvarying vec3 vSlotTint;\n`)
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nint _sIdx = int(aSlot + 0.5);\nvMapUv = uv * uUv[_sIdx].zw + uUv[_sIdx].xy;\nvSlotTint = uTint[_sIdx];\n');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSlotTint;\n')
+      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= vSlotTint;\n');
+  };
+  const m = new THREE.InstancedMesh(g, mat, items.length);
+  for (let k = 0; k < items.length; k++) {
+    const it = items[k];
+    dummy.position.set(it.x, it.y, it.z);
+    dummy.scale.set(it.sx ?? 1, it.sy ?? 1, it.sz ?? 1);
+    dummy.rotation.y = it.ry ?? 0;
+    dummy.updateMatrix();
+    m.setMatrixAt(k, dummy.matrix);
+  }
+  m.frustumCulled = false;
+  freezeStatic(m);
+  scene.add(m);
+  return m;
+}
+let sigTransTex, sigTransCols, sigTransUv, sigTransTint;
+let sigOpqTex, sigOpqCols, sigOpqUv, sigOpqTint, manRedUv, manGreenUv;
 function scaledPart(it, x, y, z, scale) {
   it.x = x + (it.x - x) * scale;
   it.y = y + (it.y - y) * scale;
@@ -858,7 +1143,6 @@ function scaledPart(it, x, y, z, scale) {
   it.sz = (it.sz ?? 1) * scale;
   return it;
 }
-const MAN_RED = manTex('#ff2a2a', null), MAN_GREEN = [0, 1, 2, 3].map((i) => manTex('#00e8a8', i * Math.PI / 2));
 // ───────── 紅綠燈 ─────────
 // 時相在 js/roadnet.js：同一類路口（一般兩相位分奇偶、保護左轉、圓環三相位）的同一組燈一起變，材質才能共用
 export const lightFor = (h, left = false) => phaseState(h.to.cls, h.armIn.group, app.time, left && h.to.protected);   // 從半邊 h 開進路口看到的燈
@@ -970,74 +1254,128 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       for (const hy of [3.26, 2.68]) pedHoods.push(pedPart({ x: q.x + nx * 0.11, y: hy, z: q.z + nz * 0.11, ry: a }));   /* 罩子根部插進外殼 4 公分 */
     }
   }
-  // 燈頭、行人號誌外殼、遮陽罩都是圓角的；桿子與橫桿是圓柱
-  const poleMat = lambert(0x4a4f57), rb = (w2, h2, d2, r) => boxGeo([[w2, h2, d2, 0, 0, 0, HOUSING, r]]);
-  instanced(new THREE.CylinderGeometry(0.14, 0.17, 6.6, 10), poleMat, poles);
-  instanced(new THREE.CylinderGeometry(0.1, 0.1, 1, 8).rotateZ(Math.PI / 2), poleMat, arms);
-  instanced(new THREE.CylinderGeometry(0.07, 0.08, 2.4, 8), poleMat, pedPoles);
-  if (hangers.length) instanced(new THREE.CylinderGeometry(0.05, 0.05, 1, 6), poleMat, hangers);
-  instanced(rb(4.05, 1.35, 0.55, 0.16), vcMat, heads);
+  // 燈頭、行人號誌外殼、遮陽罩與桿件全併入 200 m 城市靜態分塊（省 8+ 次繪製，並使後照鏡可裁切視野外號誌）
+  const rb = (w2, h2, d2, r) => boxGeo([[w2, h2, d2, 0, 0, 0, HOUSING, r]]);
+  cityChunker.addInstances(new THREE.CylinderGeometry(0.14, 0.17, 6.6, 10), 0x4a4f57, poles);
+  cityChunker.addInstances(new THREE.CylinderGeometry(0.1, 0.1, 1, 8).rotateZ(Math.PI / 2), 0x4a4f57, arms);
+  cityChunker.addInstances(new THREE.CylinderGeometry(0.07, 0.08, 2.4, 8), 0x4a4f57, pedPoles);
+  if (hangers.length) cityChunker.addInstances(new THREE.CylinderGeometry(0.05, 0.05, 1, 6), 0x4a4f57, hangers);
+  cityChunker.addInstances(rb(4.05, 1.35, 0.55, 0.16), null, heads);
   // 帽簷：圓弧狀（半圓筒，罩住燈面的上半與兩側，約 220 度），往車子來的方向（-z）伸出 0.55 公尺
-  { const hood = new THREE.CylinderGeometry(0.56, 0.56, 0.55, 20, 1, true, Math.PI - 1.92, 3.84).rotateX(Math.PI / 2).translate(0, 0, -0.55);
-    instanced(hood, lambert(HOUSING, { side: THREE.DoubleSide }), visors); }
-  instanced(rb(0.62, 1.25, 0.3, 0.06), vcMat, pedBox);
-  instanced(hoodGeo(0.6, 0.57, 0.19), lambert(HOUSING, { side: THREE.DoubleSide }), pedHoods);
-  instanced(new THREE.CircleGeometry(0.54, 28), basic(0x050505), bezels);
-  const sphere = new THREE.CircleGeometry(0.48, 28);
-  /* 2026-12-07 效能：所有燈用同一個材質，顏色寫在每顆燈上（instanceColor），每個分塊只畫一次。燈號改變時只改那一組燈的顏色 */
-  const lampItems = [];
-  for (const id in lamps) { const [key, k] = id.split(':'); for (const it of lamps[id]) lampItems.push({ ...it, c: LAMP_OFF[+k], key, k: +k }); }
-  const lampMeshes = instanced(sphere, basic(0xffffff), lampItems), lampGroups = groupByChunk(lampItems);
-  lampMeshes.forEach((m, n) => lampGroups[n].forEach((it, k) => { const set = lampSets[it.key] ||= []; (set[it.k] ||= []).push([m, k]); }));
-  const arrowTex = canvasTex(64, 64, (g) => {
+  cityChunker.addInstances(new THREE.CylinderGeometry(0.56, 0.56, 0.55, 20, 1, true, Math.PI - 1.92, 3.84).rotateX(Math.PI / 2).translate(0, 0, -0.55), HOUSING, visors, { doubleSide: true });
+  cityChunker.addInstances(rb(0.62, 1.25, 0.3, 0.06), null, pedBox);
+  cityChunker.addInstances(hoodGeo(0.6, 0.57, 0.19), HOUSING, pedHoods);
+  cityChunker.flush();
+
+  // 燈框與燈面同為圓形 Basic 實例，合併為單一 InstancedMesh（2 → 1 次繪製）
+  const circleItems = [];
+  for (const it of bezels) circleItems.push({ ...it, sx: (it.sx ?? 1) * 0.54, sy: (it.sy ?? 1) * 0.54, c: 0x050505 });
+  const lampStart = circleItems.length;
+  for (const id in lamps) { const [key, k] = id.split(':'); for (const it of lamps[id]) circleItems.push({ ...it, sx: (it.sx ?? 1) * 0.48, sy: (it.sy ?? 1) * 0.48, c: LAMP_OFF[+k], key, k: +k }); }
+  const lampMesh = instanced(new THREE.CircleGeometry(1, 28), basic(0xffffff), circleItems, true);
+  for (let i = lampStart; i < circleItems.length; i++) { const it = circleItems[i], set = lampSets[it.key] ||= []; (set[it.k] ||= []).push([lampMesh, i]); }
+
+  // 透明號誌面（各組紅燈倒數 + 直行/右轉遮罩 + 左轉箭頭）合為單一動態圖集與單次繪製（~10 → 1 次繪製）
+  const K = KEYS.length;
+  sigTransCols = 4;
+  const sigTransRows = Math.ceil((K + 3) / sigTransCols);
+  sigTransTex = canvasTex(sigTransCols * 64, sigTransRows * 64, (g) => {
+    const drawGo = (cellIdx, kind) => {
+      const cx = (cellIdx % sigTransCols) * 64, cy = Math.floor(cellIdx / sigTransCols) * 64;
+      g.save(); g.translate(cx, cy);
+      g.fillStyle = '#050505'; g.beginPath(); g.arc(32, 32, 31, 0, Math.PI * 2); g.fill();
+      g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000';
+      if (kind === 'S') { g.beginPath(); g.moveTo(32, 6); g.lineTo(47, 24); g.lineTo(38, 24); g.lineTo(38, 58); g.lineTo(26, 58); g.lineTo(26, 24); g.lineTo(17, 24); g.fill(); }
+      else { g.beginPath(); g.moveTo(58, 32); g.lineTo(40, 17); g.lineTo(40, 26); g.lineTo(6, 26); g.lineTo(6, 38); g.lineTo(40, 38); g.lineTo(40, 47); g.fill(); }
+      g.restore();
+    };
+    drawGo(K, 'S');
+    drawGo(K + 1, 'R');
+    // 左轉箭頭（設置規則第 204 條：水平向左）
+    const ax = ((K + 2) % sigTransCols) * 64, ay = Math.floor((K + 2) / sigTransCols) * 64;
+    g.save(); g.translate(ax, ay);
     g.fillStyle = '#071811'; g.beginPath(); g.arc(32, 32, 31, 0, Math.PI * 2); g.fill();
-    // 設置規則第 204 條：左轉箭頭水平向左
     g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(8, 32); g.lineTo(28, 14); g.lineTo(28, 26);
     g.lineTo(56, 26); g.lineTo(56, 38); g.lineTo(28, 38); g.lineTo(28, 50); g.fill();
-  });
-  // 直行、右轉箭頭遮罩：深色圓面，箭頭挖空。各一個材質，跟著後面的綠燈一起亮暗，燈號改變時不用改這裡
-  const goTex = (kind) => canvasTex(64, 64, (g) => {
-    g.fillStyle = '#050505'; g.beginPath(); g.arc(32, 32, 31, 0, Math.PI * 2); g.fill();
-    g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000';
-    const up = (x) => { g.beginPath(); g.moveTo(x, 6); g.lineTo(x + 15, 24); g.lineTo(x + 6, 24); g.lineTo(x + 6, 58); g.lineTo(x - 6, 58); g.lineTo(x - 6, 24); g.lineTo(x - 15, 24); g.fill(); };
-    const right = (y, x0) => { g.beginPath(); g.moveTo(58, y); g.lineTo(40, y - 15); g.lineTo(40, y - 6); g.lineTo(x0, y - 6); g.lineTo(x0, y + 6); g.lineTo(40, y + 6); g.lineTo(40, y + 15); g.fill(); };
-    if (kind === 'S') up(32);
-    else right(32, 6);
+    g.restore();
   }, 2);
-  for (const kind in goFaces) if (goFaces[kind].length) instanced(face, basic(0xffffff, { map: goTex(kind), transparent: true }), goFaces[kind]);
+  const tW = sigTransCols * SIG_CELL, tH = sigTransRows * SIG_CELL;
+  sigTransUv = []; sigTransTint = [];
+  const transItems = [];
+  for (let i = 0; i < K; i++) {
+    const key = KEYS[i].key;
+    countSlots[key] = i;
+    sigTransUv.push(cellUv(sigTransCols, sigTransRows, i, tW, tH));
+    sigTransTint.push(new THREE.Color(0xffffff));
+    for (const it of (counts[key] || [])) transItems.push({ ...it, slot: i });
+  }
+  const slotGoS = sigTransUv.length;
+  sigTransUv.push(cellUv(sigTransCols, sigTransRows, K, tW, tH)); sigTransTint.push(new THREE.Color(0xffffff));
+  for (const it of goFaces.S) transItems.push({ ...it, slot: slotGoS });
+  const slotGoR = sigTransUv.length;
+  sigTransUv.push(cellUv(sigTransCols, sigTransRows, K + 1, tW, tH)); sigTransTint.push(new THREE.Color(0xffffff));
+  for (const it of goFaces.R) transItems.push({ ...it, slot: slotGoR });
+  const arrowCellUv = cellUv(sigTransCols, sigTransRows, K + 2, tW, tH);
   for (const key in arrowFaces) {
-    arrowMats[key] = basic(0xffffff, { map: arrowTex, transparent: true });
-    instanced(face, arrowMats[key], arrowFaces[key]);
+    const slot = sigTransUv.length;
+    arrowSlots[key] = slot;
+    sigTransUv.push(arrowCellUv.clone());
+    sigTransTint.push(new THREE.Color(0x16342a));
+    for (const it of arrowFaces[key]) transItems.push({ ...it, slot });
   }
-  for (const { key } of KEYS) {
-    countMats[key] = basic(0xffffff, { map: digitTex(), transparent: true });
-    pedNumMats[key] = basic(0xffffff, { map: digitTex() });
-    pedManMats[key] = basic(0xffffff, { map: MAN_RED });
-    instanced(face, countMats[key], counts[key]);
-    instanced(face, pedNumMats[key], pedNums[key]);
-    instanced(face, pedManMats[key], pedMen[key]);
+  if (transItems.length) makeSignalAtlasMesh(transItems, sigTransTex, true, sigTransUv, sigTransTint);
+
+  // 不透明行人號誌（各組行人倒數 + 5 張小人靜態圖格）合為單一圖集與單次繪製（~14 → 1 次繪製；小人走路與閃爍僅改 uniform，零貼圖上傳）
+  sigOpqCols = 4;
+  const sigOpqRows = Math.ceil((K + 5) / sigOpqCols);
+  sigOpqTex = canvasTex(sigOpqCols * 64, sigOpqRows * 64, (g) => {
+    const putMan = (cellIdx, color, phase) => drawManAt(g, (cellIdx % sigOpqCols) * 64, Math.floor(cellIdx / sigOpqCols) * 64, color, phase);
+    putMan(K, '#ff2a2a', null);
+    for (let i = 0; i < 4; i++) putMan(K + 1 + i, '#00e8a8', i * Math.PI / 2);
+  }, 2);
+  const oW = sigOpqCols * SIG_CELL, oH = sigOpqRows * SIG_CELL;
+  manRedUv = cellUv(sigOpqCols, sigOpqRows, K, oW, oH);
+  manGreenUv = [0, 1, 2, 3].map((i) => cellUv(sigOpqCols, sigOpqRows, K + 1 + i, oW, oH));
+  sigOpqUv = []; sigOpqTint = [];
+  const opqItems = [];
+  for (let i = 0; i < K; i++) {
+    const key = KEYS[i].key;
+    pedNumSlots[key] = i;
+    sigOpqUv.push(cellUv(sigOpqCols, sigOpqRows, i, oW, oH));
+    sigOpqTint.push(new THREE.Color(0xffffff));
+    for (const it of (pedNums[key] || [])) opqItems.push({ ...it, slot: i });
   }
+  for (let i = 0; i < K; i++) {
+    const key = KEYS[i].key, slot = sigOpqUv.length;
+    pedManSlots[key] = slot;
+    sigOpqUv.push(manRedUv.clone());
+    sigOpqTint.push(new THREE.Color(0xffffff));
+    for (const it of (pedMen[key] || [])) opqItems.push({ ...it, slot });
+  }
+  if (opqItems.length) makeSignalAtlasMesh(opqItems, sigOpqTex, false, sigOpqUv, sigOpqTint);
 }
 cityObjs.push(...scene.children.filter((o) => o.isMesh && !cityObjs.includes(o)));   // 紅綠燈與行人號誌
 const shown = {};   // 各號誌目前顯示的內容，有變才重畫貼圖
 
 export function updateLights() {   // 每格呼叫；燈色、小人顏色有變才設
   const time = app.time;
-  for (const { key, cls, g } of KEYS) {
+  for (let i = 0; i < KEYS.length; i++) {
+    const { key, cls, g } = KEYS[i];
     const st = phaseState(cls, g, time), on = 'ryg'.indexOf(st), left = redLeftOf(cls, g, time), arrow = arrowOn(cls, g, time);
     if (shown[key + 'l'] !== on) { shown[key + 'l'] = on; for (let k = 0; k < 3; k++) { tmpColor.set(k === on ? LAMP_ON[k] : LAMP_OFF[k]); for (const [m, n] of lampSets[key][k]) { m.setColorAt(n, tmpColor); m.instanceColor.needsUpdate = true; } } }
-    if (arrowMats[key] && shown[key + 'a'] !== arrow) { shown[key + 'a'] = arrow; arrowMats[key].color.setHex(arrow ? 0x00f0a8 : 0x16342a); }
+    if (arrowSlots[key] !== undefined && shown[key + 'a'] !== arrow) { shown[key + 'a'] = arrow; sigTransTint[arrowSlots[key]].setHex(arrow ? 0x00f0a8 : 0x16342a); }
     // 車用號誌：紅燈倒數（左轉箭頭亮的時候不顯示）
     const cv = st === 'r' && !arrow ? String(Math.ceil(left)) : '';
-    if (shown[key + 'v'] !== cv) { shown[key + 'v'] = cv; drawDigits(countMats[key].map, cv, '#ff4030', true); }
+    if (shown[key + 'v'] !== cv) { shown[key + 'v'] = cv; drawDigitsInAtlas(sigTransTex, sigTransCols, countSlots[key], cv, '#ff4030', true); }
     // 行人號誌：橫越這條路的行人，在車子紅燈時是綠燈（最後 5 秒閃爍），其餘時間紅燈並倒數還要等多久
     const walkTime = walkLeftOf(cls, g, time), walk = walkTime > 0;
     const num = Math.ceil(walk ? walkTime : walkWaitOf(cls, g, time));
     const pv = (walk ? 'g' : 'r') + num;
-    if (shown[key + 'p'] !== pv) { shown[key + 'p'] = pv; drawDigits(pedNumMats[key].map, String(num), walk ? '#ffc400' : '#ff4030'); }   // 行人綠燈時的秒數是黃色（使用者）
-    const man = pedManMats[key], blinkOff = walk && walkTime < 5 && (time * 2) % 1 < 0.5;
-    { const want = walk ? MAN_GREEN[Math.floor(time * (walkTime < 5 ? 8 : 4)) % 4] : MAN_RED; if (man.map !== want) { man.map = want; man.needsUpdate = true; } }   // 綠燈的小人會走：四格一圈，每秒 4 格，最後幾秒每秒 8 格
-    if (shown[key + 'b'] !== blinkOff) { shown[key + 'b'] = blinkOff; man.color.setHex(blinkOff ? 0x202020 : 0xffffff); }
+    if (shown[key + 'p'] !== pv) { shown[key + 'p'] = pv; drawDigitsInAtlas(sigOpqTex, sigOpqCols, pedNumSlots[key], String(num), walk ? '#ffc400' : '#ff4030'); }   // 行人綠燈時的秒數是黃色（使用者）
+    const manSlot = pedManSlots[key], blinkOff = walk && walkTime < 5 && (time * 2) % 1 < 0.5;
+    const wantIdx = walk ? Math.floor(time * (walkTime < 5 ? 8 : 4)) % 4 : -1;
+    if (shown[key + 'm'] !== wantIdx) { shown[key + 'm'] = wantIdx; sigOpqUv[manSlot].copy(wantIdx < 0 ? manRedUv : manGreenUv[wantIdx]); }   // 綠燈的小人會走：四格一圈，每秒 4 格，最後幾秒每秒 8 格
+    if (shown[key + 'b'] !== blinkOff) { shown[key + 'b'] = blinkOff; sigOpqTint[manSlot].setHex(blinkOff ? 0x202020 : 0xffffff); }
   }
 }
 // ───────── 路線與站牌（依關卡重建）─────────
@@ -1045,18 +1383,39 @@ export const stops = [];   // 這一關的服務站（依站序），元素就�
 export const PHYS = [];    // 所有一般關卡共用的實體站牌與停靠區（2026-12-08 #11 追蹤項 03）：setRouteLines 建一次，換關卡不重建；非本趟的站一樣看得到，但不在 stops 裡，不會觸發停靠、扣分或站序
 const FIG_COLORS = [0xe57373, 0x64b5f6, 0xffd54f, 0x81c784, 0xba68c8, 0xff8a65, 0x4dd0e1, 0xf06292];
 const SKINS_W = [0xf1c9a5, 0xe0b48f, 0xc98f6a, 0x9d6b47], PANTS_W = [0x2b3a55, 0x3a3a3f, 0x4a4338, 0x23282f], HAIRS_W = [0x1b1612, 0x2a2018, 0x4a3524, 0x8a8a8a, 0x111111];
-const figCache = new Map();
-function standingFig(shirt, skin, pants, hair, detail = 2) {   // 站著的人（腳在 y = 0）：腿、軀幹、手臂與手、頭、頭髮、眼睛，全部圓角
-  const key = [shirt, skin, pants, hair, detail].join();
-  if (!figCache.has(key)) figCache.set(key, boxGeo([
-    [0.17, 0.66, 0.17, -0.1, 0.33, 0, pants, 0.05], [0.17, 0.66, 0.17, 0.1, 0.33, 0, pants, 0.05],
-    [0.44, 0.6, 0.25, 0, 0.97, 0, shirt, 0.07],
-    [0.11, 0.55, 0.11, -0.28, 0.93, 0, shirt, 0.05], [0.11, 0.55, 0.11, 0.28, 0.93, 0, shirt, 0.05], [0.1, 0.1, 0.1, -0.28, 0.62, 0, skin, 0.05], [0.1, 0.1, 0.1, 0.28, 0.62, 0, skin, 0.05],
-    [0.26, 0.28, 0.26, 0, 1.43, 0.01, skin, 0.13], [0.285, 0.13, 0.285, 0, 1.54, 0, hair, 0.06],
-    [0.04, 0.04, 0.03, -0.06, 1.45, 0.135, 0x14100c, 0.0145], [0.04, 0.04, 0.03, 0.06, 1.45, 0.135, 0x14100c, 0.0145]], detail));
-  return figCache.get(key);
+function buildStandingFigGeo(detail, maxInst) {
+  // 單一多色候車人幾何（slot 1=上衣、2=膚色、3=褲子、4=頭髮、0=眼睛），全城所有站共用 2 個 InstancedMesh（近／遠 LOD）並做視錐裁切
+  const parts = [
+    [[0.17, 0.66, 0.17, -0.1, 0.33, 0, 0xffffff, 0.05], 3], [[0.17, 0.66, 0.17, 0.1, 0.33, 0, 0xffffff, 0.05], 3],
+    [[0.44, 0.6, 0.25, 0, 0.97, 0, 0xffffff, 0.07], 1],
+    [[0.11, 0.55, 0.11, -0.28, 0.93, 0, 0xffffff, 0.05], 1], [[0.11, 0.55, 0.11, 0.28, 0.93, 0, 0xffffff, 0.05], 1],
+    [[0.1, 0.1, 0.1, -0.28, 0.62, 0, 0xffffff, 0.05], 2], [[0.1, 0.1, 0.1, 0.28, 0.62, 0, 0xffffff, 0.05], 2],
+    [[0.26, 0.28, 0.26, 0, 1.43, 0.01, 0xffffff, 0.13], 2], [[0.285, 0.13, 0.285, 0, 1.54, 0, 0xffffff, 0.06], 4],
+    [[0.04, 0.04, 0.03, -0.06, 1.45, 0.135, 0x14100c, 0.0145], 0], [[0.04, 0.04, 0.03, 0.06, 1.45, 0.135, 0x14100c, 0.0145], 0],
+  ];
+  const geos = parts.map(([p, slot]) => ({ g: boxGeo([p], detail), slot }));
+  const total = geos.reduce((s, o) => s + o.g.attributes.position.count, 0);
+  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3), tint = new Float32Array(total);
+  let vo = 0;
+  for (const { g, slot } of geos) {
+    const n = g.attributes.position.count, o3 = vo * 3;
+    pos.set(g.attributes.position.array, o3);
+    nor.set(g.attributes.normal.array, o3);
+    col.set(g.attributes.color.array, o3);
+    tint.fill(slot, vo, vo + n);
+    vo += n;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  out.setAttribute('aTint', new THREE.BufferAttribute(tint, 1));
+  for (const name of ['aC0', 'aC1', 'aC2', 'aC3']) {
+    out.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(maxInst * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  }
+  return out;
 }
-const skin = lambert(0xf1c9a5), figMats = FIG_COLORS.map((c) => lambert(c));
 const FIGS = 12;          // 每一站最多畫幾個候車的人
 const SHELTER_X = -4.3;   // 候車亭中心在停靠區中心的右邊（區域 -x）多遠
 // 站牌桿只到站牌下緣（2026-12-07 使用者：桿子從牌子上面凸出來）
@@ -1067,20 +1426,10 @@ const shelterGeo = boxGeo([
 ].map((p) => { p[3] += SHELTER_X; return p; }));
 const glassMat = lambert(0x9fc4dd, { transparent: true, opacity: 0.6 });
 // 公車停靠區標線（2026-12-03 使用者）：靠人行道那邊不畫（停靠區前後都是紅色路緣線，見 markings.js curbRuns），其餘三邊白實線圍起來，前後兩條橫線畫到紅線，中間寫「公車停靠區」。
-// 整塊畫在一張貼圖上、一個平面（每站只多一次繪製）。區域座標：+z 行駛方向、+x 車道那一側。停靠區中心離路緣 1.98（車道中心再往路緣 0.17，車道側的白線才不會壓到白虛線車道線，使用者），
+// 整塊畫在一張貼圖上、一個平面（全城所有站合併為單一網格）。區域座標：+z 行駛方向、+x 車道那一側。停靠區中心離路緣 1.98（車道中心再往路緣 0.17，車道側的白線才不會壓到白虛線車道線，使用者），
 // 車道側白線外緣離路緣 3.73（車道線在 3.83～3.97），靠路緣那邊到 x = BAY_X0（離路緣 0.23，蓋到紅線內緣 0.25）
 const BAY_SHIFT = 0.17, BAY_X0 = -1.75, BAY_X1 = 1.75, BAY_W = BAY_X1 - BAY_X0;
 const bayGeo0 = new THREE.PlaneGeometry(BAY_W, BAY_L, 1, 12).rotateX(-Math.PI / 2).rotateY(Math.PI).translate((BAY_X0 + BAY_X1) / 2, 0.04, 0);   // 轉 180 度：貼圖上方朝行駛方向、貼圖左邊是車道那一側
-// 每一站複製一份，頂點照道路平面座標沿著停靠的半邊一個一個 warp 過去（跟路面標線一樣跟著路彎）
-function bayGeoAt(st, grp) {
-  const g = bayGeo0.clone(), pos = g.attributes.position, v = new THREE.Vector3();
-  grp.updateMatrixWorld(true);
-  for (let k = 0; k < pos.count; k++) {   // 區域 +x 是左邊（車道那一側），半邊的橫向是右邊為正
-    const P = st.half.P(st.s + pos.getZ(k), st.lat - pos.getX(k)), w = warp(P.x, P.z);
-    grp.worldToLocal(v.set(w.x, pos.getY(k), w.z)); pos.setXYZ(k, v.x, v.y, v.z);
-  }
-  return g;
-}
 const bayMat = basic(0xffffff, { map: canvasTex(128, Math.round(128 * BAY_L / BAY_W), (g) => {
   const W = 128, H = Math.round(128 * BAY_L / BAY_W), k = W / BAY_W, lw = 0.15 * k;
   g.fillStyle = '#e2e2e2';
@@ -1111,89 +1460,197 @@ export function boardGeo(faces, gap = 0.006) {
 }
 export const pxUV = (x0, y0, x1, y1, W, H) => [x0 / W, 1 - y1 / H, x1 / W, 1 - y0 / H];   // 畫布上的像素範圍（y 向下）轉成 uv
 const BOARD_FONT = '"Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif';
-// 公車站：照真實的樣子，路邊立站牌（牌面寫站名、下面是停靠路線），候車亭屋頂靠車道那一邊立一塊站名板（2026-12-07 使用者：以前站名是浮在空中的看板、會被大樓吃掉；畫面上已經有寫下一站，照真實做）。
-// 一站一張 384×192 貼圖（上面 384×48 是屋頂站名板、下面 120×144 是站牌牌面），一個網格
+// 公車站：全部站的站名板與站牌併進單一張圖集貼圖與單一網格（每站維持 384×192 解析度，由 ~18 次繪製降為 1 次）
 const SIGN_W = 384, SIGN_H = 192, ROOF_PX = [0, 0, 384, 48], POLE_PX = [0, 48, 120, 192];
 const ROUTES = ['12', '36', '207', '235', '306', '518', '605', '紅9'];
-function stopBoard(name, idx, lines) {
-  const tex = canvasTex(SIGN_W, SIGN_H, (g) => {
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = '#1d5fa8'; g.fillRect(...ROOF_PX);   // 屋頂站名板：藍底白字
-    g.fillStyle = '#fff'; g.font = 'bold 32px ' + BOARD_FONT; g.fillText(name, 192, 26, 360);
-    const [x0, y0, x1, y1] = POLE_PX;   // 站牌：上面藍底站名，下面白底停靠路線
-    g.fillStyle = '#f4f4f2'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
-    g.fillStyle = '#1d5fa8'; g.fillRect(x0, y0, x1 - x0, 46);
-    g.fillStyle = '#fff'; g.font = 'bold 28px ' + BOARD_FONT; g.fillText(name, 60, y0 + 24, 110);
-    for (let k = 0; k < 4; k++) {
-      const r = lines[k] ?? ROUTES[(idx * 3 + k * 5) % ROUTES.length], y = y0 + 60 + k * 21;   // 先寫真的會停這站的路線（這一關的公車與其他關停同一站的），其餘是裝飾
-      g.fillStyle = '#d23b2a'; g.fillRect(x0 + 8, y - 8, 36, 17);
-      g.fillStyle = '#fff'; g.font = 'bold 13px ' + BOARD_FONT; g.fillText(r, x0 + 26, y + 1);
-      g.fillStyle = '#9aa0a6'; g.fillRect(x0 + 52, y - 2, 58, 4);
-    }
-    g.strokeStyle = '#59636e'; g.lineWidth = 3; g.strokeRect(x0 + 1.5, y0 + 1.5, x1 - x0 - 3, y1 - y0 - 3);
-  });
-  // 站牌掛在站牌桿上（桿子在區域 x 0.6 + SHELTER_X、z 3.2，牌面朝行駛方向，坐在桿頂）；站名板立在屋頂靠車道那一邊、面向車道
-  const geo = boardGeo([
-    { c: [SHELTER_X + 0.6, 2.6, 3.2], n: [0, -1], w: 0.75, h: 0.9, uv: pxUV(...POLE_PX, SIGN_W, SIGN_H), g: 0.01 },   // 桿子只到牌子下緣，不會穿進牌面（2026-12-07 使用者：立牌不能有桿子穿出來的細黑條）
-    { c: [SHELTER_X + 0.86, 3.15, 0], n: [1, 0], w: 4.0, h: 0.5, uv: pxUV(...ROOF_PX, SIGN_W, SIGN_H), g: 0.02 },   // 下緣 2.9 在屋頂頂面 2.875 上面，屋頂邊不會從牌面穿出來
-  ], 0.06);
-  const mat = basic(0xffffff, { map: tex });
-  return new THREE.Mesh(geo, mat);
+function drawStopBoardAt(g, ox, oy, name, idx, lines) {
+  g.save(); g.translate(ox, oy);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#1d5fa8'; g.fillRect(...ROOF_PX);   // 屋頂站名板：藍底白字
+  g.fillStyle = '#fff'; g.font = 'bold 32px ' + BOARD_FONT; g.fillText(name, 192, 26, 360);
+  const [x0, y0, x1, y1] = POLE_PX;   // 站牌：上面藍底站名，下面白底停靠路線
+  g.fillStyle = '#f4f4f2'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+  g.fillStyle = '#1d5fa8'; g.fillRect(x0, y0, x1 - x0, 46);
+  g.fillStyle = '#fff'; g.font = 'bold 28px ' + BOARD_FONT; g.fillText(name, 60, y0 + 24, 110);
+  for (let k = 0; k < 4; k++) {
+    const r = lines[k] ?? ROUTES[(idx * 3 + k * 5) % ROUTES.length], y = y0 + 60 + k * 21;   // 先寫真的會停這站的路線（這一關的公車與其他關停同一站的），其餘是裝飾
+    g.fillStyle = '#d23b2a'; g.fillRect(x0 + 8, y - 8, 36, 17);
+    g.fillStyle = '#fff'; g.font = 'bold 13px ' + BOARD_FONT; g.fillText(r, x0 + 26, y + 1);
+    g.fillStyle = '#9aa0a6'; g.fillRect(x0 + 52, y - 2, 58, 4);
+  }
+  g.strokeStyle = '#59636e'; g.lineWidth = 3; g.strokeRect(x0 + 1.5, y0 + 1.5, x1 - x0 - 3, y1 - y0 - 3);
+  g.restore();
 }
 
-// 依離公車的距離換候車人的細節（traffic.js 每 0.2 秒呼叫）
 const FIG_LOD_D = 40;
+let stopsDirty = true, lastStopLodX = -1e9, lastStopLodZ = -1e9;
 export function lodStops(x, z) {
-  for (const s of PHYS) {
-    if (!s.figLod) continue;
-    const d = Math.hypot(s.x - x, s.z - z), near = s.figMesh.geometry === s.figLod[0][0], want = s.figLod[d < (near ? FIG_LOD_D + 5 : FIG_LOD_D) ? 0 : 1];
-    if (s.figMesh.geometry !== want[0]) { s.figMesh.geometry = want[0]; s.figCum = want[1]; updateFigs(s); }
+  if (!stopsDirty && (x - lastStopLodX) * (x - lastStopLodX) + (z - lastStopLodZ) * (z - lastStopLodZ) < 36) return;
+  lastStopLodX = x; lastStopLodZ = z;
+  rebuildStopFigs(x, z);
+}
+export function updateFigs() { stopsDirty = true; }
+
+let stopFigHi = null, stopFigLo = null;
+function writeFig(mesh, idx, f) {
+  const arr = mesh.instanceMatrix.array, o = idx * 16;
+  arr[o] = f.cs; arr[o + 1] = 0; arr[o + 2] = -f.sn; arr[o + 3] = 0;
+  arr[o + 4] = 0; arr[o + 5] = 1; arr[o + 6] = 0; arr[o + 7] = 0;
+  arr[o + 8] = f.sn; arr[o + 9] = 0; arr[o + 10] = f.cs; arr[o + 11] = 0;
+  arr[o + 12] = f.wx; arr[o + 13] = 0.2; arr[o + 14] = f.wz; arr[o + 15] = 1;
+  const g = mesh.geometry, c3 = idx * 3;
+  const a0 = g.attributes.aC0.array, a1 = g.attributes.aC1.array, a2 = g.attributes.aC2.array, a3 = g.attributes.aC3.array;
+  a0[c3] = f.c0r; a0[c3 + 1] = f.c0g; a0[c3 + 2] = f.c0b;
+  a1[c3] = f.c1r; a1[c3 + 1] = f.c1g; a1[c3 + 2] = f.c1b;
+  a2[c3] = f.c2r; a2[c3 + 1] = f.c2g; a2[c3 + 2] = f.c2b;
+  a3[c3] = f.c3r; a3[c3 + 1] = f.c3g; a3[c3 + 2] = f.c3b;
+}
+function finishFigMesh(mesh, count) {
+  mesh.count = count;
+  mesh.visible = count > 0;
+  if (count > 0) {
+    mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, count * 16); mesh.instanceMatrix.needsUpdate = true;
+    const g = mesh.geometry;
+    for (const name of ['aC0', 'aC1', 'aC2', 'aC3']) {
+      const a = g.attributes[name];
+      a.clearUpdateRanges(); a.addUpdateRange(0, count * 3); a.needsUpdate = true;
+    }
   }
 }
-export const updateFigs = (s) => s.figMesh.geometry.setDrawRange(0, s.figCum[Math.max(0, Math.min(s.waiting, s.figCum.length - 1))]);   // 2026-12-02 渲染優化：一站的候車人併成一個網格，照人數只畫前面幾個人的頂點
+function rebuildStopFigs(cx, cz) {
+  if (!stopFigHi) return;
+  stopsDirty = false;
+  if (app.school || !PHYS.length) {
+    stopFigHi.count = stopFigLo.count = 0;
+    stopFigHi.visible = stopFigLo.visible = false;
+    return;
+  }
+  const lodD2 = (FIG_LOD_D + 5) * (FIG_LOD_D + 5);
+  let hiN = 0, loN = 0;
+  for (let i = 0; i < PHYS.length; i++) {
+    const s = PHYS[i], cnt = s.waiting < FIGS ? s.waiting : FIGS;
+    if (cnt <= 0) continue;
+    const dx = s.swx - cx, dz = s.swz - cz, near = dx * dx + dz * dz < lodD2;
+    const slots = s.figSlots;
+    if (near) { for (let j = 0; j < cnt; j++) writeFig(stopFigHi, hiN++, slots[j]); }
+    else { for (let j = 0; j < cnt; j++) writeFig(stopFigLo, loN++, slots[j]); }
+  }
+  finishFigMesh(stopFigHi, hiN);
+  finishFigMesh(stopFigLo, loN);
+}
+export function prepareStopsForCamera(cam) {
+  if (!stopFigHi) return;
+  if (app.school) {
+    if (stopFigHi.visible || stopFigLo.visible) { stopFigHi.visible = stopFigLo.visible = false; }
+    return;
+  }
+  const dx = cam.position.x - lastStopLodX, dz = cam.position.z - lastStopLodZ;
+  if (stopsDirty || dx * dx + dz * dz > 64) {
+    lastStopLodX = cam.position.x; lastStopLodZ = cam.position.z;
+    rebuildStopFigs(cam.position.x, cam.position.z);
+  }
+}
 
 // level: js/levels.js 的一筆關卡設定。route.halves：依序經過的半邊（js/roadnet.js 的 routeHalves），換關卡時換掉
 export const route = { halves: [], via: [] };
 // 各關的路線號碼（第幾關，同公車路線牌）與各站位置：站牌上寫會停這一站的路線（2026-12-07 使用者：至少要寫正在開的這一路，其他關停同一個位置的也要寫）
 const lineSpots = [];
-// 候車的人：幾種人群共用頂點資料，每站一個 BufferGeometry 包同一組 attribute（GPU 上只有一份），人數各自用 drawRange 控制。這些包裝不可 dispose（會把共用的 GPU 資料一起刪掉），實體站本來就常駐
-const CROWDS = [], CROWD_KINDS = 6;
-function crowdGeo(k) {
-  if (!CROWDS[k]) {
-    const parts = [], cum = [0], partsLo = [], cumLo = [0];   // 排成兩排；人數超過 FIGS 時只畫出 FIGS 個
+const CROWD_TEMPLATES = [], CROWD_KINDS = 6;
+function crowdTemplate(k) {
+  if (!CROWD_TEMPLATES[k]) {
+    const list = [];
     for (let i = 0; i < FIGS; i++) {
-      const look = [pick(FIG_COLORS), pick(SKINS_W), pick(PANTS_W), pick(HAIRS_W)], g = standingFig(...look), gl = standingFig(...look, 0);
-      const mx = new THREE.Matrix4().compose(new THREE.Vector3(SHELTER_X + (i % 2 ? -0.35 : 0.3) + rand(-0.1, 0.1), 0.2, -1.7 + Math.floor(i / 2) * 0.62), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2 + rand(-0.25, 0.25), 0)), new THREE.Vector3(1, 1, 1));   /* 臉朝區域 +x（車道那一側） */
-      parts.push([g, mx]); cum.push(cum[i] + (g.index ? g.index.count : g.attributes.position.count));
-      partsLo.push([gl, mx]); cumLo.push(cumLo[i] + gl.attributes.position.count);
+      const c0 = new THREE.Color(pick(FIG_COLORS)), c1 = new THREE.Color(pick(SKINS_W)), c2 = new THREE.Color(pick(PANTS_W)), c3 = new THREE.Color(pick(HAIRS_W));
+      list.push({
+        lx: SHELTER_X + (i % 2 ? -0.35 : 0.3) + rand(-0.1, 0.1),
+        lz: -1.7 + Math.floor(i / 2) * 0.62,
+        ry: Math.PI / 2 + rand(-0.25, 0.25),
+        c0r: c0.r, c0g: c0.g, c0b: c0.b,
+        c1r: c1.r, c1g: c1.g, c1b: c1.b,
+        c2r: c2.r, c2g: c2.g, c2b: c2.b,
+        c3r: c3.r, c3g: c3.g, c3b: c3.b,
+      });
     }
-    // 一個人圓角版約 3300 個三角形，離公車 FIG_LOD_D 以外換成直角方塊版（約 130 個）
-    CROWDS[k] = [[mergeParts(parts), cum], [mergeParts(partsLo), cumLo]];
+    CROWD_TEMPLATES[k] = list;
   }
-  const view = (g) => { const v = new THREE.BufferGeometry(); for (const n in g.attributes) v.setAttribute(n, g.attributes[n]); v.boundingSphere = g.boundingSphere; return v; };
-  return CROWDS[k].map(([g, c]) => [view(g), c]);
+  return CROWD_TEMPLATES[k];
 }
 // 實體站（位置在 markings.js stopLayout 算好）：同一個半邊、停靠區中心相距 30 m 內的各關站合成一站
 export function setRouteLines() {
   PHYS.push(...STOP_LAYOUT.phys);
   lineSpots.push(...STOP_LAYOUT.lines);
-  PHYS.forEach(buildStop);
-}
-function buildStop(st, k) {
-  const h = st.half, lane = h.type.n - 1, lat = h.type.lanes[lane] + BAY_SHIFT;   // 停靠位置：外側車道中心再往路緣 0.17，車身右側離路緣約 0.7 公尺
-  const P = h.P(st.s, lat), d = { x: P.tx, z: P.tz };
-  Object.assign(st, { idx: -1, lat, d, r: rightOf(d), heading: Math.atan2(d.x, d.z), x: P.x, z: P.z, crowd: 1, max: 0, waiting: 0, regen: 0, figs: [] });   // x, z：停靠區中心（道路平面座標）
-  const grp = new THREE.Group(), w = warp(st.x, st.z);
-  grp.position.set(w.x, 0, w.z);
-  grp.rotation.y = warpH(st.x, st.z, st.heading);   // 區域 +z = 行駛方向，區域 +x = 左邊（車道那一側），候車亭在 -x
-  grp.add(new THREE.Mesh(shelterGeo, vcMat));
-  box(grp, glassMat, 0.08, 2.1, 4, SHELTER_X - 0.75, 1.6, 0);
-  grp.add(stopBoard(st.name, k, st.lines.sort((a, b) => a - b)));
-  grp.add(new THREE.Mesh(bayGeoAt(st, grp), bayMat));
-  st.zoneMat = basic(0xffd54a, { transparent: true, opacity: 0.25, depthWrite: false });   // 材質留著給 service.js 設透明度用，不畫
-  st.figLod = crowdGeo(k % CROWD_KINDS);
-  st.figMesh = new THREE.Mesh(st.figLod[0][0], vcMat); st.figCum = st.figLod[0][1]; grp.add(st.figMesh);
-  scene.add(grp); cityObjs.push(grp);
+  const N = PHYS.length;
+  if (!N) return;
+  const cols = 4, rows = Math.ceil(N / cols), atlasW = cols * SIGN_W, atlasH = rows * SIGN_H;
+  const boardTex = canvasTex(atlasW, atlasH, (g) => {
+    PHYS.forEach((st, k) => {
+      drawStopBoardAt(g, (k % cols) * SIGN_W, Math.floor(k / cols) * SIGN_H, st.name, k, st.lines.sort((a, b) => a - b));
+    });
+  });
+  const shelterItems = [], glassItems = [], bayGeos = [], boardGeos = [];
+  const matM = new THREE.Matrix4(), qTmp = new THREE.Quaternion(), sOne = new THREE.Vector3(1, 1, 1), eTmp = new THREE.Euler();
+  const dummyZoneMat = basic(0xffd54a, { transparent: true, opacity: 0.25, depthWrite: false });
+  PHYS.forEach((st, k) => {
+    const h = st.half, lane = h.type.n - 1, lat = h.type.lanes[lane] + BAY_SHIFT;   // 停靠位置：外側車道中心再往路緣 0.17，車身右側離路緣約 0.7 公尺
+    const P = h.P(st.s, lat), d = { x: P.tx, z: P.tz };
+    Object.assign(st, { idx: -1, lat, d, r: rightOf(d), heading: Math.atan2(d.x, d.z), x: P.x, z: P.z, crowd: 1, max: 0, waiting: 0, regen: 0, figs: [] });   // x, z：停靠區中心（道路平面座標）
+    const w = warp(st.x, st.z), ry = warpH(st.x, st.z, st.heading), cs = Math.cos(ry), sn = Math.sin(ry);
+    st.wx = w.x; st.wz = w.z; st.wry = ry;
+    st.swx = w.x + SHELTER_X * cs; st.swz = w.z - SHELTER_X * sn;
+    shelterItems.push({ x: w.x, y: 0, z: w.z, ry });
+    // 玻璃背板在區域 (SHELTER_X - 0.75, 1.6, 0)
+    const gx = SHELTER_X - 0.75;
+    glassItems.push({ x: w.x + gx * cs, y: 1.6, z: w.z - gx * sn, sx: 0.08, sy: 2.1, sz: 4, ry });
+    // 看板合併至全城單一世界座標幾何
+    const ox = (k % cols) * SIGN_W, oy = Math.floor(k / cols) * SIGN_H;
+    const bg = boardGeo([
+      { c: [SHELTER_X + 0.6, 2.6, 3.2], n: [0, -1], w: 0.75, h: 0.9, uv: pxUV(ox + POLE_PX[0], oy + POLE_PX[1], ox + POLE_PX[2], oy + POLE_PX[3], atlasW, atlasH), g: 0.01 },
+      { c: [SHELTER_X + 0.86, 3.15, 0], n: [1, 0], w: 4.0, h: 0.5, uv: pxUV(ox + ROOF_PX[0], oy + ROOF_PX[1], ox + ROOF_PX[2], oy + ROOF_PX[3], atlasW, atlasH), g: 0.02 },
+    ], 0.06);
+    matM.compose(new THREE.Vector3(w.x, 0, w.z), qTmp.setFromEuler(eTmp.set(0, ry, 0)), sOne);
+    boardGeos.push([bg, matM.clone()]);
+    // 停靠區路面標線直接算到世界座標
+    const bay = bayGeo0.clone(), bpos = bay.attributes.position;
+    for (let j = 0; j < bpos.count; j++) {
+      const Q = st.half.P(st.s + bpos.getZ(j), st.lat - bpos.getX(j)), bw = warp(Q.x, Q.z);
+      bpos.setXYZ(j, bw.x, bpos.getY(j), bw.z);
+    }
+    bayGeos.push([bay]);
+    st.zoneMat = { opacity: 0.25 };   // 保留給 service.js 寫入，不另外建材質
+    // 候車人世界座標預先算好，供 prepareStopsForCamera 直接寫入實例池
+    const tpl = crowdTemplate(k % CROWD_KINDS);
+    st.figSlots = tpl.map((f) => {
+      const fry = ry + f.ry;
+      return {
+        ...f,
+        wx: w.x + f.lx * cs + f.lz * sn,
+        wz: w.z - f.lx * sn + f.lz * cs,
+        cs: Math.cos(fry), sn: Math.sin(fry),
+      };
+    });
+  });
+  dummyZoneMat.dispose();
+  const shMesh = instanced(shelterGeo, vcMatInst, shelterItems, true);
+  const glMesh = instanced(UNIT, glassMat, glassItems, true);
+  const bdGeo = mergeParts(boardGeos);
+  for (const [g] of boardGeos) g.dispose();
+  const bdMesh = new THREE.Mesh(bdGeo, basic(0xffffff, { map: boardTex }));
+  freezeStatic(bdMesh); scene.add(bdMesh);
+  const byGeo = mergeParts(bayGeos);
+  for (const [g] of bayGeos) g.dispose();
+  const byMesh = new THREE.Mesh(byGeo, bayMat);
+  freezeStatic(byMesh); scene.add(byMesh);
+
+  const maxFigs = N * FIGS;
+  stopFigHi = new THREE.InstancedMesh(buildStandingFigGeo(2, maxFigs), multiTintMat4, maxFigs);
+  stopFigLo = new THREE.InstancedMesh(buildStandingFigGeo(0, maxFigs), multiTintMat4, maxFigs);
+  for (const m of [stopFigHi, stopFigLo]) {
+    m.frustumCulled = false; m.count = 0; m.visible = false;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    freezeStatic(m);
+    scene.add(m);
+  }
+  cityObjs.push(shMesh, glMesh, bdMesh, byMesh, stopFigHi, stopFigLo);
 }
 export function buildRoute(level) {
   stops.length = 0;
@@ -1215,6 +1672,7 @@ export function buildRoute(level) {
 // 下一站的指示光柱
 export const beam = new THREE.Mesh(
   new THREE.CylinderGeometry(1.3, 1.3, 50, 16, 1, true),
-  basic(0x4dff9a, { transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }),
+  basic(0x4dff9a, { transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
 );
+freezeStatic(beam);
 scene.add(beam);

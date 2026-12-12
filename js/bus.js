@@ -1,7 +1,7 @@
 // 公車模型與行駛物理
 import { dims, clamp, angDiff, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
-import { offRoad, outsideCity, solidKind } from './roadnet.js';
-import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic } from './world.js';
+import { isSolid, outsideCity, solidKind } from './roadnet.js';
+import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic } from './world.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
 import { cars, carsNear, polesNear, pedsNear, addTrafficCar } from './traffic.js';
@@ -9,7 +9,7 @@ import { addPoints } from './ui.js';
 import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
 import { peds } from './peds.js';
-import { SHAPES, busShape, body, gap, postGap } from './collide.js';
+import { SHAPES, busShape, body, bodyInto, gap, postGap } from './collide.js';
 import { updateRules, updateComfort, checkDoors } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES } from './school.js';
 import { buildBus, CITY, SCHOOL_BUS, WIPER_REST, WIPER_SWEEP, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
@@ -35,6 +35,7 @@ depotGroup.visible = false;
     depotParts.push([im, new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)]);
     depotGroup.add(im);
   });
+  freezeStatic(depotGroup);
 }
 // 每台各給一個不畫的定位物件當 mesh：碰撞與粗篩讀它的 position、rotation；車流依距離切換它的 visible 時，四台有任一台啟用就顯示整個群組
 const depotProxies = DEPOT_SLOTS.map(() => {
@@ -101,14 +102,15 @@ const depotWalls = (() => {
     ]),
   ];
 })();
+const depotNext = {}, depotPrev = {};
 function depotWallHit(x, z, h) {
-  const at = (px, pz, ph) => {
+  const at = (out, px, pz, ph) => {
     const [lx, lz] = DEPOT.local(px + Math.sin(ph) * dims.mid, pz + Math.cos(ph) * dims.mid);
-    return body(busShape(dims.zr, dims.zf), lx, lz, ph - DEPOT.th());
+    return bodyInto(out, busShape(dims.zr, dims.zf), lx, lz, ph - DEPOT.th());
   };
-  const next = at(x, z, h);
+  const next = at(depotNext, x, z, h);
   if (Math.abs(next.x - DEPOT.xc) > DEPOT.hw + 10 || next.z < DEPOT.wallZ - 10 || next.z > DEPOT.z0 + DEPOT.D + 10) return false;
-  const prev = at(bus.x, bus.z, bus.h);
+  const prev = at(depotPrev, bus.x, bus.z, bus.h);
   return depotWalls.some((wall) => { const g = gap(next, wall); return g < 0 && g < gap(prev, wall) - 1e-5; });
 }
 const blocked = (x, z, h) => { const p = curbPen(x, z, h); return p > 1e-4 && p > curbPen(bus.x, bus.z, bus.h) + 1e-4; };
@@ -122,61 +124,97 @@ export function resetBusContacts() {
   bus.obstructed = false; bus.impact = 0;
   pedCool = hitCooldown = peakP = prevBrk = 0;
 }
+const curbL = { x: 0, z: 0 };
 function checkCurb(dt) {
-  const fx = Math.sin(bus.h), fz = Math.cos(bus.h);
+  const fx = Math.sin(bus.h), fz = Math.cos(bus.h), absV = Math.abs(bus.v);
   let any = false, kind = null;
-  WHEELS.forEach(([lx, lz], k) => {
-    const wx = bus.x + lx * fz + lz * fx, wz = bus.z - lx * fx + lz * fz, L = DEPOT.local(wx, wz);
+  for (let k = 0; k < 4; k++) {
+    const lx = WHEELS[k][0], lz = WHEELS[k][1];
+    const wx = bus.x + lx * fz + lz * fx, wz = bus.z - lx * fx + lz * fz;
+    const L = DEPOT.localInto(wx, wz, curbL);
     let on = false;
-    if (DEPOT.onWalk(L[0], L[1])) on = true;   // 總站前牆前面的人行道
-    else if (!(L[1] > DEPOT.wallZ + 0.2 && L[1] < DEPOT.z0 + DEPOT.D + 1.5 && Math.abs(L[0] - DEPOT.xc) < DEPOT.hw + 1.5) && !DEPOT.contains(wx, wz, 0.5)) { unwarp(wx, wz, tmp); on = offRoad(tmp.x, tmp.z) > 0; if (on) kind ??= solidKind(tmp.x, tmp.z); }
-    if (on !== onCurb[k] && Math.abs(bus.v) > 0.3) { sfx.thump(on ? 0.22 : 0.15); if (on) bus.v *= 0.93; bus.impact = Math.max(bus.impact, on ? 1.6 : 1.15); }   // 爬上、掉下路緣：咚一聲，爬上去時被擋掉一點車速（車身抬高與傾斜見 syncBusMesh）
+    if (DEPOT.onWalk(L.x, L.z)) on = true;   // 總站前牆前面的人行道
+    else if (!(L.z > DEPOT.wallZ + 0.2 && L.z < DEPOT.z0 + DEPOT.D + 1.5 && Math.abs(L.x - DEPOT.xc) < DEPOT.hw + 1.5) && !DEPOT.contains(wx, wz, 0.5)) { unwarp(wx, wz, tmp); on = isSolid(tmp.x, tmp.z); if (on) kind ??= solidKind(tmp.x, tmp.z); }
+    if (on !== onCurb[k] && absV > 0.3) { sfx.thump(on ? 0.22 : 0.15); if (on) bus.v *= 0.93; bus.impact = Math.max(bus.impact, on ? 1.6 : 1.15); }   // 爬上、掉下路緣：咚一聲，爬上去時被擋掉一點車速（車身抬高與傾斜見 syncBusMesh）
     onCurb[k] = on; any = any || on;
-    wheelY[k] += clamp((on ? 0.2 : 0) - wheelY[k], -dt * (0.45 + Math.abs(bus.v) * 0.5), dt * (0.45 + Math.abs(bus.v) * 0.5));
-  });
+    wheelY[k] += clamp((on ? 0.2 : 0) - wheelY[k], -dt * (0.45 + absV * 0.5), dt * (0.45 + absV * 0.5));
+  }
   if (any) { curbClearT = 0; if (!curbFined) { curbFined = true; addPoints(-20, kind === 'island' ? '壓上分隔島' : kind === 'rb' ? '壓上圓環中心島' : '壓到路緣石'); } }   // 2026-12-08 使用者：撞到分隔島要寫對（以前分隔島、人行道都寫壓到路緣石）
   else if ((curbClearT += dt) > 1) curbFined = false;
 }
 
 // 車身（圓角長方形，加左右後照鏡）移到 (x, z, h)（世界座標、後軸）會不會碰到車輛、柱子、行人。
 // 只有「移過去之後碰到、而且比現在更靠近」才算，所以已經貼著的時候往外開得走（不會卡死），往裡面開就擋住——不會穿過去
-const tmpG = {};
+const tmpG = {}, hitN = {}, hitO = {}, hitB = {};
 let coachList = null;   // 駕訓班停著的大客車（格子座標），第一次用到才換算
 const coachCars = () => coachList ??= COACHES.map((c) => ({ kind: 'coach', parked: true, ...c }));
 const bldShape = (b) => (b.shape ??= { hl: b.hl, hw: b.hw, r: 0, y0: 0, y1: 99, parts: [] });
+// 建築靜態分桶（每格 32 m）：公車每次碰撞細步僅查附近幾棟，不必掃全城所有建築
+const BLD_CELL = 32, BLD_PAD = 8, BLD_STRIDE = 40;
+const bldGrid = new Array(BLD_STRIDE * BLD_STRIDE);
+let bldIndexed = 0, bldStamp = 0;
+function syncBldGrid() {
+  if (bldIndexed === BUILDINGS.length) return;
+  for (let i = bldIndexed; i < BUILDINGS.length; i++) {
+    const b = BUILDINGS[i], reach = Math.max(b.hw, b.hl) * Math.SQRT2 + 10;
+    b.reach = reach;
+    const x0 = Math.max(0, Math.floor((b.wx - reach) / BLD_CELL) + BLD_PAD);
+    const x1 = Math.min(BLD_STRIDE - 1, Math.floor((b.wx + reach) / BLD_CELL) + BLD_PAD);
+    const z0 = Math.max(0, Math.floor((b.wz - reach) / BLD_CELL) + BLD_PAD);
+    const z1 = Math.min(BLD_STRIDE - 1, Math.floor((b.wz + reach) / BLD_CELL) + BLD_PAD);
+    for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) {
+      const k = ix * BLD_STRIDE + iz;
+      (bldGrid[k] ??= []).push(b);
+    }
+  }
+  bldIndexed = BUILDINGS.length;
+}
 function bodyHit(x, z, h) {
   const worse = (g, g0) => g < 0 && (g0 >= 0 || g < g0 - 1e-5);
   const S = busShape(dims.zr, dims.zf);
-  const N = body(S, x + Math.sin(h) * dims.mid, z + Math.cos(h) * dims.mid, h, bus.y);
-  const O = body(S, bus.x + Math.sin(bus.h) * dims.mid, bus.z + Math.cos(bus.h) * dims.mid, bus.h, bus.y);
+  const N = bodyInto(hitN, S, x + Math.sin(h) * dims.mid, z + Math.cos(h) * dims.mid, h, bus.y);
+  const O = bodyInto(hitO, S, bus.x + Math.sin(bus.h) * dims.mid, bus.z + Math.cos(bus.h) * dims.mid, bus.h, bus.y);
   // 原來的 16 m 粗篩以模型原點為準。再涵蓋總站公車後軸與中心的距離及 warp 偏移。
   let carHit = null;
-  for (const car of app.school ? coachCars() : carsNear(bg.x, bg.z, 29)) {
-    const school = app.school, cx = school ? car.x : car.mesh.position.x, cz = school ? car.z : car.mesh.position.z;
+  const school = app.school, nearCars = school ? coachCars() : carsNear(bg.x, bg.z, 29);
+  for (let i = 0; i < nearCars.length; i++) {
+    const car = nearCars[i], cx = school ? car.x : car.mesh.position.x, cz = school ? car.z : car.mesh.position.z;
     if (Math.abs(cx - O.x) > 16 || Math.abs(cz - O.z) > 16) continue;
     const heading = school ? car.h : car.mesh.rotation.y;
     const center = car.kind === 'bus' ? (CITY.zr + CITY.zf) / 2 : 0;
-    const B = body(school ? S : SHAPES[car.kind], cx + Math.sin(heading) * center, cz + Math.cos(heading) * center, heading);
+    const B = bodyInto(hitB, school ? S : SHAPES[car.kind], cx + Math.sin(heading) * center, cz + Math.cos(heading) * center, heading);
     const g = gap(N, B, 0);
     if (g < 0 && worse(g, gap(O, B)) && (!carHit || cars.indexOf(car) < cars.indexOf(carHit))) carHit = car;
   }
   if (carHit) return { text: carHit.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car: carHit };
-  for (const p of polesNear(bg.x, bg.z, 10)) {
-    const w = warp(p.x, p.z, tmpG), g = postGap(N, w.x, w.z, p.r);
-    if (g < 0 && worse(g, postGap(O, w.x, w.z, p.r))) return { text: p.name ?? '撞到柱子' };
+  const nearPoles = polesNear(bg.x, bg.z, 10);
+  for (let i = 0; i < nearPoles.length; i++) {
+    const p = nearPoles[i], wx = p.wx ?? warp(p.x, p.z, tmpG).x, wz = p.wz ?? tmpG.z, g = postGap(N, wx, wz, p.r);
+    if (g < 0 && worse(g, postGap(O, wx, wz, p.r))) return { text: p.name ?? '撞到柱子' };
   }
-  if (!app.school) {
-    // 樓的碰撞框與畫面使用同一組世界座標與朝向。
-    for (const b of BUILDINGS) {
-      const reach = Math.max(b.hw, b.hl) * Math.SQRT2 + 10;
-      if (Math.abs(b.wx - x) > reach || Math.abs(b.wz - z) > reach) continue;
-      const B = b.collision ??= body(bldShape(b), b.wx, b.wz, b.heading), g = gap(N, B, 0);
-      if (g < 0 && worse(g, gap(O, B))) return { text: '撞到建築' };
+  if (!school) {
+    syncBldGrid();
+    const ix = Math.floor(x / BLD_CELL) + BLD_PAD, iz = Math.floor(z / BLD_CELL) + BLD_PAD;
+    if (ix >= 0 && ix < BLD_STRIDE && iz >= 0 && iz < BLD_STRIDE) {
+      const cell = bldGrid[ix * BLD_STRIDE + iz];
+      if (cell) {
+        const stamp = ++bldStamp;
+        for (let i = 0; i < cell.length; i++) {
+          const b = cell[i];
+          if (b._s === stamp) continue;
+          b._s = stamp;
+          if (Math.abs(b.wx - x) > b.reach || Math.abs(b.wz - z) > b.reach) continue;
+          const B = b.collision ??= body(bldShape(b), b.wx, b.wz, b.heading), g = gap(N, B, 0);
+          if (g < 0 && worse(g, gap(O, B))) return { text: '撞到建築' };
+        }
+      }
     }
   }
   let pedHit = null;
-  for (const p of pedsNear(bg.x, bg.z, 10)) {
-    const w = warp(p.x, p.z, tmpG), B = body(SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), Math.abs(p.s) > p.half ? 0.2 : 0), g = gap(N, B, 0);
+  const nearPeds = pedsNear(bg.x, bg.z, 10);
+  for (let i = 0; i < nearPeds.length; i++) {
+    const p = nearPeds[i], w = warp(p.x, p.z, tmpG);
+    const B = bodyInto(hitB, SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), Math.abs(p.s) > p.half ? 0.2 : 0), g = gap(N, B, 0);
     if (g < 0 && worse(g, gap(O, B)) && (!pedHit || peds.indexOf(p) < peds.indexOf(pedHit))) pedHit = p;
   }
   return pedHit ? { ped: pedHit } : null;
@@ -301,13 +339,18 @@ export function updateBus(dt) {
   // 與車輛、柱子、行人的碰撞在移動之前就判斷了（bodyHit）；這裡只剩「未禮讓行人」：車頭前 3.5 公尺內有人在過馬路還不減速
   const fx = bg.fx, fz = bg.fz;
   pedCool -= dt;
-  for (const p of peds) {
-    if (!p.walking) continue;
-    const rx = p.x - bg.x, rz = p.z - bg.z;
-    const lz = rx * fx + rz * fz, lx = -rx * fz + rz * fx;
-    if (pedCool <= 0 && bus.v > 1.5 && lz > dims.zf - dims.mid && lz < dims.zf - dims.mid + 3.5 && Math.abs(lx) < 2.4) {
-      addPoints(-60, '未禮讓行人');
-      pedCool = 4;
+  if (pedCool <= 0 && bus.v > 1.5) {
+    const nearP = pedsNear(bg.x, bg.z, 14), frontMin = dims.zf - dims.mid, frontMax = frontMin + 3.5;
+    for (let i = 0; i < nearP.length; i++) {
+      const p = nearP[i];
+      if (!p.walking) continue;
+      const rx = p.x - bg.x, rz = p.z - bg.z;
+      const lz = rx * fx + rz * fz, lx = -rx * fz + rz * fx;
+      if (lz > frontMin && lz < frontMax && Math.abs(lx) < 2.4) {
+        addPoints(-60, '未禮讓行人');
+        pedCool = 4;
+        break;
+      }
     }
   }
 
@@ -319,7 +362,15 @@ export function updateBus(dt) {
   zone.lat = sx * s.r.x + sz * s.r.z;
   zone.dist = Math.hypot(sx, sz);
   // 停靠區被別的車佔住（違停、擦撞停在那）時不一定要對準：前後 12、左右 3.6 公尺內、角度 26 度內都可以開門（2026-12-03 使用者）
-  if (zone.dist < 40) { zone.taken = false; for (const c of cars) { const ax = c.x - s.x, az = c.z - s.z; if (Math.abs(ax) > 14 || Math.abs(az) > 14 || Math.abs(c.v) > 1) continue; if (Math.abs(ax * s.d.x + az * s.d.z) < 8 && Math.abs(ax * s.r.x + az * s.r.z) < 2.5) { zone.taken = true; break; } } } else zone.taken = false;
+  if (zone.dist < 40) {
+    zone.taken = false;
+    const nearS = carsNear(s.x, s.z, 15);
+    for (let i = 0; i < nearS.length; i++) {
+      const c = nearS[i], ax = c.x - s.x, az = c.z - s.z;
+      if (Math.abs(ax) > 14 || Math.abs(az) > 14 || Math.abs(c.v) > 1) continue;
+      if (Math.abs(ax * s.d.x + az * s.d.z) < 8 && Math.abs(ax * s.r.x + az * s.r.z) < 2.5) { zone.taken = true; break; }
+    }
+  } else zone.taken = false;
   zone.inZone = zone.taken ? Math.abs(zone.along) < 12 && Math.abs(zone.lat) < 3.6 && Math.abs(angDiff(bg.h, s.heading)) < 0.45 : Math.abs(zone.along) < 4.5 && Math.abs(zone.lat) < 1.8 && Math.abs(angDiff(bg.h, s.heading)) < 0.3;
 
   updateModel(dt, braking);
@@ -327,18 +378,20 @@ export function updateBus(dt) {
 
 // 車身模型上會動的部分：車門、前輪、方向盤、雨刷、煞車燈與方向燈
 function updateModel(dt, braking) {
-  const { doorMeshes, frontWheels, steeringWheel, wipers, brakeMat, reverseMat, sigMat } = rig;
+  const { frontWheels, steeringWheel, wipers, brakeMat, reverseMat, sigMat } = rig;
   rig.setPax(game.onboard.length);   // 乘客是一個合併的物件，只畫前 n 位
   rig.animDriver(bus, input, eng.gear, dt, app.knob, app.reach);
   rig.pedals[0].rotation.x = PEDAL_REST + input.clutch * PEDAL_TRAVEL; rig.pedals[1].rotation.x = PEDAL_REST + input.brake * PEDAL_TRAVEL; rig.pedals[2].rotation.x = PEDAL_REST + input.gas * PEDAL_TRAVEL;   /* 落地式踏板：踩下去往前倒 */
   const doorBefore = bus.doorT;
   bus.doorT = clamp(doorBefore + (bus.doors ? 1 : -1) * dt * 2, 0, 1);
   if (bus.doorT !== doorBefore && (bus.doorT === 0 || bus.doorT === 1)) sfx.doorStop(bus.doors);
-  doorMeshes.forEach((d) => (d.rotation.y = d.userData.sign * bus.doorT * 1.45));   // 往車內摺
+  rig.setDoorT(bus.doorT);
   frontWheels.forEach((w) => (w.rotation.y = -Math.max(-0.55, Math.min(0.55, bus.steer))));   // 視覺上的轉角最多約 31 度（輪洞夠大，轉到底也不會卡住），輪子才不會鑽進車身
   steeringWheel.rotation.z = rig.extWheel.rotation.z = bus.steerFrac * Math.PI * 6;   // 方向盤左右各三圈
   // 雨刷：開著就一直來回擺；關掉後擺完這一趟回到原位才停
-  if (bus.wiper || bus.wiperT > 0) {
+  const wiperActive = bus.wiper || bus.wiperT > 0;
+  rig.setWiperActive(wiperActive);
+  if (wiperActive) {
     const before = bus.wiperT;
     bus.wiperT += dt / 1.3;
     if (before < 0.5 && bus.wiperT >= 0.5) sfx.wiper();
@@ -349,6 +402,7 @@ function updateModel(dt, braking) {
       if (u.blade) { wp.rotation.z = u.rest * (1 - s); u.blade.rotation.z = u.fold * (1 - Math.min(1, s * 1.6)); }   // 折疊式：臂往上擺的同時折角打開，擺到上面伸直
       else wp.rotation.z = u.rest + u.dir * s * (u.sweep ?? WIPER_SWEEP);
     }
+    if (!bus.wiper && bus.wiperT === 0) rig.setWiperActive(false);
   }
   brakeMat.color.setHex(braking ? 0xff2020 : 0x661111);
   reverseMat.color.setHex(eng.gear === 'R' && eng.on ? 0xffffff : 0x8a8f96);

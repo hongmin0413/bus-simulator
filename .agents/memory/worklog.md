@@ -314,3 +314,11 @@
 ## 2026-12-09
 - 使用者改了 school.js（南邊道路外緣往內 4.5 m 的試做，西端迴轉圈內側白線往內移），依此重畫駕訓班俯視圖 images/driving-school.png 與無標籤版 topdown-current.jpg；跟舊圖逐像素比，只有西端迴轉圈內側不同；LAYOUT ISSUES 為空。衛星疊圖 overlay-satellite.jpg 也照 satellite-rotated.jpg 重疊（北端沒變，north-loop-new.jpg 不用重畫）。未 commit。
 - school.js 那段註解拿掉 Trial 改中文說明，連同俯視圖 commit＋push 到 issue-11-city-roads。
+
+## 2026-12-12
+- 依使用者要求將分支 `perf/render-sim-optimization` 的基準改為 `upstream/issue-11-city-roads-no-performance`（c4cd4eb），重做不降畫質與完整度的十倍效能優化，提交並更新遠端分支與 PR #24（base 改為 `issue-11-city-roads-no-performance`）。
+- 渲染管線與矩陣凍結：後照鏡 RenderTarget 改 `RGBA8` + `SRGBColorSpace` + `isXRRenderTarget` 與 `mirrorCopyMat`／`mirrorSky`，消除每格鏡子／主畫面切換觸發 `getParameters`/`Kt` 管線震盪；`scene.matrixWorldAutoUpdate = false`、`overlay.matrixWorldAutoUpdate = false`，凍結靜態場景、燈光與駕訓班矩陣（`service.js` 移動光柱補 `beam.updateMatrix()`）；`winMatIn`、`beam`、路面圖集與車窗玻璃啟用 `forceSinglePass: true`。
+- 城市與站牌／號誌大合併：外圍背景（柏油＋河＋城外草地）合為 1 網格；城內人行道、公園、分隔島灌木、圍牆、總站牆與招牌側邊、樹木、號誌桿與燈箱全部併入 200 m（夾限 0..2）共 9 塊靜態 `vcMat` 分塊；建築拆牆與頂面（6 → 2 繪製）；黃／紅／白標線合為 1 `InstancedMesh`；燈框與燈面合為 1 `InstancedMesh`；全城車用紅燈倒數／直右箭頭遮罩／左轉箭頭併為 1 張透明動態圖集網格，行人倒數與 5 格小人併為 1 張不透明動態圖集網格（小人走路與閃爍僅改 uniform 零貼圖上傳）；實體公車站候車亭、玻璃、停靠區、看板圖集各合為 1 網格，候車乘客改髒旗標更新之 4 槽多色 `InstancedMesh`。
+- 車流／行人雙通道 GPU Instancing 與玩家公車合併：500+ 台車流改 `multiTintMat`（車身含雙面烘烤窗框＋輪子＋雨刷）、共用玻璃／後照鏡／車燈實例池；鏡子（pass 0）與主畫面（pass 1）分用獨立動態 VBO 與交錯顏色緩衝（消除同格 `bufferSubData` GPU 停頓），並依鏡頭視錐與距離裁切；行人拆為靜態站立全身網格＋僅對過馬路行人跑動態實例池。玩家公車車外駕駛座 23 個動態零件打包為單一 `SkinnedMesh`，5 組車燈合為單一著色器網格，關門／雨刷靜止改合併快路徑，駕駛艙靜態零件與儀表亦合併。
+- 零 GC 模擬與空間分桶：扁平 16 m／32 m 車輛分桶（依車速自適應範圍）、僅收錄行走中行人的 `walkPedGrid16`、`parkedByHalf`、`BUILDINGS` 與 `SOLIDS` 32 m 靜態分桶、`OUTLINE` 內框快判、`checkCurb` 改 `isSolid`、`roadnet.js` 零配置 `projSegD2`/`locate`/直線快路徑、`collide.js` `bodyInto`/`bodyIntoSC` 與圓形快拒、`traffic.js` 複用 `gapAt` 的 warp 結果與關閉代理物件 Euler 四元數回呼、`hud.js` DOM 快取／15 Hz 導航與 `fitScore` 避免同字數回流、`audio.js` 條件更新。
+- 同機交錯 A/B 實測對照基準 `c4cd4eb`（第 4 關下班尖峰，詳細數據見 `reference-traffic-performance.md`）：4× 放慢影格中位數 13.50 → 1.30 ms（10.38×）、鏡子 5.40 → 0.50 ms（10.8×）、主畫面 5.15 → 0.35 ms（14.7×）、模擬 2.65 → 0.45 ms（5.9×）；繪製次數主畫面 186 → 38、鏡子 107 → 32；GC 50 Minor + 1 Major（34.0 ms）降至 8 Minor + 0 Major（7.2 ms）。回歸：`junctions.mjs`、`city-roads.mjs`、`rendering.js`、`traffic.js all()`、駕訓班 `ISSUES` 空與 FSD 1×/2×/4× 皆 100 分零熄火、`right-of-way.js`、`turn-areas.js`、`routes.js audit` 與五組畫面對照截圖皆通過。手機實機 `?fps`、觸控、傾斜、聲音與長時間發熱待實測。

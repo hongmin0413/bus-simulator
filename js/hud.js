@@ -9,19 +9,35 @@ import { waitingDepart, signalOn } from './rules.js';
 import { app } from './state.js';
 import { school, schoolInfo, ROUTE, BOUND, OX, OZ } from './school.js';
 
-// 只有內容變了才去動畫面元素，省下每一格重排版面的時間
-const cache = {};
-function text(id, v) { if (cache[id] !== v) { cache[id] = v; $(id).textContent = v; } }
-function cls(id, name, on) { const k = id + '.' + name; if (cache[k] !== on) { cache[k] = on; $(id).classList.toggle(name, on); } }
-// 分數框寬度固定（跟下面兩顆按鈕對齊），分數位數多放不下時縮小字級；HUD 沒顯示時量不到寬度就跳過
-function fitScore() {
-  const b = $('scoreText');
-  b.style.fontSize = '';
-  if (b.clientWidth && b.scrollWidth > b.clientWidth) b.style.fontSize = `${Math.floor(parseFloat(getComputedStyle(b).fontSize) * b.clientWidth / b.scrollWidth * 10) / 10}px`;
+// 只有內容變了才去動畫面元素，省下每一格重排版面的時間；DOM 節點快取避免每格重複 getElementById
+const cache = Object.create(null), domCache = Object.create(null), clsCache = Object.create(null), styleCache = Object.create(null);
+const el = (id) => (domCache[id] ??= $(id));
+function text(id, v) { if (cache[id] !== v) { cache[id] = v; el(id).textContent = v; } }
+function cls(id, name, on) {
+  let m = clsCache[id];
+  if (!m) m = clsCache[id] = Object.create(null);
+  if (m[name] !== on) { m[name] = on; el(id).classList.toggle(name, on); }
 }
-function setScore(v) { if (cache.scoreText !== v) { text('scoreText', v); fitScore(); } }
-addEventListener('resize', () => { cache.scoreText = null; });   // 畫面大小變了，下一格重新量
-function style(id, prop, v) { const k = id + ':' + prop; if (cache[k] !== v) { cache[k] = v; $(id).style[prop] = v; } }
+// 分數框寬度固定（跟下面兩顆按鈕對齊），分數位數多放不下時縮小字級；短字數跳過強制回流
+let scoreFitLen = 0, scoreShrunk = false;
+function fitScore(v) {
+  if (v.length <= 5 && !scoreShrunk) { scoreFitLen = v.length; return; }
+  if (v.length === scoreFitLen) return;
+  scoreFitLen = v.length;
+  const b = el('scoreText');
+  if (scoreShrunk) { b.style.fontSize = ''; scoreShrunk = false; }
+  if (b.clientWidth && b.scrollWidth > b.clientWidth) {
+    b.style.fontSize = `${Math.floor(parseFloat(getComputedStyle(b).fontSize) * b.clientWidth / b.scrollWidth * 10) / 10}px`;
+    scoreShrunk = true;
+  }
+}
+function setScore(v) { if (cache.scoreText !== v) { text('scoreText', v); fitScore(v); } }
+addEventListener('resize', () => { cache.scoreText = null; scoreFitLen = 0; scoreShrunk = true; });   // 畫面大小變了，下一格重新量
+function style(id, prop, v) {
+  let m = styleCache[id];
+  if (!m) m = styleCache[id] = Object.create(null);
+  if (m[prop] !== v) { m[prop] = v; el(id).style[prop] = v; }
+}
 
 // ───────── 指針式儀表（半圓形）─────────
 // 時速表 0～100 km/h，超過速限的區段是紅色；轉速表 0～3000 rpm，綠色區是省油的 1000～1700，紅色區是 2400 以上
@@ -58,9 +74,21 @@ const base = document.createElement('canvas');
 base.width = base.height = S;
 const K = (S - PAD * 2) / (WORLD + 40), tmp = {};
 const route = [], routeGrid = [];   // 路線的取樣點：小地圖座標、道路平面座標 { x, z, leg, s, tx, tz }（兩個陣列一一對應）
+let stopPts = [], depotPt = [0, 0], depotRoadPt = [0, 0], lastStopIdx = 0;
 // 公車在路線上的哪個取樣點：方向要跟公車一致（同一條路來回都經過時才不會抓到對向那段）
-const nearest = (x, z, fx = 0, fz = 0) => { let k0 = 0, best = Infinity; routeGrid.forEach((p, k) => { const d = (p.x - x) ** 2 + (p.z - z) ** 2 + (p.tx * fx + p.tz * fz < 0 ? 900 : 0); if (d < best) { best = d; k0 = k; } }); return k0; };
-const stopIndex = (st) => { const k = routeGrid.findIndex((p) => p.leg === st.leg && p.s >= st.s - 0.1); return k < 0 ? routeGrid.length - 1 : k; };
+function nearest(x, z, fx = 0, fz = 0) {
+  let k0 = 0, best = Infinity;
+  for (let k = 0; k < routeGrid.length; k++) {
+    const p = routeGrid[k], dx = p.x - x, dz = p.z - z;
+    const d = dx * dx + dz * dz + (p.tx * fx + p.tz * fz < 0 ? 900 : 0);
+    if (d < best) { best = d; k0 = k; }
+  }
+  return k0;
+}
+function stopIndex(st) {
+  for (let k = 0; k < routeGrid.length; k++) { const p = routeGrid[k]; if (p.leg === st.leg && p.s >= st.s - 0.1) return k; }
+  return routeGrid.length - 1;
+}
 // 格子座標 → 小地圖上的位置（跟著道路的彎度）
 function P(x, z) { warp(x, z, tmp); return [PAD + (tmp.x + 20) * K, PAD + (tmp.z + 20) * K]; }
 function path(g, pts) { pts.forEach(([x, z], n) => g[n ? 'lineTo' : 'moveTo'](...P(x, z))); }
@@ -101,6 +129,17 @@ function drawBase() {
     if (next && h.to.rb) for (const [x, z] of junctionPath(h, lat, h.len - 1, next, next.type.half / 2, 1)) routeGrid.push({ x, z, leg, s: h.len, tx: 0, tz: 0 });
   });
   for (const p of routeGrid) route.push(P(p.x, p.z));
+  stopPts = stops.map((s) => P(s.x, s.z));
+  depotPt = P(DEPOT.cx, DEPOT.cz);
+  depotRoadPt = P(DEPOT.xc, DEPOT.roadZ);
+  lastStopIdx = stops.length ? stopIndex(stops[stops.length - 1]) : 0;
+}
+function strokeRouteRange(g, k0, k1, color) {
+  if (k1 <= k0) return;
+  g.strokeStyle = color; g.beginPath();
+  g.moveTo(route[k0][0], route[k0][1]);
+  for (let k = k0 + 1; k <= k1; k++) g.lineTo(route[k][0], route[k][1]);
+  g.stroke();
 }
 function drawMap(nav) {
   const g = mapCtx;
@@ -119,40 +158,35 @@ function drawMap(nav) {
   }
   // 路線顏色跟站牌一樣：已走過的是灰色、到下一站的是黃色、之後的是亮綠色
   if (game.final && stops.length) {
-    const lastStop = stops[stops.length - 1];
+    const lastStop = stopPts[stops.length - 1];
     g.strokeStyle = '#ffd54a'; g.lineWidth = 3.5; g.lineJoin = 'round'; g.lineCap = 'round';
     g.beginPath();
-    const k0 = stopIndex(lastStop), endLeg = busRoute.halves.length - 1, endS = busRoute.halves[endLeg].len - DEPOT.xc;
-    g.moveTo(...P(lastStop.x, lastStop.z));
-    for (let k = k0; k < routeGrid.length; k++) { const p = routeGrid[k]; if (p.leg === endLeg && p.s > endS) break; g.lineTo(...route[k]); }
-    g.lineTo(...P(DEPOT.xc, DEPOT.roadZ));
-    g.lineTo(...P(DEPOT.cx, DEPOT.cz));
+    const endLeg = busRoute.halves.length - 1, endS = busRoute.halves[endLeg].len - DEPOT.xc;
+    g.moveTo(lastStop[0], lastStop[1]);
+    for (let k = lastStopIdx; k < routeGrid.length; k++) { const p = routeGrid[k]; if (p.leg === endLeg && p.s > endS) break; g.lineTo(route[k][0], route[k][1]); }
+    g.lineTo(depotRoadPt[0], depotRoadPt[1]);
+    g.lineTo(depotPt[0], depotPt[1]);
     g.stroke();
   } else if (route.length > 1) {
     const here = nearest(bg.x, bg.z, bg.fx, bg.fz), stop = stops[game.next], ns = stop ? stopIndex(stop) : here, last = route.length - 1;
     const to = ns >= here ? ns : last;   // 下一站在後面（剛跑完一圈）時，黃色畫到路線尾端
     g.lineWidth = 3.5; g.lineCap = 'round'; g.lineJoin = 'round';
-    [[0, here, '#b4bcc8'], [here, to, '#ffd54a'], [to, last, '#2bff9a']].forEach(([k0, k1, color]) => {
-      if (k1 <= k0) return;
-      g.strokeStyle = color; g.beginPath();
-      for (let k = k0; k <= k1; k++) g[k === k0 ? 'moveTo' : 'lineTo'](...route[k]);
-      g.stroke();
-    });
+    strokeRouteRange(g, 0, here, '#b4bcc8');
+    strokeRouteRange(g, here, to, '#ffd54a');
+    strokeRouteRange(g, to, last, '#2bff9a');
   }
   // 下一個要轉彎的路口：橘色圓圈
-  if (nav) { const [x, z] = P(nav.node.x, nav.node.z); g.strokeStyle = '#ff9a2e'; g.lineWidth = 3.5; g.beginPath(); g.arc(x, z, 9 + 2 * Math.sin(app.time * 6), 0, 7); g.stroke(); }
+  if (nav) { warp(nav.node.x, nav.node.z, tmp); g.strokeStyle = '#ff9a2e'; g.lineWidth = 3.5; g.beginPath(); g.arc(PAD + (tmp.x + 20) * K, PAD + (tmp.z + 20) * K, 9 + 2 * Math.sin(app.time * 6), 0, 7); g.stroke(); }
   // 站牌：下一站是黃點加白框（大小都一樣）、還沒到的站是亮綠點、已經過的站是暗灰點
-  stops.forEach((s, n) => {
-    const on = !game.final && n === game.next, [x, z] = P(s.x, s.z);
+  for (let n = 0; n < stops.length; n++) {
+    const on = !game.final && n === game.next, pt = stopPts[n];
     g.fillStyle = on ? '#ffd54a' : n > game.next ? '#2bff9a' : '#b4bcc8';
-    g.beginPath(); g.arc(x, z, 6, 0, 7); g.fill();
-    g.strokeStyle = on ? '#fff' : '#10141c'; g.lineWidth = on ? 2 : 2; g.stroke();
-  });
-  {   // 總站：藍色方塊（最後一站下完客後變成黃點加白框，要回去）
-    const [x, z] = P(DEPOT.cx, DEPOT.cz);
-    g.fillStyle = game.final ? '#ffd54a' : '#7fd4ff'; g.strokeStyle = game.final ? '#fff' : '#10141c'; g.lineWidth = 2;
-    g.beginPath(); g.rect(x - 5.5, z - 5.5, 11, 11); g.fill(); g.stroke();
+    g.beginPath(); g.arc(pt[0], pt[1], 6, 0, 7); g.fill();
+    g.strokeStyle = on ? '#fff' : '#10141c'; g.lineWidth = 2; g.stroke();
   }
+  // 總站：藍色方塊（最後一站下完客後變成黃點加白框，要回去）
+  g.fillStyle = game.final ? '#ffd54a' : '#7fd4ff'; g.strokeStyle = game.final ? '#fff' : '#10141c'; g.lineWidth = 2;
+  g.beginPath(); g.rect(depotPt[0] - 5.5, depotPt[1] - 5.5, 11, 11); g.fill(); g.stroke();
   const c = busCenter(), fx = Math.sin(bus.h), fz = Math.cos(bus.h), x = PAD + (c.x + 20) * K, z = PAD + (c.z + 20) * K;
   g.fillStyle = '#ff4d5e'; g.strokeStyle = '#000'; g.lineWidth = 1.6; g.lineJoin = 'round';   // 公車箭頭：紅色加黑邊（下一站是黃點加白框，黑邊才不會跟它混在一起）；縮小到原本的六成（使用者說太大）
   g.beginPath();
@@ -162,7 +196,8 @@ function drawMap(nav) {
   g.closePath(); g.fill(); g.stroke();
 }
 // 換關卡後呼叫：重畫小地圖的底圖
-export function resetHud() { drawBase(); }
+let frameNo = 0, cachedNav = null, cachedRing = null;
+export function resetHud() { frameNo = 0; cachedNav = cachedRing = null; drawBase(); }
 
 // 轉彎提示：公車在路線的哪個半邊（從上一站所在的半邊找到下一站或目標所在的半邊），往前找第一個要轉彎的路口（最多 300 公尺）。
 // 下一站就在轉彎前的話，先到站，不提示轉彎。回傳 { side: 'L' | 'R', dist, node, exitNo（圓環第幾出口） } 或 null
@@ -207,7 +242,6 @@ function ringInfo(target, fromLeg) {
 // 回總站走西向車道，在黃網線左轉進站。
 const nearDepot = () => Math.abs(bg.z - DEPOT.roadZ) < 16 && Math.abs(bg.x - DEPOT.xc) < 24;
 
-let frameNo = 0;
 export function updateHud() {
   const sc = app.school ? schoolInfo() : null;
   const inDepot = !sc && game.final && DEPOT.contains(bus.x, bus.z);
@@ -275,7 +309,9 @@ export function updateHud() {
 
   const hs = busRoute.halves, endTarget = hs.length ? { leg: hs.length - 1, s: hs.at(-1).len - DEPOT.xc } : null;
   const navFrom = game.final ? (stops.length ? stops.at(-1).leg : 0) : game.next === 0 ? 0 : stops[game.next - 1]?.leg ?? 0, navTo = game.final ? endTarget : s;
-  const nav = sc ? null : navInfo(navTo, navFrom), ring = sc ? null : ringInfo(navTo, navFrom);
+  const mapTick = frameNo++ % 4 === 0;
+  if (mapTick) { cachedNav = sc ? null : navInfo(navTo, navFrom); cachedRing = sc ? null : ringInfo(navTo, navFrom); }
+  const nav = sc ? null : cachedNav, ring = sc ? null : cachedRing;
   // 從總站出發到第一站之前的提示：還在總站裡要「出庫後右轉」，上了路就「直行過路口」（第一站在路口 (1,1) 之後；之後的轉彎照原本的提示）
   let depText = '';
   if (!sc && !game.final && game.next === 0 && game.served === 0 && hs.length) {
@@ -293,7 +329,7 @@ export function updateHud() {
   }
   if (ring && (!nav || nav.dist < 10)) depText = `第 ${ring.exitNo} 個出口` + (ring.next === ring.exitNo ? '（下個出口）' : ring.next === ring.exitNo - 1 ? '（下下個出口）' : '');
   const showTurn = !!depText || (!!nav && nav.dist < 100 && Math.round(nav.dist / 10) > 0);   // 剩 100 公尺才提示轉彎
-  if ($('turn').hidden === showTurn) $('turn').hidden = !showTurn;
+  if (el('turn').hidden === showTurn) el('turn').hidden = !showTurn;
   if (showTurn) text('turn', depText || Math.round(nav.dist / 10) * 10 + '公尺後' + (nav.exitNo ? `進圓環，第 ${nav.exitNo} 個出口` : nav.side === 'L' ? '左轉' : '右轉'));
   let hint = '';
   const sv = game.service, still = Math.abs(bus.v) < 0.2;
@@ -313,7 +349,7 @@ export function updateHud() {
   text('hint', hint);
   {   // 轉頭鈕只有駕駛座視角有用，車外視角直接隱藏（並回正）
     const on = app.camMode === 0;
-    if ($('lookL').hidden === on) { $('lookL').hidden = !on; $('lookR').hidden = !on; if (!on) app.look = 0; }
+    if (el('lookL').hidden === on) { el('lookL').hidden = !on; el('lookR').hidden = !on; if (!on) app.look = 0; }
   }
-  if (frameNo++ % 4 === 0) drawMap(showTurn ? nav : null);   // 小地圖不用每一格都重畫
+  if (mapTick) drawMap(showTurn ? nav : null);   // 小地圖與轉彎導航同步每 4 格更新（15 Hz）
 }

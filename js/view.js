@@ -1,8 +1,10 @@
 // 鏡頭與後照鏡。後照鏡是另外從鏡子位置往後拍一張，再左右翻轉貼到畫面上方。
 import { $, dims } from './config.js';
-import { THREE, renderer, scene, camera } from './world.js';
+import { THREE, renderer, scene, camera, prepareStopsForCamera } from './world.js';
 import { rig, rigs } from './bus.js';
 import { bus, bg, eng, app, busCenter } from './state.js';
+import { preparePedsForCamera } from './peds.js';
+import { prepareTrafficForCamera } from './traffic.js';
 
 // ───────── 主鏡頭：0 = 駕駛座（左駕）, 1 = 車外（可拖曳繞著看、捏合縮放） ─────────
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tmpV = new THREE.Vector3();
@@ -61,19 +63,44 @@ const mon = { id: 'monitor', res: [192, 108], fov: 100, monitor: true, mode: nul
 MIRRORS.push(mon);
 const overlay = new THREE.Scene();
 const ortho = new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1);
+// 攝影機繪製前更新實例池視錐裁切（pass 0 = 鏡子、1 = 主畫面，各用獨立 VBO 消除同格 bufferSubData 管線停頓）
+function prepareCamera(cam, pass) {
+  cam.updateMatrixWorld();
+  cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+  preparePedsForCamera(cam, pass);
+  prepareTrafficForCamera(cam, pass);
+  if (pass === 1) prepareStopsForCamera(cam);
+}
+// 直接輸出已含 sRGB 的後照鏡貼圖（不重複做線性→sRGB 轉換）
+function mirrorCopyMat(tex, side = THREE.FrontSide, depthTest = true) {
+  return new THREE.ShaderMaterial({
+    uniforms: { map: { value: tex } },
+    vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+    fragmentShader: 'uniform sampler2D map;varying vec2 vUv;void main(){gl_FragColor=texture2D(map,vUv);}',
+    side,
+    depthTest,
+    toneMapped: false,
+  });
+}
 for (const m of MIRRORS) {
   m.el = $(m.id);
+  // 後照鏡與主畫面共用 SRGB 輸出著色器，消除每格在鏡子／主畫面間反覆觸發 getParameters 重建管線。
   m.rt = new THREE.WebGLRenderTarget(m.res[0], m.res[1]);
+  m.rt.texture.internalFormat = 'RGBA8';
+  m.rt.texture.colorSpace = THREE.SRGBColorSpace;
+  m.rt.isXRRenderTarget = true;
   m.cam = new THREE.PerspectiveCamera(m.fov, m.res[0] / m.res[1], 0.3, 150);   // 2026-12-02 渲染優化：鏡子只看 150 公尺內（原本 260），鏡面很小，遠的東西本來就看不清楚
   const geo = m.round ? new THREE.CircleGeometry(0.5, 40) : new THREE.PlaneGeometry(1, 1);
-  m.quad = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: m.rt.texture, side: THREE.DoubleSide, depthTest: false }));
+  m.quad = new THREE.Mesh(geo, mirrorCopyMat(m.rt.texture, THREE.DoubleSide, false));
   overlay.add(m.quad);
 }
 
 // 公車模型外面的左右後照鏡：玩家這台貼上跟 HUD 後照鏡一樣的即時畫面（視角在外時看得到，使用者）
-for (const r of Object.values(rigs)) for (const [k, id] of [['L', 'mirL'], ['R', 'mirR']]) { const mm = MIRRORS.find((q) => q.id === id); r.mirrors[k].material = new THREE.MeshBasicMaterial({ map: mm.rt.texture }); }
+for (const r of Object.values(rigs)) for (const [k, id] of [['L', 'mirL'], ['R', 'mirR']]) { const mm = MIRRORS.find((q) => q.id === id); r.mirrors[k].material = mirrorCopyMat(mm.rt.texture); }
 
-for (const r of Object.values(rigs)) { const mm = MIRRORS.find((q) => q.id === 'mirC'); if (r.mirrors.C) r.mirrors.C.material = new THREE.MeshBasicMaterial({ map: mm.rt.texture, side: THREE.DoubleSide }); }   // 車頭右前的圓鏡也貼 HUD 圓鏡的即時畫面
+for (const r of Object.values(rigs)) { const mm = MIRRORS.find((q) => q.id === 'mirC'); if (r.mirrors.C) r.mirrors.C.material = mirrorCopyMat(mm.rt.texture, THREE.DoubleSide); }   // 車頭右前的圓鏡也貼 HUD 圓鏡的即時畫面
+overlay.matrixWorldAutoUpdate = false;
+scene.matrixWorldAutoUpdate = false;
 
 // 圓角長方形（像素大小），UV 照外框 0～1：左右後照鏡的畫面跟鏡框一樣四個角是圓的（以前框是圓角、畫面還是直角，角會露出來）
 function rrGeo(w, h, r) {
@@ -136,6 +163,7 @@ export function layout() {
       }
     }
   }
+  overlay.updateMatrixWorld(true);
 }
 addEventListener('resize', layout);
 if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(() => layout()); for (const m of MIRRORS) ro.observe(m.el); ro.observe($('doorBtn')); }   // 左右鏡的高度跟著中間那一欄走，欄位大小變了就要重算
@@ -148,6 +176,9 @@ function local(p, out) {
 }
 
 const shadows = Object.values(rigs).map((r) => r.ext.getObjectByName('shadow')).filter(Boolean);
+const mainSky = scene.background;
+// WebGLBackground.render 用 LinearSRGB 清除 RenderTarget，先轉成 sRGB 數值讓鏡子天空與主畫面一致
+const mirrorSky = new THREE.Color().setRGB(0xbc / 255, 0xd8 / 255, 0xee / 255, THREE.LinearSRGBColorSpace);
 let frameNo = 0;
 export function invalidateMirrors() {
   frameNo = 0;
@@ -163,6 +194,7 @@ function monitorMode() {
 export const renderTime = { mirrors: 0, main: 0 };
 export function render(dt) {
   if (app.camMode !== lastCam) invalidateMirrors();
+  rig.mesh.updateMatrixWorld(true);
   updateCamera(dt);
   // 每格輪流拍一面，主畫面 60 Hz 時左右各 24 Hz，圓鏡 12 Hz。
   const mode = monitorMode();
@@ -175,10 +207,12 @@ export function render(dt) {
   let t0 = performance.now();
   if (app.running) {
     rig.ext.visible = true; rig.cabin.visible = false;
+    scene.background = mirrorSky;
     const frame = frameNo++;
     if (mode && mon.quad.visible && (mon.dirty || (!app.paused && frame % 2 === 1))) {
       local(MONITOR[mode].pos, mon.cam.position);
       mon.cam.lookAt(local(MONITOR[mode].look, tmpV));
+      prepareCamera(mon.cam, 0);
       renderer.setRenderTarget(mon.rt);
       renderer.render(scene, mon.cam);
       mon.dirty = false;
@@ -191,17 +225,16 @@ export function render(dt) {
       const side = rig.mirrorViews[m.keyOnBus];
       if (side) {
         // 側鏡隨車身在坡道上轉動，位置與方向使用鏡殼的同一組座標。
-        rig.ext.updateWorldMatrix(true, false);
         m.cam.position.copy(side.pos).applyMatrix4(rig.ext.matrixWorld);
         m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
         m.cam.lookAt(tmpV.copy(side.look).applyMatrix4(rig.ext.matrixWorld));
       } else {
         // 圓鏡跟左右鏡一樣固定在車身上：位置、瞄準點、上方向都用車身座標換算，上下坡時車頭在鏡中的位置不變（2026-12-05 使用者；以前瞄準點維持水平，車頭會在鏡裡上下跑）
-        rig.ext.updateWorldMatrix(true, false);
         m.cam.position.set(m.pos[0], m.pos[1], bodyZ(m.pos[2])).applyMatrix4(rig.ext.matrixWorld);
         m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
         m.cam.lookAt(tmpV.set(m.look[0], m.look[1], bodyZ(m.look[2])).applyMatrix4(rig.ext.matrixWorld));
       }
+      prepareCamera(m.cam, 0);
       // 正在寫入的貼圖不能同時被公車鏡面取樣。
       const glass = rig.mirrors[m.keyOnBus];
       if (glass) glass.visible = false;
@@ -212,11 +245,13 @@ export function render(dt) {
     }
     for (const s of shadows) s.visible = true;
     renderer.setRenderTarget(null);
+    scene.background = mainSky;
   }
   const t1 = performance.now();
   renderTime.mirrors = t1 - t0;
   rig.ext.visible = app.camMode !== 0;
   rig.cabin.visible = app.camMode === 0;
+  prepareCamera(camera, 1);
   renderer.autoClear = true;
   renderer.render(scene, camera);
   if (app.running) {

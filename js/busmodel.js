@@ -1,5 +1,5 @@
 // 公車車身模型（駕訓班教練車與市區公車共用；也給場地裡停著的別台大客車用）
-import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, winMatIn, mirrorStatic, mirrorGeo, prismGeo, sitter, person, seatOnly, eyes, mergeStatic } from './world.js';
+import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, winMatIn, mirrorStatic, mirrorGeo, prismGeo, sitter, person, seatOnly, eyes, mergeParts, mergeStatic } from './world.js';
 import { busShape, capsule, rect as collisionRect } from './collide.js';
 
 // 兩台車：城市關卡的 12 公尺市區公車，與駕訓班關卡專用的教練車。各自一個 rig，換關卡時切換（setBusModel）
@@ -23,8 +23,9 @@ export function buildBus(spec, opts = {}) {
   const L = (z) => zr + (z + 3) * k, F = (z) => zf - 9 + z;
   const mesh = new THREE.Group(), ext = new THREE.Group(), cabin = new THREE.Group();   // ext：車外看得到的部分；cabin：駕駛艙內裝
   mesh.add(ext, cabin);
-  const brakeMat = basic(0x661111), reverseMat = basic(0x8a8f96);   // 倒車燈：入 R 檔（引擎發動中）時亮白燈
-  const sigMat = { L: basic(0x6a4a00), R: basic(0x6a4a00) };
+  const uLamp = [new THREE.Color(0xfff6c8), new THREE.Color(0x661111), new THREE.Color(0x8a8f96), new THREE.Color(0x6a4a00), new THREE.Color(0x6a4a00)];
+  const brakeMat = { color: uLamp[1] }, reverseMat = { color: uLamp[2] };   // 倒車燈：入 R 檔（引擎發動中）時亮白燈
+  const sigMat = { L: { color: uLamp[3] }, R: { color: uLamp[4] } };
   const doorMeshes = [], frontWheels = [], wipers = [];
   let steeringWheel;
   // 不會動的方塊先收集起來，最後各合併成一個幾何體（車外一個、駕駛艙一個），減少手機的繪圖負擔
@@ -218,7 +219,7 @@ export function buildBus(spec, opts = {}) {
         const nx = V[(i + 1) % 3], an = [nx[0] - v[0], nx[1] - v[1]], ln = Math.hypot(...an);
         for (let k = 1; k < 8; k++) pts.push([t2[0] + (an[0] / ln) * 0.0 + (nx[0] - t2[0]) * k / 16, t2[1] + (nx[1] - t2[1]) * k / 16]);   // 邊上補點，讓曲線不會在直邊上晃
       });
-      const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(([x, y]) => new THREE.Vector3(x, y, 0)), true, 'centripetal'), 120, 0.011, 8, true);
+      const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(([x, y]) => new THREE.Vector3(x, y, 0)), true, 'centripetal'), 40, 0.011, 8, true);
       g.userData.topY = Math.max(...pts.map((p) => p[1]));
       return g;
     })();
@@ -357,10 +358,11 @@ export function buildBus(spec, opts = {}) {
   // 路線牌（前後黑色、有號碼與站名的那片）：四個角是圓弧（跟車頂邊一樣半徑 0.12，使用者：直角看起來怪），寬度跟原本一樣貼齊左右兩邊
   const signGeo = (() => { const w = FW + 0.03, h = 0.38, r = 0.004,   /* 兩端各多 1.5 公分壓在車角圓柱面上，不留縫 */   /* 兩端幾乎直角，跟車角圓柱面接平（圓角 2 公分在角上會留缺口） */   /* 寬 FW：到車角圓弧開始的地方，兩邊由車角那一段黑色的圓柱面接著繞過去（2026-12-01 使用者：原本 2.52 寬加黑色側板，車角改圓後側板凸出來、從正後方看是方的） */ x = w / 2, y = h / 2, sh = new THREE.Shape(); sh.moveTo(-x + r, -y); sh.lineTo(x - r, -y); sh.absarc(x - r, -y + r, r, -Math.PI / 2, 0); sh.lineTo(x, y - r); sh.absarc(x - r, y - r, r, 0, Math.PI / 2); sh.lineTo(-x + r, y); sh.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI); sh.lineTo(-x, -y + r); sh.absarc(-x + r, -y + r, r, Math.PI, 1.5 * Math.PI);
     const g = new THREE.ShapeGeometry(sh, 8), p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + x) / w, (p.getY(i) + y) / h); return g; })();   // 貼圖座標照位置重算（ShapeGeometry 的預設座標是公尺數）
-  const sign = new THREE.Mesh(signGeo, basic(0xffffff, { map: signTex }));
+  const signMat = basic(0xffffff, { map: signTex });
+  const sign = new THREE.Mesh(signGeo, signMat);
   sign.position.set(0, SIGN_YF, zf + 0.004);   /* 貼在車頭面上（車角圓柱面的切點在 z = zf），擋風玻璃改到路線牌下緣為止，不再疊在路線牌前面 */   /* 2026-12-01 市區公車也貼平（原本凸出 4.5 公分，斜看時路線牌和圓弧車角中間露出白縫，使用者） */   /* 教練車：貼著車頭（原本凸出 4.5 公分、上緣伸到車頂圓角上，看起來分離） */   // 市區公車的路線牌在擋風玻璃上緣裡面（使用者：面板要再下面一點）
   ext.add(sign);
-  const rsign = new THREE.Mesh(signGeo, basic(0xffffff, { map: signTex })); rsign.position.set(0, SIGN_YR, zr - 0.004);   /* 2026-12-01 市區公車車尾原本凸出 7 公分，斜看時露出白縫（使用者：四個角的面板沒貼齊左右），改貼平 */   /* 市區公車：車尾路線牌也左右拉滿、頂到車頂（使用者：上面不要有白色區塊） */ rsign.rotation.y = Math.PI; ext.add(rsign);
+  const rsign = new THREE.Mesh(signGeo, signMat); rsign.position.set(0, SIGN_YR, zr - 0.004);   /* 2026-12-01 市區公車車尾原本凸出 7 公分，斜看時露出白縫（使用者：四個角的面板沒貼齊左右），改貼平 */   /* 市區公車：車尾路線牌也左右拉滿、頂到車頂（使用者：上面不要有白色區塊） */ rsign.rotation.y = Math.PI; ext.add(rsign);
   /* 路線牌兩端原本的黑色側板拿掉：車角圓柱面在路線牌那一段已經是黑色 */   // 車尾也有路線牌
   // 側窗與後窗也是透明的
   const WY = spec.oneDoor ? 2.55 : 2.29, WH = spec.oneDoor ? 1.05 : 1.58, E2 = [];   // 側窗的高度位置：低地板的窗從 1.5 開始往上
@@ -372,17 +374,44 @@ export function buildBus(spec, opts = {}) {
     for (const [sa, sb] of dsegs) { const a0 = Math.max(sa, zrR), b0 = Math.min(sb, zfR); if (b0 - a0 < 0.1 || (!spec.oneDoor && sb >= zf - 1e-6 && sa > zf - 1.2)) continue; const g2 = new THREE.Mesh(new THREE.PlaneGeometry(b0 - a0, GH), winMat); g2.position.set(-1.265, GY, (a0 + b0) / 2); g2.rotation.y = -Math.PI / 2; g2.renderOrder = 2; ext.add(g2); }   // 右側（車門側）門口那一段不放玻璃（使用者：車門打開後不該有玻璃感）；門本身有自己的小窗
     if (!spec.stripe) { const rt = SIGN_YR - SIGN_H / 2, rg = new THREE.Mesh(new THREE.PlaneGeometry(FW, rt - 2.245), winMat); rg.position.set(0, (rt + 2.245) / 2, zr - 0.01);   /* 2026-12-01 寬到車角、上緣到路線牌下緣（原本 2.3 寬、疊在路線牌前面，角上多一條亮邊，使用者） */ rg.rotation.y = Math.PI; rg.renderOrder = 2; ext.add(rg); } }
   { const gb = 1.55, gt = Math.min(3.05, SIGN_YF - SIGN_H / 2), gl = new THREE.Mesh(new THREE.PlaneGeometry(FW, gt - gb), winMat); gl.position.set(0, (gt + gb) / 2, zf + 0.02);   /* 2026-12-01 寬 FW（到車角圓弧）、上緣到路線牌下緣：原本 2.3 寬、疊在路線牌前面，角上多出一條亮邊（使用者：沒有完全貼齊） */   /* 擋風玻璃下緣 1.55（車頭面板上緣 1.5） */ gl.renderOrder = 2; ext.add(gl); }   // 透明的擋風玻璃
-  const headlight = basic(0xfff6c8);
-  // 燈具位置各不相同：頭燈在車頭下半部、靠中間；車尾由上到下是方向燈、煞車燈、倒車燈，疊成一組在兩側邊緣
-  for (const x of [-1, 1]) {
-    for (const [mat, w, h, d, px, py, pz] of [[headlight, 0.4, 0.2, 0.1, x * 0.75, 1.0, zf + 0.01], [brakeMat, 0.22, 0.5, 0.1, x * 0.93, 1.3, zr + 0.01], [reverseMat, 0.22, 0.2, 0.1, x * 0.93, 0.9, zr + 0.01]]) {   // 燈具圓角（使用者：燈號不要都方的）
-      const lm = new THREE.Mesh(boxGeo([[w, h, d, 0, 0, 0, 0xffffff, 0.05]]), mat); lm.position.set(px, py, pz); ext.add(lm);
+  // 全車頭燈、煞車燈、倒車燈、左右方向燈合併為單一網格與單一著色器（5 → 1 次繪製）
+  const busLampMesh = (() => {
+    const groups = [
+      [0, [-1, 1].map((x) => [0.4, 0.2, 0.1, x * 0.75, 1.0, zf + 0.01, 0xffffff, 0.05])],
+      [1, [-1, 1].map((x) => [0.22, 0.5, 0.1, x * 0.93, 1.3, zr + 0.01, 0xffffff, 0.05])],
+      [2, [-1, 1].map((x) => [0.22, 0.2, 0.1, x * 0.93, 0.9, zr + 0.01, 0xffffff, 0.05])],
+      [3, [[0.22, 0.16, 0.1, 0.93, 0.62, zf + 0.07, 0xffffff, 0.05], [0.22, 0.2, 0.1, 0.93, 1.75, zr, 0xffffff, 0.05], [0.06, 0.14, 0.3, 1.275, 1.3, L(6.2), 0xffffff, 0.03]]],
+      [4, [[0.22, 0.16, 0.1, -0.93, 0.62, zf + 0.07, 0xffffff, 0.05], [0.22, 0.2, 0.1, -0.93, 1.75, zr, 0xffffff, 0.05], [0.06, 0.14, 0.3, -1.275, 1.3, L(6.2), 0xffffff, 0.03]]],
+    ];
+    const geos = groups.map(([slot, parts]) => ({ slot, g: boxGeo(parts) }));
+    const total = geos.reduce((s, o) => s + o.g.attributes.position.count, 0);
+    const pos = new Float32Array(total * 3), slotArr = new Float32Array(total);
+    let vo = 0;
+    for (const { slot, g } of geos) {
+      const n = g.attributes.position.count;
+      pos.set(g.attributes.position.array, vo * 3);
+      slotArr.fill(slot, vo, vo + n);
+      vo += n; g.dispose();
     }
-  }
-  // 方向燈：前、後、車側各一顆（+x 是左側）
-  for (const [side, x] of [['L', 1], ['R', -1]]) {
-    ext.add(new THREE.Mesh(boxGeo([[0.22, 0.16, 0.1, x * 0.93, 0.62, zf + 0.07, 0, 0.05], [0.22, 0.2, 0.1, x * 0.93, 1.75, zr, 0, 0.05], [0.06, 0.14, 0.3, x * 1.275, 1.3, L(6.2), 0, 0.03]]), sigMat[side]));
-  }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aLamp', new THREE.BufferAttribute(slotArr, 1));
+    geo.computeBoundingSphere();
+    const mat = basic(0xffffff);
+    mat.customProgramCacheKey = () => 'busLamps5';
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uLamp = { value: uLamp };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aLamp;\nuniform vec3 uLamp[5];\nvarying vec3 vLampCol;\n')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLampCol = uLamp[int(aLamp + 0.5)];\n');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLampCol;\n')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= vLampCol;\n');
+    };
+    const m = new THREE.Mesh(geo, mat);
+    ext.add(m);
+    return m;
+  })();
   // 前門在前輪前方（前懸），中門在兩軸之間
   const doorMat = lambert(0x37546b);
   const doorRoot = new THREE.Group(); mesh.add(doorRoot);   // 車門放在這（不在 ext 裡）：第一視角往右轉頭也看得到車門，跟車外看到的一樣；跟 ext、cabin 一起側傾（bus.js）
@@ -393,8 +422,27 @@ export function buildBus(spec, opts = {}) {
     const yb = spec.oneDoor ? 0.7 : FL + 0.01, ph = 2.6 - yb;   /* 門葉下緣：教練車到階梯（0.7）；市區公車（低地板）在地板上面一點，原本 0.7 比地板（0.75）低，開門往內摺會插進地板（使用者） */
     pv.add(new THREE.Mesh(boxGeo([[0.05, 0.14, 0.64, 0, yb + 0.07, sgn * 0.32, 0x37546b], [0.05, 0.08, 0.64, 0, 1.68, sgn * 0.32, 0x37546b], [0.05, 0.1, 0.64, 0, 2.65, sgn * 0.32, 0x37546b], [0.05, ph, 0.04, 0, yb + ph / 2, sgn * 0.02, 0x37546b], [0.06, ph, 0.05, 0, yb + ph / 2, sgn * 0.62, 0x2b3038]]), vcMat));
     for (const [gy, gh] of [[1.26, 0.84], [2.17, 0.86]]) { const dg = new THREE.Mesh(new THREE.PlaneGeometry(0.58, gh), winMat); dg.position.set(-0.01, gy, sgn * 0.32); dg.rotation.y = -Math.PI / 2; dg.renderOrder = 2; pv.add(dg); }
+    mergeStatic(pv);
     doorRoot.add(pv); doorMeshes.push(pv);
   }
+  // 關門狀態合併成單一靜態組（1 vcMat + 1 winMat），開門動畫時再切回各自轉動的門葉（省 6 次繪製）
+  const doorClosed = new THREE.Group();
+  for (const pv of doorMeshes) doorClosed.add(pv.clone(true));
+  mergeStatic(doorClosed);
+  doorRoot.add(doorClosed);
+  for (const pv of doorMeshes) pv.visible = false;
+  let doorsMerged = true;
+  const setDoorT = (t) => {
+    const closed = t === 0;
+    if (closed !== doorsMerged) {
+      doorsMerged = closed;
+      doorClosed.visible = closed;
+      for (let i = 0; i < doorMeshes.length; i++) doorMeshes[i].visible = !closed;
+    }
+    if (!closed) {
+      for (let i = 0; i < doorMeshes.length; i++) { const d = doorMeshes[i]; d.rotation.y = d.userData.sign * t * 1.45; }
+    }
+  };
   const archGeo = new THREE.CircleGeometry(0.7, 24, 0, Math.PI), archMat = basic(0x0c0e11);   // 只畫朝外的那一面：從窗戶看進去不會看到對面那顆輪拱浮在半空
   const wheelGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.32, 18);
   wheelGeo.rotateZ(Math.PI / 2);
@@ -403,13 +451,16 @@ export function buildBus(spec, opts = {}) {
   const hubGeo = new THREE.CylinderGeometry(0.29, 0.29, 0.36, 14);
   hubGeo.rotateZ(Math.PI / 2);
   const hub = lambert(0xc9ced6);
+  const rearWheels = [];
   for (const z of [0, wb]) for (const s of [-1, 1]) {
-    const w = new THREE.Mesh(wheelGeo, tyre);
-    w.add(new THREE.Mesh(hubGeo, hub));
+    const w = new THREE.Group();
+    w.add(new THREE.Mesh(wheelGeo, tyre), new THREE.Mesh(hubGeo, hub));
+    mergeStatic(w);
     if (!z) w.scale.x = 1.5;
     w.position.set(s * (z ? 1.03 : 0.95), 0.5, z);   /* 2026-12-01 輪距照真實大客車（前輪距約 2.05、後輪雙胎中心距約 1.9）：前 ±1.03、後 ±0.95（雙胎寬約 0.48），教練車與市區公車一樣 */   // 後輪（雙輪）內側面要在輪洞背板（x 0.84）外面，不然輪胎會穿進車廂、從窗戶看到「對面的輪子」（使用者）   // 前輪往外 0.07，轉方向時輪軸蓋（亮色圓盤）才不會一半鑽進車牆裡、看起來被切掉（使用者：方向盤轉的時候有黑區塊）
     ext.add(w);
     if (z) frontWheels.push(w);
+    else rearWheels.push(w);
   }
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 12.8 * k), basic(0x000000, { transparent: true, opacity: 0.28, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2;
@@ -475,21 +526,34 @@ export function buildBus(spec, opts = {}) {
   // 駕駛艙（左駕）。駕駛的眼睛在車身座標 [0.8, 2.3, 車頭後 1.7 公尺]（見 view.js），座位貼著左側車窗、在前輪前方
   // 儀表台：低而平，上緣在視線下方，才看得到車頭前的路面
   { const w = spec.oneDoor ? 1.2 : 1.67, x = spec.oneDoor ? 0.62 : 0.385; C.push([w, 0.5, 0.7, x, 1.25, F(8.62), TRIM, 0.12, 'z+'], [w, 0.06, 0.75, x, 1.52, F(8.62), DARK, 0.03]); }   // 儀表台只到駕駛這一側，右邊留給車門與階梯（使用者：儀表板太長、跟車門卡住）   // 儀表台邊角圓弧（使用者：不要都直角）
-  // 駕駛正前方的儀表罩與兩顆錶
+  // 駕駛正前方的儀表罩與兩顆錶（錶面、指針、車內後照鏡同為靜態 Basic 材質，併成單一頂點色網格省 4 次繪製）
   C.push([0.86, 0.26, 0.3, 0.8, 1.66, F(8.42), DARK, 0.1]);
-  const gaugeGeo = new THREE.CircleGeometry(0.075, 20), faceMat = basic(0x24323f), needleMat = basic(0xff5a4a);
-  for (const gx of [0.62, 0.98]) {
-    const face = new THREE.Mesh(gaugeGeo, faceMat);
-    face.position.set(gx, 1.67, F(8.265));
-    face.rotation.y = Math.PI;   // 面向駕駛
-    cabin.add(face);
-    box(cabin, needleMat, 0.012, 0.065, 0.005, gx - 0.015, 1.69, F(8.26));
+  {
+    const gaugeGeo = new THREE.CircleGeometry(0.075, 20), bParts = [];
+    const addBasic = (geo, col, m) => {
+      const g = geo.index ? geo.toNonIndexed() : geo.clone();
+      g.applyMatrix4(m);
+      const n = g.attributes.position.count, c = new THREE.Color(col), ca = new Float32Array(n * 3);
+      for (let i = 0; i < n * 3; i += 3) { ca[i] = c.r; ca[i + 1] = c.g; ca[i + 2] = c.b; }
+      g.setAttribute('color', new THREE.BufferAttribute(ca, 3));
+      bParts.push([g]);
+    };
+    const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), s4 = new THREE.Vector3(), p4 = new THREE.Vector3();
+    const qFlip = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI, 0)), qId = new THREE.Quaternion();
+    for (const gx of [0.62, 0.98]) {
+      addBasic(gaugeGeo, 0x24323f, m4.compose(p4.set(gx, 1.67, F(8.265)), qFlip, s4.set(1, 1, 1)));
+      addBasic(new THREE.BoxGeometry(0.012, 0.065, 0.005), 0xff5a4a, m4.compose(p4.set(gx - 0.015, 1.69, F(8.26)), qId, s4.set(1, 1, 1)));
+    }
+    addBasic(new THREE.BoxGeometry(0.42, 0.11, 0.01), 0x9fb4c6, m4.compose(p4.set(0.05, 2.98, F(8.715)), qId, s4.set(1, 1, 1)));
+    gaugeGeo.dispose();
+    const bg = mergeParts(bParts);
+    for (const [g] of bParts) g.dispose();
+    cabin.add(new THREE.Mesh(bg, basic(0xffffff, { vertexColors: true })));
   }
   // 前擋風玻璃的框：左右 A 柱、上方的路線牌箱、駕駛側遮陽板、車內後照鏡
   C.push([0.06, 1.85, 0.06, 1.215, 2.45, F(8.98), DARK, 0.025], [0.06, 1.85, 0.06, -1.215, 2.45, F(8.98), DARK, 0.025],   // A 柱細一點（使用者：第一視角太粗）
      [2.55, 0.34, 0.3, 0, 3.26, F(8.88), DARK]);
   C.push([0.9, 0.22, 0.03, 0.8, 3.0, F(8.72), TRIM], [0.46, 0.15, 0.04, 0.05, 2.98, F(8.74), DARK]);
-  box(cabin, basic(0x9fb4c6), 0.42, 0.11, 0.01, 0.05, 2.98, F(8.715));
   // 左側：駕駛旁的車身與窗框（窗台以下是車身，以上是玻璃）
   C.push([0.08, 1.0, 2.9, 1.24, 1.05, F(7.55), TRIM], [0.08, 0.1, 2.9, 1.24, 3.33, F(7.55), DARK], [0.08, 1.85, 0.1, 1.24, 2.45, F(6.2), DARK]);
   // 地板與天花板；右前方是車門，地板在那裡下降成上車階梯
@@ -545,16 +609,36 @@ export function buildBus(spec, opts = {}) {
     return gr;
   };
   const WSET = { px: 1.05, py: 1.41, rest: 0.5, sweep: 0.5 };   // 折點（手肘）在 y 1.67、比玻璃下緣再高一點，刷子才會整條貼在玻璃上平放
+  const cabWipers = [], extWipers = [];
   for (const [side, dir] of [[1, -1], [-1, 1]]) {
-    for (const [grp, zz] of [[cabin, F(8.98)], [ext, F(9.09)]]) {   // 駕駛艙裡一組、車外看得到的一組；離玻璃多留 5～7 公分
+    for (const [grp, zz, bucket] of [[cabin, F(8.98), cabWipers], [ext, F(9.09), extWipers]]) {   // 駕駛艙裡一組、車外看得到的一組；離玻璃多留 5～7 公分
       const wp = makeWiper(dir);
       wp.position.set(side * WSET.px, WSET.py, zz);
       wp.userData.rest = dir * -WSET.rest; wp.userData.dir = dir; wp.userData.sweep = WSET.sweep;
       wp.rotation.z = wp.userData.rest;
       grp.add(wp);
       wipers.push(wp);
+      bucket.push(wp);
     }
   }
+  // 雨刷靜止（未開啟）時用單一合併網格取代 4 個零件（主畫面與鏡子各省 3 次繪製）
+  const makeWiperRest = (parent, list) => {
+    const g = new THREE.Group();
+    for (const wp of list) g.add(wp.clone(true));
+    mergeStatic(g);
+    parent.add(g);
+    for (const wp of list) wp.visible = false;
+    return g;
+  };
+  const wiperRestCab = makeWiperRest(cabin, cabWipers), wiperRestExt = makeWiperRest(ext, extWipers);
+  let wipersMerged = true;
+  const setWiperActive = (active) => {
+    const merged = !active;
+    if (merged === wipersMerged) return;
+    wipersMerged = merged;
+    wiperRestCab.visible = wiperRestExt.visible = merged;
+    for (let i = 0; i < wipers.length; i++) wipers[i].visible = active;
+  };
   // 方向盤：大客車的方向盤又大又平，像端著一個盤子
   const pivot = new THREE.Group();
   // 位置比真車離駕駛遠一點、高一點，這樣直視前方時畫面下緣還看得到方向盤的上半圈
@@ -564,25 +648,35 @@ export function buildBus(spec, opts = {}) {
   steeringWheel = new THREE.Group();
   steeringWheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.027, 8, 32), lambert(RIM)));
   steeringWheel.add(new THREE.Mesh(boxGeo([[0.48, 0.055, 0.03, 0, 0, 0, RIM], [0.055, 0.25, 0.03, 0, -0.125, 0, RIM], [0.16, 0.16, 0.05, 0, 0, 0, DARK]]), vcMat));
+  mergeStatic(steeringWheel);
   pivot.add(steeringWheel);
   cabin.add(pivot);
-  // 車外看得到的方向盤（透過透明的擋風玻璃，使用者）：跟駕駛艙裡的方向盤一起轉
+  // 合併駕駛艙內不會動的零件（車體與窗框併成 1 個 vcMat、各面玻璃併成 1 個 winMatIn），方向盤與雨刷不動
+  {
+    const skipCab = new Set([steeringWheel, wiperRestCab, ...cabWipers]);
+    const isUnder = (o, set) => { for (let p = o; p && p !== cabin; p = p.parent) if (set.has(p)) return true; return false; };
+    mergeStatic(cabin, (o) => !isUnder(o, skipCab) && (o.material === vcMat || o.material === winMatIn));
+  }
+  // 車外看得到的方向盤、踏板、排檔桿、撥桿與司機：所有會動的 vcMat 零件全部綁定到單一 SkinnedMesh（22+ 網格降為 1 次繪製）
   const extPivot = new THREE.Group(), extWheel = new THREE.Group();
   const cabGrp = new THREE.Group(); cabGrp.position.y = DY; ext.add(cabGrp);   // 司機、方向盤、踏板、排檔桿跟著地板高度一起降（低地板）
   extPivot.position.set(0.8, 2.08, zf - 0.87); extPivot.rotation.x = 1.0;   // 2026-12-08 使用者：車外看進去方向盤太小。真車 18～22 吋（外徑 0.46～0.56 m），司機人偶的頭比真人大，方向盤照比例放大到外徑約 0.6 m。同日使用者覺得太低：中心原本只比髖部（1.8）高 0.18，真車方向盤上緣約在胸口，往上 0.1（上緣約 2.23、肩 2.3 下面；近端離大腿 0.05 → 0.15，遠端仍高過儀表台 1.975）
-  extPivot.add(new THREE.Mesh(boxGeo([[0.1, 0.1, 0.55, 0, 0, 0.28, DARK]]), vcMat));
+  const extColMesh = new THREE.Mesh(boxGeo([[0.1, 0.1, 0.55, 0, 0, 0.28, DARK]]), vcMat);
+  extPivot.add(extColMesh);
   extWheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.03, 8, 32), lambert(RIM)));
   extWheel.add(new THREE.Mesh(boxGeo([[0.54, 0.06, 0.03, 0, 0, 0, RIM], [0.06, 0.28, 0.03, 0, -0.14, 0, RIM], [0.17, 0.17, 0.05, 0, 0, 0, DARK]]), vcMat));
   extPivot.add(extWheel); cabGrp.add(extPivot);
   // 踏板（離合器、煞車、油門，由左到右；使用者）：車外看得到，踩下去會動
-  // 三個踏板大小不一樣：離合器中等、煞車最大（寬）、油門窄長
-  // 2026-12-01 使用者：腳要踩在對的地方。踏板改成大客車常見的落地式（風琴式）：鉸鏈在地板、靠駕駛那一端，踏板往前往上斜（離地約 45 度），踩下去往前倒平；
-  // 原本的踏板是反過來斜的（上端朝駕駛），腳的位置也在踏板前面 0.1 公尺的空中。PEDAL_REST：沒踩時的角度，PEDAL_TRAVEL：踩到底多轉多少（bus.js 用）
-  const pedals = [[1.07, 0.15, 0.24], [0.8, 0.26, 0.26], [0.52, 0.1, 0.3]].map(([x, pw, ph]) => { const p = new THREE.Mesh(boxGeo([[pw, ph, 0.03, 0, ph / 2, 0, 0x2a2e35]]), vcMat); p.position.set(x, 1.5, zf - 0.74); p.rotation.x = PEDAL_REST; p.userData.h = ph; cabGrp.add(p); return p; });
+  const pedals = [[1.07, 0.15, 0.24], [0.8, 0.26, 0.26], [0.52, 0.1, 0.3]].map(([x, pw, ph]) => {
+    const p = new THREE.Group(); p.position.set(x, 1.5, zf - 0.74); p.rotation.x = PEDAL_REST; p.userData.h = ph;
+    p.add(new THREE.Mesh(boxGeo([[pw, ph, 0.03, 0, ph / 2, 0, 0x2a2e35]]), vcMat));
+    cabGrp.add(p); return p;
+  });
   // 排檔桿（駕駛右手邊的地板）：桿子依檔位在 H 型的位置傾斜，換檔時跟著動
   const shifter = new THREE.Group(); shifter.position.set(0.42, 1.52, zf - 1.1); cabGrp.add(shifter);
   shifter.add(new THREE.Mesh(boxGeo([[0.05, 0.4, 0.05, 0, 0.2, 0, 0x2a2e35, 0.024], [0.11, 0.11, 0.11, 0, 0.42, 0, 0x111418, 0.055]]), vcMat));
-  cabGrp.add(new THREE.Mesh(boxGeo([[0.18, 0.06, 0.18, 0.42, 1.53, zf - 1.1, 0x14171c, 0.03]]), vcMat));   // 排檔座
+  const cabStatics = [extColMesh];
+  { const sb = new THREE.Mesh(boxGeo([[0.18, 0.06, 0.18, 0.42, 1.53, zf - 1.1, 0x14171c, 0.03]]), vcMat); cabGrp.add(sb); cabStatics.push(sb); }   // 排檔座
   // 儀表台旁真的有的控制桿與開關（使用者：手去按按鈕時不能是空點）：左手方向燈撥桿與手煞車桿，右手雨刷撥桿、雙黃燈、車門開關、發動鑰匙。按到的時候會動
   const pv = (x, y, z) => { const g0 = new THREE.Group(); g0.position.set(x, y, z); cabGrp.add(g0); return g0; };
   const cbox = (g0, w, h, d, x, y, z, col, rr = 0) => { const q = new THREE.Mesh(boxGeo([[w, h, d, x, y, z, col, rr]]), vcMat); g0.add(q); return q; };
@@ -590,24 +684,27 @@ export function buildBus(spec, opts = {}) {
   const stalkSig = pv(0.86, 1.9, zf - 0.86); cbox(stalkSig, 0.3, 0.035, 0.035, 0.15, 0, 0, 0x14171c, 0.015); cbox(stalkSig, 0.06, 0.06, 0.06, 0.3, 0, 0, 0x2a2e35, 0.025);   // 方向燈撥桿（從方向盤轉向柱伸向左側）
   const stalkWip = pv(0.74, 1.9, zf - 0.86); cbox(stalkWip, 0.28, 0.035, 0.035, -0.14, 0, 0, 0x14171c, 0.015); cbox(stalkWip, 0.06, 0.06, 0.06, -0.28, 0, 0, 0x2a2e35, 0.025);   // 雨刷撥桿（伸向右側）
   const leverHand = pv(1.15, 1.5, zf - 0.85); cbox(leverHand, 0.04, 0.32, 0.04, 0, 0.16, 0, 0x2a2e35, 0.015); cbox(leverHand, 0.08, 0.07, 0.07, 0, 0.34, 0, 0x8a1c1c, 0.03);   // 手煞車桿（從地板立起來，在方向燈撥桿下面一點、左手邊）
-  cbox(cabGrp, 0.16, 0.12, 0.03, 0.5, 1.88, DZ - 0.012, 0x14171c, 0.02); const hazBtn = cbox(cabGrp, 0.1, 0.07, 0.03, 0.5, 1.88, DZ - 0.03, 0xb02a2a, 0.02);   // 雙黃燈按鈕（貼在儀表台面上、紅色）
-  cbox(cabGrp, 0.18, 0.2, 0.03, 0.3, 1.78, DZ - 0.012, 0x14171c, 0.02); const doorSw = pv(0.3, 1.78, DZ - 0.04); cbox(doorSw, 0.05, 0.16, 0.05, 0, 0.06, 0, 0x6a7078, 0.02);   // 車門開關（儀表台面上的小撥桿）
-  cbox(cabGrp, 0.14, 0.14, 0.03, 0.56, 1.78, DZ - 0.012, 0x14171c, 0.02); const ignKey = pv(0.56, 1.78, DZ - 0.04); cbox(ignKey, 0.025, 0.11, 0.02, 0, 0.04, 0, 0xc9ced6, 0.01); cbox(ignKey, 0.07, 0.05, 0.02, 0, -0.03, 0, 0xc9ced6, 0.02);   // 發動鑰匙孔與鑰匙
+  cabStatics.push(cbox(cabGrp, 0.16, 0.12, 0.03, 0.5, 1.88, DZ - 0.012, 0x14171c, 0.02));
+  const hazBtn = new THREE.Group(); cabGrp.add(hazBtn); cbox(hazBtn, 0.1, 0.07, 0.03, 0.5, 1.88, DZ - 0.03, 0xb02a2a, 0.02);   // 雙黃燈按鈕（貼在儀表台面上、紅色）
+  cabStatics.push(cbox(cabGrp, 0.18, 0.2, 0.03, 0.3, 1.78, DZ - 0.012, 0x14171c, 0.02)); const doorSw = pv(0.3, 1.78, DZ - 0.04); cbox(doorSw, 0.05, 0.16, 0.05, 0, 0.06, 0, 0x6a7078, 0.02);   // 車門開關（儀表台面上的小撥桿）
+  cabStatics.push(cbox(cabGrp, 0.14, 0.14, 0.03, 0.56, 1.78, DZ - 0.012, 0x14171c, 0.02)); const ignKey = pv(0.56, 1.78, DZ - 0.04); cbox(ignKey, 0.025, 0.11, 0.02, 0, 0.04, 0, 0xc9ced6, 0.01); cbox(ignKey, 0.07, 0.05, 0.02, 0, -0.03, 0, 0xc9ced6, 0.02);   // 發動鑰匙孔與鑰匙
   let keyA = 0;
   // 司機（只有開的那台有）：身體、頭、手、腳都會動——手握方向盤跟著轉、換檔時右手去握排檔桿、腳踩哪個踏板就放在哪個踏板上、轉彎與倒車時頭會轉
   let animDriver = () => {};
+  const skinBones = [extWheel, ...pedals, shifter, stalkSig, stalkWip, leverHand, hazBtn, doorSw, ignKey];
   if (opts.driver !== false) {
     const drv = new THREE.Group(); cabGrp.add(drv);
-    const part = (w, h, d, col, x, y, z, rr = 0) => { const p = new THREE.Mesh(boxGeo([[w, h, d, 0, 0, 0, col, rr]]), vcMat); p.position.set(x, y, z); drv.add(p); return p; };
-    const limb = (w, col) => { const l = new THREE.Mesh(boxGeo([[w, w, 1, 0, 0, 0.5, col, w * 0.45]]), vcMat); drv.add(l); return l; };   // 手腳圓角（跟行人一樣）
+    const part = (w, h, d, col, x, y, z, rr = 0) => { const g0 = new THREE.Group(); g0.position.set(x, y, z); g0.add(new THREE.Mesh(boxGeo([[w, h, d, 0, 0, 0, col, rr]]), vcMat)); drv.add(g0); return g0; };
+    const limb = (w, col) => { const g0 = new THREE.Group(); g0.add(new THREE.Mesh(boxGeo([[w, w, 1, 0, 0, 0.5, col, w * 0.45]]), vcMat)); drv.add(g0); return g0; };   // 手腳圓角（跟行人一樣）
     const sz = zf - 1.22;   // 司機座在前門旁邊（一開門就是駕駛座那一側），靠近儀表台、手碰得到（使用者）
     const torso = part(0.44, 0.6, 0.26, 0x3b5b8c, 0.8, 2.1, sz, 0.1), head = part(0.24, 0.26, 0.24, 0xe0b48f, 0.8, 2.56, sz, 0.12);   // 坐高：座椅墊高 0.3，髖部離地板約 0.4，大腿才是水平、小腿往下彎（使用者：腳一開始應該是彎的）   // 頭是圓的
     head.add(new THREE.Mesh(boxGeo([[0.27, 0.12, 0.27, 0, 0.1, -0.012, 0x2a2018, 0.06], [0.04, 0.04, 0.03, -0.06, 0.02, 0.12, 0x14100c, 0.0145], [0.04, 0.04, 0.03, 0.06, 0.02, 0.12, 0x14100c, 0.0145]]), vcMat));   // 頭髮與兩隻眼睛（跟行人一樣，使用者）；動作維持原本的
     const armL = limb(0.1, 0x3b5b8c), armR = limb(0.1, 0x3b5b8c), legL = limb(0.16, 0x2d3440), legR = limb(0.16, 0x2d3440), shinL = limb(0.14, 0x2d3440), shinR = limb(0.14, 0x2d3440);   // 大腿（髖到膝）與小腿（膝到腳）
-    const handL = new THREE.Object3D(), handR = new THREE.Object3D();   // 方向盤上的兩個握點（跟著方向盤轉，不畫）
-    handL.position.set(0.25, 0.11, 0); handR.position.set(-0.25, 0.11, 0); extWheel.add(handL, handR);
-    const skinM = boxGeo([[0.12, 0.12, 0.12, 0, 0, 0, 0xe0b48f, 0.06]]), fistL = new THREE.Mesh(skinM, vcMat), fistR = new THREE.Mesh(skinM, vcMat); drv.add(fistL, fistR);   // 真正看得到的手：每格移到手臂的末端（握方向盤時在握點、換檔時在排檔桿頭，使用者：手要跟著手臂過去）   // 方向盤的十點與兩點鐘位置（跟著方向盤轉）
+    const skinM = boxGeo([[0.12, 0.12, 0.12, 0, 0, 0, 0xe0b48f, 0.06]]);
+    const fistL = new THREE.Group(), fistR = new THREE.Group();
+    fistL.add(new THREE.Mesh(skinM, vcMat)); fistR.add(new THREE.Mesh(skinM, vcMat)); drv.add(fistL, fistR);   // 真正看得到的手：每格移到手臂的末端（握方向盤時在握點、換檔時在排檔桿頭，使用者：手要跟著手臂過去）
     const footL = part(0.14, 0.08, 0.22, 0x111418, 1.1, 1.54, zf - 0.86), footR = part(0.14, 0.08, 0.22, 0x111418, 0.7, 1.54, zf - 0.86);
+    skinBones.push(torso, head, armL, armR, legL, legR, shinL, shinR, fistL, fistR, footL, footR);
     const shL = new THREE.Vector3(1.02, 2.3, sz + 0.05), shR = new THREE.Vector3(0.58, 2.3, sz + 0.05), hipL = new THREE.Vector3(0.92, 1.8, sz + 0.1), hipR = new THREE.Vector3(0.68, 1.8, sz + 0.1), kneeL = new THREE.Vector3(), kneeR = new THREE.Vector3();
     const P = { restL: new THREE.Vector3(1.1, 1.54, zf - 0.86), restR: new THREE.Vector3(0.7, 1.54, zf - 0.86) };
     // 腳踩在踏板上：腳底貼著踏板面（腳的長邊順著踏板、腳跟在鉸鏈那一端），跟著踏板踩下去的角度一起轉；沒踩時平放在踏板後面的地板上
@@ -617,11 +714,18 @@ export function buildBus(spec, opts = {}) {
     const ankL = new THREE.Vector3(), ankR = new THREE.Vector3();
     const COL = { R: 0, 1: 1, 2: 1, 3: 2, 4: 2, 5: 3, 6: 3 }, ROW = { R: 1, 1: -1, 2: 1, 3: -1, 4: 1, 5: -1, 6: 1 };
     let lastGear = 'N', shiftT = 0, tx = 0, tz = 0;
-    const w = new THREE.Vector3(), tmp = new THREE.Vector3();
-    const aim = (l, from, to) => { l.position.copy(from); l.lookAt(drv.localToWorld(tmp.copy(to))); l.scale.z = from.distanceTo(to); };
-    const toLocal = (obj) => drv.worldToLocal(obj.getWorldPosition(w.set(0, 0, 0)));
+    // 純本地座標計算方向盤握點與四肢朝向，免去每格觸發全車 updateWorldMatrix（零配置）
+    const hl = new THREE.Vector3(), hr = new THREE.Vector3(), rtmp = new THREE.Vector3();
+    const lookM = new THREE.Matrix4(), upV = new THREE.Vector3(0, 1, 0);
+    const aim = (l, from, to) => {
+      l.position.copy(from);
+      const len = from.distanceTo(to);
+      l.scale.z = len;
+      if (len > 1e-6) { lookM.lookAt(to, from, upV); l.quaternion.setFromRotationMatrix(lookM); }
+    };
     const REACH = { sig: [1.2, 1.9, zf - 0.86], hand: [1.15, 1.86, zf - 0.85], horn: [0.8, 1.98, zf - 0.88], hazard: [0.5, 1.88, DZ - 0.06], door: [0.3, 1.86, DZ - 0.07], wiper: [0.44, 1.9, zf - 0.86], ign: [0.56, 1.8, DZ - 0.07] };   // 按鈕的位置（駕駛座旁的儀表台）：左手方向燈與手煞車（在方向燈下面一點），右手其他
-    const rch = { L: 0, R: 0 }, tg = { L: null, R: null }, rtmp = new THREE.Vector3();
+    const rch = { L: 0, R: 0 }, tg = { L: null, R: null };
+    extPivot.updateMatrix();
     animDriver = (b, inp, gear, dt, kn, reach) => {
       if (gear !== lastGear) { lastGear = gear; shiftT = 0.8; }
       shiftT = Math.max(0, shiftT - dt);
@@ -643,12 +747,14 @@ export function buildBus(spec, opts = {}) {
       keyA += (turning - keyA) * Math.min(1, dt * 9);
       ignKey.rotation.z = -0.95 * (reach && reach.dir ? reach.dir : 1) * keyA;
       for (const hd of ['L', 'R']) { const on = reach && (reach.t > 0 || reach.hold) && reach.hand === hd; if (on) tg[hd] = REACH[reach.key]; rch[hd] += ((on ? 1 : 0) - rch[hd]) * Math.min(1, dt * 12); }   // 伸手去按按鈕：慢慢伸過去、按完慢慢回到方向盤
-      const hl = toLocal(handL).clone(), hr = (shiftT > 0 ? drv.worldToLocal(shifter.localToWorld(new THREE.Vector3(0, 0.42, 0))) : toLocal(handR)).clone();
+      extWheel.updateMatrix();
+      hl.set(0.25, 0.11, 0).applyMatrix4(extWheel.matrix).applyMatrix4(extPivot.matrix);
+      if (shiftT > 0) { shifter.updateMatrix(); hr.set(0, 0.42, 0).applyMatrix4(shifter.matrix); }
+      else hr.set(-0.25, 0.11, 0).applyMatrix4(extWheel.matrix).applyMatrix4(extPivot.matrix);
       if (rch.L > 0.01 && tg.L) hl.lerp(rtmp.set(...tg.L), rch.L);
       if (rch.R > 0.01 && tg.R) hr.lerp(rtmp.set(...tg.R), rch.R);
       fistR.rotation.z = ignKey.rotation.z * 0.9;   // 轉鑰匙：手腕跟著鑰匙轉
       aim(armL, shL, hl); aim(armR, shR, hr); fistL.position.copy(hl); fistR.position.copy(hr);
-      if (shiftT > 0) { /* 右手握在桿頭 */ }
       // 腳：右腳踩油門或煞車、左腳踩離合器；沒踩的時候放在踏板旁邊
       const kf = Math.min(1, dt * 14), rp = inp.brake > 0.08 ? pedals[1] : inp.gas > 0.05 ? pedals[2] : null, lp = inp.clutch > 0.3 ? pedals[0] : null;
       if (rp) onPedal(rp); else { tp.copy(P.restR); tq.copy(Q0); } footR.position.lerp(tp, kf); footR.quaternion.slerp(tq, kf);
@@ -660,17 +766,65 @@ export function buildBus(spec, opts = {}) {
       head.rotation.y = -b.steerFrac * 0.5 + (gear === 'R' ? 0.9 : 0);
       torso.rotation.z = b.steerFrac * -0.08; torso.rotation.x = -Math.max(-0.1, Math.min(0.1, (inp.brake - inp.gas) * 0.1));
     };
+    // 將駕駛座 23 個動態零件打包成單一 SkinnedMesh（鏡子與車外視角省 22 次繪製）
+    cabGrp.updateMatrixWorld(true);
+    const invCab = new THREE.Matrix4().copy(cabGrp.matrixWorld).invert(), relM = new THREE.Matrix4();
+    const sPos = [], sNor = [], sCol = [], sIdx = [], sWt = [], rmList = [];
+    for (let bi = 0; bi < skinBones.length; bi++) {
+      const bone = skinBones[bi];
+      bone.traverse((o) => {
+        if (!o.isMesh) return;
+        const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+        relM.multiplyMatrices(invCab, o.matrixWorld);
+        g.applyMatrix4(relM);
+        if (!g.attributes.normal) g.computeVertexNormals();
+        const pa = g.attributes.position.array, na = g.attributes.normal.array, src = o.material.vertexColors ? g.attributes.color : null;
+        const mc = o.material.color, n = g.attributes.position.count;
+        for (let i = 0; i < n; i++) {
+          const i3 = i * 3;
+          sPos.push(pa[i3], pa[i3 + 1], pa[i3 + 2]);
+          sNor.push(na[i3], na[i3 + 1], na[i3 + 2]);
+          sCol.push((src ? src.getX(i) : 1) * mc.r, (src ? src.getY(i) : 1) * mc.g, (src ? src.getZ(i) : 1) * mc.b);
+          sIdx.push(bi, 0, 0, 0);
+          sWt.push(1, 0, 0, 0);
+        }
+        g.dispose();
+        rmList.push(o);
+      });
+    }
+    for (const o of rmList) o.parent.remove(o);
+    const sGeo = new THREE.BufferGeometry();
+    sGeo.setAttribute('position', new THREE.Float32BufferAttribute(sPos, 3));
+    sGeo.setAttribute('normal', new THREE.Float32BufferAttribute(sNor, 3));
+    sGeo.setAttribute('color', new THREE.Float32BufferAttribute(sCol, 3));
+    sGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sIdx, 4));
+    sGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sWt, 4));
+    const cabSkin = new THREE.SkinnedMesh(sGeo, vcMat);
+    cabSkin.frustumCulled = false;
+    cabGrp.add(cabSkin);
+    cabSkin.bind(new THREE.Skeleton(skinBones));
   }
-  /* 2026-12-07 效能：車身外面不會動的零件依材質合併（後照鏡每畫一次都會照到自己的車身，原本約 48 次繪製）。
-     只併 ext 底下直接掛的不透明網格與後輪；前輪（轉向）、雨刷、鏡子整組、司機與踏板（cabGrp）、車門、影子、乘客、透明玻璃都不併。
+  /* 車身外面不會動的零件依材質合併（包含車殼、後輪、後照鏡支架與鏡殼、靜態玻璃、前後路線牌、燈具、駕駛座靜態座台），
+     前輪（轉向）、雨刷、後照鏡即時鏡面、車門、影子、乘客（drawRange）、司機 SkinnedMesh 都不併。
      燈的材質（煞車、倒車、方向燈）會變色，同材質的併在一起照樣會變 */
-  { const rear = new Set(ext.children.filter((o) => o.isMesh && o.children.length && o.geometry === wheelGeo && !frontWheels.includes(o)));
-    mergeStatic(ext, (o) => !o.material.transparent && o.name !== 'shadow' && ((o.parent === ext && !o.children.length) || rear.has(o) || rear.has(o.parent))); }
+  {
+    const rearSet = new Set(rearWheels), staticSet = new Set(cabStatics);
+    const liveMir = new Set([mirrors.L, mirrors.R, mirrors.C].filter(Boolean));
+    const isUnderMir = (o) => { for (let p = o; p && p !== ext; p = p.parent) if (p === mirGrp) return true; return false; };
+    mergeStatic(ext, (o) => {
+      if (o === busLampMesh || o.name === 'shadow' || liveMir.has(o) || o.geometry.drawRange.count !== Infinity) return false;
+      if (o.parent === ext && !o.children.length) return true;
+      if (rearSet.has(o) || rearSet.has(o.parent)) return true;
+      if (staticSet.has(o)) return true;
+      if (isUnderMir(o) && o.material.isMeshLambertMaterial) return true;
+      return false;
+    });
+  }
   mesh.rotation.order = 'YXZ';   // 先轉朝向，再依坡度抬頭
   (opts.parent ?? scene).add(mesh);
   if (opts.noCabin) cabin.visible = false;
   const eyeY = 2.3 - CDROP;   /* 市區公車 1.8：駕駛在墊高的平台上（2026-12-01 試過跟著地板降到 1.6，前面板擋到視線） */   // 第一視角的眼睛高度：低地板的市區公車比教練車低 0.5（使用者），駕駛艙內裝（儀表台、玻璃）一起降
   if (!spec.oneDoor) cabin.position.y = eyeY - 2.3;
   const zfOut = zf;
-  return { layout: FP, checkLayout, mesh, ext, doorRoot, cabin, brakeMat, reverseMat, sigMat, doorMeshes, frontWheels, wipers, steeringWheel, extWheel, pedals, pax, setPax, mirrors, mirrorViews, zf: zfOut, animDriver, setSign: drawSign, eyeY, cabGrp, extPivot };
+  return { layout: FP, checkLayout, mesh, ext, doorRoot, cabin, brakeMat, reverseMat, sigMat, doorMeshes, setDoorT, setWiperActive, frontWheels, wipers, steeringWheel, extWheel, pedals, pax, setPax, mirrors, mirrorViews, zf: zfOut, animDriver, setSign: drawSign, eyeY, cabGrp, extPivot };
 }
