@@ -10,7 +10,7 @@ export function toast(text, type = '') {
   while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
   setTimeout(() => el.remove(), 2800);
 }
-export function addPoints(n, text) {
+export function addPoints(n, text, notify = true) {
   game.score += n;
   const s = game.stats;
   if (n < 0) {
@@ -22,5 +22,5 @@ export function addPoints(n, text) {
   } else if (text === '完美停靠') s.perfect++;
   else if (text === '準點到站') s.onTime++;
   else if (text === '完成一圈') s.lapBonus += n;
-  toast(`${text} ${n >= 0 ? '+' : '−'}${Math.abs(n)} 分`, n >= 0 ? 'good' : 'bad');
+  if (notify) toast(`${text} ${n >= 0 ? '+' : '−'}${Math.abs(n)} 分`, n >= 0 ? 'good' : 'bad');
 }

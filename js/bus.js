@@ -1,7 +1,8 @@
 // 公車模型與行駛物理
 import { dims, clamp, angDiff, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
 import { isSolid, outsideCity, solidKind } from './roadnet.js';
-import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic } from './world.js';
+import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic } from './world.js';
+import { vehicleShade, vehicleShadeInst } from './scenery.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
 import { cars, carsNear, polesNear, pedsNear, addTrafficCar } from './traffic.js';
@@ -30,7 +31,8 @@ depotGroup.visible = false;
   depotBase.mesh.traverse((o) => {
     if (!o.isMesh) return;
     for (let p = o; p; p = p.parent) if (!p.visible && p !== depotBase.mesh) return;   // 看不到的（例如沒有乘客的乘客網格）不放
-    const im = new THREE.InstancedMesh(o.geometry, o.material, DEPOT_SLOTS.length);
+    const mat = o.material === vcMat ? vcMatInst : o.material === vehicleShade ? vehicleShadeInst : o.material;
+    const im = new THREE.InstancedMesh(o.geometry, mat, DEPOT_SLOTS.length);
     im.renderOrder = o.renderOrder;
     depotParts.push([im, new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)]);
     depotGroup.add(im);

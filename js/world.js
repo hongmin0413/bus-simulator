@@ -5,6 +5,8 @@ import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, EXT_LANE, blockAt, 
 import { app } from './state.js';
 import { buildMarkings, stopLayout, CURB_COLOR } from './markings.js';
 import { LEVELS } from './levels.js';
+import { paint, skyDome, asphalt, sidewalk, riverSurface, groundUV, groundShade, bakeDaylight, canopy } from './scenery.js';
+import { cityFacades } from './facades.js';
 
 export { THREE };
 
@@ -12,13 +14,12 @@ export { THREE };
 export const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 export const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xbcd8ee);
-scene.fog = new THREE.Fog(0xbcd8ee, 160, 520);
+scene.fog = new THREE.Fog(0xd4e2e6, 160, 520);
 export const camera = new THREE.PerspectiveCamera(66, 1, 0.3, 520);   // 看到 520 公尺就好：霧在 520 公尺完全蓋住，再遠畫了也看不到（2026-12-04 效能，原本 700）
-const hemi = new THREE.HemisphereLight(0xffffff, 0x556070, 1.5);
+const hemi = new THREE.HemisphereLight(0xe5f1ff, 0x827b77, 1.55);
 hemi.updateMatrixWorld(true); hemi.matrixAutoUpdate = false;
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff2dd, 1.6);
+const sun = new THREE.DirectionalLight(0xffefd9, 1.9);
 sun.position.set(120, 200, 60);
 sun.updateMatrixWorld(true); sun.matrixAutoUpdate = false;
 scene.add(sun);
@@ -361,15 +362,8 @@ export function roundRect(g, x, y, w, h, r) {
   if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h);
 }
 function canvasTex(w, h, draw, k = 1) {   // k：解析度倍數（畫的時候還是用 w×h 的座標）
-  const cv = document.createElement('canvas');
-  cv.width = w * k; cv.height = h * k;
-  const g = cv.getContext('2d');
-  g.setTransform(k, 0, 0, k, 0, 0);
-  if (draw) draw(g);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  const tex = paint(w, h, draw, k);
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  tex.userData.g = g;
   return tex;
 }
 
@@ -465,21 +459,6 @@ function mergeColored(parts) {
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   out.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return out;
-}
-function mergeGeos(list) {
-  let n = 0;
-  for (const g of list) n += g.attributes.position.count;
-  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
-  let o = 0;
-  for (const g of list) {
-    const ng = g.index ? g.toNonIndexed() : g;
-    pos.set(ng.attributes.position.array, o); nor.set(ng.attributes.normal.array, o);
-    o += ng.attributes.position.array.length;
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, o), 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor.subarray(0, o), 3));
   return out;
 }
 // 道路平面的多邊形 → 世界座標點列：長邊先切成 7 公尺小段再 warp（城市的起伏才跟著彎）。標了 world 的點已經是世界座標（總站缺口）
@@ -587,7 +566,7 @@ const rectCorners = (r) => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => 
 // 各關公車站的位置（markings.js）：標線要在站前後畫紅線，所以在畫標線前先算好；setRouteLines 照這個擺站牌與停靠區
 const STOP_LAYOUT = stopLayout(LEVELS);
 
-// 200 m 空間分塊靜態合併器：把城市內所有靜態不透明 Lambert 物件（人行道、公園、分隔島灌木、圍牆、樹木、號誌桿與燈箱）合併成約 9 個網格，
+// 200 m 空間分塊靜態合併器：把城市內無貼圖的靜態不透明物件（分隔島灌木、圍牆、樹木、號誌桿與燈箱）合併成約 9 個網格，
 // 主畫面與 150 m 後照鏡都能以緊密包圍球視錐裁切，同時將繪製呼叫從 40+ 降至個位數
 const CITY_CHUNK = 200;
 function makeChunkBuilder(chunkSize) {
@@ -667,7 +646,7 @@ function makeChunkBuilder(chunkSize) {
       g.dispose();
     },
     flush() {
-      const out = [];
+      const out = [], material = basic(0xffffff, { vertexColors: true });
       for (const b of chunks.values()) {
         if (!b.pos.length) continue;
         const g = new THREE.BufferGeometry();
@@ -675,7 +654,7 @@ function makeChunkBuilder(chunkSize) {
         g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(b.nor), 3));
         g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(b.col), 3));
         g.computeBoundingSphere();
-        const m = new THREE.Mesh(g, vcMat);
+        const m = new THREE.Mesh(bakeDaylight(g, hemi, sun), material);
         freezeStatic(m);
         scene.add(m);
         out.push(m);
@@ -687,34 +666,12 @@ function makeChunkBuilder(chunkSize) {
 }
 const cityChunker = makeChunkBuilder(CITY_CHUNK);
 
-// 建築拆為 4 面牆（wallGeo）與頂面（roofGeo），由 6 次繪製降至 2 次（省略看不見的底面）
-function makeBuildingGeos() {
-  const mk = (groups) => {
-    const pos = [], nor = [], uv = [];
-    const pa = UNIT.attributes.position, na = UNIT.attributes.normal, ua = UNIT.attributes.uv, idx = UNIT.index;
-    for (const gi of groups) {
-      const gr = UNIT.groups[gi];
-      for (let i = gr.start; i < gr.start + gr.count; i++) {
-        const v = idx.getX(i);
-        pos.push(pa.getX(v), pa.getY(v), pa.getZ(v));
-        nor.push(na.getX(v), na.getY(v), na.getZ(v));
-        uv.push(ua.getX(v), ua.getY(v));
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    return g;
-  };
-  return { wallGeo: mk([0, 1, 4, 5]), roofGeo: mk([2]) };
-}
 {
-  // 外圍背景（柏油底板、河流、城外草地）合併為單一靜態頂點色網格（3 → 1 次繪製）
+  // 柏油底板、城外與公園草地合併為單一靜態頂點色網格
   const bgParts = [];
   {
     const ag = new THREE.PlaneGeometry(WORLD + 200, WORLD + 200).rotateX(-Math.PI / 2).translate(WORLD / 2, 0, WORLD / 2);
-    bgParts.push([ag, new THREE.Color(0x3b3e44)]);
+    bgParts.push([ag, new THREE.Color(0x555960)]);
   }
   // 河：從河濱路外側圍牆的外面（離路緣 3.85 m，蓋到牆腳）往南、往東西兩邊延伸出城市。牆外直接是河，不留水泥岸（2026-12-08 使用者：圍牆外不要有人行道或水泥地）
   const rv = EDGES.filter((e) => e.code === 'RV').sort((a, b) => a.a.x - b.a.x), river = [];
@@ -722,47 +679,35 @@ function makeBuildingGeos() {
   { const e = rv.at(-1), h = e.a.x < e.b.x ? e.halves[0] : e.halves[1], p = h.P(h.len, e.type.half + 3.85); river.push([p.x, p.z]); }
   river.push([WORLD + 1100, river.at(-1)[1]], [WORLD + 1100, 690], [-1100, 690], [-1100, river[0][1]]);   // 不碰到外圍草地的邊（洞貼著外框會三角化失敗）
   {
-    const wg = new THREE.ShapeGeometry(new THREE.Shape(warpPoly(river, 20))).rotateX(Math.PI / 2).translate(0, 0.06, 0).toNonIndexed();
-    wg.computeVertexNormals();
-    bgParts.push([bakeDoubleSide(wg), new THREE.Color(0x4f86a8)]);
+    const wg = new THREE.ShapeGeometry(new THREE.Shape(warpPoly(river, 20))).rotateX(Math.PI / 2).translate(0, 0.06, 0);
+    scene.add(freezeStatic(riverSurface(wg)));
   }
   // 城市外圍的草地：一大片挖掉城市範圍（外圈道路外緣）與河
   const outer = new THREE.Shape([new THREE.Vector2(-1200, -1200), new THREE.Vector2(WORLD + 1200, -1200), new THREE.Vector2(WORLD + 1200, WORLD + 1200), new THREE.Vector2(-1200, WORLD + 1200)]);
   outer.holes.push(new THREE.Path(warpPoly(OUTLINE.pts)), new THREE.Path(warpPoly(river, 20)));
-  bgParts.push([slab(outer), new THREE.Color(0x8a857a)]);
-  {
-    const bgMesh = new THREE.Mesh(mergeColored(bgParts), vcMat);
-    bgMesh.frustumCulled = false;
-    freezeStatic(bgMesh);
-    scene.add(bgMesh);
-  }
+  bgParts.push([slab(outer), new THREE.Color(0xa09a8e)]);
   cityChunker.addGeo(cityWallGeo(), 0x9c988f, { doubleSide: true, splitTris: true });   // 雙面：牆面朝向不用管繞行方向
 
-  const tex = canvasTex(128, 256, (g) => {
-    g.fillStyle = '#e9e6df'; g.fillRect(0, 0, 128, 256);
-    for (let r = 0; r < 12; r++) for (let c = 0; c < 6; c++) {
-      g.fillStyle = Math.random() < 0.2 ? '#ffe9a8' : '#42586e';
-      g.fillRect(6 + c * 20.5, 8 + r * 20.5, 13, 13);
-    }
-  });
-  const wall = lambert(0xffffff, { map: tex }), roof = lambert(0x8a8f96);
+  // 沿用原本 6×12 窗戶的亂數量；增加立面樣式不會改變後面的街廓抽樣。
+  const variations = Array.from({ length: 72 }, () => Math.floor(Math.random() * 256));
   const palette = [0xf2e3c9, 0xd9e4ec, 0xe8c9b0, 0xcfd8c0, 0xe6e6e6, 0xc9cfe0, 0xf0d6d6, 0xb9c7d1];
 
-  const paved = [], parks = [], buildings = [], trunks = [], crowns = [], roundCrowns = [];
+  const paved = [], parks = [], buildings = [], trunks = [], crowns = [];
   const tree = (x, z, s = rand(0.8, 1.4)) => {
     const w = warp(x, z);
     OBSTACLES.push({ x, z, r: 0.25, tree: true, name: '撞到樹' });   // 樹幹也是障礙物（公車開上公園會撞到）；name：撞到時的訊息（2026-12-08 使用者：撞到樹、紅綠燈不該都寫撞到柱子）
-    trunks.push({ x: w.x, y: 0.2 + s, z: w.z, sx: 0.5, sy: 2 * s, sz: 0.5 });
-    crowns.push({ x: w.x, y: 0.2 + 4.4 * s, z: w.z, sx: s, sy: s, sz: s });
+    trunks.push({ x: w.x, y: 0.2 + 1.5 * s, z: w.z, sx: 0.5, sy: 3 * s, sz: 0.5 });
+    const kind = crowns.length % 3;
+    crowns.push({ x: w.x, y: 0.2 + 4.4 * s, z: w.z, sx: [2.5, 2, 2.8][kind] * s, sy: [2.2, 2.6, 1.9][kind] * s, sz: 2.3 * s, ry: x + z, kind });
   };
   // 分隔島的闊葉行道樹：細樹幹、圓樹冠。樹冠底修剪到離地 4.6 m（道路淨高；2026-12-08 使用者：樹葉跟大客車融在一起——以前冠底只有 2.6 m，
   // 樹冠伸出島外的部分會插進高約 3.5 m（含車頂冷氣）的公車，左轉車頭掃過島頭時也會）
-  const streetTree = (x, z, s = rand(0.85, 1.15)) => {
+  const streetTree = (x, z, s = 1 + 0.13 * Math.sin(x + z)) => {
     const w = warp(x, z);
     OBSTACLES.push({ x, z, r: 0.2, tree: true, name: '撞到樹' });
     const cy = 4.6 + 1.9 * s;   // 樹冠中心（冠底 4.6 m）
-    trunks.push({ x: w.x, y: (0.25 + cy) / 2, z: w.z, sx: 0.3, sy: cy - 0.25, sz: 0.3 });
-    roundCrowns.push({ x: w.x, y: cy, z: w.z, sx: 2.4 * s, sy: 1.9 * s, sz: 2.4 * s });
+    trunks.push({ x: w.x, y: (0.25 + cy) / 2, z: w.z, sx: 0.4, sy: cy - 0.25, sz: 0.4 });
+    crowns.push({ x: w.x, y: cy, z: w.z, sx: 2.3 * s, sy: 1.9 * s, sz: 2.1 * s, ry: x + z, kind: crowns.length % 3 });
   };
   const depotBlock = blockAt(DEPOT.xc, DEPOT.z0 + 5), parkBlock = blockAt(285, 570);   // 三角公園：斜向大道、民權路、南環路圍起來的那塊
   const depotRect = { x0: DEPOT.xc - DEPOT.hw - 3, x1: DEPOT.xc + DEPOT.hw + 3, z0: DEPOT.z0 - 1, z1: DEPOT.z0 + DEPOT.D + 3 };
@@ -793,10 +738,10 @@ function makeBuildingGeos() {
       for (const [x, z] of rectCorners(r)) if (offRoad(x, z) < 2.5 || !inPoly(x, z, pts)) return false;   // 也要在這個街廓裡（離路緣遠但落在隔壁公園的不算）
       return !placed.some((o) => rectsOverlap(o, r, 1.5));
     };
-    const add = (r) => {
+    const add = (r, front = false) => {
       placed.push(r);
       const bh = Math.random() < 0.2 ? rand(40, 70) : rand(10, 34), w = warp(r.cx, r.cz), heading = warpH(r.cx, r.cz, Math.atan2(r.ux, r.uz));
-      buildings.push({ x: w.x, y: 0.2 + bh / 2, z: w.z, ry: heading, sx: r.hw * 2, sy: bh, sz: r.hl * 2, c: pick(palette) });
+      buildings.push({ x: w.x, z: w.z, ry: heading, sx: r.hw * 2, sy: bh, sz: r.hl * 2, c: pick(palette), front });
       BUILDINGS.push({ x: r.cx, z: r.cz, wx: w.x, wz: w.z, heading, hw: r.hw, hl: r.hl });
     };
     for (let t = rand(0, 8); t < total - 6;) {
@@ -804,7 +749,7 @@ function makeBuildingGeos() {
       let ux = c[0] - a[0], uz = c[1] - a[1]; const ul = Math.hypot(ux, uz) || 1; ux /= ul; uz /= ul;
       const nx = -uz, nz = ux, back = 4 + depth / 2;   // 街廓在外框行進方向的右手邊
       const r = { cx: p[0] + nx * back, cz: p[1] + nz * back, ux, uz, hl: width / 2, hw: depth / 2 };
-      if (ok(r)) { add(r); t += width + rand(2, 6); } else t += 4;
+      if (ok(r)) { add(r, true); t += width + rand(2, 6); } else t += 4;
     }
     let lx = 1, lz = 0, best = 0;   // 裡面補的樓順著最長的那條邊
     for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l > best) { best = l; lx = (q[0] - p[0]) / l; lz = (q[1] - p[1]) / l; } }
@@ -848,7 +793,7 @@ function makeBuildingGeos() {
             const th = Math.PI * k / K, lat = mid + Math.cos(th) * hw * (0.92 + 0.08 * Math.sin(t * 2.9 + ph[2])) * Math.max(0.35, Math.sqrt(Math.max(0, end)));
             const p = e.line.at(t, lat), q = warp(p.x, p.z), y = 0.25 + H * Math.pow(Math.sin(th), 0.6) * (k % K ? 1 + rand(-0.06, 0.06) : 0);
             pos.push(q.x, y, q.z);
-            const shade = 0.88 + 0.12 * Math.sin(th);   // 側面暗一點
+            const shade = 0.62 + 0.52 * Math.sin(th);   // 側面暗一點
             col.push(c.r * shade, c.g * shade, c.b * shade);
           }
           if (j) for (let k = 0; k < K; k++) { const a = (j - 1) * (K + 1) + k, b2 = a + K + 1; idx.push(a, b2, a + 1, a + 1, b2, b2 + 1); }
@@ -865,7 +810,10 @@ function makeBuildingGeos() {
       if (isl.right(s) + isl.left(s) - 2 * IN > 1.0) run.push(s); else flush();
     }
     flush();
-    for (let s = a + 6; s < b - 6; s += 18) if (isl.right(s) > 2.5 && isl.left(s) > 2.5) { const p = e.line.at(s, (isl.right(s) - isl.left(s)) / 2); streetTree(p.x, p.z); }
+    // 完整的寬島現在是 4 m；漸縮段、左轉道和鼻端留空。
+    for (let s = a + 6; s < b - 6; s += 18) if (isl.right(s) >= e.type.island && isl.left(s) >= e.type.island) {
+      const p = e.line.at(s, 0); streetTree(p.x, p.z);
+    }
   }
   for (const n of NODES) if (n.rb) {
     const circ = (r) => { const o = []; for (let k = 0; k < 72; k++) { const a = k / 72 * Math.PI * 2; o.push([n.x + Math.cos(a) * r, n.z + Math.sin(a) * r]); } return o; };
@@ -875,19 +823,26 @@ function makeBuildingGeos() {
     const ag = new THREE.ExtrudeGeometry(apron, { depth: 0.07, bevelEnabled: false, curveSegments: 1 }); ag.rotateX(Math.PI / 2); ag.translate(0, 0.07, 0); medianParts.push([ag, MEDIAN_CONCRETE]);
     for (let k = 0; k < 14; k++) { const a = k / 14 * Math.PI * 2 + rand(-0.15, 0.15), r = rand(8, RB.island - 6); tree(n.x + Math.cos(a) * r, n.z + Math.sin(a) * r); }
   }
-  for (const g of paved) cityChunker.addGeo(g, 0xa3a39c);
-  for (const g of parks) cityChunker.addGeo(g, 0x5f9e4c);
+  const aoMap = groundShade(buildings, crowns, STOP_LAYOUT.phys, sun.position, renderer.capabilities.isWebGL2);
+  for (const g of parks) bgParts.push([g, new THREE.Color(0x80af62)]);
+  const ground = (parts, map, size) => {
+    const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true });
+    const geo = bakeDaylight(mergeColored(parts), hemi, sun);
+    const m = new THREE.Mesh(groundUV(geo, size, true), material);
+    m.renderOrder = 2;   // 先畫建物，省去被遮住的地表取樣
+    scene.add(freezeStatic(m));
+  };
+  ground(bgParts, asphalt, 8);
+  const stone = new THREE.Color(0xbebbb1);
+  ground(paved.map(g => [g, stone]), sidewalk, 4);
   for (const [g, c] of medianParts) cityChunker.addGeo(g, c);
-  {
-    const { wallGeo, roofGeo } = makeBuildingGeos();
-    instanced(wallGeo, wall, buildings);
-    instanced(roofGeo, roof, buildings);
-  }
+  const houses = cityFacades(buildings, STOP_LAYOUT.phys, variations);
+  bakeDaylight(houses.geometry, hemi, sun);
+  scene.add(freezeStatic(houses));
   if (trunks.length) {
-    cityChunker.addInstances(TRUNK, 0x6b4a2f, trunks, { dispose: false });
-    cityChunker.addInstances(new THREE.ConeGeometry(2.4, 5, 7), 0x3f7f3a, crowns, { doubleSide: true });   // 樹冠兩面都畫：車外鏡頭跑進樹冠裡時看到一片樹葉，不是整棵消失（2026-12-08 使用者選）
+    cityChunker.addInstances(TRUNK, 0x70533f, trunks, { dispose: false });
+    for (let k = 0; k < 3; k++) cityChunker.addInstances(canopy(k), null, crowns.filter((t) => t.kind === k), { doubleSide: true });   // 樹冠兩面都畫：車外鏡頭跑進樹冠裡時看到一片樹葉，不是整棵消失（2026-12-08 使用者選）
   }
-  if (roundCrowns.length) cityChunker.addInstances(new THREE.IcosahedronGeometry(1, 1), 0x4a7a3a, roundCrowns, { doubleSide: true, flat: true });
 
   // ── 標線（線段在 markings.js，道路平面座標；這裡擺到世界座標）──
   const yellow = [], white = [], icons = [], fillPos = [], words = [];
@@ -1355,6 +1310,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   if (opqItems.length) makeSignalAtlasMesh(opqItems, sigOpqTex, false, sigOpqUv, sigOpqTint);
 }
 cityObjs.push(...scene.children.filter((o) => o.isMesh && !cityObjs.includes(o)));   // 紅綠燈與行人號誌
+scene.add(freezeStatic(skyDome()));   // 市區與駕訓班共用，不隨 cityObjs 隱藏
 const shown = {};   // 各號誌目前顯示的內容，有變才重畫貼圖
 
 export function updateLights() {   // 每格呼叫；燈色、小人顏色有變才設
@@ -1421,10 +1377,17 @@ const SHELTER_X = -4.3;   // 候車亭中心在停靠區中心的右邊（區域
 // 站牌桿只到站牌下緣（2026-12-07 使用者：桿子從牌子上面凸出來）
 // 候車亭：屋頂、柱子、長椅、站牌桿，合併成一個幾何體，所有站共用（站牌牌面與屋頂站名板每站不同，見 stopBoard）
 const shelterGeo = boxGeo([
-  [1.7, 0.15, 4.2, 0, 2.8, 0, 0x2a6fb5], [0.12, 2.6, 0.12, 0.7, 1.5, 1.95, 0x59636e], [0.12, 2.6, 0.12, 0.7, 1.5, -1.95, 0x59636e],
-  [0.45, 0.1, 3, -0.4, 0.7, 0, 0x7a5a3a], [0.1, 2.15, 0.1, 0.6, 1.075, 3.2, 0x59636e],
+  [1.9, 0.16, 4.4, 0, 2.8, 0, 0x164576], [1.94, 0.065, 4.44, 0, 2.91, 0, 0xffc247],
+  [0.1, 0.05, 3.7, 0.55, 2.71, 0, 0xfff1c9],
+  ...[-1.95, 1.95].flatMap(z => [
+    [0.13, 2.6, 0.13, -0.75, 1.5, z, 0x314a5a], [0.11, 2.6, 0.11, 0.71, 1.5, z, 0x314a5a],
+    [0.13, 0.42, 0.13, 0.71, 0.41, z, 0xe5a537],
+  ]),
+  [0.1, 0.08, 4, -0.75, 1.28, 0, 0x2b7d9a], [0.1, 0.12, 4, -0.75, 0.56, 0, 0x314a5a],
+  [0.42, 0.1, 3.5, -0.5, 0.66, 0, 0xb47945], [0.12, 0.48, 3.45, -0.61, 0.43, 0, 0x42535b],
+  [0.1, 1.87, 0.1, 0.6, 1.135, 3.2, 0x314a5a], [0.14, 0.28, 0.14, 0.6, 0.34, 3.2, 0xf1b13d],
 ].map((p) => { p[3] += SHELTER_X; return p; }));
-const glassMat = lambert(0x9fc4dd, { transparent: true, opacity: 0.6 });
+const glassMat = lambert(0x8dc4d3, { transparent: true, opacity: 0.42 });
 // 公車停靠區標線（2026-12-03 使用者）：靠人行道那邊不畫（停靠區前後都是紅色路緣線，見 markings.js curbRuns），其餘三邊白實線圍起來，前後兩條橫線畫到紅線，中間寫「公車停靠區」。
 // 整塊畫在一張貼圖上、一個平面（全城所有站合併為單一網格）。區域座標：+z 行駛方向、+x 車道那一側。停靠區中心離路緣 1.98（車道中心再往路緣 0.17，車道側的白線才不會壓到白虛線車道線，使用者），
 // 車道側白線外緣離路緣 3.73（車道線在 3.83～3.97），靠路緣那邊到 x = BAY_X0（離路緣 0.23，蓋到紅線內緣 0.25）
@@ -1466,17 +1429,24 @@ const ROUTES = ['12', '36', '207', '235', '306', '518', '605', '紅9'];
 function drawStopBoardAt(g, ox, oy, name, idx, lines) {
   g.save(); g.translate(ox, oy);
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = '#1d5fa8'; g.fillRect(...ROOF_PX);   // 屋頂站名板：藍底白字
-  g.fillStyle = '#fff'; g.font = 'bold 32px ' + BOARD_FONT; g.fillText(name, 192, 26, 360);
+  g.fillStyle = '#125488'; g.fillRect(...ROOF_PX);   // 屋頂站名板：藍底白字
+  g.fillStyle = '#ffc247'; g.fillRect(0, 0, SIGN_W, 4);
+  g.fillStyle = '#fff'; g.font = 'bold 35px ' + BOARD_FONT; g.fillText([...name].join(' '), 192, 28, 270);
+  for (const x of [18, 336]) {
+    g.fillRect(x, 11, 30, 27); g.fillRect(x + 3, 37, 5, 4); g.fillRect(x + 22, 37, 5, 4);
+    g.fillStyle = '#125488'; g.fillRect(x + 3, 16, 24, 12); g.fillRect(x + 4, 31, 4, 3); g.fillRect(x + 22, 31, 4, 3);
+    g.fillStyle = '#fff';
+  }
   const [x0, y0, x1, y1] = POLE_PX;   // 站牌：上面藍底站名，下面白底停靠路線
   g.fillStyle = '#f4f4f2'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
-  g.fillStyle = '#1d5fa8'; g.fillRect(x0, y0, x1 - x0, 46);
+  g.fillStyle = '#125488'; g.fillRect(x0, y0, x1 - x0, 46);
+  g.fillStyle = '#ffc247'; g.fillRect(x0, y0 + 44, x1 - x0, 4);
   g.fillStyle = '#fff'; g.font = 'bold 28px ' + BOARD_FONT; g.fillText(name, 60, y0 + 24, 110);
   for (let k = 0; k < 4; k++) {
     const r = lines[k] ?? ROUTES[(idx * 3 + k * 5) % ROUTES.length], y = y0 + 60 + k * 21;   // 先寫真的會停這站的路線（這一關的公車與其他關停同一站的），其餘是裝飾
-    g.fillStyle = '#d23b2a'; g.fillRect(x0 + 8, y - 8, 36, 17);
-    g.fillStyle = '#fff'; g.font = 'bold 13px ' + BOARD_FONT; g.fillText(r, x0 + 26, y + 1);
-    g.fillStyle = '#9aa0a6'; g.fillRect(x0 + 52, y - 2, 58, 4);
+    g.fillStyle = lines[k] != null ? '#ad3527' : '#405d70'; g.fillRect(x0 + 7, y - 9, 41, 19);
+    g.fillStyle = '#fff'; g.font = 'bold 16px ' + BOARD_FONT; g.fillText(r, x0 + 28, y + 1, 39);
+    g.fillStyle = '#78929e'; g.fillRect(x0 + 55, y - 4, 56, 2); g.fillRect(x0 + 55, y + 2, 41, 2);
   }
   g.strokeStyle = '#59636e'; g.lineWidth = 3; g.strokeRect(x0 + 1.5, y0 + 1.5, x1 - x0 - 3, y1 - y0 - 3);
   g.restore();
@@ -1589,7 +1559,6 @@ export function setRouteLines() {
   });
   const shelterItems = [], glassItems = [], bayGeos = [], boardGeos = [];
   const matM = new THREE.Matrix4(), qTmp = new THREE.Quaternion(), sOne = new THREE.Vector3(1, 1, 1), eTmp = new THREE.Euler();
-  const dummyZoneMat = basic(0xffd54a, { transparent: true, opacity: 0.25, depthWrite: false });
   PHYS.forEach((st, k) => {
     const h = st.half, lane = h.type.n - 1, lat = h.type.lanes[lane] + BAY_SHIFT;   // 停靠位置：外側車道中心再往路緣 0.17，車身右側離路緣約 0.7 公尺
     const P = h.P(st.s, lat), d = { x: P.tx, z: P.tz };
@@ -1604,8 +1573,8 @@ export function setRouteLines() {
     // 看板合併至全城單一世界座標幾何
     const ox = (k % cols) * SIGN_W, oy = Math.floor(k / cols) * SIGN_H;
     const bg = boardGeo([
-      { c: [SHELTER_X + 0.6, 2.6, 3.2], n: [0, -1], w: 0.75, h: 0.9, uv: pxUV(ox + POLE_PX[0], oy + POLE_PX[1], ox + POLE_PX[2], oy + POLE_PX[3], atlasW, atlasH), g: 0.01 },
-      { c: [SHELTER_X + 0.86, 3.15, 0], n: [1, 0], w: 4.0, h: 0.5, uv: pxUV(ox + ROOF_PX[0], oy + ROOF_PX[1], ox + ROOF_PX[2], oy + ROOF_PX[3], atlasW, atlasH), g: 0.02 },
+      { c: [SHELTER_X + 0.6, 2.61, 3.2], n: [0, -1], w: 0.9, h: 1.08, uv: pxUV(ox + POLE_PX[0], oy + POLE_PX[1], ox + POLE_PX[2], oy + POLE_PX[3], atlasW, atlasH), g: 0.01 },
+      { c: [SHELTER_X + 0.9, 3.21, 0], n: [1, 0], w: 4.4, h: 0.55, uv: pxUV(ox + ROOF_PX[0], oy + ROOF_PX[1], ox + ROOF_PX[2], oy + ROOF_PX[3], atlasW, atlasH), g: 0.02 },
     ], 0.06);
     matM.compose(new THREE.Vector3(w.x, 0, w.z), qTmp.setFromEuler(eTmp.set(0, ry, 0)), sOne);
     boardGeos.push([bg, matM.clone()]);
@@ -1616,7 +1585,6 @@ export function setRouteLines() {
       bpos.setXYZ(j, bw.x, bpos.getY(j), bw.z);
     }
     bayGeos.push([bay]);
-    st.zoneMat = { opacity: 0.25 };   // 保留給 service.js 寫入，不另外建材質
     // 候車人世界座標預先算好，供 prepareStopsForCamera 直接寫入實例池
     const tpl = crowdTemplate(k % CROWD_KINDS);
     st.figSlots = tpl.map((f) => {
@@ -1629,7 +1597,6 @@ export function setRouteLines() {
       };
     });
   });
-  dummyZoneMat.dispose();
   const shMesh = instanced(shelterGeo, vcMatInst, shelterItems, true);
   const glMesh = instanced(UNIT, glassMat, glassItems, true);
   const bdGeo = mergeParts(boardGeos);
@@ -1671,8 +1638,8 @@ export function buildRoute(level) {
 }
 // 下一站的指示光柱
 export const beam = new THREE.Mesh(
-  new THREE.CylinderGeometry(1.3, 1.3, 50, 16, 1, true),
-  basic(0x4dff9a, { transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
+  new THREE.CylinderGeometry(0.72, 1.1, 50, 16, 1, true),
+  basic(0xffc342, { transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
 );
 freezeStatic(beam);
 scene.add(beam);

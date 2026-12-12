@@ -1,5 +1,5 @@
 // 進入點：關卡選單、暫停選單、主迴圈
-import { $, DEPOT, dims } from './config.js';
+import { $, DEPOT, dims, clamp } from './config.js';
 import * as net from './roadnet.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
 import { renderer, scene, updateLights, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
@@ -425,7 +425,12 @@ function frame(now) {
   }
   if (idle) simTime = 0;
   updateLights();
-  beam.material.opacity = 0.16 + 0.08 * Math.sin(now / 300);
+  if (!app.school) {
+    // 用世界座標算到光柱的距離，末站回總站時也能淡出（zone.dist 仍指向末站）。
+    const dist = Math.hypot(bus.x - beam.position.x, bus.z - beam.position.z);
+    beam.visible = dist > 17;
+    beam.material.opacity = clamp((dist - 17) / 28, 0, 1) * (0.165 + 0.045 * Math.sin(now / 300));
+  }
   render(dt);
   if (fpsBox) {
     const work = performance.now() - workStart;

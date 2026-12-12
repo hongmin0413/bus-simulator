@@ -176,9 +176,6 @@ function local(p, out) {
 }
 
 const shadows = Object.values(rigs).map((r) => r.ext.getObjectByName('shadow')).filter(Boolean);
-const mainSky = scene.background;
-// WebGLBackground.render 用 LinearSRGB 清除 RenderTarget，先轉成 sRGB 數值讓鏡子天空與主畫面一致
-const mirrorSky = new THREE.Color().setRGB(0xbc / 255, 0xd8 / 255, 0xee / 255, THREE.LinearSRGBColorSpace);
 let frameNo = 0;
 export function invalidateMirrors() {
   frameNo = 0;
@@ -207,7 +204,7 @@ export function render(dt) {
   let t0 = performance.now();
   if (app.running) {
     rig.ext.visible = true; rig.cabin.visible = false;
-    scene.background = mirrorSky;
+    renderer.autoClear = true;   // 上一格最後疊鏡面時關掉了；畫天空前每個目標都要清除舊深度
     const frame = frameNo++;
     if (mode && mon.quad.visible && (mon.dirty || (!app.paused && frame % 2 === 1))) {
       local(MONITOR[mode].pos, mon.cam.position);
@@ -245,7 +242,6 @@ export function render(dt) {
     }
     for (const s of shadows) s.visible = true;
     renderer.setRenderTarget(null);
-    scene.background = mainSky;
   }
   const t1 = performance.now();
   renderTime.mirrors = t1 - t0;

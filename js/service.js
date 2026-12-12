@@ -1,5 +1,5 @@
 // 到站服務：開關門、乘客上下車、載客服務分與下一站
-import { CAP, rand, warp, DEPOT } from './config.js';
+import { CAP, rand, DEPOT } from './config.js';
 import { stops, updateFigs, beam, route } from './world.js';
 import { checkArrive, startDepart } from './rules.js';
 import { bus, bg, eng, game, zone, app, busCenter } from './state.js';
@@ -12,10 +12,9 @@ export function setNextStop(i) {
   game.next = i;
   game.bell = false;
   zone.inZone = false;
-  const s = stops[i], w = warp(s.x, s.z);
+  const s = stops[i];
   game.timeLeft = legTime(i) * game.timeMul;
-  stops.forEach((o) => (o.zoneMat.opacity = o === s ? 0.5 : 0.15));
-  beam.position.set(w.x, 25, w.z);
+  beam.position.set(s.wx, 25, s.wz);
   beam.updateMatrix();
   beam.updateMatrixWorld(true);
 }
@@ -66,7 +65,6 @@ function finishStop() {
   if (game.next === stops.length - 1) {   // 最後一站：回總站倒車入庫（停好才算完成一圈）
     game.final = true; game.finalT = 0; game.timeLeft = 120 * game.timeMul;
     const w = DEPOT.w(DEPOT.cx, DEPOT.cz);   // 總站是不跟著城市彎的長方形，要用 DEPOT.w 轉世界座標（用 warp 光柱會偏掉）
-    stops.forEach((o) => (o.zoneMat.opacity = 0.15));
     beam.position.set(w[0], 25, w[1]);
     beam.updateMatrix();
     beam.updateMatrixWorld(true);
@@ -127,8 +125,11 @@ export function updateService(dt) {
   } else {
     sv.done = true;
     startDepart();   // 乘客上下車完就開始等起步，之後車子一動就檢查有沒有打左燈（2026-12-03 使用者：現在可以不關門就起步，原本關門才開始算，開著門走就不會判）
-    if (sv.passengerPoints) toast(`載客服務 +${sv.passengerPoints} 分`, 'good');
-    if (sv.perfect) addPoints(20, '完美停靠');
-    if (sv.onTime) addPoints(30, '準點到站');
+    // 同站加分在站名下顯示到關門，避免連續三則訊息蓋住路口。載客分在每位上車時已入帳。
+    const earned = [];
+    if (sv.passengerPoints) earned.push(`載客+${sv.passengerPoints}`);
+    if (sv.perfect) { addPoints(20, '完美停靠', false); earned.push('完美停靠+20'); }
+    if (sv.onTime) { addPoints(30, '準點到站', false); earned.push('準點+30'); }
+    sv.summary = earned.join(' ');
   }
 }

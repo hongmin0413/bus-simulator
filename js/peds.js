@@ -321,7 +321,7 @@ export function resetPeds(count, rng = 220) {
     const p = {
       arm, node: arm.node.id, half, edge,
       cx: C.x, cz: C.z, px: -u.z, pz: u.x, ux: u.x, uz: u.z, off, offT: off, grp,
-      s: side * edge, dir: -side, walking: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
+      s: side * edge, dir: -side, walking: false, yieldedTo: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
       wx: 0, wy: 0, wz: 0, ry: 0, cs: 1, sn: 0, sw: 0,
     };
     place(p);
@@ -356,7 +356,7 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
     const oldX = p.x, oldZ = p.z;
     // 凍結距離要蓋過車流的啟用範圍（車：直線距離 range，已啟用的到 range + 30 才凍結）。以前用 |dx|+|dz| > 1.3 range，斜角方向車還在動、前面的行人已經凍結，車就一直等它（2026-12-07 互卡）
     const dpx = p.x - bx, dpz = p.z - bz;
-    if (dt > 0 && dpx * dpx + dpz * dpz > maxD2) continue;
+    if (dt > 0 && !p.yieldedTo && dpx * dpx + dpz * dpz > maxD2) continue;
     const was = p.walking;
     if (was && !p._inWalk) { p._inWalk = true; walkingPeds.push(p); setPedWalking(p, true); standingDirty = true; }
     let halt = false;
@@ -379,7 +379,7 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
       p.haltT = car?.kind && car === previousBlocker ? (p.haltT || 0) + dt : 0;
       if (p.haltT > 4) { p.dir = -p.dir; p.haltT = 0; }
       if (p.s * p.dir >= p.edge) {
-        p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p._inWalk = false; setPedWalking(p, false); p.wait = rand(4, 25);
+        p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p.yieldedTo = false; p._inWalk = false; setPedWalking(p, false); p.wait = rand(4, 25);
         const wi = walkingPeds.indexOf(p); if (wi >= 0) { const last = walkingPeds.pop(); if (wi < walkingPeds.length) walkingPeds[wi] = last; }
         standingDirty = true;
       }

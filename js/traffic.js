@@ -5,6 +5,7 @@ import { THREE, scene, UNIT, boxGeo, boxGeoTint, vcMat, multiTintMat, bakeDouble
 import { app, bg, bus } from './state.js';
 import { peds } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
+import { vehicleShadeInst } from './scenery.js';
 
 export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長），公車碰撞判定會用到；parked = true 是違停車
 const parked = [];        // cars 裡違停的那幾台
@@ -238,6 +239,7 @@ const mirUnitGeo = (() => {
 })();
 const MIRROR_OFF = { scooter: [0.36, 1.57, 0.603], truck: [1.08, 1.5, 2.355], car: [1.08, 1.07, 0.76], taxi: [1.08, 1.07, 0.76] };
 const lampBasicMat = basic(0xffffff);
+const shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 
 // 鏡子（pass 0）與主畫面（pass 1）各自獨立動態實例緩衝 + 交錯顏色 VBO，消除同格重複寫入同一 VBO 的管線停頓
 function makeTrafficPass() {
@@ -258,6 +260,7 @@ function makeTrafficPass() {
   lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CARS * 4 * 3), 3).setUsage(THREE.DynamicDrawUsage);
   return {
     bodies,
+    shade: makePool(shadowGeo, vehicleShadeInst, MAX_CARS),
     sedanGlass: makePool(sedanGlassGeo, glassDSInst, MAX_CARS, 2),
     truckGlass: makePool(truckGlassGeo, glassDSInst, MAX_CARS, 2),
     mirror: makePool(mirUnitGeo, mirrorStaticInst, MAX_CARS * 2),
@@ -270,7 +273,7 @@ function hideTrafficPass(tp) {
     const bp = tp.bodies[KIND_LIST[i]];
     bp.hi.mesh.visible = bp.lo.mesh.visible = false;
   }
-  tp.sedanGlass.visible = tp.truckGlass.visible = tp.mirror.visible = tp.lamp.visible = false;
+  tp.shade.visible = tp.sedanGlass.visible = tp.truckGlass.visible = tp.mirror.visible = tp.lamp.visible = false;
 }
 const LAMP_SPECS = {};
 for (const kind of KIND_LIST) {
@@ -338,7 +341,7 @@ export function prepareTrafficForCamera(cam, pass = 1) {
   const cx = cam.position.x, cz = cam.position.z, farLim = cam.far + 3.2, farLim2 = farLim * farLim;
   const bodies = cur.bodies;
   for (let i = 0; i < KIND_LIST.length; i++) { const bp = bodies[KIND_LIST[i]]; bp.nHi = 0; bp.nLo = 0; }
-  let nSedanGl = 0, nTruckGl = 0, nMir = 0, nLamp = 0;
+  let nSedanGl = 0, nTruckGl = 0, nMir = 0, nLamp = 0, nShade = 0;
   const sgArr = cur.sedanGlass.instanceMatrix.array, tgArr = cur.truckGlass.instanceMatrix.array;
   const mirArr = cur.mirror.instanceMatrix.array, lArr = cur.lamp.instanceMatrix.array, lCol = cur.lamp.instanceColor.array;
   const fR = flashOn ? 1 : 0x6a / 255, fG = flashOn ? 0xb0 / 255 : 0x4a / 255, fB = 0;
@@ -363,6 +366,7 @@ export function prepareTrafficForCamera(cam, pass = 1) {
     const slot = near ? bp.hi : bp.lo, idx = near ? bp.nHi++ : bp.nLo++;
     const cs = c.wcs, sn = c.wsn;
     writeYawMat(slot.mesh.instanceMatrix.array, idx, wx, wz, cs, sn);
+    writeLocalBoxMat(cur.shade.instanceMatrix.array, nShade++, wx, wz, cs, sn, c.w * 1.45, 1, c.len * 1.22, 0, 0.055, 0);
     const ca = slot.cBuf.array, c9 = idx * 9;
     ca[c9] = c.c0r; ca[c9 + 1] = c.c0g; ca[c9 + 2] = c.c0b;
     ca[c9 + 3] = c.c1r; ca[c9 + 4] = c.c1g; ca[c9 + 5] = c.c1b;
@@ -387,6 +391,7 @@ export function prepareTrafficForCamera(cam, pass = 1) {
     flushPool(bp.lo.mesh, bp.nLo, bp.lo.cBuf);
   }
   flushPool(cur.sedanGlass, nSedanGl);
+  flushPool(cur.shade, nShade);
   flushPool(cur.truckGlass, nTruckGl);
   flushPool(cur.mirror, nMir);
   flushPool(cur.lamp, nLamp, null, true);
@@ -1166,6 +1171,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
           if (Math.min(side, nextSide) > width || Math.max(side, nextSide) < -width) continue;
           if (p.waitingFor && Math.abs(side) > c.w / 2 + 0.4) continue;
           yielding = true;
+          p.yieldedTo = true;   // 被車隊喚醒的車可能在行人啟用範圍外，讓行的人必須能走完這次穿越
           if (p.waitingFor === c && forward < c.len / 2 + 1 && speed < 0.2) retreat = true;
         }
       }

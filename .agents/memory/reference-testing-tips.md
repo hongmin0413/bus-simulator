@@ -76,7 +76,9 @@
 - 正式腳本：`tests/phone-emulation.cjs`（Node 22，遊戲伺服器要先開著；CDP 埠連不上就自己開無頭 Chrome，測完用 `Browser.close` 關掉並刪掉暫存設定檔）。
   - `node tests/phone-emulation.cjs perf [--rates=1,4] [--runs=2]`：每個放慢倍數的每格時間（中位數、P95、P99）、?fps 分段平均、CPU 基準。
   - `node tests/phone-emulation.cjs calibrate <手機基準 ms>`：手機先開 `https://<電腦 IP>:8766/tests/cpu-bench.html` 按「開始」得到基準 ms（`tests/cpu-bench.js`，3 千萬次 `Math.sqrt` 累加、取最快一次）；腳本在電腦跑同一段，二分找出讓電腦基準接近手機（±10%）的放慢倍數，再用該倍數跑一次第 4 關。
-  - `node tests/phone-emulation.cjs draws`：主畫面與鏡子每次的繪製次數與來源（與裝置無關，可直接套到手機）。draws 會把 three.js 建物件用的亂數（generateUUID）跟遊戲亂數分開，改模型時車流才會相同；perf 不做（每次呼叫要看呼叫堆疊，會拖慢計時）。
+  - `node tests/phone-emulation.cjs draws`：主畫面與鏡子每次的繪製次數與來源。`draws`、`perf` 和 `frames` 建立場景時把 Three.js 建物件用的亂數（generateUUID）跟遊戲亂數分開。後兩者在正式計時前切回同一個遊戲亂數產生器，避免取呼叫堆疊干擾計時。
+  - `node tests/phone-emulation.cjs frames --frames=1200`：每次 rAF 推進固定 16.7 ms，暖機 120 格，每 100 格換位置。加 `--rate=4` 可放慢 CPU 並記錄 `benchMs`。先核對 `hash`（建築、車流、行人初態）。`interval` 是 rAF 間隔，`cpu` 含提交指令，`gpu` 為 WebGL 2 非同步計時，三者不能相加。檢查 `glError`、`over50`、逐鏡 `mirrorGapFrames`、`gpu.n`；計時擴充不可用或 `disjoint` 時 GPU 資料為空。實際螢幕呈現時間與手機發熱需另外實測。
+  - 遇到超過 50 ms 的間隔，先看 `gaps`。`frame` 是間隔後的格號，`callbackDelay` 是上一格 rAF 時戳到回呼開始的時間，`cpu`、`gpu` 也是上一格，`betweenCallbacks` 是上一格量測結束到本格回呼開始的時間。P99 正常仍可能有少數長間隔。
   - 共用選項：`--url=`（預設 http://127.0.0.1:8765/）、`--port=`（預設 9440）、`--chrome=`（或環境變數 CHROME）。
 - 為什麼倍數要校準、不能寫死：每台電腦 CPU 不同；而且放慢是週期性暫停執行緒，倍數與實際變慢的比例不是線性（2026-12-07 實測：倍數 1.5 時基準慢了 7 倍、倍數 4 時慢 5.6 倍），所以用二分逼近。這台電腦不放慢時基準本身就會在 45～94 ms 間跳（筆電省電、背景工作），校準出的倍數只當大概值。
 - 不能用「模擬」分段校準：每格的模擬只有 1～2 ms，比暫停的週期短，放慢後幾乎量不出變化。
@@ -84,7 +86,7 @@
   - 繪圖指令在另一個 GPU 程序執行，不受放慢影響，所以「鏡子」「主畫面」分段不會照倍數放大，只能比較改前改後的比例。無頭 Chrome 用的是電腦的實體顯示卡（2026-12-07 用 `WEBGL_debug_renderer_info` 確認，不是軟體繪圖）；換電腦時顯示卡不同，數字不能跨電腦比較。
   - 手機發熱降頻、手機瀏覽器與顯示卡驅動的差異都模擬不出來；實際 FPS 與分段仍要用手機開 `?fps` 實測。
 - 腳本的固定條件：畫面 844×390、像素比 2（遊戲上限 1.5）、手機模式橫向；載入前把 `Math.random` 換成種子 1614 的 LCG，攔下名為 `frame` 的 requestAnimationFrame 回呼由腳本推進（每格 16.7 ms）；網址加 `?fps`，第 4 關；開局記下前 12 台行駛中車輛，每 150 格把公車放到其中一台後方 20 m、放開手煞車、10 m/s，每格 `__sim.hold(3)`，每個倍數 900 格；第 120 格後每 60 格讀一次 `#fpsBox` 第二行取平均。
-- 車流在載入過程受真實時間影響，每次執行車輛位置不同：perf 預設每輪重開頁、跑兩輪取平均。要比對畫面像素時，把車流網格從場景移除、行人的 InstancedMesh 隱藏，公車放在固定座標。
+- `perf` 預設每輪重開頁、跑兩輪取平均。美術比較優先使用相同種子、固定公車位置和輸入，確認初態一致；只要比對靜態場景時才隱藏車流與行人。
 - 改前改後比較：同一台電腦、同一次開機狀態，用 `git stash` 切換版本（伺服器回應 no-store，重新開頁就是新版本），測完記得 `git stash pop`。
 - 2026-12-07 渲染合併（號誌燈、公車零件、違停車、行駛中車輛、總站公車）每一項的驗收流程，之後改模型或繪製方式照這個做：
   1. 繪製次數：改前改後各跑一次 `node tests/phone-emulation.cjs draws`（用 `git stash push <檔案>` 只切換要比的那個檔，量完 `git stash pop`）。要量某一類物件（例如總站公車）時，包裝 `renderer.renderBufferDirect`，往上找父物件是否屬於該類來計數，主畫面（`scene`＋`camera`）與鏡子分開算，再除以 render 次數。
