@@ -1,6 +1,6 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在道路平面座標上沿路網（roadnet.js）移動，畫的時候才轉成世界座標
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
-import { HALVES, laneAllows, laneFor, EXT_LANE, junctionPath, phaseState, yieldsTo, dualLeft, ringComing, lwaitPos } from './roadnet.js';
+import { HALVES, laneAllows, laneFor, EXT_LANE, junctionPath, phaseState, yieldsTo, ringComing, lwaitPos } from './roadnet.js';
 import { THREE, scene, UNIT, boxGeo, boxGeoTint, vcMat, multiTintMat, bakeDoubleSide, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelGeo, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry } from './world.js';
 import { app, bg, bus } from './state.js';
 import { peds } from './peds.js';
@@ -707,7 +707,7 @@ function proceed(c, dt) {
   if (!n.signal && !n.rb && c.yieldT < 6 && (busyCross(c) || priorityComing(c))) { c.yieldT += dt; return false; }
   if (n.rb && c.yieldT < 12 && ringBusy(c)) { c.yieldT += dt; return false; }
   const lw = c.turn === 'L' && c.hf.lwait && c.hf.signal && lightFor(c.hf, true) !== 'g' ? c.hf : null;
-  enterRoad(c, hout, c.turn === 'L' ? (dualLeft(c.hf) && c.lane === 1 ? 1 : 0) : c.turn === 'R' ? 9 : c.lane);
+  enterRoad(c, hout, c.turn === 'L' ? 0 : c.turn === 'R' ? 9 : c.lane);
   c.lwH = lw; c.lwHold = !!lw; c.lwT = 0;
   return true;
 }

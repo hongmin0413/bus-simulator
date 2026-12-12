@@ -10,7 +10,8 @@
 - 2026-12-07：issues-16-14 再加上 ?fps 分段計時、結算與選單版面、HUD 分數框、電腦模擬手機測試腳本、繪製次數減少（號誌燈單一材質、公車零件合併、城市分塊 600 m、違停車與行駛中車輛合併、總站公車 InstancedMesh），全部 squash merge 到 main 並 push（連同 main 上原本未 push 的 8f259c6），本機與遠端 issues-16-14 分支都已刪。#16 仍保持開啟。
 - 2026-12-07：#11 在本機分支 issue-11-city-roads（從 83b1ff3）提交中間版本（不等距路口、局部彎道、北側車道增減、保護左轉號誌、四輪跨線、直接回庫、號誌燈面與左轉指向線照法規），未 push。使用者要先用手機實測，結果再補進同一個 commit。下一步：路網重規劃成約一半棋盤格、一半不規則（斜路、三角街廓），見 reference-city-roads.md。規劃圖 images/issue-11-city-v2.png（含圓環；駕訓班另在 images/driving-school.png），新路網做完後要改成正式檔名（例如 images/issue-11-city.png），並改掉記憶與文件裡的引用（使用者交代；舊的 issue-11-city.svg 已刪）。
 - 2026-12-07 下午：照新規劃改完路網程式（未 commit）：`js/roadnet.js` 節點加路段，world、traffic、peds、rules、hud、city-lanes、road-markings、service、levels 全面改寫；號誌縮短紅燈、左轉箭頭改在綠燈後、同時相號誌合成 7 組；到站時限加等燈時間；分隔島改水泥框＋灌木叢＋闊葉樹；圓環中心島加護坡、彎道延伸車道加寬；俯視圖 PNG 依實作重畫。自動化測試全過，效能比較與手機實測見 reference-city-roads.md「待驗」。issue11-benchmark-baseline/ 是基準版複本，不提交。
-- 2026-12-12：同步含 PR #24 的 `upstream/issue-11-city-roads-no-performance`（`af65938`）後，開分支 `feat/taiwan-streetscape`。第一、二階段（`677c18c`）與等畫質效能優化分兩次提交，已推至 `origin` 並向上述 upstream 分支開 PR。先驗手機是否流暢，再做第三階段（公車外觀與駕駛艙、車流與人物）和第四階段（HUD、導航、駕訓班局部小地圖、選單與結算）。
+- 2026-12-12：同步含 PR #24 的 `upstream/issue-11-city-roads-no-performance`（`af65938`）後，開分支 `feat/taiwan-streetscape`。第一、二階段（`677c18c`）與等畫質效能優化（`6abdaef`）已推至 `origin`，PR #25 已合併至上述 upstream 分支（`23208d6`，與 `6abdaef` 檔案樹相同）。先驗手機是否流暢，再做第三階段（公車外觀與駕駛艙、車流與人物）和第四階段（HUD、導航、駕訓班局部小地圖、選單與結算）。
+- 2026-12-12：從 `23208d6` 開 `fix/left-turn-only` 修正 16 個進口的雙左轉（[前後對照](../../images/issue-11-compare/left-turn.jpg)，詳見 `reference-city-roads.md`），已推至 `origin` 並向 `upstream/issue-11-city-roads-no-performance` 開 PR。另一本機圖集 `images/issue-11-compare/index.html` 比較 `upstream/issue-11-city-roads`（`20ed777`）與街景版；該上游分支的牛角鏡、交叉換手、鍵盤伸手、按進口配置的方向號誌、待轉框調整及 `?performance` 面板尚未整合到本機。
 - 之後較大批次的修改先開新分支；commit、push 的規矩見 feedback-user-preferences.md（commit 要等使用者說「commit」）。
 
 ## 已完成（一般關卡與共用）

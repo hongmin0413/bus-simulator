@@ -10,7 +10,7 @@ export const ISLAND_LINE = 0.15;   // 分隔島旁的黃線離緣石多遠
 
 // ───────── 公車站的位置（道路平面座標）：world.js 照這個擺站牌與停靠區，路緣標線照這個畫站前後的紅線 ─────────
 // 站的位置寫在道路中心線附近，吸到路線上往後最近的那個半邊（同一條路來回都經過時取路線上先到的）；停靠區前後都要離路口一段距離
-const LEAVE = 25;   // 公車出站換一次車道大約要的距離（約 30 km/h、3 秒）
+const LEAVE = 25;   // 出站換道預留的虛線長度：換一線約 30 km/h，換兩線要低速出站（見 tests/routes.js）
 function snapStops(level, halves) {
   let fromLeg = 0;
   return level.stops.map(([px, pz], idx) => {
@@ -26,7 +26,7 @@ function snapStops(level, halves) {
     if (!best) throw Error(`站 ${level.names[idx]} 不在路線上：${px},${pz}`);
     fromLeg = best.leg;
     const h = best.h;
-    // 同一段路開到底要左轉的：停靠區前緣到雙白實線之間至少留 LEAVE 公尺白虛線，出站後換一條車道進左轉車道（#11 追蹤項 13、14）
+    // 同一段路開到底要左轉的：停靠區前緣到雙白實線之間至少留 LEAVE 公尺白虛線，出站後進左轉車道（#11 追蹤項 13、14）
     // 有指向線的路口（號誌、兩線以上）：停靠區前緣離指向線至少 3 m，不要黏在一起（#11 追蹤項 02，文化中心）
     const arrows = h.to.signal && h.type.n >= 2;
     const left = halves[best.leg + 1] && turnOf(h, halves[best.leg + 1]) === 'L', far = left ? h.stopS(false) - solidLen(h) - LEAVE : h.stopS(false) - (arrows ? ARROW_TAIL + 3 : 10);

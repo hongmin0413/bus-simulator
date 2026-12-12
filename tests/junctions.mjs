@@ -12,7 +12,7 @@
 // 6d. 停止線（含機車停等區框線、讓路線）含線寬的四個角不能在人行道、分隔島上，也不能伸進對向車道
 import assert from 'node:assert/strict';
 import { XWALK, MOTO_BOX, EDGE, STOP_LINE, BAY_L, DEPOT } from '../js/config.js';
-import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide, mainApproach } from '../js/roadnet.js';
+import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide, mainApproach, laneAllows } from '../js/roadnet.js';
 import { buildMarkings, stopLayout } from '../js/markings.js';
 // 關卡模組載入時會建立選單；這裡只要站的位置（公車站前後的紅線）
 const element = () => ({ dataset: {}, append() {} });
@@ -101,6 +101,17 @@ const pt = (x, z) => `(${x.toFixed(0)},${z.toFixed(0)})`;
   if (segs.some((q) => q.tag === 'arrow')) issues.push('指向線用條帶疊成（邊緣鋸齒、彎處有縫），要改用實心三角形');
   const groups = new Map();
   for (const f of M.fills) { const k = f.h.id + ':' + f.lane; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }
+  // 有左轉專用道的三線道：中間車道只准直行，實際箭頭不能伸出直行箭頭的寬度。
+  for (const h of HALVES) {
+    if (h.type.n !== 3 || h.leftRule === 'shr' || !h.exits.some(e => e.turn === 'S')) continue;
+    const left = h.ext ? -1 : 0, arrow = groups.get(h.id + ':1'), q = {};
+    if (!laneAllows(h, left, 'L') || laneAllows(h, left, 'S') || laneAllows(h, 1, 'L') || !laneAllows(h, 1, 'S') || laneAllows(h, 1, 'R'))
+      issues.push(`進口 ${h.id} 左轉專用道旁的中間車道應限直行`);
+    if (!arrow || arrow.some(f => f.pts.some(([x, z]) => {
+      h.project(x, z, -1, q);
+      return Math.abs(q.lat - h.type.lanes[1]) > 0.65;
+    }))) issues.push(`進口 ${h.id} 中間車道應畫直行箭頭`);
+  }
   for (const list of groups.values()) {
     for (const f of list) { const [a, b, c] = f.pts, area = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2; if (area < 1e-4) issues.push(`指向線有退化三角形 ${pt(...a)}`); }
     const parent = list.map((_, i) => i), find = (i) => parent[i] === i ? i : (parent[i] = find(parent[i]));

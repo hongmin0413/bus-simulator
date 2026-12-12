@@ -1,7 +1,7 @@
 // 交通違規與行車平順度判定：闖紅燈、超速、逆向、轉彎或變換車道沒打方向燈、進站出站沒打方向燈。全部用公車的道路平面座標（bg）與路網（roadnet.js）判斷
 import { checkWheelTrace, resetWheelTrace } from './road-markings.js';
 import { LIMIT_KMH, DEPOT, dims, STOP_LINE, EDGE, unwarp } from './config.js';
-import { locate, nodeNear, turnOf, laneAllows, leftGuide, guideSide, yieldsTo, dualLeft, ringComing, motoSide, lwaitPos } from './roadnet.js';
+import { locate, nodeNear, turnOf, laneAllows, leftGuide, guideSide, yieldsTo, ringComing, motoSide, lwaitPos } from './roadnet.js';
 const hypot2 = (o, h) => { const E = h.P(h.sOut, 0); return Math.hypot(o.x - E.x, o.z - E.z); };
 import { lightFor } from './world.js';
 import { bus, bg, app, game } from './state.js';
@@ -74,8 +74,8 @@ const q = { s: 0, lat: 0, d2: 0, k: 0 }, atTmp = { half: null, s: 0, lat: 0 }, p
 // 點 p 在半邊 h 上：e = 離路口邊緣還有多遠（進了路口是負的）、lat = 離中線往右多遠
 const edgeOf = (h, p, out) => { h.project(p.x, p.z, -1, q); out.e = h.sOut - q.s; out.lat = q.lat; return out; };
 const eTmp0 = { e: 0, lat: 0 }, eTmp1 = { e: 0, lat: 0 }, eTmp2 = { e: 0, lat: 0 };
-// 這個橫向位置是不是可以左轉的車道（左轉延伸車道、保護左轉路口的最內側車道、雙左轉的中間車道）：看左轉箭頭；中間車道也能直行，出路口看實際轉向再判（redPending）
-const leftLane = (h, lat) => h.ext ? lat > h.ext.lo && lat < h.type.bounds[0] : h.leftRule === 'ded' && lat >= 0 && lat < h.type.bounds[dualLeft(h) ? 2 : 1];
+// 只有左轉延伸車道或保護左轉路口的最內側專用道看左轉箭頭。
+const leftLane = (h, lat) => h.ext ? lat > h.ext.lo && lat < h.type.bounds[0] : h.leftRule === 'ded' && lat >= 0 && lat < h.type.bounds[1];
 
 const CUT_TOL = 1.5;   // 切西瓜：小客車越過左轉內側邊界就算，大客車車身長、轉彎甩得大，放寬 1.5 m（2026-12-07 使用者：放寬容許再扣分）
 

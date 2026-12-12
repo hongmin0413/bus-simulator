@@ -499,8 +499,7 @@ for (const e of EDGES) {
     h.ext.s0 = Math.max(h.ext.s0, s0); h.ext.s1 = h.ext.s0 + EXT_TAPER;
   }
 }
-// 斜向大道彎道那段（中華路口與建國路口之間，兩端都是延伸車道路口）不做延伸車道，改成跟其他保護左轉三線道一樣的雙左轉（見 dualLeft）：
-// 第 3 關河濱公園站開出來要跨三條線才進得了延伸車道（2026-12-08 #11 追蹤項 14，使用者選雙左轉）
+// 斜向大道彎道那段（中華路口與建國路口之間）用內側車道左轉，不另設延伸車道，避免河濱公園站出站後要跨三條線。
 for (const h of HALVES) if (h.ext && h.from.kind === 'ext' && h.edge.name === '斜向大道') { h.ext = null; h.leftRule = 'ded'; }
 // 從這個半邊開到路口後可以往哪些半邊走：不迴轉；連續分隔島（無號誌路口大道穿過）擋住穿越；銳角急彎（超過 115 度的右轉）不開放
 for (const h of HALVES) {
@@ -527,22 +526,19 @@ for (const h of HALVES) {
   if (dead()) h.leftRule = 'shr';
 }
 // 車道線接近路口最後多長畫雙白實線（禁止變換車道）：最多 18 公尺、不超過整段可畫車道線的三分之一（markings.js 畫線、world.js 擺站牌、city-lanes.js、tests/route-audit.js 共用）。
-// 只有分方向的車道（左轉專用、雙左轉、右轉專用、直左共用＋右轉專用）才畫；各車道方向都一樣的（共用車道、無號誌路口、圓環）整段白虛線
+// 只有分方向的車道（左轉專用、右轉專用）才畫；共用車道、無號誌路口、圓環整段白虛線
 // （2026-12-08 #11 追蹤項 13：全圖雙白線太多，只留有禁止換道必要的）
 export function solidLen(h) {
   if (h.leftRule === 'shr') return 0;
   const s0 = h.sIn + (h.from.xwalk ? STOP_LINE : 0.8);
   return Math.min(18, Math.max(0, (h.stopS(false) - s0) / 3));
 }
-// 雙左轉：保護左轉路口的三線道進口（沒有延伸車道），內側左轉專用、中間直行左轉共用（↰↑）、外側直右。
-// 從外側停靠區出來到左轉只要跨一條車道線（2026-12-08 #11 追蹤項 14：離站到下一個左轉最多跨一條線，使用者選雙左轉）
-export function dualLeft(h) { return h.leftRule === 'ded' && h.type.n >= 3 && !h.to.rb; }
 // 這個半邊的第 lane 條車道（由內往外，-1 是左轉延伸車道）能不能往 turn 方向走
 export function laneAllows(h, lane, turn) {
   if (h.to.rb) return true;
   const n = h.type.n;
   if (h.leftRule === 'ext') return lane === -1 ? turn === 'L' : turn !== 'L' && (turn !== 'R' || lane === n - 1);
-  if (dualLeft(h)) return lane === 0 ? turn === 'L' : lane === 1 ? turn !== 'R' : turn !== 'L' && (turn !== 'R' || lane === n - 1);
+  // 有左轉專用道時，等左轉燈的車只排在內側，中間車道保持直行。
   if (h.leftRule === 'ded' || h.leftRule === 'exc' && !h.rightOnly) return lane === 0 ? turn === 'L' : turn !== 'L' && (turn !== 'R' || lane === n - 1);
   if (h.rightOnly) return lane === n - 1 ? turn === 'R' : turn !== 'R';
   return turn === 'S' || (turn === 'L' ? lane === 0 : lane === n - 1);
@@ -1058,7 +1054,7 @@ for (const h of HALVES) {
 }
 // 汽車左彎待轉區（#11 追蹤項 15，設置規則第 184 條：兩條平行白虛線、線寬 10 cm、線段與間距 50 cm，前端畫停止線，離路口中心至少 3 m，
 // 配合左轉專用車道與左轉保護時相）。直行綠燈時左轉車可以開進區內等，左轉箭頭亮了才轉。
-// 自動挑：保護左轉號誌路口、單一左轉專用車道（雙左轉不設）、真的是左轉（60 度以上）；區域從斑馬線後緣（離路口邊緣 2.8 m）沿左轉路徑往前，
+// 自動挑：保護左轉號誌路口、左轉專用車道、真的是左轉（60 度以上）；區域從斑馬線後緣（離路口邊緣 2.8 m）沿左轉路徑往前，
 // 前端停在離路口中心 3 m 以外、還在往路口中心靠近、方向偏離進口不到 35 度（待轉區是左轉車道往路口裡的延伸，不是整段轉彎），
 // 跟對向左轉路徑的中心距保持 2.4 m 以上（左轉箭頭兩邊同時轉，等在前端的車不能擋到對向左轉車；大客車半寬 1.25 加小客車半寬 0.95 再留 0.2）。
 // 總長要放得下一台大客車（12 m）再留 2 m，不夠長就不設（多數大路口離中心 3 m 前只有 8～9 m）。結果寫在 h.lwait
@@ -1066,16 +1062,16 @@ const LW_START = XWALK - 0.2, LW_MIN = 14;
 for (const h of HALVES) {
   h.lwait = null;
   const n = h.to, ex = h.exits.find((x) => x.turn === 'L');
-  if (!n.signal || !n.protected || n.rb || !ex || !(h.leftRule === 'ext' || h.leftRule === 'ded') || dualLeft(h) || turnAngle(h, ex.half) >= -1.05) continue;
+  if (!n.signal || !n.protected || n.rb || !ex || !(h.leftRule === 'ext' || h.leftRule === 'ded') || turnAngle(h, ex.half) >= -1.05) continue;
   const lane = h.ext ? -1 : 0, off = laneCenter(h, lane), inL = lane === -1 ? h.ext.lo : h.type.bounds[0], inR = lane === -1 ? h.type.bounds[0] : h.type.bounds[1];
   const path = junctionPath(h, off, h.sOut, ex.half, laneCenter(ex.half, 0), ex.half.sIn, 1);
-  const opp = h.armIn.opp?.in, oex = opp?.exits.find((x) => x.turn === 'L'), others = [];
-  if (oex) for (const l of dualLeft(opp) ? [0, 1] : [opp.ext ? -1 : 0]) others.push(junctionPath(opp, laneCenter(opp, l), opp.sOut, oex.half, laneCenter(oex.half, l === 1 ? 1 : 0), oex.half.sIn, 1));
+  const opp = h.armIn.opp?.in, oex = opp?.exits.find((x) => x.turn === 'L');
+  const other = oex ? junctionPath(opp, laneCenter(opp, opp.ext ? -1 : 0), opp.sOut, oex.half, laneCenter(oex.half, 0), oex.half.sIn, 1) : [];
   const th0 = Math.atan2(-h.armIn.u.x, -h.armIn.u.z);   // 開進路口的方向
   let prev = null, dc0 = Infinity;
   const ok = ([x, z]) => {
     const dc = Math.hypot(x - n.x, z - n.z), th = prev ? Math.atan2(x - prev[0], z - prev[1]) : th0;
-    const good = dc >= 3 && dc <= dc0 + 1e-3 && Math.abs(angDiff(th, th0)) < 0.6 && others.every((P) => P.every(([u, v]) => Math.hypot(u - x, v - z) >= 2.4));
+    const good = dc >= 3 && dc <= dc0 + 1e-3 && Math.abs(angDiff(th, th0)) < 0.6 && other.every(([u, v]) => Math.hypot(u - x, v - z) >= 2.4);
     if (good) { prev = [x, z]; dc0 = dc; }
     return good;
   };

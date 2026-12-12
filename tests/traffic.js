@@ -296,6 +296,8 @@ export async function junctionJams(frames = 1600, seed = 77) {
         if (i % 10) continue;
         for (const c of act) {
           if (c.parked || !c.active) { still.delete(c); continue; }   // 公車 range 外的車凍結不動，不算
+          if (c.phase === 0 && c.kind !== 'scooter' && c.turn === 'L' && c.hf.leftRule === 'ded' && c.wantLane !== 0)
+            throw Error(`進口 ${c.hf.id} 的左轉車 ${c.id} 計畫在車道 ${c.wantLane} 等燈，應進內側專用道`);
           const t = c.phase === 1 && c.v < 0.1 ? (still.get(c) || 0) + 0.5 : 0;
           still.set(c, t);
           if (t > worst) { worst = t; worstAt = `(${c.x.toFixed(0)},${c.z.toFixed(0)}) ${c.kind}`; }
