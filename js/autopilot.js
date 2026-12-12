@@ -206,7 +206,7 @@ export function installAutopilot(s) {
       this.activePath = null;
       if (!this.cont) { s.input.brake = 1; s.bus.v = 0; s.input.drag = 0; await this.steps(50); s.input.brake = 0; }
     },
-    bxA: 8, bxS: 4, bxLd: 4, parkLd: 6, alleyLd: 4, garageLd: 1.0, garDz: 0, garR: 5, garN: 0, outR: 4.65, outN: 0.25, revDx: 0.6, alleyDx: -0.3, alleyDz: 0.8, sRd: 0, sX0: 0, sRevLz: 0.6, sRevX: 14,   // 第一關倒退出來往右靠多少、曲巷出口往右靠多少（公尺）
+    bxA: 8, bxS: 4, bxLd: 4, parkLd: 6, alleyLd: 4, garageLd: 1.0, garDz: 0, garR: 5, garN: 0, sbR: 0.3, outR: 4.65, outN: 0.25, revDx: 0.6, alleyDx: -0.3, alleyDz: 0.8, sRd: 0, sX0: 0, sRevLz: 0.6, sRevX: 14,   // 第一關倒退出來往右靠多少、曲巷出口往右靠多少（公尺）
     // 沿車道中線走的路線，離某一邊白線不到 need 公尺的地方往另一邊挪（2026-12-01 曲線進退入口下面的安全島往車道伸、教練車加長後，沿中線走車身右側會擦到）
     // 沿車道中線的路線改成走兩條白線的正中間（2026-12-01 南端內線往車道收、外線平移之後，中線不在兩條白線中間）
     mid(path, wOf = () => 1) { const C = M.CENTER, L = M.LAYOUT; const sh = path.map(([x, z]) => { const c = C.reduce((b, q) => ((q[0] - x) ** 2 + (q[1] - z) ** 2 < (b[0] - x) ** 2 + (b[1] - z) ** 2 ? q : b)), d = ((L.LW.get(c) ?? 1.75) - (L.RW.get(c) ?? 1.75)) / 2; return [Math.cos(c[2]) * d, -Math.sin(c[2]) * d]; });
@@ -325,8 +325,9 @@ export function installAutopilot(s) {
     // 南端右彎與半圓 → 直線換檔（連續換兩個檔位）→ 狹橋 → 紅綠燈
     async runSouthGear() {
       const { L } = this.P, { ZS, XA2, XB1, XB2, GEAR, BRIDGE, LIGHT_Z } = L, BX = (L.pipes.bridge.box[0] + L.pipes.bridge.box[2]) / 2, run = (zz, v = 2.5) => this.follow([[BX, s.bus.z - s.OZ], [BX, zz]], 1, v, 4, 3);   /* 2026-12-02 使用者：南端出彎後直接走狹橋中心那條線（原本先走車道中線、換完檔再往右移） */
-      await this.follow(this.smooth([this.here(), this.ahead(2), [XA2, s.bus.z - s.OZ - 5], [XA2, ZS + 2]], 6), 1, 1.0, 2, 2);   // 2026-12-02 從車子現在的位置平滑接過去（車庫駛出接南端會急打）   // 南端右彎不用打方向燈（使用者）；車庫駛出的右燈回正就會自己熄   // 進彎前先順著車道把車身擺正（連續開時帶著前一個項目的轉向）
-      { const RAW = this.track(this.mid(L.SOUTH.map(([x, z]) => [x, z]), (i) => Math.max(0, Math.min(1, (i - L.SB_N) / 12))), (i) => (i < L.SB_N + 24 && i > 4 ? 6 : 1), (i) => (i < L.SB_N + 20 ? 0.4 : 1)), BW = this.bow(RAW, this.southD), n0 = L.SB_N, mb = n0 + Math.floor((RAW.length - n0) * 0.8);
+      const SR = this.sbR; await this.follow(this.smooth([this.here(), this.ahead(2), [XA2 + SR * 0.5, s.bus.z - s.OZ - 5], [XA2 + SR, ZS + 2]], 6), 1, 1.0, 2, 2);   // 2026-12-02 從車子現在的位置平滑接過去（車庫駛出接南端會急打）   // 南端右彎不用打方向燈（使用者）；車庫駛出的右燈回正就會自己熄   // 進彎前先順著車道把車身擺正（連續開時帶著前一個項目的轉向）
+      { /* 2026-12-09 使用者：出庫接右彎時左前輪太靠左白線、右邊還有空間：進彎前與右彎整段往車子右邊挪 sbR（沿路線法線），右彎結束後再 3 公尺開始、8 公尺（16 點）內漸漸收回，半圓不受影響 */
+        const SO = L.SOUTH, RAW = this.track(this.mid(SO.map(([x, z], i) => { const a = SO[Math.max(0, i - 1)], b = SO[Math.min(SO.length - 1, i + 1)], tx = b[0] - a[0], tz = b[1] - a[1], tl = Math.hypot(tx, tz) || 1, w = SR * Math.max(0, Math.min(1, 1 - (i - L.SB_N - 6) / 16)); return [x - tz / tl * w, z + tx / tl * w]; }), (i) => Math.max(0, Math.min(1, (i - L.SB_N) / 12))), (i) => (i < L.SB_N + 24 && i > 4 ? 6 : 1), (i) => (i < L.SB_N + 20 ? 0.4 : 1)), BW = this.bow(RAW, this.southD), n0 = L.SB_N, mb = n0 + Math.floor((RAW.length - n0) * 0.8);
         const NP = BW.map((p, k) => { const t = Math.max(0, Math.min(1, (k - (mb - 16)) / 16)); return [p[0] * (1 - t) + RAW[k][0] * t, p[1] * (1 - t) + RAW[k][1] * t]; });   // 半圓出口前 8 公尺把往內挪的路線漸漸收回車道中線，出彎就直接回正（使用者：FSD 在南端會先往右一點才回正）   // 右彎與半圓直接沿南端的車道中線走（半圓大小會跟車道間距一起變）
         await this.follow(NP.slice(0, n0 + 1), 1, 1.2, 2.5, 0); this.sig('L');
         const m2 = n0 + Math.floor((NP.length - n0) * 0.8);

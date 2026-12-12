@@ -79,14 +79,14 @@ function drive(path, x, z, h, ld, guide = null) {
   }
   return { ok: false, margin };
 }
-function tryTurn(hin, hout) {
+function tryTurn(hin, hout, outerExit = false) {
   const turn = hin.to.rb ? 'rb' : turnOf(hin, hout);
   let inLane = hin.to.rb ? (rbExitNo(hin, hout) <= 1 ? hin.type.n - 1 : 0) : laneFor(hin, turn);
   if (inLane === -2) inLane = 0;
   const offIn = laneCenter(hin, inLane), stop = hin.stopS(false), s0 = Math.max(hin.sIn, inLane < 0 ? hin.ext.s0 - 15 : stop - 30);
   // 延伸車道：先在內側車道，沿漸縮段切進延伸車道
   const laneAt = (s) => inLane >= 0 ? offIn : s < hin.ext.s0 ? laneCenter(hin, 0) : s < hin.ext.s1 ? laneCenter(hin, 0) + (offIn - laneCenter(hin, 0)) * (s - hin.ext.s0) / (hin.ext.s1 - hin.ext.s0) : offIn;
-  const outLanes = turn === 'R' || turn === 'rb' ? [hout.type.n - 1, ...[...Array(hout.type.n - 1).keys()].reverse()] : turn === 'L' ? [...Array(hout.type.n).keys()] : [Math.min(Math.max(inLane, 0), hout.type.n - 1)];
+  const outLanes = outerExit ? [hout.type.n - 1] : turn === 'R' || turn === 'rb' ? [hout.type.n - 1, ...[...Array(hout.type.n - 1).keys()].reverse()] : turn === 'L' ? [...Array(hout.type.n).keys()] : [Math.min(Math.max(inLane, 0), hout.type.n - 1)];
   let best = null;
   for (const outLane of outLanes) for (const delay of [0, 3, 6, 9]) for (const swing of turn === 'R' ? [0, -0.6, -1.2] : turn === 'L' ? [0, 0.5] : [0]) for (const ld of [5, 7, 9, 12]) {
     const path = [];
@@ -113,6 +113,12 @@ for (const level of LEVELS.filter((l) => l.via)) {
   for (const r of rows) console.log('  ' + r);
 }
 assert.deepEqual(failed, [], '大客車轉不過去的路口');
+// 建國路轉進重劃區一路的急右轉，南北向都須能從外側轉入外側車道。
+const junction = NODES.find((n) => n.arms.some((a) => a.edge.code === 'V5') && n.arms.some((a) => a.edge.code === 'R1'));
+for (const { in: h } of junction.arms.filter((a) => a.edge.code === 'V5')) {
+  const exit = h.exits.find((e) => e.turn === 'R' && e.half.edge.code === 'R1');
+  assert.ok(exit && tryTurn(h, exit.half, true).best, '建國路銳角右轉進重劃區一路');
+}
 
 const east = hillAccess.outbound(), west = hillAccess.inbound();
 assert.notEqual(east.id, west.id);

@@ -1,6 +1,6 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在道路平面座標上沿路網（roadnet.js）移動，畫的時候才轉成世界座標
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
-import { HALVES, laneAllows, laneFor, EXT_LANE, junctionPath, phaseState, yieldsTo, dualLeft, ringComing, lwaitPos } from './roadnet.js';
+import { HALVES, laneAllows, laneFor, EXT_LANE, junctionPath, phaseState, yieldsTo, ringComing, lwaitPos, protectedLeft } from './roadnet.js';
 import { THREE, scene, UNIT, boxGeo, boxGeoTint, vcMat, multiTintMat, bakeDoubleSide, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelGeo, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry } from './world.js';
 import { app, bg, bus } from './state.js';
 import { peds } from './peds.js';
@@ -124,7 +124,7 @@ function wheelGeoFor(kind) {
 }
 function wiperItemsFor(kind) {
   if (kind === 'scooter') return [];
-  const wz = kind === 'truck' ? 2.52 : 0.87, wy = kind === 'truck' ? 1.22 : 1.05, big = kind === 'truck' ? 1.3 : 1.0;
+  const wz = kind === 'truck' ? 2.52 : 1.04, wy = kind === 'truck' ? 1.22 : 1.05, big = kind === 'truck' ? 1.3 : 1.0;
   const wiperOf = (len) => boxGeo([[0.05, 0.05, 0.035, 0, 0, 0, 0x1c2026, 0.02], [0.02, 0.4 * len * big, 0.016, 0, 0.2 * len * big, 0.003, 0x3a4048, 0.008], [0.035, 0.05, 0.026, 0, 0.38 * len * big, -0.008, 0x14171b, 0.012], [0.026, 0.66 * len * big, 0.014, 0, 0.4 * len * big, -0.02, 0x08090b, 0.006]]);
   const g1 = cached('wiperA' + kind, () => wiperOf(1)), g2 = cached('wiperB' + kind, () => wiperOf(0.82));
   const m1 = new THREE.Matrix4().compose(new THREE.Vector3(0.5, wy, wz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 1.5)), new THREE.Vector3(1, 1, 1));
@@ -221,6 +221,7 @@ function buildTintedBodyGeo(kind, detail) {
 }
 function makePool(geo, mat, max, renderOrder = 0) {
   const m = new THREE.InstancedMesh(geo, mat, max);
+  m.userData.perfCat = '車流';
   m.frustumCulled = false; m.count = 0; m.visible = false; m.renderOrder = renderOrder;
   m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   freezeStatic(m);
@@ -481,9 +482,17 @@ function track(c) {   // 更新 c.s、c.lat
   c.hf.project(c.x, c.z, c.pk ?? -1, projTmp);
   c.s = projTmp.s; c.lat = projTmp.lat; c.pk = projTmp.k;
 }
+// c.ts：停等點（車頭剛好停在停止線前；大道內側車道的停止線比停等區那條車道前面；停止線斜過去的車道比較後面）。
+// c.ts0：停止線斜之前的停等點。可以走的時候先直直開到這裡才進路口（路口路線從這裡開始算、算在路口裡），路權判斷跟停止線沒斜時一樣
+function stopTargets(c) {
+  const h = c.hf, sc = c.kind === 'scooter', s = Math.min(c.s ?? 0, h.len);
+  c.ts = Math.max(s, h.stopS(sc, c.lane) - 0.6 - c.len / 2);
+  c.ts0 = Math.max(c.ts, h.stopBase(sc, c.lane) - 0.6 - c.len / 2);
+  c.go = false;
+}
 function targetExit(c) {
   const h = c.hf;
-  c.ts = Math.max(Math.min(c.s ?? 0, h.len), h.stopS(c.kind === 'scooter', c.lane) - 0.6 - c.len / 2);
+  stopTargets(c);
   const p = h.P(c.ts, c.off, tmpP); c.tx = p.x; c.tz = p.z;
   c.phase = 0; c.path = null;
   planNext(c);
@@ -703,19 +712,21 @@ function proceed(c, dt) {
     c.phase = 2; c.node = n;
     return true;
   }
-  if (c.turn === 'L' && !n.protected && !n.rb && c.yieldT < 6 && oncoming(c)) { c.yieldT += dt; return false; }
+  if (c.turn === 'L' && !protectedLeft(c.hf) && !n.rb && c.yieldT < 6 && oncoming(c)) { c.yieldT += dt; return false; }
   if (!n.signal && !n.rb && c.yieldT < 6 && (busyCross(c) || priorityComing(c))) { c.yieldT += dt; return false; }
   if (n.rb && c.yieldT < 12 && ringBusy(c)) { c.yieldT += dt; return false; }
   const lw = c.turn === 'L' && c.hf.lwait && c.hf.signal && lightFor(c.hf, true) !== 'g' ? c.hf : null;
-  enterRoad(c, hout, c.turn === 'L' ? (dualLeft(c.hf) && c.lane === 1 ? 1 : 0) : c.turn === 'R' ? 9 : c.lane);
+  enterRoad(c, hout, c.turn === 'L' ? 0 : c.turn === 'R' ? 9 : c.lane);
   c.lwH = lw; c.lwHold = !!lw; c.lwT = 0;
   return true;
 }
 function boxSlots(b) {
   if (b.slots) return b.slots;
-  const cols = Math.max(1, Math.floor((2 * b.hl - 0.2) / 1.5)), rows = Math.max(1, Math.floor((2 * b.hw + 0.3) / 2.2)), out = [];
+  const margin = KINDS.scooter.len / 2 + 0.08;
+  const cols = Math.max(1, 1 + Math.floor((2 * b.hl - 2 * margin) / 1.5));
+  const rows = Math.max(1, 1 + Math.floor((2 * b.hw - 2 * margin) / 2.2)), out = [];
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
-    const a = b.hl - 0.75 - i * 1.5, sDepth = -b.hw + 0.95 + j * 2.2;
+    const a = b.hl - margin - i * 1.5, sDepth = -b.hw + margin + j * 2.2;
     out.push({ x: b.x + b.d.x * a + b.r.x * sDepth, z: b.z + b.d.z * a + b.r.z * sDepth, col: i, row: j, occ: null });
   }
   b.u = { x: -b.r.x, z: -b.r.z };
@@ -1027,7 +1038,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     const dx = c.tx - c.x, dz = c.tz - c.z, dist = Math.sqrt(dx * dx + dz * dz);
     const fx = c.fx, fz = c.fz;
     let want = c.phase === 1 ? Math.min(c.vmax, 6.5) : c.phase === 2 ? Math.min(7, 0.3 + dist * 1.5) : c.vmax;
-    const arrived = (c.phase !== 1 || c.pi >= c.path.length - 1) && (dist < (c.phase === 2 ? 0.25 : 2.5) || (dist < (c.phase === 2 ? 0.8 : 10) && dx * fx + dz * fz < 0));
+    const arrived = c.go && c.phase === 0 ? c.s >= c.ts0 - 2.5 : (c.phase !== 1 || c.pi >= c.path.length - 1) && (dist < (c.phase === 2 ? 0.25 : 2.5) || (dist < (c.phase === 2 ? 0.8 : 10) && dx * fx + dz * fz < 0));   // 待轉格位要停準（停在格位前面會擋到下一格）
 
     if (c.phase === 0 && dist < 20 && c.wantLane !== c.lane && c.kind !== 'scooter') {
       const cur = c.hf.exits.find((x) => x.half === c.next);
@@ -1039,6 +1050,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       const st = lightFor(c.hf, c.turn === 'L' && !c.twoStage);
       const lwOk = c.turn === 'L' && !c.twoStage && c.hf.lwait && st === 'r' && lightFor(c.hf) === 'g' && lwaitUsed(c.hf, c) + c.len + 1 <= c.hf.lwait.len;
       mustStop = !lwOk && (st === 'r' || (st === 'y' && dist > c.v * 1.2));
+      if (mustStop && c.go && c.s < c.ts) { c.go = false; const p = c.hf.P(c.ts, c.off, tmpP); c.tx = p.x; c.tz = p.z; }   // 往原本停等點開的途中轉紅燈、還沒過停止線：退回停止線前停
     }
     if (c.phase !== 0 || mustStop || dist > 16) c.sigHold = false;
     else if ((c.holdT = (c.holdT || 0) - dt) <= 0) { c.holdT = 0.25; c.sigHold = signalBlocked(c); }
@@ -1047,8 +1059,9 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     if (mustStop || hold || (c.phase === 0 && c.yieldT > 0)) want = arrived ? 0 : Math.min(want, Math.sqrt(7 * Math.max(dist - 1.5, 0)));
     if (c.phase === 1 && c.lwHold) {
       if (lightFor(c.lwH, true) === 'g' || (c.lwT += dt) > 90) c.lwHold = false;
-      else { const g = c.lwH.lwait.len - 0.3 - (lwaitPos(c.lwH.lwait, c.x, c.z, lwq).t + c.len / 2); want = g < 0.2 ? 0 : Math.min(want, Math.sqrt(7 * g)); }
-    } else if (c.phase === 0 && dist < 14) want = Math.min(want, c.turn ? 5.5 : 8);
+      else { lwaitPos(c.lwH.lwait, c.x, c.z, lwq); const gap = c.lwH.lwait.front(lwq.lat) - 0.3 - (lwq.t + c.len / 2); want = gap < 0.2 ? 0 : Math.min(want, Math.sqrt(7 * gap)); }
+    }
+    else if (c.phase === 0 && dist < 14) want = Math.min(want, c.turn ? 5.5 : 8);   // 要轉彎的先慢下來
 
     const wantNow = c.wantLane === -1 && c.s < (c.hf.ext?.s1 ?? 1e9) + 2 ? 0 : c.wantLane;
     if (c.phase === 0 && wantNow !== c.lane && dist < c.changeAt) {
@@ -1061,7 +1074,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       if (clear && dist > 18) {
         c.lcSig = wantNow < c.lane ? 'L' : 'R'; c.lcT = 2.5;
         c.lane = wantNow; c.off = off;
-        c.ts = Math.max(Math.min(c.s ?? 0, c.hf.len), c.hf.stopS(c.kind === 'scooter', c.lane) - 0.6 - c.len / 2);
+        stopTargets(c);
         const p = c.hf.P(c.ts, off, tmpP); c.tx = p.x; c.tz = p.z;
       }
     }
@@ -1205,8 +1218,8 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
           break;
         }
       }
-      if (c.kind === 'scooter') eff = Math.max(eff, scooterMin(c, c.hf.type));
-      const A = c.hf.P(Math.min(c.s + (busPass === null ? 8 : 3.5), c.ts), eff, tmpP);
+      if (c.kind === 'scooter') eff = Math.max(eff, scooterMin(c, c.hf.type));   // 大道的機車閃車也不進禁行機車的內側車道
+      const A = c.hf.P(Math.min(c.s + (busPass === null ? 8 : 3.5), c.go ? c.ts0 + 3 : c.ts), eff, tmpP);   // 開往原本停等點（c.go）時瞄準點在它前面，不能回頭瞄斜的停止線
       ax = A.x; az = A.z;
     }
     if (c.phase === 1 || (c.phase === 2 && c.path)) {
@@ -1264,7 +1277,8 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     if (c.blockT > 3 && !c.crash && !c.blockBy.parked && Math.cos(c.h - c.blockBy.h) < 0.85) { c.crash = true; c.okT = 0; STATS.crashes++; }
     if (arrived) {
       if (c.phase === 1) { c.pk = -1; track(c); targetExit(c); }
-      else if (c.phase === 2) { c.phase = 3; c.v = 0; }
+      else if (c.phase === 2) { c.phase = 3; c.v = 0; }   // 待轉先停住，綠燈後再按正常轉向進入新車道
+      else if (!mustStop && !c.go && c.s < c.ts0 - 2.5) { c.go = true; c.hold = false; const p = c.hf.P(c.ts0 + 3, c.off, tmpP); c.tx = p.x; c.tz = p.z; }   // 過了斜的停止線，先沿車道開到原本的停等點（跟沒斜時一樣在離它 2.5 m 內才決定進路口）；目標放遠一點，方向不會猛轉
       else if (!mustStop) c.hold = !proceed(c, dt);
     } else c.hold = false;
     if (trafficTrace.enabled && (ox !== c.x || oz !== c.z)) {

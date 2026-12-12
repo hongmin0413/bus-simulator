@@ -110,7 +110,7 @@ export const asphalt = paving(false);
 export const sidewalk = paving(true);
 
 // ShapeGeometry 保留水平面旋轉前的 x、z 公尺座標。細碎反光只在近處可見，遠處由 mipmap 自然混色。
-export function riverSurface(geo) {
+export function seaSurface(geo) {
   const random = noise(183);
   const map = paint(256, 256, g => {
     g.fillStyle = '#55929f'; g.fillRect(0, 0, 256, 256);

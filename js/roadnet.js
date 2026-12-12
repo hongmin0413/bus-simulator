@@ -1,6 +1,6 @@
 // 市區路網：路口（節點）與路段（折線）組成。道路平面座標（公尺，x 往東、z 往南），畫到場景時才經過 config.js 的 warp。
-// 不依賴 DOM 與 three.js，node 測試可直接載入。規劃見 images/issue-11-city-v2.png 與 .agents/memory/reference-city-roads.md
-import { TYPES, EDGE, XWALK, STOP_LINE, MOTO_BOX, SINGLE_BACK, DEPOT, riverZ, alleyX, DU, DR, ARC_R, ARC_END, ARC0, ARC_C, EAST_Z, D301 } from './config.js';
+// 不依賴 DOM 與 three.js，node 測試可直接載入。規劃見 images/city.png 與 .agents/memory/reference-city-roads.md
+import { TYPES, EDGE, XWALK, STOP_LINE, MOTO_BOX, SINGLE_BACK, DEPOT, warp, coastZ, alleyX, DU, DR, ARC_R, ARC_END, ARC0, ARC_C, EAST_Z, D301 } from './config.js';
 
 const TAU = Math.PI * 2;
 const wrap2 = (a) => ((a % TAU) + TAU) % TAU;
@@ -8,7 +8,7 @@ const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 const hyp = Math.hypot;
 
 // ───────── 道路中心線 ─────────（形狀常數在 config.js）
-export { riverZ, alleyX, EAST_Z, D301 };
+export { coastZ, alleyX, EAST_Z, D301 };
 const diagonal = (() => {
   const pts = [[228, 600], [300, 492], [ARC0.x, ARC0.z]], a0 = Math.atan2(ARC0.z - ARC_C.z, ARC0.x - ARC_C.x), a1 = -Math.PI / 2, n = 30;
   for (let k = 1; k <= n; k++) { const a = a0 + (a1 - a0) * k / n; pts.push([ARC_C.x + Math.cos(a) * ARC_R, ARC_C.z + Math.sin(a) * ARC_R]); }
@@ -16,24 +16,24 @@ const diagonal = (() => {
   return pts;
 })();
 const R1 = (() => { const s = (600 - D301) / DR.x; return [[D301, 301], [600, 301 + DR.z * s]]; })();   // 重劃區一路：跟斜向大道垂直
-// 重劃區二路：從南興大道 (430, 492) 往南直走 30 m（丁字路口正交），再以半徑 45 m 彎成跟斜向大道平行往西南，接到河濱路。
+// 重劃區二路：從南興大道 (430, 492) 往南直走 30 m（丁字路口正交），再以半徑 45 m 彎成跟斜向大道平行往西南，接到海濱路。
 // 2026-12-07 原本從建國路 (509, 436) 斜切、56 度斜交穿過南興大道 (472, 492)，跟建國路口擠成三角形，斑馬線、停止線、待轉區疊在一起（使用者指出），使用者選北端改接南興大道
 const P1 = (() => {
   const X = 430, Z0 = 492 + 30, R = 45, a1 = Math.asin(DU.x), pts = [[X, 492], [X, Z0]];
   for (let k = 1; k <= 12; k++) { const a = a1 * k / 12; pts.push([X - R + R * Math.cos(a), Z0 + R * Math.sin(a)]); }
   const [ex, ez] = pts.at(-1);
   let lo = 0, hi = 200;
-  for (let k = 0; k < 60; k++) { const m = (lo + hi) / 2; if (ez - DU.z * m < riverZ(ex - DU.x * m)) lo = m; else hi = m; }
+  for (let k = 0; k < 60; k++) { const m = (lo + hi) / 2; if (ez - DU.z * m < coastZ(ex - DU.x * m)) lo = m; else hi = m; }
   pts.push([ex - DU.x * lo, ez - DU.z * lo]);
   return pts;
 })();
 const dense = (f, a, b, step) => { const o = [], n = Math.ceil((b - a) / step); for (let k = 0; k <= n; k++) o.push(f(a + (b - a) * k / n)); return o; };
 // [代號, 種類, 中心線, 路名]
 const ROADS = [
-  ['V0', 'M', [[0, 0], [0, 600]], '西環路'], ['V1', 'N', [[100, 0], [100, 600]], '中山路'], ['V2', 'S', dense((z) => [alleyX(z), z], 0, 492, 4), '老街巷'],
-  ['V3', 'M', [[300, 0], [300, 600]], '民權路'], ['V4', 'S', [[427, 0], [427, 211]], '巷'], ['V5', 'N', [[509, 0], [509, riverZ(509)]], '建國路'], ['V6', 'M', [[600, 0], [600, 600]], '東邊路'],
+  ['V0', 'M', [[0, 0], [0, 600]], '西邊路'], ['V1', 'N', [[100, 0], [100, 600]], '中山路'], ['V2', 'S', dense((z) => [alleyX(z), z], 0, 492, 4), '老街巷'],
+  ['V3', 'M', [[300, 0], [300, 600]], '民權路'], ['V4', 'S', [[427, 0], [427, 211]], '北安巷'], ['V5', 'N', [[509, 0], [509, coastZ(509)]], '建國路'], ['V6', 'M', [[600, 0], [600, 600]], '東邊路'],
   ['H0', 'M', [[0, 0], [600, 0]], '北邊路'], ['H1', 'L', [[0, 100], [600, 100]], '北環大道'], ['H2', 'M', [[0, 211], [427, 211]], '成功路'], ['H3', 'M', [[0, 301], [D301, 301]], '中華路'],
-  ['H4', 'S', [[0, 385], [300, 385]], '巷'], ['H5', 'L', [[0, 492], [600, 492]], '南興大道'], ['H6', 'M', [[0, 600], [300, 600]], '南環路'], ['RV', 'M', dense((x) => [x, riverZ(x)], 300, 600, 4), '河濱路'],
+  ['H4', 'S', [[0, 385], [300, 385]], '西平巷'], ['H5', 'L', [[0, 492], [600, 492]], '南興大道'], ['H6', 'M', [[0, 600], [300, 600]], '南邊路'], ['RV', 'M', dense((x) => [x, coastZ(x)], 300, 600, 4), '海濱路'],
   ['D', 'L', diagonal, '斜向大道'], ['E', 'M', [[509, EAST_Z], [600, EAST_Z]], '東興路'], ['R1', 'M', R1, '重劃區一路'], ['P1', 'M', P1, '重劃區二路'],
 ];
 // 路口種類：ext 左轉延伸車道＋保護左轉、ded 左轉專用道＋保護左轉、sig 一般號誌（直行左轉共用）、rb 圓環、chan 銳角斜交（槽化線、不設號誌）；沒列的是無號誌路口
@@ -338,9 +338,10 @@ for (const n of NODES) {
 // 路口邊緣離中心比較近的那條路臂往外退 0.5 m，直到不重疊；停止線、號誌桿、行人都從路口邊緣量，一起退
 const curbCache = new Map();
 // 斑馬線兩端伸到哪：斑馬線寬 3 m 的前後兩緣與中間取最窄的路緣，再退 0.6（彎的街角那邊，只看中間的話尾端會跑上人行道）
-export function crosswalkReach(h, sc) {
+// slant：斑馬線在畫面上跟道路垂直（平面上是斜的，h.xs），兩端照各自挪過的位置量
+export function crosswalkReach(h, sc, slant = false) {
   const r = (g, s) => Math.min(curbLat(g, s - 1.5), curbLat(g, s), curbLat(g, s + 1.5)) - 0.6;
-  return { rR: r(h, sc), rL: r(h.rev, h.len - sc) };
+  return { rR: r(h, slant ? sc + h.xs(h.type.half) : sc), rL: r(h.rev, h.len - (slant ? sc + h.xs(-h.rev.type.half) : sc)) };
 }
 function crosswalkQuad(a) {
   const h = a.in, sc = h.len - a.edgeT - XWALK - 1.5, { rR, rL } = crosswalkReach(h, sc);
@@ -374,7 +375,9 @@ for (const n of NODES) if (n.signal && !n.rb) {
 // 2026-12-07 使用者先要紅燈縮短（原本 36／54／78 秒週期），之後說總站出來的路口綠燈、左轉箭頭太短，再加長到現在的秒數
 // 行人在另一組綠燈時過這條路臂的斑馬線（以前保護左轉路口最後 26 秒全紅給行人，紅燈太久）。2026-12-07 使用者：主要是遊玩不是等紅燈，紅燈縮短、左轉箭頭放在綠燈後
 // 同類型路口共用時相（只分奇偶錯開半個週期），燈號材質才不用每個路口一份
-const CYCLE = 36, GREEN = 15, YELLOW = 3, T_GREEN = 12, T_CYCLE = 45, P_GREEN = 18, P_CYCLE = 64, P_ARROW = 21, P_ARROW_END = 31;
+const CYCLE = 36, GREEN = 15, YELLOW = 3, T_GREEN = 12, T_CYCLE = 45, P_GREEN = 18, P_ARROW = 21, P_ARROW_END = 31;
+const P_THROUGH = P_ARROW + 1, P_LEFT = P_ARROW_END + 1;
+const PROTECTED_PHASES = { p: [P_LEFT, P_LEFT], p0: [P_LEFT, P_THROUGH], p1: [P_THROUGH, P_LEFT] };
 for (const n of NODES) {
   if (!n.signal) continue;
   const groups = [], used = new Set();
@@ -388,44 +391,59 @@ for (const n of NODES) {
   n.groups = groups.length;
   n.cls = n.protected ? 'p' : n.groups === 3 ? 't' : 'n' + (n.id % 2);   // 時相類別
 }
-export const SIGNAL_CLASSES = { n0: 2, n1: 2, p: 2, t: 3 };
+export const SIGNAL_CLASSES = { n0: 2, n1: 2, p: 2, p0: 2, p1: 2, t: 3 };
+const protectedCycle = (phase) => phase[0] + phase[1];
 const tOf = (cls, g, time) => {
-  if (cls === 'p') return ((time % P_CYCLE) - g * (P_CYCLE / 2) + P_CYCLE) % P_CYCLE;
+  const phase = PROTECTED_PHASES[cls];
+  if (phase) {
+    const cycle = protectedCycle(phase);
+    return ((time % cycle) - g * phase[0] + cycle) % cycle;
+  }
   if (cls === 't') return ((time % T_CYCLE) - g * (T_CYCLE / 3) + T_CYCLE) % T_CYCLE;
   return (time + ((cls === 'n1' ? 1 : 0) + (g ? 0 : 1)) * (CYCLE / 2)) % CYCLE;
 };
 // 某類路口第 g 組的燈：'g'／'y'／'r'；left = 保護左轉時段的左轉箭頭
 export function phaseState(cls, g, time, left = false) {
   const t = tOf(cls, g, time);
-  if (cls === 'p') return left ? (t >= P_ARROW && t < P_ARROW_END ? 'g' : 'r') : t < P_GREEN ? 'g' : t < P_GREEN + YELLOW ? 'y' : 'r';
+  if (PROTECTED_PHASES[cls]) return left ? (arrowOn(cls, g, time) ? 'g' : 'r') : t < P_GREEN ? 'g' : t < P_GREEN + YELLOW ? 'y' : 'r';
   if (cls === 't') return t < T_GREEN ? 'g' : t < T_GREEN + YELLOW ? 'y' : 'r';
   return t < GREEN ? 'g' : t < GREEN + YELLOW ? 'y' : 'r';
 }
-export const arrowOn = (cls, g, time) => { if (cls !== 'p') return false; const t = tOf(cls, g, time); return t >= P_ARROW && t < P_ARROW_END; };
+export function arrowOn(cls, g, time) {
+  if (PROTECTED_PHASES[cls]?.[g] !== P_LEFT) return false;
+  const t = tOf(cls, g, time);
+  return t >= P_ARROW && t < P_ARROW_END;
+}
 // 紅燈還剩幾秒（不是紅燈回傳 0）
 // 到站時限裡給這個路口的等燈時間：紅燈長度的一半（從 hin 開進、往 hout 出去；保護左轉路口左轉要等左轉箭頭）
 export function signalAllowance(hin, hout) {
   const n = hin.to;
   if (n.rb) return 5;   // 圓環沒號誌了，進環前等空檔
   if (!n.signal) return 0;
-  if (n.cls === 'p') return turnOf(hin, hout) === 'L' ? (P_CYCLE - (P_ARROW_END - P_ARROW)) / 2 : (P_CYCLE - P_GREEN - YELLOW) / 2;
+  const phase = PROTECTED_PHASES[n.cls];
+  if (phase) {
+    const green = turnOf(hin, hout) === 'L' && protectedLeft(hin) ? P_ARROW_END - P_ARROW : P_GREEN + YELLOW;
+    return (protectedCycle(phase) - green) / 2;
+  }
   if (n.cls === 't') return (T_CYCLE - T_GREEN - YELLOW) / 2;
   return (CYCLE - GREEN - YELLOW) / 2;
 }
 export function redLeftOf(cls, g, time) {
   const t = tOf(cls, g, time);
-  if (cls === 'p') return t >= P_GREEN + YELLOW ? P_CYCLE - t : 0;
+  const phase = PROTECTED_PHASES[cls];
+  if (phase) return t >= P_GREEN + YELLOW ? protectedCycle(phase) - t : 0;
   if (cls === 't') return t >= T_GREEN + YELLOW ? T_CYCLE - t : 0;
   return t >= GREEN + YELLOW ? CYCLE - t : 0;
 }
 // 行人可以開始過這條路臂的秒數（車子紅燈、至少還有 1 秒）
 export function walkLeftOf(cls, g, time) {
-  if (cls === 'p') { const t = tOf(cls, 1 - g, time); return t < P_GREEN - 1 ? P_GREEN - 1 - t : 0; }   // 另一組綠燈時（綠燈結束前 1 秒停止起步）
+  if (PROTECTED_PHASES[cls]) { const t = tOf(cls, 1 - g, time); return t < P_GREEN - 1 ? P_GREEN - 1 - t : 0; }   // 另一組綠燈時（綠燈結束前 1 秒停止起步）
   return Math.max(0, redLeftOf(cls, g, time) - 1);
 }
 // 行人號誌下次綠燈還要等幾秒
 export function walkWaitOf(cls, g, time) {
-  if (cls === 'p') { const t = tOf(cls, 1 - g, time); return t < P_GREEN - 1 ? 0 : P_CYCLE - t; }   // 行人綠燈一結束就開始倒數下次綠燈（以前綠燈最後 1 秒停了，倒數還沒開始，顯示紅燈 0 秒）
+  const phase = PROTECTED_PHASES[cls];
+  if (phase) { const t = tOf(cls, 1 - g, time); return t < P_GREEN - 1 ? 0 : protectedCycle(phase) - t; }   // 行人綠燈一結束就開始倒數下次綠燈（以前綠燈最後 1 秒停了，倒數還沒開始，顯示紅燈 0 秒）
   const t = tOf(cls, g, time), cyc = cls === 't' ? T_CYCLE : CYCLE, go = (cls === 't' ? T_GREEN : GREEN) + YELLOW;
   return t < go ? go - t : cyc - t + go;
 }
@@ -433,7 +451,23 @@ export function walkWaitOf(cls, g, time) {
 // ───────── 各半邊的車道、停止線、可走的方向 ─────────
 // 轉彎角度：從進來的行車方向轉到出去的方向，正值右轉、負值左轉
 export const turnAngle = (hin, hout) => angDiff(hout.armOut.th, hin.armIn.th + Math.PI);
-export const turnOf = (hin, hout) => { const d = turnAngle(hin, hout); return d > 0.44 ? 'R' : d < -0.44 ? 'L' : 'S'; };
+export const turnOf = (hin, hout) => {
+  if (!hin.to.rb && hin.armIn.opp === hout.armOut && hout.armOut.opp === hin.armIn) return 'S';
+  const d = turnAngle(hin, hout);
+  return d > 0.44 ? 'R' : d < -0.44 ? 'L' : 'S';
+};
+export const protectedLeft = (h) => h.leftRule === 'ext' || h.leftRule === 'ded';
+
+// 遊戲燈面與俯視圖都按進口實際可走的方向選燈。
+export function signalFace(h) {
+  const turns = new Set(h.exits.map((e) => e.turn));
+  const tee = h.to.arms.length === 3 && !turns.has('S') && turns.has('L') && turns.has('R');
+  const directions = tee || protectedLeft(h) || !!h.type.island;
+  return {
+    slots: directions ? ['r', 'y', ...['L', 'S', 'R'].filter((t) => turns.has(t))] : ['r', 'y', 'g'],
+    farVertical: tee,
+  };
+}
 // 無號誌路口的路權（道路交通安全規則第 102 條第 1 項第 2 款）：從半邊 ha 進來、方向 ta（'L'／'R'／'S'）的車，要不要讓從 hb 進來、方向 tb 的車。
 // 路網沒有幹、支線道標誌，照「少線道讓多線道；車道數相同時轉彎讓直行；同為直行或同為轉彎時左方車讓右方車」；
 // 對向來車同為轉彎時左轉讓右轉。玩家扣分（rules.js）與車流（traffic.js）共用這一份（2026-12-08 #11 追蹤項 04：支道車出來，主幹道的玩家被扣未禮讓）
@@ -470,14 +504,64 @@ for (const h of HALVES) {
   h.signal = n.signal;
   h.box = n.signal && t.n >= 2;   // 機車停等區
   h.leftRule = n.kind === 'ext' && t.name === 'L' && !t.narrow ? 'ext' : n.protected && t.n >= 2 ? 'ded' : EXCL.has(n.id) && t.n >= 2 ? 'exc' : 'shr';
+  // 海岸兩線道採共用車道。中華路與重劃區一路在斜向大道兩側接續直行，沿用共用車道與三燈。
+  const coastalRoad = t.n === 2 && n.arms.some((arm) => arm.edge.code === 'RV');
+  const angledThrough = n.kind === 'ext' && t.n === 2 && a.opp?.opp === a &&
+    a.opp.out.type.n === 2 && Math.abs(turnAngle(h, a.opp.out)) > 0.44;
+  if (coastalRoad || angledThrough) h.leftRule = 'shr';
   // 兩線道的專用車道路口：一半是「左轉專用＋直右」，一半是「左直＋右轉專用」
   h.rightOnly = h.leftRule === 'exc' && t.n === 2 && (h.from.id + n.id) % 2 === 0;
   // 停止線（汽車；機車另外往前到停等區）：路口邊緣往外 STOP_LINE，有停等區再退 MOTO_BOX；巷道再退 SINGLE_BACK
   // 單線道（小路）再依大客車轉進這條路時車身壓進進口車道的範圍退縮（h.back，檔尾 smallRoadBack 算；#11 追蹤項 11），不是每條小路都退一樣多
   // lane：大道的機車停等區只畫在最外側車道，內側車道（含左轉延伸車道）的汽車停止線跟停等區前的機車停止線接成一條（2026-12-08 使用者選），停在那條線（線寬 0.4）後面
-  h.stopS = (scooter = false, lane = null) => !scooter && lane !== null && h.box && t.name === 'L' && lane < t.n - 1 ? h.sOut - STOP_LINE - 0.4 : h.sOut - Math.max(n.xwalk ? STOP_LINE + (!scooter && h.box ? MOTO_BOX : 0) : 0.8, t.n === 1 ? h.back ?? SINGLE_BACK : 0);
+  // 給 lane 時是那條車道中心實際的停止線位置（停止線在畫面上跟道路垂直，平面上是斜的，見 h.xs）
+  const base = (scooter, lane) => !scooter && lane !== null && h.box && t.name === 'L' && lane < t.n - 1 ? h.sOut - STOP_LINE - 0.4 : h.sOut - Math.max(n.xwalk ? STOP_LINE + (!scooter && h.box ? MOTO_BOX : 0) : 0.8, t.n === 1 ? h.back ?? SINGLE_BACK : 0);
+  // 給 lane 時是那條車道停止線（斜過去以後）的位置；沒畫停止線的（圓環、無號誌路口的幹道）不挪。
+  // h.stopBase 是斜之前的位置：車流在這裡才開始算進路口（traffic.js c.ts0），路權判斷跟以前一樣
+  h.stopBase = base;
+  h.stopS = (scooter = false, lane = null) => { const s = base(scooter, lane); return lane === null || h.to.rb || mainApproach(h) ? s : s + h.xs(laneCenter(h, lane), s); };
   h.xwalk = n.xwalk ? h.sOut - XWALK : null;   // 斑馬線靠路口那一側
 }
+// ───────── 橫跨道路的標線在畫面上跟道路垂直 ─────────
+// 道路平面經過 warp（兩次剪切）才是畫面，平面上跟道路垂直的線在畫面上會歪（全城進路口中位數 4 度、最大 12 度；2026-12-10 使用者：路面邊線是直線時停止線要跟它垂直）。
+// perpSlide：平面 A 點、道路方向 (tx, tz)（單位向量）；B 點沿道路方向挪 u 之後，畫面上 AB 才跟道路垂直。回傳 u
+export function perpSlide(ax, az, tx, tz, bx, bz) {
+  const wa = warp(ax, az), w0 = warp(ax - tx * 0.5, az - tz * 0.5), w1 = warp(ax + tx * 0.5, az + tz * 0.5), l = Math.hypot(w1.x - w0.x, w1.z - w0.z), ux = (w1.x - w0.x) / l, uz = (w1.z - w0.z) / l;
+  let u = 0;
+  for (let k = 0; k < 4; k++) {
+    const q = warp(bx + tx * u, bz + tz * u), q2 = warp(bx + tx * (u + 0.5), bz + tz * (u + 0.5)), e = (q.x - wa.x) * ux + (q.z - wa.z) * uz, d = ((q2.x - q.x) * ux + (q2.z - q.z) * uz) / 0.5;
+    u -= e / d;
+  }
+  return u;
+}
+// 半邊 h：過 (s, latRef) 在畫面上跟道路垂直的線，碰到橫向 lat 那條線（沿路走，彎路也對）的地方，s 要多多少
+export function perpS(h, s, latRef, lat) {
+  const A = h.P(s, latRef), wa = warp(A.x, A.z), a0 = h.P(s - 0.5, latRef), a1 = h.P(s + 0.5, latRef), w0 = warp(a0.x, a0.z), w1 = warp(a1.x, a1.z), l = Math.hypot(w1.x - w0.x, w1.z - w0.z), ux = (w1.x - w0.x) / l, uz = (w1.z - w0.z) / l;
+  let u = 0;
+  for (let k = 0; k < 4; k++) {
+    const p = h.P(s + u, lat), q = warp(p.x, p.z), p2 = h.P(s + u + 0.5, lat), q2 = warp(p2.x, p2.z), e = (q.x - wa.x) * ux + (q.z - wa.z) * uz, d = ((q2.x - q.x) * ux + (q2.z - q.z) * uz) / 0.5;
+    u -= e / d;
+  }
+  return u;
+}
+// 半邊 h 在 s 附近：畫面上垂直的線回到平面，橫向每往右 1 m，s 要多多少
+export function perpK(h, s) {
+  const A = h.P(s, 0), B = h.P(s, 3);
+  return perpSlide(A.x, A.z, A.tx, A.tz, B.x, B.z) / 3;
+}
+// h.xs(lat, s)：進路口那一組橫跨道路的標線（停止線、機車停等區、斑馬線、指向線）中，在 s 的那條線到橫向 lat 的地方要往前後挪多少。
+// 斜率照那條線自己的位置算（剪切量沿路會變，停止線跟斑馬線差十幾公尺就差 1～2 度），再往後退到最前面那一點還在原本的位置（斜過去的那一頭不會伸進路口）。
+// 不給 s 就是斑馬線那條（h.xk 也是斑馬線的斜率）。車流停車點（stopS 給 lane）、停止線判定、行人、分隔島鼻端、左轉導引線、左彎待轉區都照這個
+for (const h of HALVES) {
+  const sRef = Math.max(0.5, h.sOut - XWALK - 1.5), half = h.type.half, far = -h.rev.type.half, cache = new Map();
+  // warp 不是線性的（橫跨 10 幾公尺斜率會差 1 度多），每個橫向位置各自解：以路緣那端為準，挪到畫面上跟道路垂直
+  const slide = (s, lat) => perpS(h, s, half, lat);
+  const at = (s, lat) => { s = Math.max(0.5, Math.min(h.len - 0.5, Math.round(s * 4) / 4)); const key = s * 1e4 + Math.round(lat * 20); let v = cache.get(key); if (v === undefined) cache.set(key, v = slide(s, Math.round(lat * 20) / 20) - Math.max(0, slide(s, far))); return v; };
+  h.xk = (slide(sRef, 0) - slide(sRef, -3)) / 3; h.xB = Math.max(0, slide(sRef, far));   // 斑馬線附近的斜率與往後退多少（行人用）
+  h.xs = (lat, s = sRef) => at(s, lat);
+}
+// 從起點那個路口出來：那邊的斑馬線（h.rev 的 xs）在橫向 lat 比原本多伸進這個半邊幾公尺（≥ 0）；車道線、公車站要從這後面開始
+for (const h of HALVES) h.xin = (lat) => h.from.xwalk ? -h.rev.xs(-lat) : 0;
 // 左轉延伸車道：接近路口最後 EXT_LEN 公尺（前 15 公尺是分隔島漸縮），車道在分隔島讓出來的位置
 // 分隔島全寬只有 4 m，左轉車道吃掉幾乎整個島（越過道路中心線到 lo），對向那側只留約 0.75 m 細島（2026-12-07 使用者選，台灣大路常見做法）
 export const EXT_LO = -(TYPES.L.island - 0.8), EXT_LEN = 55, EXT_TAPER = 15, EXT_LANE = { off: (EXT_LO + TYPES.L.median) / 2, lo: EXT_LO, hi: TYPES.L.median };
@@ -499,8 +583,7 @@ for (const e of EDGES) {
     h.ext.s0 = Math.max(h.ext.s0, s0); h.ext.s1 = h.ext.s0 + EXT_TAPER;
   }
 }
-// 斜向大道彎道那段（中華路口與建國路口之間，兩端都是延伸車道路口）不做延伸車道，改成跟其他保護左轉三線道一樣的雙左轉（見 dualLeft）：
-// 第 3 關河濱公園站開出來要跨三條線才進得了延伸車道（2026-12-08 #11 追蹤項 14，使用者選雙左轉）
+// 斜向大道彎道那段（中華路口與建國路口之間）用內側車道左轉，不另設延伸車道，避免海濱公園站出站後要跨三條線。
 for (const h of HALVES) if (h.ext && h.from.kind === 'ext' && h.edge.name === '斜向大道') { h.ext = null; h.leftRule = 'ded'; }
 // 從這個半邊開到路口後可以往哪些半邊走：不迴轉；連續分隔島（無號誌路口大道穿過）擋住穿越；銳角急彎（超過 115 度的右轉）不開放
 for (const h of HALVES) {
@@ -510,7 +593,9 @@ for (const h of HALVES) {
     if (a === h.armIn) continue;
     const out = a.out, turn = turnOf(h, out), ang = turnAngle(h, out);
     if (!n.rb) {
-      if (ang > 2.0) continue;
+      // 建國路右轉重劃區一路約 124°。兩個方向都有足夠的轉角空間，其他急右彎照原限制。
+      const sweptRight = h.edge.code === 'V5' && out.edge.code === 'R1';
+      if (ang > 2.0 && !sweptRight) continue;
       if (cm) {
         const inL = h.type.name === 'L' && h.armIn.opp?.edge.type.name === 'L';
         if (turn === 'L' || (turn === 'S' && !inL)) continue;
@@ -518,6 +603,18 @@ for (const h of HALVES) {
     }
     h.exits.push({ half: out, turn });
   }
+}
+// 五燈進口採後置保護左轉，只有確實有保護左轉的組別留箭頭時段。
+for (const n of NODES) {
+  if (!n.signal || n.groups !== 2) continue;
+  const leftGroups = new Set();
+  for (const { in: h, group } of n.arms) {
+    const { slots } = signalFace(h);
+    if (slots.length === 5 && !protectedLeft(h)) { h.leftRule = 'ded'; h.rightOnly = false; }
+    if (protectedLeft(h) && slots.includes('L')) leftGroups.add(group);
+  }
+  if (leftGroups.size === 2) n.cls = 'p';
+  else if (leftGroups.size === 1) n.cls = leftGroups.has(0) ? 'p0' : 'p1';
 }
 // 專用車道要每條車道都有路可走（丁字路口少一個方向時）：右轉專用不成立就改左轉專用，還不行就改共用
 for (const h of HALVES) {
@@ -527,22 +624,19 @@ for (const h of HALVES) {
   if (dead()) h.leftRule = 'shr';
 }
 // 車道線接近路口最後多長畫雙白實線（禁止變換車道）：最多 18 公尺、不超過整段可畫車道線的三分之一（markings.js 畫線、world.js 擺站牌、city-lanes.js、tests/route-audit.js 共用）。
-// 只有分方向的車道（左轉專用、雙左轉、右轉專用、直左共用＋右轉專用）才畫；各車道方向都一樣的（共用車道、無號誌路口、圓環）整段白虛線
+// 只有分方向的車道（左轉專用、右轉專用）才畫；共用車道、無號誌路口、圓環整段白虛線
 // （2026-12-08 #11 追蹤項 13：全圖雙白線太多，只留有禁止換道必要的）
 export function solidLen(h) {
   if (h.leftRule === 'shr') return 0;
   const s0 = h.sIn + (h.from.xwalk ? STOP_LINE : 0.8);
   return Math.min(18, Math.max(0, (h.stopS(false) - s0) / 3));
 }
-// 雙左轉：保護左轉路口的三線道進口（沒有延伸車道），內側左轉專用、中間直行左轉共用（↰↑）、外側直右。
-// 從外側停靠區出來到左轉只要跨一條車道線（2026-12-08 #11 追蹤項 14：離站到下一個左轉最多跨一條線，使用者選雙左轉）
-export function dualLeft(h) { return h.leftRule === 'ded' && h.type.n >= 3 && !h.to.rb; }
 // 這個半邊的第 lane 條車道（由內往外，-1 是左轉延伸車道）能不能往 turn 方向走
 export function laneAllows(h, lane, turn) {
   if (h.to.rb) return true;
   const n = h.type.n;
   if (h.leftRule === 'ext') return lane === -1 ? turn === 'L' : turn !== 'L' && (turn !== 'R' || lane === n - 1);
-  if (dualLeft(h)) return lane === 0 ? turn === 'L' : lane === 1 ? turn !== 'R' : turn !== 'L' && (turn !== 'R' || lane === n - 1);
+  // 有左轉專用道時，等左轉燈的車只排在內側，中間車道保持直行。
   if (h.leftRule === 'ded' || h.leftRule === 'exc' && !h.rightOnly) return lane === 0 ? turn === 'L' : turn !== 'L' && (turn !== 'R' || lane === n - 1);
   if (h.rightOnly) return lane === n - 1 ? turn === 'R' : turn !== 'R';
   return turn === 'S' || (turn === 'L' ? lane === 0 : lane === n - 1);
@@ -567,7 +661,7 @@ function rawGuide(h) {
     const star = !n.arms.some((a) => (a.out.type.island ?? 0) > 1);
     let inner;
     if (star) {
-      const A = h.P(h.sOut - XWALK + 0.4, 0), B = out.P(out.sIn + XWALK - 0.4, 0), N = 24;   // 兩端也接到斑馬線
+      const A = h.P(h.sOut - XWALK + 0.4 + h.xs(0), 0), B = out.P(out.sIn + XWALK - 0.4 - out.rev.xs(0), 0), N = 24;   // 斑馬線斜過去（h.xs）也接到它的前緣   // 兩端也接到斑馬線
       inner = [];
       for (let k = 0; k <= N; k++) { const t = k / N, u = 1 - t; inner.push([u * u * A.x + 2 * u * t * n.x + t * t * B.x, u * u * A.z + 2 * u * t * n.z + t * t * B.z]); }
     } else {
@@ -575,11 +669,28 @@ function rawGuide(h) {
       // （2026-12-08 使用者：窄分隔島前合成一條的改成合在分隔島中間，轉彎弧度跟著調）
       const narrow = (hh) => (hh.type.island ?? 0) <= 1, a0 = narrow(h) ? 0 : inL, b0 = narrow(out) ? 0 : out.type.bounds[0];
       // 兩端接到斑馬線靠路口那一緣（路口邊緣往內 XWALK，留 0.4 m 不壓到斑馬線；以前從路口邊緣畫起，跟斑馬線之間空 3 m，2026-12-08 使用者：要完全畫到底）
-      const A = h.P(h.sOut - XWALK + 0.4, a0);
-      inner = [[A.x, A.z], ...junctionPath(h, a0, h.sOut - XWALK + 0.4, out, b0, out.sIn + XWALK - 0.4, 1)];
+      const sA = h.sOut - XWALK + 0.4 + h.xs(a0), A = h.P(sA, a0);
+      inner = [[A.x, A.z], ...junctionPath(h, a0, sA, out, b0, out.sIn + XWALK - 0.4 - out.rev.xs(-b0), 1)];
     }
+    if (h.lwait) {
+      // 從待轉區左側停止線端點接續，兩端切線分別順著待轉區與出口。
+      const w = h.lwait, A = leftWaitEdge(w, true).at(-1);
+      const b0 = (out.type.island ?? 0) <= 1 ? 0 : out.type.bounds[0];
+      const B = out.P(out.sIn + XWALK - 0.4 - out.rev.xs(-b0), b0);
+      const p = w.pts.at(-2), q = w.pts.at(-1), len = hyp(q[0] - p[0], q[1] - p[1]);
+      const reach = hyp(B.x - A[0], B.z - A[1]) / 3;
+      const C = [A[0] + (q[0] - p[0]) / len * reach, A[1] + (q[1] - p[1]) / len * reach];
+      const D = [B.x - B.tx * reach, B.z - B.tz * reach];
+      inner = Array.from({ length: 25 }, (_, i) => {
+        const t = i / 24, u = 1 - t;
+        const at = (a, c, d, b) => u ** 3 * a + 3 * u * u * t * c + 3 * u * t * t * d + t ** 3 * b;
+        return [at(A[0], C[0], D[0], B.x), at(A[1], C[1], D[1], B.z)];
+      });
+    }
+    // 待轉區在彎道上，導引線的左右參考點都要取前端，拿入口右緣會把合法左轉判成切入內側。
     const R0 = h.P(h.sOut, inR);
-    g = { out, inner, outer: [[R0.x, R0.z]], star, drawn: n.protected };   // outer 只留起點，guideSide 用來分左右
+    const right = h.lwait ? leftWaitEdge(h.lwait, false).at(-1) : [R0.x, R0.z];
+    g = { out, inner, outer: [right], star, drawn: protectedLeft(h) };   // outer 只留起點，guideSide 用來分左右
   }
   return g;
 }
@@ -678,8 +789,9 @@ export function guideSide(g, p) {
 export const ISLANDS = [];
 for (const e of EDGES) {
   if (e.type.name !== 'L') continue;
-  const endGap = (n, arm) => n.rb ? arm.edgeT + XWALK + 3.5 :   // 圓環入口也有號誌與斑馬線，分隔島停在斑馬線外（以前伸進斑馬線）
-     continuousMedian(n) && arm.opp?.edge.type.name === 'L' ? 0 : arm.edgeT + (n.xwalk ? XWALK + 3.5 : 2);
+  const xBack = (arm) => { const w = e.type.island ?? 2; return -Math.min(arm.in.xs(-w), arm.in.xs(w)); };   // 斑馬線在分隔島那一段往後退多少（h.xs）
+  const endGap = (n, arm) => n.rb ? arm.edgeT + XWALK + 3.5 + xBack(arm) :   // 圓環入口也有號誌與斑馬線，分隔島停在斑馬線外（以前伸進斑馬線）
+     continuousMedian(n) && arm.opp?.edge.type.name === 'L' ? 0 : arm.edgeT + (n.xwalk ? XWALK + 3.5 + xBack(arm) : 2);
   const a0 = endGap(e.a, e.halves[0].armOut), b0 = e.len - endGap(e.b, e.halves[0].armIn);
   const spans = [[a0, b0]];
   if (e.code === 'H1' && e.a.x < 1) {   // 總站出入口
@@ -983,28 +1095,77 @@ export function curbLat(h, s) {
   if (end.length > 1 && s > end[0][0]) lat = Math.max(lat, lerpProf(end, s));
   return lat;
 }
+// 待轉車停在路口期間，同一時相組內的車仍會通過（含下一個後置左轉燈）。
+// 用每條合法車道的路口軌跡掃過 12 m 大客車的占位，彎道多留車身擺動的餘裕。
+const turnBoxSweeps = new Map();
+export function turnBoxCorners(b) {
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => [
+    b.x + b.d.x * a * b.hl + b.r.x * c * b.hw,
+    b.z + b.d.z * a * b.hl + b.r.z * c * b.hw,
+  ]);
+}
+export function turnBoxConflicts(h, box) {
+  const key = h.to.id + ':' + h.armIn.group;
+  let sweeps = turnBoxSweeps.get(key);
+  if (!sweeps) {
+    sweeps = [];
+    for (const a of h.to.arms.filter((arm) => arm.group === h.armIn.group)) {
+      const from = a.in;
+      for (const { half: to, turn } of from.exits) {
+        for (let lane = from.ext ? -1 : 0; lane < from.type.n; lane++) {
+          if (!laneAllows(from, lane, turn)) continue;
+          const dest = turn === 'L' ? 0 : turn === 'R' ? to.type.n - 1 : lane;
+          const off = laneCenter(from, lane), start = from.sOut - 7, first = from.P(start, off);
+          const path = [[first.x, first.z], ...junctionPath(from, off, start, to, laneCenter(to, dest), to.sIn + 9, 1)];
+          for (let i = 1; i + 1 < path.length; i++) {
+            const [x, z] = path[i], p = path[i - 1], q = path[i + 1];
+            const dx = q[0] - p[0], dz = q[1] - p[1], length = hyp(dx, dz);
+            if (length < 0.001) continue;
+            const d = { x: dx / length, z: dz / length }, r = { x: -d.z, z: d.x };
+            const shape = { x, z, d, r, hl: 6.35, hw: turn === 'S' ? 1.4 : 1.85 };
+            sweeps.push({ shape, corners: turnBoxCorners(shape) });
+          }
+        }
+      }
+    }
+    turnBoxSweeps.set(key, sweeps);
+  }
+  const corners = turnBoxCorners(box);
+  return sweeps.some(({ shape, corners: swept }) => hyp(shape.x - box.x, shape.z - box.z) < 13 && convexOverlap(corners, swept, 0.15));
+}
 // 機車待轉區（有號誌、進來的路與右邊交叉的路都至少兩線）：中心點、行車方向 d、右方 r、半長 hl（沿 d，橫跨交叉道路的車道）、半寬 hw（沿 r）。
 // 設置規則第 191 條沒有規定大小，只規定前緣不超出橫交道路路面邊緣、後緣離行人穿越道至少 0.5 m。照這個把空間用滿（2026-12-07 使用者：兩線道的待轉區太小，照實際畫）：
 // 橫跨交叉道路所有進路口的車道（離雙黃線／分隔島、路邊各留 0.3 m；兩線 6.4 m、三線 9.9 m，待轉時這些車道是紅燈、別的方向的車也不會經過），
-// 縱深從自己這條路的路面邊緣外 0.3 m 到斑馬線前 0.5 m（大多約 2.2 m，空間大的路口最多 4 m）
+// 縱深從自己這條路的路面邊緣外 0.3 m 到斑馬線前 0.5 m（大多約 2.2 m，空間大的路口最多 4 m）；若同一相位的行車軌跡會占到框線，就收短或移除
 for (const h of HALVES) {
   h.turnBox = null;
   const n = h.to;
   if (!n.signal || n.rb || h.type.n < 2) continue;
   const right = h.exits.find((x) => x.turn === 'R' && Math.abs(turnAngle(h, x.half) - Math.PI / 2) < 0.35);
   if (!right || right.half.type.n < 2 || !h.exits.some((x) => x.turn === 'L')) continue;
-  // 沿右邊開過來的那個半邊（inb）擺：彎路（河濱路）照實際路形
+  // 沿右邊開過來的那個半邊（inb）擺：彎路（海濱路）照實際路形
   // 第二段只能走機車可以騎的車道：橫向道路是大道（內側禁行機車）時只畫在最外側車道（#11 追蹤項 10，設置規則第 191 條）
   const inb = right.half.rev, ho = h.type.half, B = inb.type.bounds, d0 = (inb.type.name === 'L' ? B[inb.type.n - 1] : B[0]) + 0.3, d1 = B.at(-1) - 0.3, hl = (d1 - d0) / 2;
   const start = ho + 0.3, end = Math.min(inb.len - (inb.sOut - XWALK + 0.5), start + 4), hw = (end - start) / 2;
-  if (hw < 0.6) continue;
+  if (hw < 1.03) continue;
   const P = inb.P(inb.len - start - hw, (d0 + d1) / 2);
-  h.turnBox = { x: P.x, z: P.z, d: { x: -P.tz, z: P.tx }, r: { x: -P.tx, z: -P.tz }, hl, hw };
+  const d = { x: -P.tz, z: P.tx }, r = { x: -P.tx, z: -P.tz };
+  // 靠穿越道與路緣的一側先找安全位置。放不下一台車就不畫待轉區。
+  for (let depth = 2 * hw; !h.turnBox && depth >= 2.06; depth -= 0.2) {
+    for (let width = 2 * hl; width >= 2.1; width -= 0.25) {
+      const a = hl - width / 2, b = hw - depth / 2;
+      const box = { x: P.x + d.x * a + r.x * b, z: P.z + d.z * a + r.z * b, d, r, hl: width / 2, hw: depth / 2 };
+      if (turnBoxCorners(box).some(([x, z]) => offRoad(x, z) > -0.2) || turnBoxConflicts(h, box)) continue;
+      h.turnBox = box;
+      break;
+    }
+  }
 }
+turnBoxSweeps.clear();   // 路口建好後釋放格位掃掠資料。
 // 號誌鍵：同一類時相、同一組的燈一起變
 // 同一組燈號的路口共用材質：n0 第 0 組跟 n1 第 1 組時相完全相同（錯開半週期等於兩組互換），合成同一組，倒數數字、小人貼圖少畫幾次（9 組 → 7 組）
 export const signalKey = (h) => h.to.cls === 'n0' || h.to.cls === 'n1' ? 'n' + ((h.to.cls === 'n1' ? 1 : 0) ^ h.armIn.group) : h.to.cls + h.armIn.group;
-// 點在城市外框（外圈道路的外側路緣、河濱路的河岸路緣）外面多遠；在裡面回傳 0
+// 點在城市外框（外圈道路的外側路緣、海濱路的海岸路緣）外面多遠；在裡面回傳 0
 const outlineBuckets = new Map();
 for (let i = 0; i < OUTLINE.pts.length; i++) {
   const p = OUTLINE.pts[i], q = OUTLINE.pts[(i + 1) % OUTLINE.pts.length], seg = [p[0], p[1], q[0], q[1]];
@@ -1058,7 +1219,7 @@ for (const h of HALVES) {
 }
 // 汽車左彎待轉區（#11 追蹤項 15，設置規則第 184 條：兩條平行白虛線、線寬 10 cm、線段與間距 50 cm，前端畫停止線，離路口中心至少 3 m，
 // 配合左轉專用車道與左轉保護時相）。直行綠燈時左轉車可以開進區內等，左轉箭頭亮了才轉。
-// 自動挑：保護左轉號誌路口、單一左轉專用車道（雙左轉不設）、真的是左轉（60 度以上）；區域從斑馬線後緣（離路口邊緣 2.8 m）沿左轉路徑往前，
+// 自動挑：保護左轉號誌路口、左轉專用車道、真的是左轉（60 度以上）；區域從斑馬線後緣（離路口邊緣 2.8 m）沿左轉路徑往前，
 // 前端停在離路口中心 3 m 以外、還在往路口中心靠近、方向偏離進口不到 35 度（待轉區是左轉車道往路口裡的延伸，不是整段轉彎），
 // 跟對向左轉路徑的中心距保持 2.4 m 以上（左轉箭頭兩邊同時轉，等在前端的車不能擋到對向左轉車；大客車半寬 1.25 加小客車半寬 0.95 再留 0.2）。
 // 總長要放得下一台大客車（12 m）再留 2 m，不夠長就不設（多數大路口離中心 3 m 前只有 8～9 m）。結果寫在 h.lwait
@@ -1066,16 +1227,16 @@ const LW_START = XWALK - 0.2, LW_MIN = 14;
 for (const h of HALVES) {
   h.lwait = null;
   const n = h.to, ex = h.exits.find((x) => x.turn === 'L');
-  if (!n.signal || !n.protected || n.rb || !ex || !(h.leftRule === 'ext' || h.leftRule === 'ded') || dualLeft(h) || turnAngle(h, ex.half) >= -1.05) continue;
+  if (!n.signal || !protectedLeft(h) || n.rb || !ex || turnAngle(h, ex.half) >= -1.05) continue;
   const lane = h.ext ? -1 : 0, off = laneCenter(h, lane), inL = lane === -1 ? h.ext.lo : h.type.bounds[0], inR = lane === -1 ? h.type.bounds[0] : h.type.bounds[1];
   const path = junctionPath(h, off, h.sOut, ex.half, laneCenter(ex.half, 0), ex.half.sIn, 1);
-  const opp = h.armIn.opp?.in, oex = opp?.exits.find((x) => x.turn === 'L'), others = [];
-  if (oex) for (const l of dualLeft(opp) ? [0, 1] : [opp.ext ? -1 : 0]) others.push(junctionPath(opp, laneCenter(opp, l), opp.sOut, oex.half, laneCenter(oex.half, l === 1 ? 1 : 0), oex.half.sIn, 1));
+  const opp = h.armIn.opp?.in, oex = opp?.exits.find((x) => x.turn === 'L');
+  const other = oex ? junctionPath(opp, laneCenter(opp, opp.ext ? -1 : 0), opp.sOut, oex.half, laneCenter(oex.half, 0), oex.half.sIn, 1) : [];
   const th0 = Math.atan2(-h.armIn.u.x, -h.armIn.u.z);   // 開進路口的方向
   let prev = null, dc0 = Infinity;
   const ok = ([x, z]) => {
     const dc = Math.hypot(x - n.x, z - n.z), th = prev ? Math.atan2(x - prev[0], z - prev[1]) : th0;
-    const good = dc >= 3 && dc <= dc0 + 1e-3 && Math.abs(angDiff(th, th0)) < 0.6 && others.every((P) => P.every(([u, v]) => Math.hypot(u - x, v - z) >= 2.4));
+    const good = dc >= 3 && dc <= dc0 + 1e-3 && Math.abs(angDiff(th, th0)) < 0.6 && other.every(([u, v]) => Math.hypot(u - x, v - z) >= 2.4);
     if (good) { prev = [x, z]; dc0 = dc; }
     return good;
   };
@@ -1090,8 +1251,22 @@ for (const h of HALVES) {
     pts.push(p); d += L;
   }
   if (LW_START + d < LW_MIN) continue;
-  const B = h.P(h.sOut - LW_START, off);
-  h.lwait = { pts: [[B.x, B.z], ...pts], d, len: LW_START + d, off, inL, inR, start: LW_START, exit: ex.half };
+  const start = LW_START - h.xs(off), B = h.P(h.sOut - start, off);   // 從斑馬線前緣開始（斑馬線斜過去也跟著，h.xs）
+  // 前端停止線在畫面上跟待轉區方向垂直：兩條邊線的終點各沿方向挪 fL、fR（平面上是斜的）；front(lat) 是橫向 lat 那裡前端停止線的前緣（沿中心線量）
+  const c = pts.at(-1), p = pts.at(-2), tl = Math.hypot(c[0] - p[0], c[1] - p[1]) || 1, tx = (c[0] - p[0]) / tl, tz = (c[1] - p[1]) / tl, lL = inL - off, lR = inR - off;
+  const fL = perpSlide(c[0], c[1], tx, tz, c[0] - tz * lL, c[1] + tx * lL), fR = perpSlide(c[0], c[1], tx, tz, c[0] - tz * lR, c[1] + tx * lR);
+  const len = start + d;
+  h.lwait = { pts: [[B.x, B.z], ...pts], d, len, off, inL, inR, start, exit: ex.half, fL, fR, front: (lat) => len + fL + (fR - fL) * (lat - lL) / (lR - lL) };
+}
+// 待轉區白線與導引線共用同一個左側端點。
+export function leftWaitEdge(w, left) {
+  const P = w.pts, off = (left ? w.inL : w.inR) - w.off;
+  return P.map(([x, z], i) => {
+    const q = P[Math.max(0, i - 1)], r = P[Math.min(P.length - 1, i + 1)];
+    const tx = r[0] - q[0], tz = r[1] - q[1], len = hyp(tx, tz) || 1;
+    const front = i === P.length - 1 ? (left ? w.fL : w.fR) : 0;
+    return [x + (tx * front - tz * off) / len, z + (tz * front + tx * off) / len];
+  });
 }
 // 點 (x, z) 在待轉區 w 裡的位置：t = 從區域起點沿中心線多遠（區域前端是 w.len），lat = 離中心線往右多遠
 export function lwaitPos(w, x, z, out = {}) {

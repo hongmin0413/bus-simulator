@@ -5,6 +5,7 @@ import { rig, rigs } from './bus.js';
 import { bus, bg, eng, app, busCenter } from './state.js';
 import { preparePedsForCamera } from './peds.js';
 import { prepareTrafficForCamera } from './traffic.js';
+import { perf } from './perf.js';
 
 // ───────── 主鏡頭：0 = 駕駛座（左駕）, 1 = 車外（可拖曳繞著看、捏合縮放） ─────────
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tmpV = new THREE.Vector3();
@@ -16,9 +17,9 @@ function updateCamera(dt) {
   const snap = app.camMode !== lastCam;
   lastCam = app.camMode;
   if (app.camMode === 0) {
-    // 駕駛座：貼著左側車窗、在前輪前方，眼睛離地約 2.3 公尺
+    // 駕駛座貼著左側車窗，視點高度跟車型及座椅設定。
     // 車身側傾時，駕駛的頭跟著車身一起偏
-    // 眼睛在車身座標 [0.8, 2.3, 7.65]：離車身中線 0.8 公尺（離左側車壁約 0.45）、離擋風玻璃約 1.35 公尺、離地 2.3 公尺。
+    // 眼睛離車身中線 0.8 公尺、離擋風玻璃約 1.35 公尺。
     // 原本離擋風玻璃 1.7 公尺、垂直視角 66 度：平視就看到一大片儀表台與投幣箱，左 A 柱也太靠畫面中間（使用者）；真的駕駛坐得比較前面、視野也沒那麼廣
     // 2026-12-04：眼睛與視線直接用車內（cabin）的座標換算，車身怎麼仰、怎麼側傾，鏡頭都跟車內一起動，儀表板在畫面上的位置不會變。
     // 以前用公式近似：只有部分輪子壓上人行道時（車身前後仰或左右傾），儀表板會在畫面上偏移最多 30～40 像素（使用者：上人行道看到的儀表板比較多）
@@ -26,7 +27,7 @@ function updateCamera(dt) {
     // 轉頭：看向左（lookV > 0）或右（lookV < 0）最多約 46 度；駕駛的頭轉過去，車子的操作照常
     const ang = app.lookV * 0.8;
     camPos.set(0.8 - cp.x, rig.eyeY - cp.y, ez - cp.z).applyMatrix4(cab.matrixWorld);
-    camLook.set(0.8 - cp.x + 30 * Math.sin(ang), rig.eyeY - cp.y - 4.2, ez - cp.z + 30 * Math.cos(ang)).applyMatrix4(cab.matrixWorld);   // 視線往下約 8 度（2026-12-02 使用者：第一視角看得到一點儀表板與方向盤上緣，比較像真的坐在駕駛座；原本 1.5 度幾乎平視）
+    camLook.set(0.8 - cp.x + 30 * Math.sin(ang), rig.eyeY - cp.y - 4.7, ez - cp.z + 30 * Math.cos(ang)).applyMatrix4(cab.matrixWorld);   // 往下約 9 度，保留儀表和車頭前方的視線。
     camera.up.set(0, 1, 0).transformDirection(cab.matrixWorld);   // 車身側傾時，駕駛的頭跟著車身一起偏
     // 半離合把引擎拖得發抖時畫面微微上下抖；撞到東西時頭往前點一下
     const shake = eng.lug * 0.012 * Math.sin(app.time * 70);
@@ -51,7 +52,7 @@ const MIRRORS = [
   { id: 'mirL', keyOnBus: 'L', res: [160, 260], fov: rigs.city.mirrorViews.L.fov },
   { id: 'mirR', keyOnBus: 'R', res: [160, 260], fov: rigs.city.mirrorViews.R.fov },
   // 車頭右前角的廣角圓鏡（大客車的前方下視鏡）：拍攝位置就是模型上圓鏡的位置（前門柱旁、車身外側），往左前下方看；真的鏡子不可能從車頭前面拍到自己，只拍得到車頭的右前角、保險桿一小段和正前方、右前方的死角
-  { id: 'mirC', keyOnBus: 'C', res: [144, 144], fov: 105, pos: [-1.46, 1.8, 9.34], look: [0.2, 0.4, 8.7], round: true },
+  { id: 'mirC', keyOnBus: 'C', res: [144, 144], fov: 105, pos: [-1.38, 2.03, 9.32], look: [0.2, 0.4, 8.7], round: true },   // 圓鏡隨右鏡改成牛角鏡：往內 0.08、往上 0.23、往後 0.02（busmodel.js RX／RDY／RDZ，原本 [-1.46, 1.8, 9.34]），瞄準點不變
 ];
 // 行車視野輔助畫面（真車的倒車顯影）：只在倒車時顯示車後，其他時候不顯示、也不拍。
 // 以前打方向燈時也會顯示那一側的畫面，但畫面在正中間，左轉時會擋住對向來車，所以拿掉了
@@ -94,6 +95,8 @@ for (const m of MIRRORS) {
   m.quad = new THREE.Mesh(geo, mirrorCopyMat(m.rt.texture, THREE.DoubleSide, false));
   overlay.add(m.quad);
 }
+
+perf?.attachView({ mirrors: MIRRORS, overlay });   // 效能診斷（?performance）：判斷鏡頭有沒有在用、估算 RT 容量
 
 // 公車模型外面的左右後照鏡：玩家這台貼上跟 HUD 後照鏡一樣的即時畫面（視角在外時看得到，使用者）
 for (const r of Object.values(rigs)) for (const [k, id] of [['L', 'mirL'], ['R', 'mirR']]) { const mm = MIRRORS.find((q) => q.id === id); r.mirrors[k].material = mirrorCopyMat(mm.rt.texture); }
@@ -187,7 +190,7 @@ const ORDER = ['mirL', 'mirR', 'mirL', 'mirR', 'mirC'];
 function monitorMode() {
   return app.running && eng.gear === 'R' ? 'rear' : null;
 }
-// ?fps 手機實測用：本格拍鏡子與主畫面各花多少 JS 時間（提交繪製指令，不含 GPU 實際執行）
+// 效能診斷（?performance）與測試用：本格拍鏡子與主畫面各花多少 JS 時間（提交繪製指令，不含 GPU 實際執行）
 export const renderTime = { mirrors: 0, main: 0 };
 export function render(dt) {
   if (app.camMode !== lastCam) invalidateMirrors();
@@ -209,9 +212,11 @@ export function render(dt) {
     if (mode && mon.quad.visible && (mon.dirty || (!app.paused && frame % 2 === 1))) {
       local(MONITOR[mode].pos, mon.cam.position);
       mon.cam.lookAt(local(MONITOR[mode].look, tmpV));
-      prepareCamera(mon.cam, 0);
       renderer.setRenderTarget(mon.rt);
+      perf?.passBegin('monitor');
+      prepareCamera(mon.cam, 0);
       renderer.render(scene, mon.cam);
+      perf?.passEnd();
       mon.dirty = false;
     }
     const turn = ORDER[frame % ORDER.length];
@@ -231,13 +236,13 @@ export function render(dt) {
         m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
         m.cam.lookAt(tmpV.set(m.look[0], m.look[1], bodyZ(m.look[2])).applyMatrix4(rig.ext.matrixWorld));
       }
-      prepareCamera(m.cam, 0);
       // 正在寫入的貼圖不能同時被公車鏡面取樣。
       const glass = rig.mirrors[m.keyOnBus];
       if (glass) glass.visible = false;
       renderer.setRenderTarget(m.rt);
-      try { renderer.render(scene, m.cam); }
-      finally { if (glass) glass.visible = true; }
+      perf?.passBegin(m.id);
+      try { prepareCamera(m.cam, 0); renderer.render(scene, m.cam); }
+      finally { if (glass) glass.visible = true; perf?.passEnd(); }
       m.dirty = false;
     }
     for (const s of shadows) s.visible = true;
@@ -247,13 +252,17 @@ export function render(dt) {
   renderTime.mirrors = t1 - t0;
   rig.ext.visible = app.camMode !== 0;
   rig.cabin.visible = app.camMode === 0;
-  prepareCamera(camera, 1);
   renderer.autoClear = true;
+  perf?.passBegin('main');
+  prepareCamera(camera, 1);
   renderer.render(scene, camera);
+  perf?.passEnd();
   if (app.running) {
     renderer.autoClear = false;
+    perf?.passBegin('overlay');
     renderer.clearDepth();
     renderer.render(overlay, ortho);
+    perf?.passEnd();
   }
   renderTime.main = performance.now() - t1;
 }
