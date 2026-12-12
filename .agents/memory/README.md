@@ -17,8 +17,8 @@
 | reference-driving-school-level | 駕訓班關卡做法：教練車、架構與座標、判定與扣分、坡道起步、測試方法 | [reference-driving-school-level.md](reference-driving-school-level.md) |
 | reference-autopilot | FSD 自動駕駛：按鈕行為、輸入接管、暫停與手動移動後續接、各段路線、整條重跑驗證、示範方式、追蹤演算法、最佳紀錄分類 | [reference-autopilot.md](reference-autopilot.md) |
 | reference-game-engine-skill | 每次需要時讀取本機 game-engine 技能，並依本專案架構與手機需求調整做法 | [reference-game-engine-skill.md](reference-game-engine-skill.md) |
-| reference-traffic-performance | #16 與 #14 基準、遠距行人與碰撞回歸、台灣街景 CPU／GPU 交錯量測、切關與實機待驗項目 | [reference-traffic-performance.md](reference-traffic-performance.md) |
-| reference-testing-tips | 測試注意事項：`__sim`、開發模式 `__DEBUG__`、手機尺寸與命中測試、鏡面像素回歸、模擬手機安全區、碰撞形狀對模型外形比對、實體鍵盤怪行為、改場地檢查清單、俯視圖畫法、暫存測試工具、換行與改檔陷阱、手機 ?fps 實測、`frames` 影格計時與長間隔、電腦模擬手機效能的環境與校準、兩台量測電腦（Acer、ASUS）的規格與基準數字、渲染改動的驗收流程 | [reference-testing-tips.md](reference-testing-tips.md) |
+| reference-traffic-performance | #16 與 #14 基準、遠距行人與碰撞回歸、台灣街景三版 CPU／GPU 與緩衝對照、逐鏡像素、切關與實機待驗項目 | [reference-traffic-performance.md](reference-traffic-performance.md) |
+| reference-testing-tips | 測試注意事項：`__sim`、開發模式 `__DEBUG__`、手機尺寸與命中測試、鏡面像素回歸、模擬手機安全區、碰撞形狀對模型外形比對、實體鍵盤怪行為、改場地檢查清單、俯視圖畫法、暫存測試工具、換行與改檔陷阱、手機 ?fps 實測、`frames` 起訖雜湊、影格計時與長間隔、電腦模擬手機效能的環境與校準、兩台量測電腦（Acer、ASUS）的規格與基準數字、渲染改動的驗收流程 | [reference-testing-tips.md](reference-testing-tips.md) |
 | reference-phone-access | 在手機上玩：為什麼要 HTTPS、自簽憑證、連不到時的排查、GitHub Pages、改圖示要加版本參數 | [reference-phone-access.md](reference-phone-access.md) |
 
 其他記憶請依主題分檔（例如 project-*.md、feedback-*.md、reference-*.md），並在此表格新增一列。

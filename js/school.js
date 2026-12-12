@@ -8,7 +8,7 @@
 // 場地用自己的一套座標（公尺；x 往東、z 往北；朝向 h = 0 朝北、π 朝南、π/2 朝東），整塊擺在離城市很遠的地方：
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
-import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, drawLed, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
+import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, drawLed, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
 import { asphalt, groundUV, vehicleShade } from './scenery.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
@@ -1183,7 +1183,10 @@ export function prepareSchoolScene() {
     buildSchoolScene();
     checkSigns();
     group.updateMatrixWorld(true);
-    group.traverse((o) => { o.matrixAutoUpdate = false; });
+    group.traverse((o) => {
+      o.matrixAutoUpdate = false;
+      if (o.isMesh) indexGeometry(o.geometry);
+    });
     schoolSceneReady = true;
   } catch (error) { sceneError = error; throw error; }
 }

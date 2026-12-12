@@ -1,5 +1,5 @@
 // 公車車身模型（駕訓班教練車與市區公車共用；也給場地裡停著的別台大客車用）
-import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, winMatIn, mirrorStatic, mirrorGeo, prismGeo, sitter, person, seatOnly, eyes, mergeParts, mergeStatic } from './world.js';
+import { THREE, scene, box, boxGeo, vcMat, lambert, basic, winMat, winMatIn, mirrorStatic, mirrorGeo, prismGeo, sitter, person, seatOnly, eyes, mergeParts, mergeStatic, indexGeometry } from './world.js';
 import { busShape, capsule, rect as collisionRect } from './collide.js';
 import { vehicleShade } from './scenery.js';
 
@@ -398,7 +398,7 @@ export function buildBus(spec, opts = {}) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('aLamp', new THREE.BufferAttribute(slotArr, 1));
-    geo.computeBoundingSphere();
+    indexGeometry(geo).computeBoundingSphere();
     const mat = basic(0xffffff);
     mat.customProgramCacheKey = () => 'busLamps5';
     mat.onBeforeCompile = (shader) => {
@@ -510,8 +510,9 @@ export function buildBus(spec, opts = {}) {
   // 乘客依序出現：先坐滿所有座位（含前面博愛座、車尾長椅），再來才是站著的
   // 乘客合併成一個物件、一次畫完（手機上繪圖指令的次數比三角形多寡更吃力，44 個人原本是 44 個物件）：
   // 每位乘客的形狀依出現順序接在一起，目前車上有 n 人就只畫前 n 位（setDrawRange），所以出現的順序跟以前一樣
-  const paxGeos = spec.oneDoor ? [] : [...seatPos.map((p) => [p, true]), ...standPos.map((p) => [p, false])].map(([p, seated], n) => { const { parts, limbs } = paxParts(n, p, seated); const g = boxGeo(parts); return limbs.length ? joinGeos([g, ...limbs.map(([A, B, w, c]) => limbGeo(A, B, w, c))]) : g; });
-  const paxOff = [0];   // 前 k 位乘客共有幾個頂點
+  // 停在總站的空車不載客。玩家公車只保留合併後的網格，setPax 不抓住每位乘客的暫存陣列。
+  const paxGeos = spec.oneDoor || opts.noCabin ? [] : [...seatPos.map((p) => [p, true]), ...standPos.map((p) => [p, false])].map(([p, seated], n) => { const { parts, limbs } = paxParts(n, p, seated); const g = boxGeo(parts); return limbs.length ? joinGeos([g, ...limbs.map(([A, B, w, c]) => limbGeo(A, B, w, c))]) : g; });
+  const paxOff = [0];   // 前 k 位乘客共有幾個索引
   let setPax = () => {};
   if (paxGeos.length) {
     let total = 0; for (const g of paxGeos) { total += g.attributes.position.count; paxOff.push(total); }
@@ -519,9 +520,9 @@ export function buildBus(spec, opts = {}) {
     paxGeos.forEach((g, k) => { pos.set(g.attributes.position.array, paxOff[k] * 3); nor.set(g.attributes.normal.array, paxOff[k] * 3); col.set(g.attributes.color.array, paxOff[k] * 3); g.dispose(); });
     const pg = new THREE.BufferGeometry();
     pg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); pg.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); pg.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const pm = new THREE.Mesh(pg, vcMat); pm.frustumCulled = false; pm.visible = false; ext.add(pm);
+    const pm = new THREE.Mesh(indexGeometry(pg), vcMat); pm.frustumCulled = false; pm.visible = false; ext.add(pm);
     let shown = -1;
-    setPax = (n) => { const k = Math.max(0, Math.min(n, paxGeos.length)); if (k === shown) return; shown = k; pm.visible = k > 0; pg.setDrawRange(0, paxOff[k]); };
+    setPax = (n) => { const k = Math.max(0, Math.min(n, paxOff.length - 1)); if (k === shown) return; shown = k; pm.visible = k > 0; pg.setDrawRange(0, paxOff[k]); };
   }
   const pax = { length: paxGeos.length, seats: seatPos.length, stand: standPos.length };   // 給 CAP 對照用
 
@@ -801,7 +802,7 @@ export function buildBus(spec, opts = {}) {
     sGeo.setAttribute('color', new THREE.Float32BufferAttribute(sCol, 3));
     sGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sIdx, 4));
     sGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sWt, 4));
-    const cabSkin = new THREE.SkinnedMesh(sGeo, cabSkinMat);
+    const cabSkin = new THREE.SkinnedMesh(indexGeometry(sGeo), cabSkinMat);
     cabSkin.frustumCulled = false;
     cabGrp.add(cabSkin);
     cabSkin.bind(new THREE.Skeleton(skinBones));

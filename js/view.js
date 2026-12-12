@@ -1,6 +1,6 @@
 // 鏡頭與後照鏡。後照鏡是另外從鏡子位置往後拍一張，再左右翻轉貼到畫面上方。
 import { $, dims } from './config.js';
-import { THREE, renderer, scene, camera, prepareStopsForCamera } from './world.js';
+import { THREE, renderer, scene, camera, prepareCityForCamera } from './world.js';
 import { rig, rigs } from './bus.js';
 import { bus, bg, eng, app, busCenter } from './state.js';
 import { preparePedsForCamera } from './peds.js';
@@ -23,11 +23,10 @@ function updateCamera(dt) {
     // 2026-12-04：眼睛與視線直接用車內（cabin）的座標換算，車身怎麼仰、怎麼側傾，鏡頭都跟車內一起動，儀表板在畫面上的位置不會變。
     // 以前用公式近似：只有部分輪子壓上人行道時（車身前後仰或左右傾），儀表板會在畫面上偏移最多 30～40 像素（使用者：上人行道看到的儀表板比較多）
     const ez = 7.65 + dims.zf - 9, cab = rig.cabin, cp = cab.position;
-    cab.updateWorldMatrix(true, false);
     // 轉頭：看向左（lookV > 0）或右（lookV < 0）最多約 46 度；駕駛的頭轉過去，車子的操作照常
     const ang = app.lookV * 0.8;
-    cab.localToWorld(camPos.set(0.8 - cp.x, rig.eyeY - cp.y, ez - cp.z));
-    cab.localToWorld(camLook.set(0.8 - cp.x + 30 * Math.sin(ang), rig.eyeY - cp.y - 4.2, ez - cp.z + 30 * Math.cos(ang)));   // 視線往下約 8 度（2026-12-02 使用者：第一視角看得到一點儀表板與方向盤上緣，比較像真的坐在駕駛座；原本 1.5 度幾乎平視）
+    camPos.set(0.8 - cp.x, rig.eyeY - cp.y, ez - cp.z).applyMatrix4(cab.matrixWorld);
+    camLook.set(0.8 - cp.x + 30 * Math.sin(ang), rig.eyeY - cp.y - 4.2, ez - cp.z + 30 * Math.cos(ang)).applyMatrix4(cab.matrixWorld);   // 視線往下約 8 度（2026-12-02 使用者：第一視角看得到一點儀表板與方向盤上緣，比較像真的坐在駕駛座；原本 1.5 度幾乎平視）
     camera.up.set(0, 1, 0).transformDirection(cab.matrixWorld);   // 車身側傾時，駕駛的頭跟著車身一起偏
     // 半離合把引擎拖得發抖時畫面微微上下抖；撞到東西時頭往前點一下
     const shake = eng.lug * 0.012 * Math.sin(app.time * 70);
@@ -64,12 +63,13 @@ MIRRORS.push(mon);
 const overlay = new THREE.Scene();
 const ortho = new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1);
 // 攝影機繪製前更新實例池視錐裁切（pass 0 = 鏡子、1 = 主畫面，各用獨立 VBO 消除同格 bufferSubData 管線停頓）
+const frustum = new THREE.Frustum(), projectionView = new THREE.Matrix4();
 function prepareCamera(cam, pass) {
-  cam.updateMatrixWorld();
-  cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
-  preparePedsForCamera(cam, pass);
-  prepareTrafficForCamera(cam, pass);
-  if (pass === 1) prepareStopsForCamera(cam);
+  cam.updateMatrixWorld();   // Camera 同步更新 matrixWorldInverse
+  frustum.setFromProjectionMatrix(projectionView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+  preparePedsForCamera(cam, pass, frustum);
+  prepareTrafficForCamera(cam, pass, frustum);
+  prepareCityForCamera(frustum, pass);
 }
 // 直接輸出已含 sRGB 的後照鏡貼圖（不重複做線性→sRGB 轉換）
 function mirrorCopyMat(tex, side = THREE.FrontSide, depthTest = true) {

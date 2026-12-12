@@ -1,7 +1,7 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在道路平面座標上沿路網（roadnet.js）移動，畫的時候才轉成世界座標
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
 import { HALVES, laneAllows, laneFor, EXT_LANE, junctionPath, phaseState, yieldsTo, dualLeft, ringComing, lwaitPos } from './roadnet.js';
-import { THREE, scene, UNIT, boxGeo, boxGeoTint, vcMat, multiTintMat, bakeDoubleSide, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelGeo, basic, lightFor, PHYS, OBSTACLES, freezeStatic } from './world.js';
+import { THREE, scene, UNIT, boxGeo, boxGeoTint, vcMat, multiTintMat, bakeDoubleSide, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelGeo, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry } from './world.js';
 import { app, bg, bus } from './state.js';
 import { peds } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
@@ -217,7 +217,7 @@ function buildTintedBodyGeo(kind, detail) {
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   out.setAttribute('color', new THREE.BufferAttribute(col, 3));
   out.setAttribute('aTint', new THREE.BufferAttribute(tint, 1));
-  return out;
+  return indexGeometry(out);
 }
 function makePool(geo, mat, max, renderOrder = 0) {
   const m = new THREE.InstancedMesh(geo, mat, max);
@@ -230,12 +230,12 @@ function makePool(geo, mat, max, renderOrder = 0) {
 const KIND_LIST = ['car', 'taxi', 'truck', 'scooter'];
 const BODY_BASE_GEOS = {};
 for (const kind of KIND_LIST) BODY_BASE_GEOS[kind] = { hi: buildTintedBodyGeo(kind, 2), lo: buildTintedBodyGeo(kind, 0) };
-const sedanGlassGeo = cached('glMcar', () => { const t = cached('topcar', sedanTop); return mergeParts([...t.glass, ...t.panes].map((g) => [g])); });
-const truckGlassGeo = cached('glMtruck', () => { const t = cached('toptruck', truckTop); return mergeParts([...t.panes, t.wind, t.back].map((g) => [g])); });
+const sedanGlassGeo = cached('glMcar', () => { const t = cached('topcar', sedanTop); return indexGeometry(mergeParts([...t.glass, ...t.panes].map((g) => [g]))); });
+const truckGlassGeo = cached('glMtruck', () => { const t = cached('toptruck', truckTop); return indexGeometry(mergeParts([...t.panes, t.wind, t.back].map((g) => [g]))); });
 const mirUnitGeo = (() => {
   const g = mirrorGeo(0.12, 0.08, 0.012);
   const mx = new THREE.Matrix4().compose(new THREE.Vector3(0, 0, 0), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI, 0)), new THREE.Vector3(-1, 1, 1));
-  return mergeParts([[g, mx]]);
+  return indexGeometry(mergeParts([[g, mx]]));
 })();
 const MIRROR_OFF = { scooter: [0.36, 1.57, 0.603], truck: [1.08, 1.5, 2.355], car: [1.08, 1.07, 0.76], taxi: [1.08, 1.07, 0.76] };
 const lampBasicMat = basic(0xffffff);
@@ -247,12 +247,13 @@ function makeTrafficPass() {
   for (const kind of KIND_LIST) {
     const mk = (base) => {
       const g = new THREE.BufferGeometry();
+      g.setIndex(base.index);
       for (const k in base.attributes) g.setAttribute(k, base.attributes[k]);
       const cBuf = new THREE.InstancedInterleavedBuffer(new Float32Array(MAX_CARS * 9), 9).setUsage(THREE.DynamicDrawUsage);
       g.setAttribute('aC0', new THREE.InterleavedBufferAttribute(cBuf, 3, 0));
       g.setAttribute('aC1', new THREE.InterleavedBufferAttribute(cBuf, 3, 3));
       g.setAttribute('aC2', new THREE.InterleavedBufferAttribute(cBuf, 3, 6));
-      return { mesh: makePool(g, multiTintMat, MAX_CARS), cBuf };
+      return { mesh: makePool(g, multiTintMat, MAX_CARS), cBuf, tints: [], recolor: false };
     };
     bodies[kind] = { hi: mk(BODY_BASE_GEOS[kind].hi), lo: mk(BODY_BASE_GEOS[kind].lo), nHi: 0, nLo: 0 };
   }
@@ -292,16 +293,15 @@ for (const kind of KIND_LIST) {
     flash: [fx, -fx].flatMap((x) => [hl, -hl].map((z) => [fw, 0.16, 0.1, x, fy, z + Math.sign(z) * 0.005])),
   };
 }
-const cTmp = new THREE.Color();
+const cTmp = new THREE.Color(), trafficTints = new Map();
 const BRAKE_RGB = [1, 0x2a / 255, 0x1a / 255], BLINK_RGB = [1, 0xb0 / 255, 0];
 let flashOn = false;
 
 function writeYawMat(arr, idx, wx, wz, cs, sn) {
   const o = idx * 16;
-  arr[o] = cs; arr[o + 1] = 0; arr[o + 2] = -sn; arr[o + 3] = 0;
-  arr[o + 4] = 0; arr[o + 5] = 1; arr[o + 6] = 0; arr[o + 7] = 0;
-  arr[o + 8] = sn; arr[o + 9] = 0; arr[o + 10] = cs; arr[o + 11] = 0;
-  arr[o + 12] = wx; arr[o + 13] = 0; arr[o + 14] = wz; arr[o + 15] = 1;
+  // 車身與車窗的實例池預填單位矩陣，只改水平旋轉與位移。
+  arr[o] = cs; arr[o + 2] = -sn; arr[o + 8] = sn; arr[o + 10] = cs;
+  arr[o + 12] = wx; arr[o + 14] = wz;
 }
 function writeLocalBoxMat(arr, idx, wx, wz, cs, sn, sx, sy, sz, lx, ly, lz) {
   const o = idx * 16;
@@ -320,18 +320,15 @@ function flushPool(pool, count, cBuf = null, colored = false) {
   }
 }
 
-const carFrustum = new THREE.Frustum(), carProjMat = new THREE.Matrix4();
 const LOD_D = 45, LOD_D2 = LOD_D * LOD_D;
-export function prepareTrafficForCamera(cam, pass = 1) {
+export function prepareTrafficForCamera(cam, pass, frustum) {
   const cur = trafficPasses[pass];
   hideTrafficPass(trafficPasses[1 - pass]);
   if (app.school || !act.length) {
     hideTrafficPass(cur);
     return;
   }
-  carProjMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
-  carFrustum.setFromProjectionMatrix(carProjMat);
-  const pl = carFrustum.planes;
+  const pl = frustum.planes;
   const p0x = pl[0].normal.x, p0y = pl[0].normal.y, p0z = pl[0].normal.z, p0c = pl[0].constant + 3.2;
   const p1x = pl[1].normal.x, p1y = pl[1].normal.y, p1z = pl[1].normal.z, p1c = pl[1].constant + 3.2;
   const p2x = pl[2].normal.x, p2y = pl[2].normal.y, p2z = pl[2].normal.z, p2c = pl[2].constant + 3.2;
@@ -367,10 +364,11 @@ export function prepareTrafficForCamera(cam, pass = 1) {
     const cs = c.wcs, sn = c.wsn;
     writeYawMat(slot.mesh.instanceMatrix.array, idx, wx, wz, cs, sn);
     writeLocalBoxMat(cur.shade.instanceMatrix.array, nShade++, wx, wz, cs, sn, c.w * 1.45, 1, c.len * 1.22, 0, 0.055, 0);
-    const ca = slot.cBuf.array, c9 = idx * 9;
-    ca[c9] = c.c0r; ca[c9 + 1] = c.c0g; ca[c9 + 2] = c.c0b;
-    ca[c9 + 3] = c.c1r; ca[c9 + 4] = c.c1g; ca[c9 + 5] = c.c1b;
-    ca[c9 + 6] = c.c2r; ca[c9 + 7] = c.c2g; ca[c9 + 8] = c.c2b;
+    if (slot.tints[idx] !== c.tint) {
+      slot.tints[idx] = c.tint;
+      slot.cBuf.array.set(c.tint, idx * 9);
+      slot.recolor = true;
+    }
     if (c.kind === 'car' || c.kind === 'taxi') writeYawMat(sgArr, nSedanGl++, wx, wz, cs, sn);
     else if (c.kind === 'truck') writeYawMat(tgArr, nTruckGl++, wx, wz, cs, sn);
     const mo = MIRROR_OFF[c.kind];
@@ -387,8 +385,9 @@ export function prepareTrafficForCamera(cam, pass = 1) {
   }
   for (let i = 0; i < KIND_LIST.length; i++) {
     const bp = bodies[KIND_LIST[i]];
-    flushPool(bp.hi.mesh, bp.nHi, bp.hi.cBuf);
-    flushPool(bp.lo.mesh, bp.nLo, bp.lo.cBuf);
+    flushPool(bp.hi.mesh, bp.nHi, bp.hi.recolor && bp.hi.cBuf);
+    flushPool(bp.lo.mesh, bp.nLo, bp.lo.recolor && bp.lo.cBuf);
+    bp.hi.recolor = bp.lo.recolor = false;
   }
   flushPool(cur.sedanGlass, nSedanGl);
   flushPool(cur.shade, nShade);
@@ -438,17 +437,23 @@ function makeInstProxy(kind) {
   // 保持與舊 buildMesh 完全相同的 Math.random() 消耗順序，使基準測試場景雜湊一致
   const paint = kind === 'scooter' ? pick(SCOOTER_COLORS) : kind === 'taxi' ? 0xf7c600 : kind === 'truck' ? 0x1e5aa8 : pick(CAR_COLORS);
   const extra = kind === 'scooter' ? Math.floor(rand(0, 4)) : 0;
-  const jacket = JACKET_COLORS[(extra * 3 + paint) % 7], helmet = SCOOTER_COLORS[(extra + paint) % 7];
+  // 車漆與四種騎士搭配決定三個顏色。相同配色共用陣列，各鏡頭依實例槽位判斷是否要重送。
+  const key = paint * 4 + extra;
+  let tint = trafficTints.get(key);
+  if (!tint) {
+    tint = new Float32Array(9);
+    cTmp.set(paint).toArray(tint, 0);
+    cTmp.set(JACKET_COLORS[(extra * 3 + paint) % 7]).toArray(tint, 3);
+    cTmp.set(SCOOTER_COLORS[(extra + paint) % 7]).toArray(tint, 6);
+    trafficTints.set(key, tint);
+  }
   const o = new THREE.Object3D();
   // 代理物件不在場景中，關閉 Euler→Quaternion 回呼避免每次同步朝向白算四元數
   o.rotation._onChange(() => {});
   o.userData.brake = { visible: false };
   o.userData.L = { visible: false };
   o.userData.R = { visible: false };
-  cTmp.set(paint); const c0r = cTmp.r, c0g = cTmp.g, c0b = cTmp.b;
-  cTmp.set(jacket); const c1r = cTmp.r, c1g = cTmp.g, c1b = cTmp.b;
-  cTmp.set(helmet); const c2r = cTmp.r, c2g = cTmp.g, c2b = cTmp.b;
-  return { mesh: o, c0r, c0g, c0b, c1r, c1g, c1b, c2r, c2g, c2b, instanced: true };
+  return { mesh: o, tint, instanced: true };
 }
 
 const tmp = {}, tmpP = { x: 0, z: 0, tx: 0, tz: 0 }, tmpP2 = { x: 0, z: 0, tx: 0, tz: 0 };
@@ -1089,7 +1094,8 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     let cj0 = Math.floor((cz0 - scanR) / gStep) + gPad, cj1 = Math.floor((cz0 + scanR) / gStep) + gPad;
     if (ci0 < 0) ci0 = 0; if (ci1 >= gStr) ci1 = gStr - 1;
     if (cj0 < 0) cj0 = 0; if (cj1 >= gStr) cj1 = gStr - 1;
-    for (let i = ci0; i <= ci1; i++) {
+    // 鄰車只能把目標速度下修到 0。已確定停車時，仍照常做行人、路權與碰撞判定。
+    for (let i = ci0; want > 0 && i <= ci1; i++) {
       const row = i * gStr;
       for (let j = cj0; j <= cj1; j++) {
         const b = gCells[row + j];
@@ -1225,9 +1231,10 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     const turn = c.v > 0 ? (c.phase === 2 ? Math.max(c.v / 1.0, 1.2) : c.v / (c.kind === 'scooter' ? 1.6 : 3.5)) * dt : 0;
     const ox = c.x, oz = c.z, oh = c.h;
     const previous = Math.abs(c.v) > 1e-5 ? copyBody(prevBody, carBody(c)) : null;
-    c.h += clamp(angDiff(Math.atan2(ax - c.x, az - c.z), c.h), -turn, turn);
-    c.x += Math.sin(c.h) * c.v * dt;
-    c.z += Math.cos(c.h) * c.v * dt;
+    if (turn) c.h += clamp(angDiff(Math.atan2(ax - c.x, az - c.z), c.h), -turn, turn);
+    const nextFx = c.v ? Math.sin(c.h) : fx, nextFz = c.v ? Math.cos(c.h) : fz;
+    c.x += nextFx * c.v * dt;
+    c.z += nextFz * c.v * dt;
     let blk = null, reusedWarp = false;
     if (previous) {
       const margin = busPass === null ? 0.05 : 0.015;
@@ -1267,7 +1274,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     const k16 = carGrid16.keyOf(c.x, c.z), k32 = carGrid32.keyOf(c.x, c.z);
     if (k16 !== c._k16) { carGrid16.remove(c, c._k16); c._k16 = carGrid16.add(c, k16); }
     if (k32 !== c._k32) { carGrid32.remove(c, c._k32); c._k32 = carGrid32.add(c, k32); }
-    if (oh !== c.h) { c.fx = Math.sin(c.h); c.fz = Math.cos(c.h); }
+    if (oh !== c.h) { c.fx = nextFx; c.fz = nextFz; }
     if (ox !== c.x || oz !== c.z || oh !== c.h) {
       if (reusedWarp) syncMesh(c, nextBody.x, nextBody.z, lastGapWry, nextBody.fx, nextBody.fz);
       else syncMesh(c);

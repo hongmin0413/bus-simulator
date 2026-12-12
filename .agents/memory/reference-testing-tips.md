@@ -53,7 +53,7 @@
 
 ## 測不到的項目
 - 手指實際的手感、旋轉手機、聲音、手機溫度與流暢度。回報時要明講。
-- Chrome 的鏡面回歸在獨立分頁的關卡選單執行 `(await import('./tests/rendering.js')).run()`。每次先留舊畫面，再把首格和強制重拍比對，要求新舊像素確實有差異。讀像素的時間不可用作 GPU 效能資料。
+- Chrome 的鏡面回歸在獨立分頁的關卡選單執行 `(await import('./tests/rendering.js')).run()`。先驗證索引網格還原後所有頂點屬性與 `drawRange`。換關、改鏡框、重新入 R 檔、改候車人數時，先留舊畫面，再把首格和強制重拍比對，要求新舊像素確實有差異。鏡子比主畫面先畫，若只比重拍就抓不到舊候車名單。讀像素的時間不可用作 GPU 效能資料。
 
 ## 衛星圖疊圖
 - 2026-12-02 簡單做法：以 `俯視圖/satellite-rotated.jpg`（2700×560，已轉好、格線已畫在圖上）當底，用 `LAYOUT.lists` 的 ASPHALT（洋紅半透明）、WHITE、YELLOW 三角形畫上去，遊戲座標到像素：x = 1379 + z×10、y = 379 − (x−20)×10（10 像素＝1 公尺）。不用再套轉角。使用者在貼圖上畫標記時，用圖裡已知的兩條線（例如換檔起終點 45 公尺）量像素比例，比自己估準；標記在衛星圖（沒疊我們的線）上時誤差大，要在疊圖上對照我們的線再確認。
@@ -77,7 +77,7 @@
   - `node tests/phone-emulation.cjs perf [--rates=1,4] [--runs=2]`：每個放慢倍數的每格時間（中位數、P95、P99）、?fps 分段平均、CPU 基準。
   - `node tests/phone-emulation.cjs calibrate <手機基準 ms>`：手機先開 `https://<電腦 IP>:8766/tests/cpu-bench.html` 按「開始」得到基準 ms（`tests/cpu-bench.js`，3 千萬次 `Math.sqrt` 累加、取最快一次）；腳本在電腦跑同一段，二分找出讓電腦基準接近手機（±10%）的放慢倍數，再用該倍數跑一次第 4 關。
   - `node tests/phone-emulation.cjs draws`：主畫面與鏡子每次的繪製次數與來源。`draws`、`perf` 和 `frames` 建立場景時把 Three.js 建物件用的亂數（generateUUID）跟遊戲亂數分開。後兩者在正式計時前切回同一個遊戲亂數產生器，避免取呼叫堆疊干擾計時。
-  - `node tests/phone-emulation.cjs frames --frames=1200`：每次 rAF 推進固定 16.7 ms，暖機 120 格，每 100 格換位置。加 `--rate=4` 可放慢 CPU 並記錄 `benchMs`。先核對 `hash`（建築、車流、行人初態）。`interval` 是 rAF 間隔，`cpu` 含提交指令，`gpu` 為 WebGL 2 非同步計時，三者不能相加。檢查 `glError`、`over50`、逐鏡 `mirrorGapFrames`、`gpu.n`；計時擴充不可用或 `disjoint` 時 GPU 資料為空。實際螢幕呈現時間與手機發熱需另外實測。
+  - `node tests/phone-emulation.cjs frames --frames=1200`：先以 `testFrame(0)` 畫出起點，避免進關到開始計時的差異改變補步格號。每次 rAF 推進固定 16.7 ms，暖機 120 格，每 100 格換位置。加 `--rate=4` 可放慢 CPU 並記錄 `benchMs`。同一支腳本、相同格數先核對 `hash`（建築、車流、行人初態）及 `endHash`（車流、行人、公車位置和得分終態）；若修改了行為，須追查差異首次出現的位置。`interval` 是 rAF 間隔，`cpu` 含提交指令，`gpu` 為 WebGL 2 非同步計時，三者不能相加。檢查 `glError`、`over50`、逐鏡 `mirrorGapFrames`、`gpu.n`；計時擴充不可用或 `disjoint` 時 GPU 資料為空。實際螢幕呈現時間與手機發熱需另外實測。
   - 遇到超過 50 ms 的間隔，先看 `gaps`。`frame` 是間隔後的格號，`callbackDelay` 是上一格 rAF 時戳到回呼開始的時間，`cpu`、`gpu` 也是上一格，`betweenCallbacks` 是上一格量測結束到本格回呼開始的時間。P99 正常仍可能有少數長間隔。
   - 共用選項：`--url=`（預設 http://127.0.0.1:8765/）、`--port=`（預設 9440）、`--chrome=`（或環境變數 CHROME）。
 - 為什麼倍數要校準、不能寫死：每台電腦 CPU 不同；而且放慢是週期性暫停執行緒，倍數與實際變慢的比例不是線性（2026-12-07 實測：倍數 1.5 時基準慢了 7 倍、倍數 4 時慢 5.6 倍），所以用二分逼近。這台電腦不放慢時基準本身就會在 45～94 ms 間跳（筆電省電、背景工作），校準出的倍數只當大概值。

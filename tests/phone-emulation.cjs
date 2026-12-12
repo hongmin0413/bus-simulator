@@ -27,8 +27,10 @@ function beforeLoad(isolate) {
 async function setup() {
   const sim = window.__sim;
   await sim.startLevel(3);   // 第 4 關下班尖峰
+  // 以零耗時畫出起點。若用 performance.now() 接手，進關後幾十微秒的差異就會讓補步出現在不同格。
+  window.testFrame(0);
   window.emu = {
-    time: performance.now(),
+    time: 0,
     state: await import('./js/state.js'),
     spots: sim.cars.filter(c => !c.parked).slice(0, 12).map(c => ({ x: c.x, z: c.z, h: c.h })),   // 開局時行駛中的車
   };
@@ -116,10 +118,15 @@ async function measureFrames(frames) {
     const q = p => +a[Math.ceil(a.length * p) - 1].toFixed(3);
     return { n: a.length, mean: +(a.reduce((s, x) => s + x) / a.length).toFixed(3), median: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1) };
   };
-  const initial = JSON.stringify([BUILDINGS.map(b => [b.x, b.z]), sim.cars.map(c => [c.kind, c.x, c.z, c.h, c.v]), sim.peds.map(p => [p.x, p.z, p.speed])]);
-  let hash = 0, prev = 0, prevStart = 0, prevEnd = 0, disjoint = false, frame;
+  const hashOf = values => {
+    const text = JSON.stringify(values);
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+    return hash;
+  };
+  const hash = hashOf([BUILDINGS.map(b => [b.x, b.z]), sim.cars.map(c => [c.kind, c.x, c.z, c.h, c.v]), sim.peds.map(p => [p.x, p.z, p.speed])]);
+  let prev = 0, prevStart = 0, prevEnd = 0, disjoint = false, frame;
   const gaps = [];
-  for (let i = 0; i < initial.length; i++) hash = (hash * 31 + initial.charCodeAt(i)) | 0;
   // 只取已完成的舊格，不同步等候 GPU。計時器失效時整輪 GPU 數據作廢。
   const collect = () => {
     if (gl.getParameter(timer.GPU_DISJOINT_EXT)) disjoint = true;
@@ -184,8 +191,9 @@ async function measureFrames(frames) {
   if (samples.mainCalls.length !== frames || sim.app.paused) throw Error('遊戲中斷，主畫面未完成指定格數');
   if (disjoint) samples.gpu.length = 0;
   for (const gap of gaps) gap.gpu = samples.gpu[gap.frame - 1];
+  const endHash = hashOf([sim.cars.map(c => [c.kind, c.x, c.z, c.h, c.v, c.phase]), sim.peds.map(p => [p.x, p.z, p.walking]), sim.bus.x, sim.bus.z, sim.game.score]);
   return {
-    hash, fps: +(samples.mainCalls.length * 1000 / samples.interval.reduce((s, x) => s + x)).toFixed(2),
+    hash, endHash, fps: +(samples.mainCalls.length * 1000 / samples.interval.reduce((s, x) => s + x)).toFixed(2),
     over50: gaps.length, gaps, disjoint,
     stats: Object.fromEntries(Object.entries(samples).map(([key, a]) => [key, summary(a)])),
     mirrorGapFrames: [...mirrors.values()].map(a => summary(a.slice(1).map((v, i) => v - a[i]))),
