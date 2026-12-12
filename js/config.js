@@ -25,7 +25,7 @@ function roadType(name, widths, median = 0, extra = {}) {
 // 島太窄讓不出左轉延伸車道，保護左轉路口改用最內側車道專用左轉。island 是分隔島半寬（路緣離中線）
 export const TYPES = { L: roadType('L', [LANE_W, LANE_W, LANE_W], ISLAND + 0.25, { island: ISLAND }), N: roadType('L', [LANE_W, LANE_W, LANE_W], ISLAND_N + 0.25, { island: ISLAND_N, narrow: true }), M: roadType('M', [LANE_W, LANE_W]), S: roadType('S', [LANE_W]) };
 // ───────── 道路中心線的形狀（路網在 js/roadnet.js；放這裡是因為關卡設定 levels.js 也要用，選單載入時不用算整個路網）─────────
-export const riverZ = (x) => 600 - 38 * Math.sin(Math.PI * (x - 300) / 300);   // 河濱路：沿河往北彎出去，最多 38 m
+export const coastZ = (x) => 600 - 38 * Math.sin(Math.PI * (x - 300) / 300);   // 海濱路：沿海往北彎出去，最多 38 m
 export const alleyX = (z) => 215 + 9 * Math.sin(z * Math.PI / 160);             // 老街巷：沒有照棋盤拉直，左右彎曲 ±9 m
 // 斜向大道：從西南角 (228, 600) 偏北約 34 度斜切，穿過市中心圓環 (300, 492) 與中華路口，接近建國路時以半徑 45 m 往右彎成正東，
 // 跟建國路正交（原規劃直接斜交建國路約 34 度，路口會長達百公尺、又跟北環大道路口擠在一起），再以東興路接到東邊路。
@@ -36,12 +36,13 @@ export const ARC0 = { x: ARC_END - ARC_R * DR.x }; ARC0.z = 492 + (ARC0.x - 300)
 export const ARC_C = { x: ARC0.x + DR.x * ARC_R, z: ARC0.z + DR.z * ARC_R };
 export const EAST_Z = ARC_C.z - ARC_R;   // 東興路（斜向大道彎成正東後接到東邊路）
 export const D301 = 228 + 299 / 1.5;   // 斜向大道與中華路（z = 301）的交點
+export const BAY_SHIFT = 0.17;   // 公車停靠位置：外側車道中心再往路緣這麼多（world.js 擺停靠區、markings.js 算停靠區橫線接紅線的位置）
 export const BAY_L = 15;   // 公車停靠區標線長度；world.js 的路面邊線在這一段會斷開
 // ───────── 總站（一般關卡的起點與終點）─────────
 // 在北環大道南側、中山路西邊的街廓挖一個缺口，裡面是七個並排的倒車入庫車位，中間那格是玩家的，
 // 其他車位停著別台公車（沒有路線號碼與站名）。車頭朝北（朝馬路）倒進去停：一開場要開出來，最後一站之後要倒回去。
 export const DEPOT = (() => {
-  // 參考真實總站（新店客運新店站空拍，images/city-bus/總站-新店客運空拍.jpg）：一大片空地，車子整排停好，前面有很大的迴轉空間。
+  // 參考真實總站（新店客運新店站空拍， .agents/memory/images/city/總站-新店客運空拍.jpg）：一大片空地，車子整排停好，前面有很大的迴轉空間。
   // 規格：標準大客車 12.2 × 2.5 公尺（內政部設計車種）；車位每格 4.2 公尺寬、深 13.5 公尺（車長加 1.5）；前面倒車用的空地 22 公尺深（使用者：先右轉切進來、左轉、再倒車入庫，空地要夠深，不用佔住馬路車道）；7 格並排
   const bw = 4.2, n = 7, A = 22, B = 13.5, D = A + B, ROAD_Z = 100, ROAD = TYPES.L;   // 在北環大道（z = 100）南側、中山路（x = 100）西邊的街廓
   const hw = n * bw / 2 + 1.5;                                              // 缺口半寬

@@ -2,8 +2,8 @@
 import { clamp, SIGNAL_PERIOD, ALERT_BEEP_DURATION } from './config.js';
 import { bus, eng, app } from './state.js';
 
-const WARNING_HZ = 1270;
-const TURN_ALERT_HZ = 1280;
+const WARNING_HZ = 1280;
+const TURN_ALERT_HZ = 1300;
 
 let ctx = null, master, mix, cabinLP, cabinGain, dashGain, turnAlertGain, reverseAlertGain, noiseBuf, hornWave, impacts, n = null, beepT = null, purgeT = 40;
 

@@ -49,6 +49,7 @@ const depotProxies = DEPOT_SLOTS.map(() => {
 const slotM = new THREE.Matrix4(), partM = new THREE.Matrix4(), slotQ = new THREE.Quaternion(), slotS = new THREE.Vector3(1, 1, 1), slotP = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
 export function setupDepot(on) {
   if (!on) { depotGroup.visible = false; return; }
+  depotGroup.userData.perfCat = '總站公車';   // 效能診斷分類用
   scene.add(depotGroup);   // resetTraffic 清車輛時會把它從場景拿掉，要放回去
   const mid = (CITY.zr + CITY.zf) / 2;
   DEPOT_SLOTS.forEach((slot, k) => {
@@ -68,6 +69,8 @@ export let rig = rigs.city;   // 目前使用中的那一台
 export function setBusSign(txt) { rigs.city.setSign(txt); }
 export function setBusModel(school) {
   rig = school ? rigs.school : rigs.city;
+  rig.steeringWheel.rotation.z = rig.extWheel.rotation.z = 0;
+  rig.resetDriverGrip();
   rigs.city.mesh.visible = !school;
   rigs.school.mesh.visible = school;
   Object.assign(dims, school ? { wb: SCHOOL_BUS.wb, zr: SCHOOL_BUS.zr, zf: SCHOOL_BUS.zf } : { wb: CITY.wb, zr: CITY.zr, zf: CITY.zf });
@@ -87,7 +90,7 @@ function curbPen(x, z, h) {
   for (const [lx, lz] of SAMPLE) {
     const wx = x + lx * fz + lz * fx, wz = z - lx * fx + lz * fz;
     if (DEPOT.contains(wx, wz, 0.5)) continue;   // 總站前牆靠馬路的區域（長方形，用世界座標判斷）
-    unwarp(wx, wz, tmp);   // 市區外圍：最外側那條路的路緣再出去 3.5 公尺就不能開（城市的邊、河岸）。人行道、樓前空地可以壓上去，撞到樓、樹、柱子由 bodyHit 擋（2026-12-03 使用者：開上人行道一點就卡住）
+    unwarp(wx, wz, tmp);   // 市區外圍：最外側那條路的路緣再出去 3.5 公尺就不能開（城市的邊、海岸）。人行道、樓前空地可以壓上去，撞到樓、樹、柱子由 bodyHit 擋（2026-12-03 使用者：開上人行道一點就卡住）
     pen += Math.max(0, outsideCity(tmp.x, tmp.z) - 3.5);
   }
   return pen;
@@ -382,14 +385,16 @@ export function updateBus(dt) {
 function updateModel(dt, braking) {
   const { frontWheels, steeringWheel, wipers, brakeMat, reverseMat, sigMat } = rig;
   rig.setPax(game.onboard.length);   // 乘客是一個合併的物件，只畫前 n 位
-  rig.animDriver(bus, input, eng.gear, dt, app.knob, app.reach);
+  const wheelAngle = bus.steerFrac * Math.PI * 6;   // 方向盤左右各三圈
+  const wheelSpeed = (wheelAngle - rig.extWheel.rotation.z) / dt;
+  steeringWheel.rotation.z = rig.extWheel.rotation.z = wheelAngle;
+  rig.animDriver(bus, input, eng.gear, dt, app.knob, app.reach, wheelSpeed);
   rig.pedals[0].rotation.x = PEDAL_REST + input.clutch * PEDAL_TRAVEL; rig.pedals[1].rotation.x = PEDAL_REST + input.brake * PEDAL_TRAVEL; rig.pedals[2].rotation.x = PEDAL_REST + input.gas * PEDAL_TRAVEL;   /* 落地式踏板：踩下去往前倒 */
   const doorBefore = bus.doorT;
   bus.doorT = clamp(doorBefore + (bus.doors ? 1 : -1) * dt * 2, 0, 1);
   if (bus.doorT !== doorBefore && (bus.doorT === 0 || bus.doorT === 1)) sfx.doorStop(bus.doors);
   rig.setDoorT(bus.doorT);
   frontWheels.forEach((w) => (w.rotation.y = -Math.max(-0.55, Math.min(0.55, bus.steer))));   // 視覺上的轉角最多約 31 度（輪洞夠大，轉到底也不會卡住），輪子才不會鑽進車身
-  steeringWheel.rotation.z = rig.extWheel.rotation.z = bus.steerFrac * Math.PI * 6;   // 方向盤左右各三圈
   // 雨刷：開著就一直來回擺；關掉後擺完這一趟回到原位才停
   const wiperActive = bus.wiper || bus.wiperT > 0;
   rig.setWiperActive(wiperActive);
@@ -413,7 +418,7 @@ function updateModel(dt, braking) {
   syncBusMesh();
 }
 export function syncBusMesh() {
-  const { mesh: busMesh, ext, cabin, doorRoot } = rig;
+  const { mesh: busMesh, ext, cabin, doorRoot, axles } = rig;
   // 坡道：前後軸所在的地面高度決定車身的高度與仰角
   if (app.school) {
     const yr = groundY(bus.x - OX, bus.z - OZ), yf = groundY(bus.x - OX + Math.sin(bus.h) * dims.wb, bus.z - OZ + Math.cos(bus.h) * dims.wb);
@@ -425,5 +430,8 @@ export function syncBusMesh() {
   busMesh.position.set(bus.x, bus.viewY, bus.z);
   busMesh.rotation.y = bus.h;
   busMesh.rotation.x = -bus.viewPitch - bus.drivePitch + bus.impact * 0.004;
+  // 車身的加減速俯仰、轉彎側傾在懸吊上發生，車軸仍依地面坡度與路緣高度定位。
+  axles.rotation.x = bus.drivePitch - bus.impact * 0.004;
+  axles.rotation.z = bus.roll;
   ext.rotation.z = cabin.rotation.z = doorRoot.rotation.z = -bus.roll - cr;   // 整個車身繞著地面的縱軸傾斜
 }

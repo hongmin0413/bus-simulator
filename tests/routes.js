@@ -41,7 +41,8 @@ export function auditLevel(sim) {
     }
     const dash = spans.reduce((x, y) => x + y, 0);
     const slowExit = li === st.leg && cross === 2 && hl.leftRule === 'ded';
-    const ok = slowExit ? dash >= Math.max(BUS_CHANGE, cross * EXIT_SPEED * 3) : cross <= 1 && dash >= cross * BUS_CHANGE;
+    const maxCross = hl.to.id === 12 ? 2 : 1;   // 醫院站上移一個街廓，跨路口後有兩次換道空間。
+    const ok = slowExit ? dash >= Math.max(BUS_CHANGE, cross * EXIT_SPEED * 3) : cross <= maxCross && dash >= cross * BUS_CHANGE;
     rows.push({ stop: k + 1, name: st.name, left: `n${hl.to.id}（${li - st.leg} 個路口後）`, lanes: H[st.leg].type.n + '→' + hl.type.n, leftLanes: allowed.join(','), cross, dash: +dash.toFixed(0), spans: spans.map((v) => v.toFixed(0)).join('+'), slowExit, ok });
   }
   return rows;

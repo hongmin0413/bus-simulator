@@ -9,3 +9,4 @@ node_modules
 
 # 市區公車（307、低地板）的參考照片（網路照片與使用者提供，版權不屬於本專案，只在本機參考）
 /.agents/memory/images/city-bus/
+/.agents/memory/images/city/

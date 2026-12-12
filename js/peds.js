@@ -85,7 +85,7 @@ function buildStandingPedGeo() {
   out.setAttribute('aTint', new THREE.BufferAttribute(tint, 1));
   return indexGeometry(out);
 }
-const standingPeds = standingCrowd(buildStandingPedGeo(), MAX);
+const standingPeds = standingCrowd(buildStandingPedGeo(), MAX, '行人');
 // 全身模型先用展開的零件組好，走路用的零件才各自建立索引。
 indexGeometry(upperBaseGeo); indexGeometry(legBaseGeo); indexGeometry(armBaseGeo);
 const walkingPeds = [];
@@ -106,11 +106,13 @@ function makePedPass() {
   g.setAttribute('aC1', new THREE.InterleavedBufferAttribute(cBuf, 3, 3));
   g.setAttribute('aC2', new THREE.InterleavedBufferAttribute(cBuf, 3, 6));
   const upper = new THREE.InstancedMesh(g, multiTintMat, MAX);
+  upper.userData.perfCat = '行人';
   upper.frustumCulled = false; upper.count = 0; upper.visible = false;
   upper.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   freezeStatic(upper); scene.add(upper);
   const makeLimb = (base) => {
     const m = new THREE.InstancedMesh(base, limbMat, MAX * 2);
+    m.userData.perfCat = '行人';
     m.frustumCulled = false; m.count = 0; m.visible = false;
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage);
@@ -284,14 +286,19 @@ export function resetPeds(count, rng = 220) {
   for (let tries = 0; tries < n * 8 && peds.length < n; tries++) {
     const arm = pick(ARMS), h = arm.in;   // 斑馬線橫越這條路臂；h 是開進路口的那個半邊
     // 斑馬線中心在路中線上、離路口邊緣 XWALK + 1.5；u 是往路口外的方向，行人沿 (px, pz) 橫越
-    const sc = h.sOut - XWALK - 1.5, C = h.P(sc, 0), u = { x: -C.tx, z: -C.tz }, grp = groups.get(arm) || groups.set(arm, []).get(arm), side = Math.random() < 0.5 ? -1 : 1;
+    // 斑馬線在畫面上跟道路垂直，平面上是斜的（roadnet.js h.xs）：中心照 h.xs(0) 挪，橫越方向 (px, pz) 每走 1 m 橫向也沿道路挪 h.xk
+    const sc = h.sOut - XWALK - 1.5 + h.xs(0), C = h.P(sc, 0), u = { x: -C.tx, z: -C.tz }, grp = groups.get(arm) || groups.set(arm, []).get(arm), side = Math.random() < 0.5 ? -1 : 1;
+    const R1 = h.P(sc, 1), cross = { x: R1.x - C.x + C.tx * h.xk, z: R1.z - C.z + C.tz * h.xk };
     let off = rand(-1.1, 1.1);
     for (let t = 0; t < 6 && grp.some((q) => q.s * side > 0 && Math.abs(q.off - off) < PED_D); t++) off = rand(-1.1, 1.1);   // 站在路邊等的人不要疊在一起
     // half：路緣離路中線多遠（轉角是圓的，路緣在這裡比直線的路邊退後一些，兩側取近的）；edge：等候位置（人行道邊）
-    const ra = curbLat(h, sc - off), rb = curbLat(h.rev, h.len - sc + off), half = Math.min(ra, rb), edge = Math.max(ra, rb) + 0.6;
+    // 斑馬線是斜的：橫向走到 r 的地方沿路也挪了 h.xk * r，路緣要在那裡量（街角那邊路緣退得快，用前一次的結果再量幾次）
+    let ra = curbLat(h, sc - off), rb = curbLat(h.rev, h.len - sc + off);
+    for (let k = 0; k < 3; k++) { ra = curbLat(h, sc + h.xk * ra - off); rb = curbLat(h.rev, h.len - (sc - h.xk * rb) + off); }
+    const half = Math.min(ra, rb), edge = Math.max(ra, rb) + 0.6;
     const p = {
       arm, node: arm.node.id, half, edge,
-      cx: C.x, cz: C.z, px: -u.z, pz: u.x, ux: u.x, uz: u.z, off, offT: off, grp,
+      cx: C.x, cz: C.z, px: cross.x, pz: cross.z, ux: u.x, uz: u.z, off, offT: off, grp,
       s: side * edge, dir: -side, walking: false, yieldedTo: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
       wx: 0, wy: 0, wz: 0, ry: 0, cs: 1, sn: 0, sw: 0,
     };

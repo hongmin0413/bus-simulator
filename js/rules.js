@@ -52,9 +52,13 @@ export function resetRules() {
   sigT.L = sigT.R = -99;
 }
 
+// 該打 need 那一側的燈、從 since 到現在卻沒打時的扣分名稱：這段時間另一側的燈亮過，就是打錯方向（例如進站打右燈、出站時右燈沒關就起步），
+// 跟完全沒打分開記，扣分一樣（2026-12-09 使用者）
+const missName = (what, need, since) => sigT[need === 'L' ? 'R' : 'L'] >= since
+  ? `${what}方向燈打錯（亮${need === 'L' ? '右' : '左'}燈）` : `${what}未打方向燈`;
 // 進站：在停靠區開門時呼叫。靠邊停車前要打右燈（開門前 8 秒內打過就算）
 export function checkArrive() {
-  if (app.time - sigT.R > 8) addPoints(-20, '進站未打方向燈');
+  if (app.time - sigT.R > 8) addPoints(-20, missName('進站', 'R', app.time - 8));
 }
 // 出站：在站牌乘客上下車完時呼叫（不是關門時：門開著也能起步）。之後車子一起步就檢查有沒有打左燈
 export function startDepart() { departT = app.time; }
@@ -72,7 +76,8 @@ export function checkDoors() {
 const nose = [{ x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }];
 const q = { s: 0, lat: 0, d2: 0, k: 0 }, atTmp = { half: null, s: 0, lat: 0 }, pTmp = { x: 0, z: 0, tx: 0, tz: 0 }, lotTmp = { x: 0, z: 0 };
 // 點 p 在半邊 h 上：e = 離路口邊緣還有多遠（進了路口是負的）、lat = 離中線往右多遠
-const edgeOf = (h, p, out) => { h.project(p.x, p.z, -1, q); out.e = h.sOut - q.s; out.lat = q.lat; return out; };
+// 標線在道路平面上是斜的，照車頭各點的橫向位置量距離。
+const edgeOf = (h, p, out) => { h.project(p.x, p.z, -1, q); out.e = h.sOut + h.xs(q.lat, q.s) - q.s; out.lat = q.lat; return out; };
 const eTmp0 = { e: 0, lat: 0 }, eTmp1 = { e: 0, lat: 0 }, eTmp2 = { e: 0, lat: 0 };
 // 只有左轉延伸車道或保護左轉路口的最內側專用道看左轉箭頭。
 const leftLane = (h, lat) => h.ext ? lat > h.ext.lo && lat < h.type.bounds[0] : h.leftRule === 'ded' && lat >= 0 && lat < h.type.bounds[1];
@@ -115,8 +120,9 @@ function checkLwait(dt) {
   lwaitPos(w, nose[1].x, nose[1].z, lwp);
   if (Math.abs(lwp.lat) > 6 || lwp.t > w.len + 15 || lwp.t < -20) { lw = null; return; }
   const arrowRed = lightFor(lw.h, true) === 'r';
-  if (lwp.t > w.len + 0.2 && arrowRed && !lw.ran) { addPoints(-100, '闖紅燈'); lw.ran = true; }
-  if (!arrowRed && lwp.t > w.len) { lw = null; return; }   // 左轉箭頭亮了、已經開出前端：正常左轉
+  const front = w.front(lwp.lat);   // 前端停止線在畫面上跟待轉區方向垂直，平面上是斜的
+  if (lwp.t > front + 0.2 && arrowRed && !lw.ran) { addPoints(-100, '闖紅燈'); lw.ran = true; }
+  if (!arrowRed && lwp.t > front) { lw = null; return; }   // 左轉箭頭亮了、已經開出前端：正常左轉
   lw.st = bus.v < 0.3 ? (lw.st || 0) + dt : 0;
   if (lw.st > 1.5 && !lw.tail) {   // 在區裡停下來等了：車尾不能還在斑馬線上（擋行人）
     unwarp(bus.x + Math.sin(bus.h) * dims.zr, bus.z + Math.cos(bus.h) * dims.zr, tailP);
@@ -182,7 +188,7 @@ export function updateRules(dt) {
   laneCool -= dt;
   // 出站起步：車子動起來的時候，從乘客上下車完前 3 秒到現在都沒打過左燈就扣分
   if (departT !== null && bus.v > 1) {
-    if (sigT.L < departT - 3) addPoints(-20, '出站未打方向燈');
+    if (sigT.L < departT - 3) addPoints(-20, missName('出站', 'L', departT - 3));
     departT = null;
   }
 
@@ -265,7 +271,7 @@ export function updateRules(dt) {
       const turn = turnOf(zone.h, at.half);
       if (redPending?.h === zone.h && (turn === 'L' ? redPending.arrow : redPending.circle)) addPoints(-100, '闖紅燈');
       if (zone.h.leftRule !== 'shr' && zone.lane !== null && zone.lane !== undefined && !laneAllows(zone.h, zone.lane, turn)) addPoints(-40, '未依車道指定方向行駛');
-      if (turn !== 'S' && bus.v > 0.5 && sigT[turn] < zone.t - 4) addPoints(-30, (turn === 'L' ? '左轉' : '右轉') + '未打方向燈');
+      if (turn !== 'S' && bus.v > 0.5 && sigT[turn] < zone.t - 4) addPoints(-30, missName(turn === 'L' ? '左轉' : '右轉', turn, zone.t - 4));
     }
     zone = null; lastLane = null; redPending = null;
   }
@@ -288,7 +294,7 @@ export function updateRules(dt) {
   }
   if (lane !== null && now !== lane && now > -2 && lane > -2 && laneCool <= 0) {
     const side = now < lane ? 'L' : 'R';
-    if (t - sigT[side] > 3) { addPoints(-20, '變換車道未打方向燈'); laneCool = 3; }
+    if (t - sigT[side] > 3) { addPoints(-20, missName('變換車道', side, t - 3)); laneCool = 3; }
   }
   lane = now; lastLane = now;
 
