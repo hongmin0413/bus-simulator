@@ -7,8 +7,8 @@ import { placeBusAt } from '../js/state.js';
 import { HALVES, turnOf, laneCenter, junctionPath } from '../js/roadnet.js';
 import { scene } from '../js/world.js';
 import { dims } from '../js/config.js';
+import { tick } from './helpers.js';
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
 // 兩個有向矩形（中心、航向、半長、半寬）的最近距離：取各自邊上取樣點對另一個矩形的距離（重疊回傳負值）
 function boxGap(a, b) {
   const local = (r, x, z) => { const dx = x - r.x, dz = z - r.z, fx = Math.sin(r.h), fz = Math.cos(r.h); return [dx * fx + dz * fz, dx * fz - dz * fx]; };
@@ -24,7 +24,7 @@ export async function run(h, hin, carFromEdge = null) {
   resetTraffic({ cars: 0, scooters: 0, parked: 0, range: 1000 }); resetPeds(0);
   const lane = 0, off = laneCenter(h, lane), len = 4.3, front = carFromEdge === null ? h.stopS(false) - 0.6 : h.sOut - carFromEdge, s0 = front - len / 2, P = h.P(s0, off);
   const car = { id: 91000, kind: 'car', w: 1.9, len, acc: 2.5, pref: 'mid', lane, still: 0, react: 0, lcT: 0, x: P.x, z: P.z, h: Math.atan2(P.tx, P.tz), v: 0, vmax: 12, hf: h, s: s0, lat: off, off, mesh: buildMesh('car') };
-  Object.assign(car, { ts: s0, tx: P.x, tz: P.z, phase: 0, path: null, next: null, turn: null, wantLane: lane, changeAt: 40, yieldT: 0, active: true, pk: -1, hold: true, parked: true });
+  Object.assign(car, { ts: s0, tx: P.x, tz: P.z, phase: 0, path: null, next: null, turn: null, wantLane: lane, changeAt: 40, active: true, pk: -1, hold: true, parked: true });
   scene.add(car.mesh); addTrafficCar(car); act.push(car);
   // 公車路線：進口車道（右轉用最外側、左轉用最內側）直線 → 路口轉向線 → 小路對向車道（h.rev）
   const out = h.rev, turn = turnOf(hin, out), il = turn === 'R' ? hin.type.n - 1 : 0, pts = [];

@@ -5,15 +5,15 @@
 // boxRun(秒數, 種子, 每步幾格)：機車待轉區。尖峰關卡固定種子跑一段時間，每 0.5 秒看所有在待轉區的機車：停好後要面向第二段方向、在格位上、同一格不能兩台；
 //   騎進去的路上不可重疊別台機車；記錄每個待轉區同時最多幾台、滿區時有沒有在停止線前等、擦撞次數
 // boxForced(台數, 半邊 id, 每步幾格)：同一個待轉區硬塞好幾台機車
-import { resetTraffic, addTrafficCar, act, buildMesh, STATS } from '../js/traffic.js';
+import { resetTraffic, addTrafficCar, act, buildMesh, stopTargets, STATS } from '../js/traffic.js';
 import { resetPeds } from '../js/peds.js';
 import { placeBusAt } from '../js/state.js';
 import { HALVES, laneCenter, junctionPath, lwaitPos } from '../js/roadnet.js';
 import { scene, lightFor } from '../js/world.js';
 import { dims, angDiff } from '../js/config.js';
 import { resetBusContacts } from '../js/bus.js';
+import { tick, seeded } from './helpers.js';
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
 const H = () => HALVES.find((h) => h.lwait);
 // 把時間調到這個進口直行綠燈剛亮
 function toGreen(sim, h, lead = 0) {
@@ -41,7 +41,7 @@ export async function lwaitDrive(mode, { fill = 0 } = {}) {
     for (let i = 0; i + 1 < P.length; i++) { const L = Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]); if (acc + L >= tFront) { const f = (tFront - acc) / L; at = [P[i][0] + (P[i + 1][0] - P[i][0]) * f, P[i][1] + (P[i + 1][1] - P[i][1]) * f]; dir = [(P[i + 1][0] - P[i][0]) / L, (P[i + 1][1] - P[i][1]) / L]; break; } acc += L; }
     const path = junctionPath(h, laneCenter(h, h.ext ? -1 : 0), h.sOut, w.exit, laneCenter(w.exit, 0), w.exit.sIn + 3).filter((p) => lwaitPos(w, p[0], p[1], q).t > tFront);
     const c = { id: 92000 + k, kind: 'car', w: 1.9, len: 4.3, acc: 2.2, pref: 'mid', still: 0, react: 0, lcT: 0, x: at[0], z: at[1], h: Math.atan2(dir[0], dir[1]), v: 0, vmax: 12, mesh: buildMesh('car') };
-    Object.assign(c, { phase: 1, node: h.to, hin: h, hf: w.exit, path, pi: 0, tx: path.at(-1)[0], tz: path.at(-1)[1], lane: 0, off: laneCenter(w.exit, 0), turn: null, sig: 'L', lwH: h, lwHold: true, lwT: 0, active: true, pk: -1, parked: false });
+    Object.assign(c, { phase: 1, node: h.to, hin: h, hf: w.exit, path, pi: 0, tx: path.at(-1)[0], tz: path.at(-1)[1], lane: 0, off: laneCenter(w.exit, 0), turn: null, sig: 'L', lwH: h, lwHold: true, active: true, pk: -1, parked: false });
     scene.add(c.mesh); addTrafficCar(c); act.push(c);
   }
   const pts = route(h);
@@ -84,10 +84,10 @@ export async function lwaitNpc(n = 6, frames = 1, hook = null) {   // hook(list)
   const far = h.P(h.sOut - 120, 0); placeBusAt(far.x - 40, far.z - 40, 0); resetBusContacts();
   const lane = h.ext ? -1 : 0, off = laneCenter(h, lane), ex = w.exit, list = [];
   for (let k = 0; k < n; k++) {
-    const s0 = h.stopS(false) - 3 - k * 7, P = h.P(s0, off);
+    const s0 = h.stopS(false, lane) - 3 - k * 7, P = h.P(s0, off);
     const c = { id: 93000 + k, kind: 'car', w: 1.9, len: 4.3, acc: 2.2, pref: 'mid', lane, still: 0, react: 0, lcT: 0, x: P.x, z: P.z, h: Math.atan2(P.tx, P.tz), v: 0, vmax: 12, hf: h, s: s0, lat: off, off, mesh: buildMesh('car') };
-    c.ts = h.stopS(false) - 0.6 - c.len / 2; const T = h.P(c.ts, off);
-    Object.assign(c, { tx: T.x, tz: T.z, phase: 0, path: null, next: ex, turn: 'L', twoStage: false, wantLane: lane, changeAt: 40, yieldT: 0, active: true, pk: -1 });
+    stopTargets(c);
+    Object.assign(c, { phase: 0, path: null, next: ex, turn: 'L', twoStage: false, wantLane: lane, changeAt: 40, active: true, pk: -1 });
     scene.add(c.mesh); addTrafficCar(c); act.push(c); list.push(c);
   }
   toGreen(sim, h, -3);
@@ -129,14 +129,14 @@ export async function lwaitAll() {
 
 export async function boxRun(seconds = 240, seed = 11, frames = 1) {
   const sim = window.__sim, orig = Math.random;
-  let s = seed; Math.random = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
+  Math.random = seeded(seed);
   try {
     await sim.startLevel(3);
     Object.assign(sim.bus, { v: 0, hand: true });
     const st0 = { ...STATS }, res = { arrivals: 0, maxHeadErr: 0, offSlot: 0, dupSlot: 0, overlap2: 0, maxInBox: 0, fullWaits: 0, released: 0, stuck: 0 };
     const seen = new Map(), waitAt = new Map();
     for (let i = 0; i < seconds * 60 / frames; i++) {
-      for (let k = 0; k < frames; k++) sim.step(1);   // frames > 1：模擬低 FPS（每格推進好幾步才檢查一次）
+      if (frames > 1) sim.advanceFrame(frames / 60); else sim.step(1);   // 低 FPS 也要走正式的遠距批次
       if (i % Math.max(1, Math.round(30 / frames))) continue;
       const boxes = new Map();
       for (const c of act) {
@@ -159,7 +159,7 @@ export async function boxRun(seconds = 240, seed = 11, frames = 1) {
       }
       // 騎進格位（phase 2）的機車與停好的機車車身中心距離
       for (const c of act) if (c.kind === 'scooter' && c.phase === 2) for (const o of act) if (o !== c && o.kind === 'scooter' && o.phase === 3 && o.node === c.node && Math.hypot(o.x - c.x, o.z - c.z) < 0.6) res.overlap2++;
-      if (i % 1200 === 0) await new Promise((r) => setTimeout(r, 0));
+      if (i % 1200 === 0) await tick();
     }
     const d = (k) => STATS[k] - (st0[k] || 0);
     return { ...res, maxHeadErrDeg: +(res.maxHeadErr * 180 / Math.PI).toFixed(1), crashes: d('crashes'), removed: d('removed') };
@@ -177,10 +177,10 @@ export async function boxForced(n = 6, halfId = null, frames = 1, hook = null) {
   placeBusAt(B.x, B.z, Math.atan2(B.tx, B.tz)); Object.assign(sim.bus, { v: 0, hand: true });
   const list = [];
   for (let k = 0; k < n; k++) {
-    const off = laneCenter(h, lane) + 0.9, s0 = h.stopS(true) - 2 - k * 3.2, P = h.P(s0, off);
+    const off = laneCenter(h, lane) + 0.9, s0 = h.stopS(true, lane) - 2 - k * 3.2, P = h.P(s0, off);
     const c = { id: 90000 + k, kind: 'scooter', w: 0.7, len: 1.9, acc: 3.6, pref: 'edge', lane, still: 0, react: 0, lcT: 0, x: P.x, z: P.z, h: Math.atan2(P.tx, P.tz), v: 0, vmax: 10, hf: h, s: s0, lat: off, off, mesh: buildMesh('scooter') };
-    c.ts = Math.max(s0, h.stopS(true) - 0.6 - c.len / 2); const T = h.P(c.ts, off);
-    Object.assign(c, { tx: T.x, tz: T.z, phase: 0, path: null, next: ex.half, turn: 'L', twoStage: true, wantLane: lane, changeAt: 40, yieldT: 0, active: true, pk: -1 });
+    stopTargets(c);
+    Object.assign(c, { phase: 0, path: null, next: ex.half, turn: 'L', twoStage: true, wantLane: lane, changeAt: 40, active: true, pk: -1 });
     scene.add(c.mesh); addTrafficCar(c); act.push(c); list.push(c);
   }
   const st0 = { ...STATS }, log = new Map(), waited = new Set();
@@ -189,17 +189,20 @@ export async function boxForced(n = 6, halfId = null, frames = 1, hook = null) {
     if (frames > 1) sim.advanceFrame(frames / 60); else sim.step(1);   // frames > 1：低 FPS，一格推進好幾步（離公車遠的車一次走一大步，跟實際遊戲迴圈一樣）
     for (const c of list) {
       if (c.phase === 3 && !log.has(c)) log.set(c, { col: c.slot?.col, row: c.slot?.row, t: sim.app.time });
-      if (c.phase === 0 && c.hold && c.s > h.stopS(true) - 4) waited.add(c);
+      if (c.phase === 0 && c.hold && c.s > h.stopS(true, lane) - 4) waited.add(c);
       const L = log.get(c); if (L && !L.out && c.phase === 3 && sim.app.time - L.t > 3) L.err = Math.max(L.err || 0, Math.abs(angDiff(Math.atan2(c.hf.turnBox.u.x, c.hf.turnBox.u.z), c.h)) * 180 / Math.PI);
       if (L && c.phase !== 3 && !L.out) L.out = sim.app.time;
+      if (L?.out && c.phase === 0 && c.hf === ex.half) L.cleared = true;
+      if (!L?.cleared && !sim.cars.includes(c)) throw Error(`機車 ${c.id} 待轉或匯入時互卡被清除`);
     }
     if (hook) { const w = hook(list, h.turnBox); if (w) await w; }
-    if (list.every((c) => log.get(c)?.out)) break;
-    if (t % 600 === 0) await new Promise((r) => setTimeout(r, 0));
+    if (list.every((c) => log.get(c)?.cleared)) break;
+    if (t % 600 === 0) await tick();
   }
+  if (list.some((c) => !log.get(c)?.cleared) || h.turnBox.slots.some((s) => s.occ)) throw Error('機車未完成待轉或未釋放格位');
   const d = (k) => STATS[k] - (st0[k] || 0);
   return { half: h.id, node: h.to.id, slots: h.turnBox.slots.length, seconds: +(t * frames / 60).toFixed(1), order: list.map((c) => log.get(c) ? `${log.get(c).row}-${log.get(c).col} 誤差${(log.get(c).err ?? 0).toFixed(1)}° 停${log.get(c).out ? (log.get(c).out - log.get(c).t).toFixed(1) : '-'}s` : '沒進格位'), waitedFull: waited.size, crashes: d('crashes'), removed: d('removed') };
 }
 export async function all() {
-  return { lwait: await lwaitAll(), box: await boxRun(240, 11), boxLowFps: await boxRun(240, 11, 6), forced: await boxForced(8) };
+  return { lwait: await lwaitAll(), box: await boxRun(240, 11), boxLowFps: await boxRun(240, 11, 6), forced: await boxForced(8), forcedLowFps: await boxForced(8, null, 6) };
 }

@@ -68,9 +68,13 @@ const frustum = new THREE.Frustum(), projectionView = new THREE.Matrix4();
 function prepareCamera(cam, pass) {
   cam.updateMatrixWorld();   // Camera 同步更新 matrixWorldInverse
   frustum.setFromProjectionMatrix(projectionView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+  let t = perf?.measuring ? performance.now() : 0;
   preparePedsForCamera(cam, pass, frustum);
+  if (perf?.measuring) t = perf.mark('pedestrianVisuals', t);
   prepareTrafficForCamera(cam, pass, frustum);
+  if (perf?.measuring) t = perf.mark('vehicleVisuals', t);
   prepareCityForCamera(frustum, pass);
+  if (perf?.measuring) perf.mark('cityVisuals', t);
 }
 // 直接輸出已含 sRGB 的後照鏡貼圖（不重複做線性→sRGB 轉換）
 function mirrorCopyMat(tex, side = THREE.FrontSide, depthTest = true) {
@@ -194,7 +198,9 @@ function monitorMode() {
 export const renderTime = { mirrors: 0, main: 0 };
 export function render(dt) {
   if (app.camMode !== lastCam) invalidateMirrors();
+  let detailStart = perf?.measuring ? performance.now() : 0;
   rig.mesh.updateMatrixWorld(true);
+  if (perf?.measuring) detailStart = perf.mark('worldMatrix', detailStart);
   updateCamera(dt);
   // 每格輪流拍一面，主畫面 60 Hz 時左右各 24 Hz，圓鏡 12 Hz。
   const mode = monitorMode();
@@ -204,6 +210,7 @@ export function render(dt) {
     if (mode) { mon.cam.fov = MONITOR[mode].fov; mon.cam.updateProjectionMatrix(); mon.dirty = true; }
     layout();   // 畫面出現或消失後，貼圖的位置要重算
   }
+  if (perf?.measuring) perf.mark('cameraLayout', detailStart);
   let t0 = performance.now();
   if (app.running) {
     rig.ext.visible = true; rig.cabin.visible = false;

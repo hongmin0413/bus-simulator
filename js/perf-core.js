@@ -58,6 +58,7 @@ class Perf {
     const t = performance.now();
     this.gpu.poll(t, (tag, ms) => this.result(tag, ms), (tag, why) => this.drop(tag, why));
     const f = this.f;
+    this.measuring = this.categoriesOn;
     this.frameId++;
     f.now = now; f.cpu = f.sim = f.mirrors = f.main = f.draws = f.tris = f.droppedMs = f.backlogMs = 0;
     for (const p of f.passes) p.cpu = p.draws = p.tris = p.rendered = 0;
@@ -97,6 +98,7 @@ class Perf {
   // work：整格 JS 工作（含提交繪製），sim：模擬，mirrors／main：view.js 的 renderTime
   frameEnd(work, sim, mirrors, main) {
     const t = performance.now(), f = this.f;
+    this.measuring = false;
     if (this.catFrame) this.hookCategories(false);
     f.cpu = work; f.sim = sim; f.mirrors = mirrors; f.main = main;
     for (const p of f.passes) { f.draws += p.draws; f.tris += p.tris; }
@@ -116,6 +118,11 @@ class Perf {
     this.selfMs += performance.now() - t;
   }
   simDropped(ms) { this.f.droppedMs += ms; }
+  mark(name, start) {
+    const end = performance.now();
+    this.sec.parts[name] = (this.sec.parts[name] ?? 0) + end - start;
+    return end;
+  }
   backlog(ms) { this.f.backlogMs = ms; }
   loadBegin() { this.loadStart = performance.now(); }
   loadEnd(level) {
@@ -144,6 +151,7 @@ class Perf {
   resetSecond(t) {
     const z = () => Object.fromEntries(PASS_IDS.map((id) => [id, 0]));
     this.sec = { start: t, frames: 0, work: 0, workMax: 0, sim: 0, mirrors: 0, main: 0, draws: 0, tris: 0, simDt: 0,
+      parts: {}, steps: 0, farBatches: 0,
       renders: z(), passCpu: z(), passDraws: z(), gpu: z(), gpuN: z(), gpuTotal: 0, gpuTotalN: 0, gpuDrops: {} };
     this.selfMs = 0;
   }
@@ -166,6 +174,8 @@ class Perf {
       gpu: S.gpuTotalN ? r2(S.gpuTotal / S.gpuTotalN) : null, gpuN: S.gpuTotalN, gpuPass, gpuDrops: S.gpuDrops,
       draws: Math.round(S.draws / n), tris: Math.round(S.tris / n), drawsPerSec: Math.round(S.draws / sec), trisPerSec: Math.round(S.tris / sec),
       renders: { ...S.renders }, hz, simRate: r2(S.simDt / sec),
+      cpuPartsMsPerFrame: Object.fromEntries(Object.entries(S.parts).map(([key, value]) => [key, r2(value / n)])),
+      steps: S.steps, farBatches: S.farBatches, simMsPerSecond: r2(S.sim / sec), simMsPerStep: S.steps ? r2(S.sim / S.steps) : null,
       ...resNow, selfMs: r2(this.selfMs / n),
     };
     if (this.loadCounts) Object.assign(this.last, this.loadCounts());
@@ -293,7 +303,7 @@ class Perf {
       meta: this.meta(), summary: this.rec.summary(), seconds: this.rec.seconds, loads: this.loads,
       resources: { start: this.res.start, current: this.res.cur, max: this.res.max, note: 'renderer.info 的計數與趨勢，不等於 VRAM' },
       heap: performance.memory ? 'Chrome performance.memory（量化、非精確）' : 'N/A（瀏覽器不提供）',
-      gc: 'N/A（網頁沒有可靠的 GC API；用 tests/frame-benchmark.cjs 的 Chrome 追蹤量 GC）',
+      gc: 'N/A（網頁沒有可靠的 GC API；用 node tests/perf-diagnostics.cjs cpu 的 Chrome 追蹤量 GC）',
       categories: this.cat.frames ? this.categoryTable() : null,
       memoryEstimate: this.estimateMemory(),   // 匯出時一定重算一次（只掃一遍場景，不影響平常每格）
     };

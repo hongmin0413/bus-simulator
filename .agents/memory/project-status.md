@@ -13,6 +13,7 @@
 - 2026-12-12：同步含 PR #24 的 `upstream/issue-11-city-roads-no-performance`（`af65938`）後，開分支 `feat/taiwan-streetscape`。第一、二階段（`677c18c`）與等畫質效能優化（`6abdaef`）已推至 `origin`，PR #25 已合併至上述 upstream 分支（`23208d6`，與 `6abdaef` 檔案樹相同）。先驗手機是否流暢，再做第三階段（公車外觀與駕駛艙、車流與人物）和第四階段（HUD、導航、駕訓班局部小地圖、選單與結算）。
 - 2026-12-12：從 `23208d6` 開 `fix/left-turn-only` 修正 16 個進口的雙左轉（[前後對照](../../images/issue-11-compare/left-turn.jpg)，詳見 `reference-city-roads.md`）。本機圖集 `images/issue-11-compare/index.html` 比較上游 `20ed777` 與街景版，留在本機。
 - 2026-12-12：`sync/issue-11-city-roads` 接續單左轉 #26，整合 `20ed777` 的道路、號誌、站位、HUD、車型、駕駛操作與診斷工具，已推至 `origin` 並向 `upstream/issue-11-city-roads-no-performance` 送審。本機的靜態網格、實例池、逐鏡裁切、`?fps` 和 `frames` 繼續使用，`?performance` 詳見 [使用說明](../../tests/performance.md)。
+- 2026-12-12：#27 完整包含 #26 的單左轉修正，已關閉 #26。`sync/issue-22-performance-review` 接在 #27 的 `ca59191`，整合 `60a9803` 的車流、站位、CPU 分項及測試工具，已提交並推送至 `origin`，向同一上游分支送審。先合併 #27 再合併第二層；兩支 PR 互連，第二層用 `ca59191` 起算增量。實機驗收待辦見 `reference-traffic-performance.md`。
 - 之後較大批次的修改先開新分支；commit、push 的規矩見 feedback-user-preferences.md（commit 要等使用者說「commit」）。
 
 ## 已完成（一般關卡與共用）

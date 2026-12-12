@@ -414,6 +414,13 @@ export function arrowOn(cls, g, time) {
   const t = tOf(cls, g, time);
   return t >= P_ARROW && t < P_ARROW_END;
 }
+// 目前通行時窗到下一個衝突時相的秒數。直行可用黃燈清尾，箭頭可用末段全紅清尾；不變更顯示燈色。
+export function clearanceWindow(cls, group, time, arrow = false) {
+  const t = tOf(cls, group, time), phases = PROTECTED_PHASES[cls];
+  if (arrow) return phases?.[group] === P_LEFT && t >= P_ARROW && t < P_ARROW_END ? P_LEFT - t : 0;
+  const end = phases ? (phases[group] === P_LEFT ? P_ARROW : P_THROUGH) : cls === 't' ? T_GREEN + YELLOW : GREEN + YELLOW;
+  return Math.max(0, end - t);
+}
 // 紅燈還剩幾秒（不是紅燈回傳 0）
 // 到站時限裡給這個路口的等燈時間：紅燈長度的一半（從 hin 開進、往 hout 出去；保護左轉路口左轉要等左轉箭頭）
 export function signalAllowance(hin, hout) {
@@ -1227,7 +1234,8 @@ const LW_START = XWALK - 0.2, LW_MIN = 14;
 for (const h of HALVES) {
   h.lwait = null;
   const n = h.to, ex = h.exits.find((x) => x.turn === 'L');
-  if (!n.signal || !protectedLeft(h) || n.rb || !ex || turnAngle(h, ex.half) >= -1.05) continue;
+  // 既有汽車待轉區在斜向大道 25→41；變更車道用途不能自動增設待轉區。
+  if (h.from.id !== 25 || n.id !== 41 || !n.signal || !protectedLeft(h) || n.rb || !ex || turnAngle(h, ex.half) >= -1.05) continue;
   const lane = h.ext ? -1 : 0, off = laneCenter(h, lane), inL = lane === -1 ? h.ext.lo : h.type.bounds[0], inR = lane === -1 ? h.type.bounds[0] : h.type.bounds[1];
   const path = junctionPath(h, off, h.sOut, ex.half, laneCenter(ex.half, 0), ex.half.sIn, 1);
   const opp = h.armIn.opp?.in, oex = opp?.exits.find((x) => x.turn === 'L');

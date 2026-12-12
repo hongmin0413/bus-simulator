@@ -1,11 +1,8 @@
 // 在獨立遊戲分頁執行 (await import('./tests/traffic.js')).all() 跑全部回歸，或單獨呼叫 contacts()、benchmark() 等。
-import { resetTraffic, resetPedIndex, updateCars } from '../js/traffic.js';
+import { resetTraffic, resetPedIndex, updateCars, addTrafficCar, stopTargets, buildMesh, STATS } from '../js/traffic.js';
 import { resetPeds } from '../js/peds.js';
 import { placeBusAt } from '../js/state.js';
-
-function seeded(seed) {
-  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-}
+import { seeded } from './helpers.js';
 
 const patterns = [[4], [3], [2], [1], [1, 3, 2]];
 
@@ -112,7 +109,7 @@ export async function crossings() {
 
 export async function respawns() {
   const sim = window.__sim, random = Math.random;
-  const { STATS, carsNear } = await import('../js/traffic.js');
+  const { carsNear } = await import('../js/traffic.js');
   await sim.startLevel(3);
   try {
     resetPeds(0);
@@ -171,7 +168,7 @@ export async function indexes() {
 // 第 4 關（啟用範圍 120 m）清掉公車附近的車，補回的車要生在範圍外、不可見
 export async function hiddenRespawns() {
   const sim = window.__sim, random = Math.random;
-  const { STATS, act } = await import('../js/traffic.js');
+  const { act } = await import('../js/traffic.js');
   try {
     Math.random = seeded(1614);
     await sim.startLevel(3);
@@ -318,7 +315,33 @@ export async function junctionJams(frames = 1600, seed = 77) {
   } finally { Math.random = random; }
 }
 
+// 北環大道西行直行：綠燈尾段來不及清空、下一輪公車堵在出口，兩者都不能進路口。
+export async function clearance() {
+  const sim = window.__sim;
+  await sim.startLevel(3);
+  resetPeds(0);
+  resetTraffic({ range: 1000 });
+  const hf = sim.net.HALVES[85], next = hf.exits.find((e) => e.turn === 'S').half;
+  const lane = 1, off = hf.type.lanes[lane], s = hf.stopS(false, lane) - 3, p = hf.P(s, off);
+  const c = { id: 95000, kind: 'car', w: 1.9, len: 4.3, acc: 2.2, v: 0, vmax: 12, still: 0, react: 0,
+    x: p.x, z: p.z, h: Math.atan2(p.tx, p.tz), hf, s, off, lane, wantLane: lane, phase: 0, next, turn: null, mesh: buildMesh('car') };
+  stopTargets(c);
+  addTrafficCar(c);
+  sim.app.time = 17;
+  sim.step(12);
+  if (c.phase !== 0 || !c.windowHold || STATS.windowHolds !== 1) throw Error('綠燈末段未停等或重複計數');
+  const exit = next.P(next.sIn + 5, next.type.lanes[lane]);
+  placeBusAt(exit.x, exit.z, Math.atan2(exit.tx, exit.tz));
+  sim.app.time = 64;
+  sim.step(30);
+  if (c.phase !== 0 || c.windowHold || !c.sigHold) throw Error('出口被公車擋住仍進路口');
+  placeBusAt(p.x - 30 * p.tx, p.z - 30 * p.tz, c.h);
+  sim.step(60);
+  if (c.phase !== 1 || c.hf !== next || c.lane !== lane) throw Error('出口清空後未依原車道通過');
+  return { windowHolds: STATS.windowHolds, released: true };
+}
+
 export async function all() {
   return { contacts: (await contacts()).length, crossings: (await crossings()).length,
-    respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers(), noScooterLanes: await noScooterLanes(), junctionJams: await junctionJams() };
+    respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers(), noScooterLanes: await noScooterLanes(), junctionJams: await junctionJams(), clearance: await clearance() };
 }

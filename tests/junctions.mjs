@@ -16,7 +16,7 @@
 // 6h. 橫跨道路的標線（停止線、斑馬線、停等區、待轉區、停靠區、總站黃網線）在畫面上跟道路垂直
 import assert from 'node:assert/strict';
 import { XWALK, MOTO_BOX, EDGE, STOP_LINE, BAY_L, DEPOT, warp, unwarp } from '../js/config.js';
-import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide, leftWaitEdge, guideSide, mainApproach, signalFace, protectedLeft, phaseState, arrowOn, turnBoxConflicts, turnBoxCorners, laneAllows, solidLen, turnOf } from '../js/roadnet.js';
+import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide, leftWaitEdge, guideSide, mainApproach, signalFace, protectedLeft, phaseState, arrowOn, clearanceWindow, turnBoxConflicts, turnBoxCorners, laneAllows, solidLen, turnOf } from '../js/roadnet.js';
 import { buildMarkings, stopLayout, TURN_BOX_LINE, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from '../js/markings.js';
 import { readFileSync } from 'node:fs';
 // 關卡模組載入時會建立選單；這裡只要站的位置（公車站前後的紅線）
@@ -39,6 +39,14 @@ const issues = [];
     assert.deepEqual(signalFace(h), { slots: ['r', 'y', 'g'], farVertical: false });
   }
   for (const h of signaled.filter((h) => h.type.island)) assert.ok([4, 5].includes(signalFace(h).slots.length));
+  // 直行黃燈可清尾，保護左轉另有末段全紅，但箭頭熄滅後不能再起步。
+  assert.equal(clearanceWindow('p', 0, 20.5), 0.5);
+  assert.equal(clearanceWindow('p', 0, 21), 0);
+  assert.equal(clearanceWindow('p', 0, 30.5, true), 1.5);
+  assert.equal(clearanceWindow('p', 0, 31, true), 0);
+  assert.equal(clearanceWindow('p0', 1, 32), 22);
+  assert.equal(clearanceWindow('t', 2, 44), 1);
+  assert.equal(clearanceWindow('n0', 1, 18), 0);
   for (const h of signaled.filter((h) => signalFace(h).slots.length === 5)) {
     assert.ok(protectedLeft(h));
     const { cls } = h.to, g = h.armIn.group;
@@ -71,9 +79,10 @@ const issues = [];
     assert.equal(laneAllows(h, 1, 'S'), true);
     assert.equal(laneAllows(h, 1, 'L'), false);
   }
-  const waiting = signaled.filter((h) => h.lwait && leftGuide(h)?.drawn);
-  assert.ok(waiting.length);
+  const waiting = signaled.filter((h) => h.lwait);
+  assert.deepEqual(waiting.map((h) => [h.from.id, h.to.id]), [[25, 41]]);
   for (const h of waiting) {
+    assert.ok(leftGuide(h)?.drawn);
     const g = leftGuide(h), [[x, z], [x1, z1]] = g.inner;
     assert.deepEqual([x, z], leftWaitEdge(h.lwait, true).at(-1));
     const [cx, cz] = h.lwait.pts.at(-1);

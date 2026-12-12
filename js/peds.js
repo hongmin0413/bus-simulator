@@ -1,6 +1,6 @@
 // 行人：在有斑馬線的路口（號誌路口、圓環）走斑馬線過馬路。號誌路口要行人綠燈、而且剩下的時間夠走完才會起步；圓環沒有號誌，看兩邊沒車開過來才走
 import { XWALK, warp, warpH, rand, pick } from './config.js';
-import { NODES, curbLat } from './roadnet.js';
+import { NODES, curbLat, offRoad } from './roadnet.js';
 import { THREE, scene, lambert, walkLeftFor, boxGeo, multiTintMat, freezeStatic, indexGeometry, standingCrowd } from './world.js';
 import { bg, bus, app } from './state.js';
 import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, setPedWalking, carBody, roadBodyInto, busBody } from './traffic.js';
@@ -357,8 +357,11 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
       // 以前人等車、車等人，後面的車跟著卡在路口裡（2026-12-07 互卡）。被公車擋住照樣等公車開走
       p.haltT = car?.kind && car === previousBlocker ? (p.haltT || 0) + dt : 0;
       if (p.haltT > 4) { p.dir = -p.dir; p.haltT = 0; }
-      if (p.s * p.dir >= p.edge) {
-        p.s = p.dir * p.edge; p.dir = -p.dir; p.walking = false; p.yieldedTo = false; p._inWalk = false; setPedWalking(p, false); p.wait = rand(4, 25);
+      // 已走上對側人行道但等候點擠滿人：原地等下一輪，避免在兩人之間反覆側移，讓路口車流一直等。
+      const arrived = p.s * p.dir >= p.edge;
+      if (arrived || (halt && !car && p.s * p.dir > p.half && offRoad(p.x, p.z) > 0.2)) {
+        if (arrived) p.s = p.dir * p.edge;
+        p.dir = -p.dir; p.walking = false; p.yieldedTo = false; p._inWalk = false; setPedWalking(p, false); p.wait = rand(4, 25);
         const wi = walkingPeds.indexOf(p); if (wi >= 0) { const last = walkingPeds.pop(); if (wi < walkingPeds.length) walkingPeds[wi] = last; }
         standingDirty = true;
       }
