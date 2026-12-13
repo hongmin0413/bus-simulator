@@ -1,7 +1,8 @@
 // 進入點：關卡選單、暫停選單、主迴圈
-import { CELL, EDGE, ROAD_V, ROAD_H, $, DEPOT, dims } from './config.js';
+import { $, DEPOT, dims, clamp } from './config.js';
+import * as net from './roadnet.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
-import { renderer, scene, updateLights, beam, stops, ROUTE_NODES, buildRoute, setCityVisible } from './world.js';
+import { renderer, scene, updateLights, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
 import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
@@ -15,6 +16,7 @@ import { enableTilt, updateKeys, resetDrivingInput } from './input.js';
 import { toggleHand, setSignal, toggleHazard } from './signals.js';
 import { LEVELS, levelButtons } from './levels.js';
 import { peds, resetPeds, updatePeds } from './peds.js';
+import { perf } from './perf.js';
 
 // ───────── 紀錄與設定（存在這支手機的瀏覽器裡）─────────
 const store = {
@@ -40,6 +42,7 @@ const stars = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
 // ───────── 關卡 ─────────
 // 載入關卡：重建路線與車流，所有狀態歸零
 // background：選單背後的場景。被半透明選單蓋住，不產生車流與行人，點關卡時才依關卡產生（以前會先產生一份、點關卡再整份重做）
+setRouteLines();   // 站牌上寫會停這一站的各關路線
 function loadLevel(n, background = false) {
   const L = LEVELS[n], crowd = background ? { ...L, cars: 0, scooters: 0, parked: 0, peds: 0 } : L;
   app.level = n;
@@ -137,7 +140,7 @@ async function startLevel(n) {
   initAudio();
   const tiltPermission = tiltReady ? null : enableTilt();
   tiltReady = true;
-  const fullscreen = wantFull ? goFull() : null;
+  if (wantFull) goFull();   // 內嵌瀏覽器可能一直不回覆全螢幕請求，不能擋住進關
   await tiltPermission;
   // 進關要建車流、行人（第一次進駕訓班還要建場地），手機上要一兩秒：先蓋上「載入中…」並等畫面畫出來，不然看起來像當掉
   const cover = $('levelLoading');
@@ -145,8 +148,10 @@ async function startLevel(n) {
   cover.hidden = false;
   try {
     await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+    perf?.loadBegin();
     if (LEVELS[n].school) prepareSchoolScene();
     loadLevel(n);
+    perf?.loadEnd(n);
     cover.hidden = true;
   } catch (error) {
     cover.textContent = '關卡載入失敗，請重新整理';   // 留著遮罩，不讓玩家進到建一半的關卡
@@ -163,7 +168,6 @@ async function startLevel(n) {
   $('fsdBtn').hidden = !app.fsdEnabled;
   $('fsdBtn').classList.remove('on'); $('fsdSpd').hidden = true;
   layout();   // 後照鏡的位置要在 HUD 顯示之後重算（HUD 隱藏時量到的大小是 0，鏡子會被關掉）
-  await fullscreen;
   tilt.needCal = true;   // 以現在拿手機的角度當作方向盤正中（一開始車是停著、方向盤本來就是正的）
   tilt.autoCal = true;   // 之後一直校正到玩家第一次踩踏板或車子動了為止（bus.js 關掉）
   const id = ++startId;
@@ -196,6 +200,9 @@ function openMenu(mode, cont = false) {
 function closeMenu() {
   $('menu').hidden = true;
   app.paused = false;
+  // 手機暫停回來：方向盤先回正，等收到新的傾斜資料就以當下拿手機的角度重新校正，再慢慢接回傾斜轉向（2026-12-08 #11 追蹤項 06：暫停回來方向偏掉）。
+  // 不重新要求感應器權限（enableTilt 只在第一次進關卡叫）、不重設車子
+  if (tilt.active) { tilt.wait = 1e-6; tilt.ease = 0; tilt.val = 0; }
   setAudioPaused(false);
   resetFrameClock();
   if (wantFull) goFull();
@@ -336,15 +343,20 @@ function tick(dt) {
 }
 // 遠處車流合併最多三步。近車、行人與公車在每次碰撞查詢前都已完成上一步。
 function simulateSteps(count, stopAtResult) {
+  const detail = perf?.measuring;
   for (let i = 0; i < count;) {
     const batch = Math.min(3, count - i);
     for (let j = 1; j <= batch; j++) {
+      let t = detail ? performance.now() : 0;
       tick(SIM_STEP);
+      if (detail) t = perf.mark('busRulesService', t);
       const stop = stopAtResult && (game.lapDone || game.failPop);
       if (!app.school) {
         const farDt = j === batch || stop ? j * SIM_STEP : 0;
         updateCars(SIM_STEP, farDt, j === 1);
+        if (detail) t = perf.mark('vehiclesIncludingVisuals', t);
         updatePeds(SIM_STEP, farDt, j === 1);
+        if (detail) perf.mark('pedestriansIncludingVisuals', t);
       }
       i++;
       if (stop) return i;
@@ -355,17 +367,26 @@ function simulateSteps(count, stopAtResult) {
 
 function advanceFrame(elapsed) {
   if (!app.running || app.paused || app.fsdRunning) { simTime = 0; return; }
-  simTime = Math.min(simTime + elapsed, MAX_STEPS * SIM_STEP);
+  const want = simTime + elapsed;
+  simTime = Math.min(want, MAX_STEPS * SIM_STEP);
+  if (perf && want > simTime) perf.simDropped((want - simTime) * 1000);   // 一格最多補 6 步，超過的模擬時間丟掉（遊戲變慢）
   const steps = Math.floor((simTime + 1e-9) / SIM_STEP);
-  simTime = Math.max(0, simTime - simulateSteps(steps, true) * SIM_STEP);
+  const advanced = simulateSteps(steps, true);
+  if (perf) {
+    perf.sec.steps += advanced;
+    if (!app.school) perf.sec.farBatches += Math.ceil(advanced / 3);
+  }
+  simTime = Math.max(0, simTime - advanced * SIM_STEP);
+  perf?.backlog(simTime * 1000);
 }
 
 const development = !!document.querySelector('meta[name="bus-simulator-env"][content="development"]');
-let fps = null;
+let fps = null;   // 開發模式 __DEBUG__ 用的每秒格數
 let frameCount = 0;
 let sampleStart = null;
-// 手機實測用：網址加 ?fps 時在畫面上方顯示每秒格數與每格 JS 工作時間（含提交繪製指令，不含 GPU 實際執行）
+// ?fps 保留手機精簡讀值；?performance 另記錄逐鏡提交與 GPU 時間（js/perf-core.js）。
 const fpsBox = new URLSearchParams(location.search).has('fps') ? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'fpsBox' })) : null;
+const measure = perf || fpsBox;
 let workSum = 0, workMax = 0;
 const part = { sim: 0, mirrors: 0, main: 0 };
 
@@ -400,7 +421,9 @@ function frame(now) {
   const idle = !app.running || app.paused, interval = 1000 / (idle ? IDLE_FPS : FPS);
   if (now < due - 2) return;
   due = Math.max(due + interval, now);
-  const workStart = fpsBox ? performance.now() : 0;
+  perf?.frameBegin(now);
+  const workStart = measure ? performance.now() : 0;
+  let simMs = 0;
   const elapsed = Math.max(0, (now - last) / 1000);
   const dt = Math.min(0.05, elapsed);
   last = now;
@@ -409,23 +432,35 @@ function frame(now) {
     if (app.fsdRunning || now - (window.__apOwnT || -Infinity) < 300) {
       simTime = 0;
     } else {
-      const t = fpsBox ? performance.now() : 0;
+      const t = measure ? performance.now() : 0;
       advanceFrame(elapsed);
-      if (fpsBox) part.sim += performance.now() - t;
+      if (measure) simMs = performance.now() - t;
     }
+    let t = perf?.measuring ? performance.now() : 0;
     updateHud();
+    if (perf?.measuring) t = perf.mark('hudMap', t);
     updateAudio(dt);
+    if (perf?.measuring) perf.mark('audio', t);
     if (game.lapDone) { game.lapDone = false; showResult(); }
     else if (game.failPop) { game.failPop = false; if (!school.done) showResult(true); }
   }
   if (idle) simTime = 0;
+  const lightsStart = perf?.measuring ? performance.now() : 0;
   updateLights();
-  beam.material.opacity = 0.16 + 0.08 * Math.sin(now / 300);
+  if (perf?.measuring) perf.mark('lights', lightsStart);
+  if (!app.school) {
+    // 用世界座標算到光柱的距離，末站回總站時也能淡出（zone.dist 仍指向末站）。
+    // 固定亮度、不閃爍，一直看得到；靠近時淡到 0.15，只有公車開進光柱裡（6 m 內，鏡頭會被罩住）才藏起來。
+    const dist = Math.hypot(bus.x - beam.position.x, bus.z - beam.position.z);
+    beam.visible = dist > 6;
+    beam.material.opacity = 0.15 + 0.23 * clamp((dist - 10) / 30, 0, 1);
+  }
   render(dt);
+  const work = measure ? performance.now() - workStart : 0;
+  perf?.frameEnd(work, simMs, renderTime.mirrors, renderTime.main);
   if (fpsBox) {
-    const work = performance.now() - workStart;
     workSum += work; workMax = Math.max(workMax, work);
-    part.mirrors += renderTime.mirrors; part.main += renderTime.main;
+    part.sim += simMs; part.mirrors += renderTime.mirrors; part.main += renderTime.main;
   }
   if (development || fpsBox) {
     sampleStart ??= now;
@@ -437,8 +472,8 @@ function frame(now) {
         fpsBox.textContent = `${fps} FPS・工作 ${avg(workSum)} ms（最長 ${workMax.toFixed(0)}）
 模擬 ${avg(part.sim)}・鏡子 ${avg(part.mirrors)}・主畫面 ${avg(part.main)}・其他 ${avg(workSum - part.sim - part.mirrors - part.main)}`;
         part.sim = part.mirrors = part.main = 0;
+        workSum = workMax = 0;
       }
-      workSum = workMax = 0;
       frameCount = 0;
       sampleStart = now;
     }
@@ -459,14 +494,15 @@ import('./autopilot.js').then((m) => { m.installAutopilot(window.__sim); $('fsdB
 // 除錯用：在主控台以 __sim.step(n) 同步推進 n 格（每格 1/60 秒）
 window.__sim = {
   bus, bg, eng, game, zone, input, tilt, app, stops, cars, peds, shift, startEngine, toggleDoors, toggleHand, setSignal, toggleHazard,
-  LEVELS, loadLevel, startLevel, openMenu, closeMenu, school, OX, OZ,
+  LEVELS, loadLevel, startLevel, openMenu, closeMenu, school, OX, OZ, net, route,
   advanceFrame,
   step(n) { simTime = 0; for (let k = 0; k < n; k++) simulateSteps(1, false); },
   // 測試用的自動駕駛：沿著目前這條路走，保持離中線 lat 公尺（右側為正）。每格呼叫一次再 step(1)；路是彎的，不轉方向盤會撞上人行道
-  hold(lat) {
-    const v = Math.abs(bg.fx) < Math.abs(bg.fz), d = v ? { x: 0, z: Math.sign(bg.fz) } : { x: Math.sign(bg.fx), z: 0 };
-    const off = v ? (bg.x - Math.round(bg.x / CELL) * CELL) * -d.z : (bg.z - Math.round(bg.z / CELL) * CELL) * d.x;
-    const he = Math.atan2(bg.fx * d.z - bg.fz * d.x, bg.fx * d.x + bg.fz * d.z);
-    input.drag = Math.max(-1, Math.min(1, (lat - off) * 0.12 + he * 1.6));
+  hold(lat, straight = false) {   // straight：方向跟所在道路差太多（路口裡認成橫向道路）就回正直行；效能基準不開，路線才跟舊版一樣
+    const at = net.locate(bg.x, bg.z, Math.atan2(bg.fx, bg.fz));
+    if (!at) return;
+    const p = at.half.P(at.s), he = Math.atan2(bg.fx * p.tz - bg.fz * p.tx, bg.fx * p.tx + bg.fz * p.tz);
+    if (straight && Math.cos(he) < 0.8) { input.drag = 0; return; }   // 路口裡 locate 會認成橫向道路的半邊，照它的方向轉會一頭撞上分隔島
+    input.drag = Math.max(-1, Math.min(1, (lat - at.lat) * 0.12 + he * 1.6));
   },
 };

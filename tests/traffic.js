@@ -1,11 +1,8 @@
 // 在獨立遊戲分頁執行 (await import('./tests/traffic.js')).all() 跑全部回歸，或單獨呼叫 contacts()、benchmark() 等。
-import { resetTraffic, resetPedIndex, updateCars } from '../js/traffic.js';
+import { resetTraffic, resetPedIndex, updateCars, addTrafficCar, stopTargets, buildMesh, STATS } from '../js/traffic.js';
 import { resetPeds } from '../js/peds.js';
 import { placeBusAt } from '../js/state.js';
-
-function seeded(seed) {
-  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-}
+import { seeded } from './helpers.js';
 
 const patterns = [[4], [3], [2], [1], [1, 3, 2]];
 
@@ -18,8 +15,13 @@ export async function contacts() {
       for (const pattern of patterns) {
         await sim.startLevel(3);
         resetPeds(0);
-        Math.random = seeded(41);
-        resetTraffic({ cars: 1, range: 1000 });
+        // 車要離路口夠遠（不會開沒幾公尺就停下等紅燈被公車追撞）：從種子 41 往後找第一個合適的
+        for (let seed = 41; ; seed++) {
+          Math.random = seeded(seed);
+          resetTraffic({ cars: 1, range: 1000 });
+          const c = sim.cars[0];
+          if (c && c.hf.stopS(false) - c.s > 45) break;
+        }
         const car = sim.cars[0];
         const heading = car.h + (scenario === '倒車' ? Math.PI : scenario === '斜向' ? 0.2 : 0);
         placeBusAt(car.x - Math.sin(car.h) * 9.2, car.z - Math.cos(car.h) * 9.2, heading);
@@ -72,22 +74,24 @@ export async function crossings() {
   const { carBody, roadBody } = await import('../js/traffic.js');
   const { SHAPES, gap } = await import('../js/collide.js');
   try {
-    for (const lead of [0.9, 10, 18]) {
+    // 最後一組模擬被後車喚醒的遠方貨車。行人在更新範圍外，仍須走完正在被讓行的斑馬線。
+    for (const [lead, speed, far] of [[0.9, 0], [10, 13], [18, 13], [6, 0, true]]) {
       for (const [count] of patterns.slice(0, 4)) {
         await sim.startLevel(3);
         Math.random = seeded(41);
         resetPeds(0);
         resetTraffic({ cars: 1, range: 1000 });
-        resetPeds(1, 1000);
-        const car = sim.cars[0], ped = sim.peds[0], { x: fx, z: fz } = car.d;
-        placeBusAt(car.x - 20 * fx, car.z - 20 * fz, car.h);
+        resetPeds(1, far ? 1 : 1000);
+        const car = sim.cars[0], ped = sim.peds[0], fx = Math.sin(car.h), fz = Math.cos(car.h);
+        const back = far ? 60 : 20;
+        placeBusAt(car.x - back * fx, car.z - back * fz, car.h);
         Object.assign(ped, { cx: car.x + fx * lead, cz: car.z + fz * lead,
           px: -fz, pz: fx, ux: fx, uz: fz, s: -2, off: 0, offT: 0,
           half: 6, edge: 7, dir: 1, walking: true, speed: 1.7 });
         ped.x = ped.cx + ped.px * ped.s;
         ped.z = ped.cz + ped.pz * ped.s;
         resetPedIndex();
-        car.v = lead < 1 ? 0 : 13;
+        car.v = speed;
         sim.app.time = 0;
         updateCars(0);
         let minGap = Infinity;
@@ -105,7 +109,7 @@ export async function crossings() {
 
 export async function respawns() {
   const sim = window.__sim, random = Math.random;
-  const { STATS, carsNear } = await import('../js/traffic.js');
+  const { carsNear } = await import('../js/traffic.js');
   await sim.startLevel(3);
   try {
     resetPeds(0);
@@ -164,7 +168,7 @@ export async function indexes() {
 // 第 4 關（啟用範圍 120 m）清掉公車附近的車，補回的車要生在範圍外、不可見
 export async function hiddenRespawns() {
   const sim = window.__sim, random = Math.random;
-  const { STATS, act } = await import('../js/traffic.js');
+  const { act } = await import('../js/traffic.js');
   try {
     Math.random = seeded(1614);
     await sim.startLevel(3);
@@ -241,7 +245,132 @@ export async function frozenBlockers() {
   } finally { Math.random = random; }
 }
 
+// 禁行機車：大道（TYPES.L／N）在路段上的機車車身不能進到最外側以外的車道（路面畫了黃色禁行機車）。回報取樣數與最深越界
+export async function noScooterLanes(frames = 1200) {
+  const sim = window.__sim, random = Math.random;
+  try {
+    Math.random = seeded(2718);
+    await sim.startLevel(3);
+    sim.app.time = 0;
+    let samples = 0, worst = 0;
+    for (let i = 0; i < frames; i++) {
+      sim.advanceFrame(0.05);
+      for (const c of sim.cars) {
+        if (c.kind !== 'scooter' || c.phase !== 0 || c.hf.type.name !== 'L' || c.s < c.hf.sIn + 3 || c.s > c.hf.sOut) continue;
+        samples++;
+        worst = Math.max(worst, c.hf.type.bounds[c.hf.type.n - 1] - (c.lat - c.w / 2));
+      }
+    }
+    if (!samples || worst > 0) throw Error(JSON.stringify({ samples, worst }));
+    return { samples, worst };
+  } finally { Math.random = random; }
+}
+
+// 獨立分頁停用主迴圈，依序跑種子 41～50。把玩家放在中心島，避免干擾車流。
+export async function roundabout(seed, seconds = 300) {
+  const sim = window.__sim, random = Math.random, blocked = new Set();
+  let previous = new Set(), passed = 0, stopped = 0, approach = 0;
+  try {
+    Math.random = seeded(seed);
+    await sim.startLevel(3);
+    const { x, z } = sim.net.RB;
+    placeBusAt(x, z, 0);
+    for (let i = 0; i < seconds; i++) {
+      sim.step(60);
+      const current = new Set();
+      for (const c of sim.cars) {
+        if (!c.active || c.parked) continue;
+        const radius = Math.hypot(c.x - x, c.z - z);
+        if (radius > 65) continue;
+        if (c.phase === 1 && c.node.rb) current.add(c);
+        else if (previous.has(c) && c.hf.from.rb) passed++;
+        if (c.v >= 0.2) continue;
+        if (radius < 44) stopped++;
+        else if (c.hf.to.rb) approach++;
+        if (c.blockT > 2) blocked.add(c);
+      }
+      previous = current;
+    }
+    return { seed, passed, stopped, approach, blocked: blocked.size };
+  } finally { Math.random = random; }
+}
+
+// 每個有號誌的路口各看 80 秒（公車停在附近路外，不擋車）：路口裡停住多久、有沒有繞成一圈互相擋住、有沒有車在路段上掉頭繞圈
+// （2026-12-07 使用者截圖互卡：綠燈但路口不能進時，車衝過停等點又回頭瞄準它，在路口裡繞圈橫著頂住號誌桿與別台車）
+export async function junctionJams(frames = 1600, seed = 77) {
+  const sim = window.__sim, random = Math.random;
+  const { act } = await import('../js/traffic.js'), R = await import('../js/roadnet.js'), P = await import('../js/peds.js');
+  try {
+    await sim.startLevel(3);
+    Math.random = seeded(seed);
+    sim.loadLevel(3);
+    let worst = 0, worstAt = '', long = 0, cycles = 0, uturns = 0;
+    const samples = [];
+    for (const n of R.NODES.filter((x) => x.signal && !x.rb)) {
+      // 公車停在路外：沿各路臂往外找，整台車（前後 7 公尺、左右 2 公尺）離路面都至少 2 公尺的位置
+      let spot = null;
+      for (const h of R.HALVES.filter((x) => x.to === n)) for (let back = 45; !spot && back >= 15; back -= 10) for (const lat of [8, 12, 16]) {
+        const P = h.P(Math.max(h.sIn + 2, h.sOut - back), h.type.half + lat), r = { x: -P.tz, z: P.tx };
+        if ([-7, 0, 7].every((f) => [-2, 2].every((w) => R.offRoad(P.x + P.tx * f + r.x * w, P.z + P.tz * f + r.z * w) > 2))) { spot = P; break; }
+      }
+      if (!spot) throw Error('找不到路外停公車的位置：' + n.id);
+      placeBusAt(spot.x, spot.z, Math.atan2(spot.tx, spot.tz));   // placeBusAt 吃道路平面座標（裡面自己 warp）
+      sim.bus.v = 0; sim.bus.hand = true;
+      const still = new Map(), seen = new Set(), turned = new Set();
+      for (let i = 0; i < frames; i++) {
+        sim.advanceFrame(0.05);
+        if (i % 10) continue;
+        for (const c of act) {
+          if (c.parked || !c.active) { still.delete(c); continue; }   // 公車 range 外的車凍結不動，不算
+          if (c.phase === 0 && c.kind !== 'scooter' && c.turn === 'L' && c.hf.leftRule === 'ded' && c.wantLane !== 0)
+            throw Error(`進口 ${c.hf.id} 的左轉車 ${c.id} 計畫在車道 ${c.wantLane} 等燈，應進內側專用道`);
+          const t = c.phase === 1 && c.v < 0.1 ? (still.get(c) || 0) + 0.5 : 0;
+          still.set(c, t);
+          if (t > worst) { worst = t; worstAt = `(${c.x.toFixed(0)},${c.z.toFixed(0)}) ${c.kind}`; }
+          if (t === 20) { long++; if (samples.length < 8) samples.push(`${c.id} ${c.kind} (${c.x.toFixed(0)},${c.z.toFixed(0)}) turn=${c.turn} wait=${c.waiting} by=${c.blockBy?.id ?? c.blockBy} peds=${P.peds.filter((p) => Math.hypot(p.x - c.x, p.z - c.z) < 8).map((p) => `${p.walking ? '走' : '站'}${p.waitingFor ? '等' + (p.waitingFor.id ?? '公車') : ''}`).join('/')}`); }
+          if (c.phase === 0 && !turned.has(c)) {   // 路段上車頭跟路的方向差超過 100 度：在掉頭繞圈
+            const P = c.hf.P(Math.min(Math.max(c.s, 0), c.hf.len), 0);
+            if (c.fx * P.tx + c.fz * P.tz < -0.17) { turned.add(c); uturns++; }
+          }
+          const chain = [c]; let o = c.blockBy;
+          while (o && o !== true && !chain.includes(o) && chain.length < 8) { chain.push(o); o = o.blockBy; }
+          if (o === c && chain.length > 2) { const k = chain.map((x) => x.id).sort().join(); if (!seen.has(k)) { seen.add(k); cycles++; } }
+        }
+      }
+    }
+    // 門檻：路口裡停住最久 40 秒內（等行人、等前車；以前卡死 80 秒以上）、沒有掉頭繞圈。繞圈互擋會被 unjam 在 6 秒後清掉，只記數
+    if (worst > 40 || uturns > 0) throw Error(JSON.stringify({ worst, worstAt, long, cycles, uturns, samples }));
+    return { worst, worstAt, long, cycles, uturns, samples };
+  } finally { Math.random = random; }
+}
+
+// 北環大道西行直行：綠燈尾段來不及清空、下一輪公車堵在出口，兩者都不能進路口。
+export async function clearance() {
+  const sim = window.__sim;
+  await sim.startLevel(3);
+  resetPeds(0);
+  resetTraffic({ range: 1000 });
+  const hf = sim.net.HALVES[85], next = hf.exits.find((e) => e.turn === 'S').half;
+  const lane = 1, off = hf.type.lanes[lane], s = hf.stopS(false, lane) - 3, p = hf.P(s, off);
+  const c = { id: 95000, kind: 'car', w: 1.9, len: 4.3, acc: 2.2, v: 0, vmax: 12, still: 0, react: 0,
+    x: p.x, z: p.z, h: Math.atan2(p.tx, p.tz), hf, s, off, lane, wantLane: lane, phase: 0, next, turn: null, mesh: buildMesh('car') };
+  stopTargets(c);
+  addTrafficCar(c);
+  sim.app.time = 17;
+  sim.step(12);
+  if (c.phase !== 0 || !c.windowHold || STATS.windowHolds !== 1) throw Error('綠燈末段未停等或重複計數');
+  const exit = next.P(next.sIn + 5, next.type.lanes[lane]);
+  placeBusAt(exit.x, exit.z, Math.atan2(exit.tx, exit.tz));
+  sim.app.time = 64;
+  sim.step(30);
+  if (c.phase !== 0 || c.windowHold || !c.sigHold) throw Error('出口被公車擋住仍進路口');
+  placeBusAt(p.x - 30 * p.tx, p.z - 30 * p.tz, c.h);
+  sim.step(60);
+  if (c.phase !== 1 || c.hf !== next || c.lane !== lane) throw Error('出口清空後未依原車道通過');
+  return { windowHolds: STATS.windowHolds, released: true };
+}
+
 export async function all() {
   return { contacts: (await contacts()).length, crossings: (await crossings()).length,
-    respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers() };
+    respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers(), noScooterLanes: await noScooterLanes(), junctionJams: await junctionJams(), clearance: await clearance() };
 }

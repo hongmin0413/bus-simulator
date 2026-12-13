@@ -2,8 +2,8 @@
 import { clamp, SIGNAL_PERIOD, ALERT_BEEP_DURATION } from './config.js';
 import { bus, eng, app } from './state.js';
 
-const WARNING_HZ = 1270;
-const TURN_ALERT_HZ = 1280;
+const WARNING_HZ = 1280;
+const TURN_ALERT_HZ = 1300;
 
 let ctx = null, master, mix, cabinLP, cabinGain, dashGain, turnAlertGain, reverseAlertGain, noiseBuf, hornWave, impacts, n = null, beepT = null, purgeT = 40;
 
@@ -265,10 +265,10 @@ export function updateAudio(dt) {
   const v = Math.abs(bus.v);
   const squeal = clamp((bus.brakeP - 0.27) / 0.55, 0, 1)
     * clamp((v - 0.25) / 0.85, 0, 1) * clamp((4.5 - v) / 2.5, 0, 1);
-  set(n.squeal.frequency, 1910 + v * 110 + Math.sin(ctx.currentTime * 19) * 34, 0.06);
+  if (squeal > 0) set(n.squeal.frequency, 1910 + v * 110 + Math.sin(ctx.currentTime * 19) * 34, 0.06);
   set(n.squealGain.gain, squeal * 0.024, 0.08);
   const inGear = eng.gear !== 'N' && eng.clutch < 0.72;
-  set(n.gearTone.frequency, 148 + v * 18 + eng.rpm * (eng.gear === 'R' ? 0.15 : 0.07), 0.09);
+  if (inGear) set(n.gearTone.frequency, 148 + v * 18 + eng.rpm * (eng.gear === 'R' ? 0.15 : 0.07), 0.09);
   set(n.gearing.gain, inGear ? clamp(v / 5, 0, 1) * (eng.gear === 'R' ? 0.021 : 0.007) : 0, 0.09);
   set(n.roadGain.gain, clamp(v / 18, 0, 1) ** 0.85 * 0.085, 0.1);
   set(n.roadLP.frequency, 120 + v * 28, 0.1);

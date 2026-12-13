@@ -1,20 +1,34 @@
 // 到站服務：開關門、乘客上下車、載客服務分與下一站
-import { CAP, rand, warp, DEPOT } from './config.js';
-import { stops, updateFigs, beam } from './world.js';
+import { CAP, rand, DEPOT } from './config.js';
+import { stops, updateFigs, beam, route } from './world.js';
 import { checkArrive, startDepart } from './rules.js';
 import { bus, bg, eng, game, zone, app, busCenter } from './state.js';
 import { toast, addPoints } from './ui.js';
 import { sfx } from './audio.js';
 import { setBusSign } from './bus.js';
+import { signalAllowance } from './roadnet.js';
 
 export function setNextStop(i) {
   game.next = i;
   game.bell = false;
   zone.inZone = false;
-  const s = stops[i], w = warp(s.x, s.z);
-  game.timeLeft = ((Math.abs(s.x - bg.x) + Math.abs(s.z - bg.z)) / 6 + 25) * game.timeMul;
-  stops.forEach((o) => (o.zoneMat.opacity = o === s ? 0.5 : 0.15));
-  beam.position.set(w.x, 25, w.z);
+  const s = stops[i];
+  game.timeLeft = legTime(i) * game.timeMul;
+  beam.position.set(s.wx, 25, s.wz);
+  beam.updateMatrix();
+  beam.updateMatrixWorld(true);
+}
+
+// 第 i 站的時限（秒，未乘倍率）：沿路線要開的距離（上一站或總站門口到這一站）每 6 公尺 1 秒，加 25 秒，
+// 再加途中每個號誌路口紅燈長度的一半（js/roadnet.js 的 signalAllowance）
+export function legTime(i) {
+  const s = stops[i], prev = i > 0 ? stops[i - 1] : { leg: 0, s: DEPOT.xc - (route.halves[0]?.from.x ?? 0) };
+  let dist = 0, wait = 0;
+  for (let k = prev.leg; k <= s.leg; k++) {
+    dist += (k === s.leg ? s.s : route.halves[k].len) - (k === prev.leg ? prev.s : 0);
+    if (k < s.leg) wait += signalAllowance(route.halves[k], route.halves[k + 1]);
+  }
+  return Math.max(0, dist) / 6 + 25 + wait;
 }
 
 export function toggleDoors() {
@@ -51,10 +65,11 @@ function finishStop() {
   if (game.next === stops.length - 1) {   // 最後一站：回總站倒車入庫（停好才算完成一圈）
     game.final = true; game.finalT = 0; game.timeLeft = 120 * game.timeMul;
     const w = DEPOT.w(DEPOT.cx, DEPOT.cz);   // 總站是不跟著城市彎的長方形，要用 DEPOT.w 轉世界座標（用 warp 光柱會偏掉）
-    stops.forEach((o) => (o.zoneMat.opacity = 0.15));
     beam.position.set(w[0], 25, w[1]);
+    beam.updateMatrix();
+    beam.updateMatrixWorld(true);
     setBusSign('不載客');   // 最後一站之後路線牌改成「不載客」（回總站；真實客運的寫法查不到，先用意思最明確的字）；下次開始關卡時 main.js 會換回路線牌
-    toast('前方路口左轉，從黃網線進總站', 'good');
+    toast('回總站', 'good');   // 怎麼走交給轉彎提示（2026-12-09 使用者：第 4 關最後一站後寫「前方路口左轉」，其實還要直行過一個路口；第 3 關也一樣）
   } else setNextStop(game.next + 1);
 }
 

@@ -1,8 +1,11 @@
 // 鏡頭與後照鏡。後照鏡是另外從鏡子位置往後拍一張，再左右翻轉貼到畫面上方。
 import { $, dims } from './config.js';
-import { THREE, renderer, scene, camera } from './world.js';
+import { THREE, renderer, scene, camera, prepareCityForCamera } from './world.js';
 import { rig, rigs } from './bus.js';
 import { bus, bg, eng, app, busCenter } from './state.js';
+import { preparePedsForCamera } from './peds.js';
+import { prepareTrafficForCamera } from './traffic.js';
+import { perf } from './perf.js';
 
 // ───────── 主鏡頭：0 = 駕駛座（左駕）, 1 = 車外（可拖曳繞著看、捏合縮放） ─────────
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tmpV = new THREE.Vector3();
@@ -14,18 +17,17 @@ function updateCamera(dt) {
   const snap = app.camMode !== lastCam;
   lastCam = app.camMode;
   if (app.camMode === 0) {
-    // 駕駛座：貼著左側車窗、在前輪前方，眼睛離地約 2.3 公尺
+    // 駕駛座貼著左側車窗，視點高度跟車型及座椅設定。
     // 車身側傾時，駕駛的頭跟著車身一起偏
-    // 眼睛在車身座標 [0.8, 2.3, 7.65]：離車身中線 0.8 公尺（離左側車壁約 0.45）、離擋風玻璃約 1.35 公尺、離地 2.3 公尺。
+    // 眼睛離車身中線 0.8 公尺、離擋風玻璃約 1.35 公尺。
     // 原本離擋風玻璃 1.7 公尺、垂直視角 66 度：平視就看到一大片儀表台與投幣箱，左 A 柱也太靠畫面中間（使用者）；真的駕駛坐得比較前面、視野也沒那麼廣
     // 2026-12-04：眼睛與視線直接用車內（cabin）的座標換算，車身怎麼仰、怎麼側傾，鏡頭都跟車內一起動，儀表板在畫面上的位置不會變。
     // 以前用公式近似：只有部分輪子壓上人行道時（車身前後仰或左右傾），儀表板會在畫面上偏移最多 30～40 像素（使用者：上人行道看到的儀表板比較多）
     const ez = 7.65 + dims.zf - 9, cab = rig.cabin, cp = cab.position;
-    cab.updateWorldMatrix(true, false);
     // 轉頭：看向左（lookV > 0）或右（lookV < 0）最多約 46 度；駕駛的頭轉過去，車子的操作照常
     const ang = app.lookV * 0.8;
-    cab.localToWorld(camPos.set(0.8 - cp.x, rig.eyeY - cp.y, ez - cp.z));
-    cab.localToWorld(camLook.set(0.8 - cp.x + 30 * Math.sin(ang), rig.eyeY - cp.y - 4.2, ez - cp.z + 30 * Math.cos(ang)));   // 視線往下約 8 度（2026-12-02 使用者：第一視角看得到一點儀表板與方向盤上緣，比較像真的坐在駕駛座；原本 1.5 度幾乎平視）
+    camPos.set(0.8 - cp.x, rig.eyeY - cp.y, ez - cp.z).applyMatrix4(cab.matrixWorld);
+    camLook.set(0.8 - cp.x + 30 * Math.sin(ang), rig.eyeY - cp.y - 4.7, ez - cp.z + 30 * Math.cos(ang)).applyMatrix4(cab.matrixWorld);   // 往下約 9 度，保留儀表和車頭前方的視線。
     camera.up.set(0, 1, 0).transformDirection(cab.matrixWorld);   // 車身側傾時，駕駛的頭跟著車身一起偏
     // 半離合把引擎拖得發抖時畫面微微上下抖；撞到東西時頭往前點一下
     const shake = eng.lug * 0.012 * Math.sin(app.time * 70);
@@ -50,7 +52,7 @@ const MIRRORS = [
   { id: 'mirL', keyOnBus: 'L', res: [160, 260], fov: rigs.city.mirrorViews.L.fov },
   { id: 'mirR', keyOnBus: 'R', res: [160, 260], fov: rigs.city.mirrorViews.R.fov },
   // 車頭右前角的廣角圓鏡（大客車的前方下視鏡）：拍攝位置就是模型上圓鏡的位置（前門柱旁、車身外側），往左前下方看；真的鏡子不可能從車頭前面拍到自己，只拍得到車頭的右前角、保險桿一小段和正前方、右前方的死角
-  { id: 'mirC', keyOnBus: 'C', res: [144, 144], fov: 105, pos: [-1.46, 1.8, 9.34], look: [0.2, 0.4, 8.7], round: true },
+  { id: 'mirC', keyOnBus: 'C', res: [144, 144], fov: 105, pos: [-1.38, 2.03, 9.32], look: [0.2, 0.4, 8.7], round: true },   // 圓鏡隨右鏡改成牛角鏡：往內 0.08、往上 0.23、往後 0.02（busmodel.js RX／RDY／RDZ，原本 [-1.46, 1.8, 9.34]），瞄準點不變
 ];
 // 行車視野輔助畫面（真車的倒車顯影）：只在倒車時顯示車後，其他時候不顯示、也不拍。
 // 以前打方向燈時也會顯示那一側的畫面，但畫面在正中間，左轉時會擋住對向來車，所以拿掉了
@@ -61,19 +63,51 @@ const mon = { id: 'monitor', res: [192, 108], fov: 100, monitor: true, mode: nul
 MIRRORS.push(mon);
 const overlay = new THREE.Scene();
 const ortho = new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1);
+// 攝影機繪製前更新實例池視錐裁切（pass 0 = 鏡子、1 = 主畫面，各用獨立 VBO 消除同格 bufferSubData 管線停頓）
+const frustum = new THREE.Frustum(), projectionView = new THREE.Matrix4();
+function prepareCamera(cam, pass) {
+  cam.updateMatrixWorld();   // Camera 同步更新 matrixWorldInverse
+  frustum.setFromProjectionMatrix(projectionView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+  let t = perf?.measuring ? performance.now() : 0;
+  preparePedsForCamera(cam, pass, frustum);
+  if (perf?.measuring) t = perf.mark('pedestrianVisuals', t);
+  prepareTrafficForCamera(cam, pass, frustum);
+  if (perf?.measuring) t = perf.mark('vehicleVisuals', t);
+  prepareCityForCamera(frustum, pass);
+  if (perf?.measuring) perf.mark('cityVisuals', t);
+}
+// 直接輸出已含 sRGB 的後照鏡貼圖（不重複做線性→sRGB 轉換）
+function mirrorCopyMat(tex, side = THREE.FrontSide, depthTest = true) {
+  return new THREE.ShaderMaterial({
+    uniforms: { map: { value: tex } },
+    vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+    fragmentShader: 'uniform sampler2D map;varying vec2 vUv;void main(){gl_FragColor=texture2D(map,vUv);}',
+    side,
+    depthTest,
+    toneMapped: false,
+  });
+}
 for (const m of MIRRORS) {
   m.el = $(m.id);
+  // 後照鏡與主畫面共用 SRGB 輸出著色器，消除每格在鏡子／主畫面間反覆觸發 getParameters 重建管線。
   m.rt = new THREE.WebGLRenderTarget(m.res[0], m.res[1]);
+  m.rt.texture.internalFormat = 'RGBA8';
+  m.rt.texture.colorSpace = THREE.SRGBColorSpace;
+  m.rt.isXRRenderTarget = true;
   m.cam = new THREE.PerspectiveCamera(m.fov, m.res[0] / m.res[1], 0.3, 150);   // 2026-12-02 渲染優化：鏡子只看 150 公尺內（原本 260），鏡面很小，遠的東西本來就看不清楚
   const geo = m.round ? new THREE.CircleGeometry(0.5, 40) : new THREE.PlaneGeometry(1, 1);
-  m.quad = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: m.rt.texture, side: THREE.DoubleSide, depthTest: false }));
+  m.quad = new THREE.Mesh(geo, mirrorCopyMat(m.rt.texture, THREE.DoubleSide, false));
   overlay.add(m.quad);
 }
 
-// 公車模型外面的左右後照鏡：玩家這台貼上跟 HUD 後照鏡一樣的即時畫面（視角在外時看得到，使用者）
-for (const r of Object.values(rigs)) for (const [k, id] of [['L', 'mirL'], ['R', 'mirR']]) { const mm = MIRRORS.find((q) => q.id === id); r.mirrors[k].material = new THREE.MeshBasicMaterial({ map: mm.rt.texture }); }
+perf?.attachView({ mirrors: MIRRORS, overlay });   // 效能診斷（?performance）：判斷鏡頭有沒有在用、估算 RT 容量
 
-for (const r of Object.values(rigs)) { const mm = MIRRORS.find((q) => q.id === 'mirC'); if (r.mirrors.C) r.mirrors.C.material = new THREE.MeshBasicMaterial({ map: mm.rt.texture, side: THREE.DoubleSide }); }   // 車頭右前的圓鏡也貼 HUD 圓鏡的即時畫面
+// 公車模型外面的左右後照鏡：玩家這台貼上跟 HUD 後照鏡一樣的即時畫面（視角在外時看得到，使用者）
+for (const r of Object.values(rigs)) for (const [k, id] of [['L', 'mirL'], ['R', 'mirR']]) { const mm = MIRRORS.find((q) => q.id === id); r.mirrors[k].material = mirrorCopyMat(mm.rt.texture); }
+
+for (const r of Object.values(rigs)) { const mm = MIRRORS.find((q) => q.id === 'mirC'); if (r.mirrors.C) r.mirrors.C.material = mirrorCopyMat(mm.rt.texture, THREE.DoubleSide); }   // 車頭右前的圓鏡也貼 HUD 圓鏡的即時畫面
+overlay.matrixWorldAutoUpdate = false;
+scene.matrixWorldAutoUpdate = false;
 
 // 圓角長方形（像素大小），UV 照外框 0～1：左右後照鏡的畫面跟鏡框一樣四個角是圓的（以前框是圓角、畫面還是直角，角會露出來）
 function rrGeo(w, h, r) {
@@ -136,6 +170,7 @@ export function layout() {
       }
     }
   }
+  overlay.updateMatrixWorld(true);
 }
 addEventListener('resize', layout);
 if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(() => layout()); for (const m of MIRRORS) ro.observe(m.el); ro.observe($('doorBtn')); }   // 左右鏡的高度跟著中間那一欄走，欄位大小變了就要重算
@@ -159,10 +194,13 @@ const ORDER = ['mirL', 'mirR', 'mirL', 'mirR', 'mirC'];
 function monitorMode() {
   return app.running && eng.gear === 'R' ? 'rear' : null;
 }
-// ?fps 手機實測用：本格拍鏡子與主畫面各花多少 JS 時間（提交繪製指令，不含 GPU 實際執行）
+// 效能診斷（?performance）與測試用：本格拍鏡子與主畫面各花多少 JS 時間（提交繪製指令，不含 GPU 實際執行）
 export const renderTime = { mirrors: 0, main: 0 };
 export function render(dt) {
   if (app.camMode !== lastCam) invalidateMirrors();
+  let detailStart = perf?.measuring ? performance.now() : 0;
+  rig.mesh.updateMatrixWorld(true);
+  if (perf?.measuring) detailStart = perf.mark('worldMatrix', detailStart);
   updateCamera(dt);
   // 每格輪流拍一面，主畫面 60 Hz 時左右各 24 Hz，圓鏡 12 Hz。
   const mode = monitorMode();
@@ -172,15 +210,20 @@ export function render(dt) {
     if (mode) { mon.cam.fov = MONITOR[mode].fov; mon.cam.updateProjectionMatrix(); mon.dirty = true; }
     layout();   // 畫面出現或消失後，貼圖的位置要重算
   }
+  if (perf?.measuring) perf.mark('cameraLayout', detailStart);
   let t0 = performance.now();
   if (app.running) {
     rig.ext.visible = true; rig.cabin.visible = false;
+    renderer.autoClear = true;   // 上一格最後疊鏡面時關掉了；畫天空前每個目標都要清除舊深度
     const frame = frameNo++;
     if (mode && mon.quad.visible && (mon.dirty || (!app.paused && frame % 2 === 1))) {
       local(MONITOR[mode].pos, mon.cam.position);
       mon.cam.lookAt(local(MONITOR[mode].look, tmpV));
       renderer.setRenderTarget(mon.rt);
+      perf?.passBegin('monitor');
+      prepareCamera(mon.cam, 0);
       renderer.render(scene, mon.cam);
+      perf?.passEnd();
       mon.dirty = false;
     }
     const turn = ORDER[frame % ORDER.length];
@@ -191,13 +234,11 @@ export function render(dt) {
       const side = rig.mirrorViews[m.keyOnBus];
       if (side) {
         // 側鏡隨車身在坡道上轉動，位置與方向使用鏡殼的同一組座標。
-        rig.ext.updateWorldMatrix(true, false);
         m.cam.position.copy(side.pos).applyMatrix4(rig.ext.matrixWorld);
         m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
         m.cam.lookAt(tmpV.copy(side.look).applyMatrix4(rig.ext.matrixWorld));
       } else {
         // 圓鏡跟左右鏡一樣固定在車身上：位置、瞄準點、上方向都用車身座標換算，上下坡時車頭在鏡中的位置不變（2026-12-05 使用者；以前瞄準點維持水平，車頭會在鏡裡上下跑）
-        rig.ext.updateWorldMatrix(true, false);
         m.cam.position.set(m.pos[0], m.pos[1], bodyZ(m.pos[2])).applyMatrix4(rig.ext.matrixWorld);
         m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
         m.cam.lookAt(tmpV.set(m.look[0], m.look[1], bodyZ(m.look[2])).applyMatrix4(rig.ext.matrixWorld));
@@ -206,8 +247,9 @@ export function render(dt) {
       const glass = rig.mirrors[m.keyOnBus];
       if (glass) glass.visible = false;
       renderer.setRenderTarget(m.rt);
-      try { renderer.render(scene, m.cam); }
-      finally { if (glass) glass.visible = true; }
+      perf?.passBegin(m.id);
+      try { prepareCamera(m.cam, 0); renderer.render(scene, m.cam); }
+      finally { if (glass) glass.visible = true; perf?.passEnd(); }
       m.dirty = false;
     }
     for (const s of shadows) s.visible = true;
@@ -218,11 +260,16 @@ export function render(dt) {
   rig.ext.visible = app.camMode !== 0;
   rig.cabin.visible = app.camMode === 0;
   renderer.autoClear = true;
+  perf?.passBegin('main');
+  prepareCamera(camera, 1);
   renderer.render(scene, camera);
+  perf?.passEnd();
   if (app.running) {
     renderer.autoClear = false;
+    perf?.passBegin('overlay');
     renderer.clearDepth();
     renderer.render(overlay, ortho);
+    perf?.passEnd();
   }
   renderTime.main = performance.now() - t1;
 }
