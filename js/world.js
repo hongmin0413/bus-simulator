@@ -592,7 +592,8 @@ function depotNotch(pts) {
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i], q = pts[(i + 1) % pts.length];
     if (Math.abs(p[1] - z0) < 0.05 && Math.abs(q[1] - z0) < 0.05 && p[0] < xa && q[0] > xb) {
-      const notch = [[xc - g, z0], [xc - g, walkZ], [xa, walkZ], [xa, z0 + D], [xb, z0 + D], [xb, walkZ], [xc + g, walkZ], [xc + g, z0]].map(([x, z], k) => { if (k === 0 || k === 7) return [x, z]; const w = DEPOT.w(x, z), a = [w[0], w[1]]; a.world = true; return a; });
+      // 讓地磚側面埋在牆體內，避免跟圍牆內側共面。
+      const notch = [[xc - g, z0], [xc - g, walkZ], [xa - 0.2, walkZ], [xa - 0.2, z0 + D + 0.2], [xb + 0.2, z0 + D + 0.2], [xb + 0.2, walkZ], [xc + g, walkZ], [xc + g, z0]].map(([x, z], k) => { if (k === 0 || k === 7) return [x, z]; const w = DEPOT.w(x, z), a = [w[0], w[1]]; a.world = true; return a; });
       return [...pts.slice(0, i + 1), ...notch, ...pts.slice(i + 1)];
     }
   }
@@ -972,7 +973,7 @@ const groundSurfaces = [];
     const depotWalls = [], wk = (x, z, sx, sz, h) => { const p = DEPOT.w(x, z); depotWalls.push({ x: p[0], y: h / 2, z: p[1], sx, sy: h, sz, ry: th }); };
     const WH = 2.6;   // 三面圍牆一樣高、四個角接在一起（使用者：高低不一的牆看起來像斷掉）
     wk(xc, z0 + D + 0.2, 2 * hw + 0.8, 0.4, WH);   // 後牆（寬度包到兩側圍牆的外緣）
-    const sideStart = DEPOT.wallZ + 0.2, sideEnd = z0 + D + 0.4;
+    const sideStart = DEPOT.wallZ + 0.2, sideEnd = z0 + D;
     for (const s of [-1, 1]) wk(xc + s * (hw + 0.2), (sideStart + sideEnd) / 2, 0.4, sideEnd - sideStart, WH);
     const span = hw + 0.4 - DEPOT.gateHalf;
     for (const s of [-1, 1]) wk(xc + s * (DEPOT.gateHalf + span / 2), DEPOT.wallZ, span, 0.4, WH);

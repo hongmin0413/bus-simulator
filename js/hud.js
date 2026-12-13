@@ -271,11 +271,9 @@ export function updateHud() {
     text('stopNo', `第 ${game.next + 1}/${stops.length} 站`);   // 上面寫第幾站／全部站數，下面只寫站名（跟駕訓班一樣，站名才不會被切掉）
     text('stopName', s.name);
     const t = Math.ceil(Math.abs(game.timeLeft)), late = game.timeLeft < 0;
-    const summary = game.service?.summary;
-    text('stopTimer', summary || (late ? '誤點 ' : '剩餘 ') + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));   // 還來得及是「剩餘」，超過了是「誤點」
-    cls('stopTimer', 'late', late && !summary);
+    text('stopTimer', (late ? '誤點 ' : '剩餘 ') + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));   // 還來得及是「剩餘」，超過了是「誤點」
+    cls('stopTimer', 'late', late);
   }
-  cls('stopTimer', 'earned', !!game.service?.summary);
   text('kmh', kmh);
   cls('kmh', 'over', kmh > LIMIT_KMH);
   style('speedNeedle', 'transform', `rotate(${Math.round(clamp(Math.abs(bus.v) * 3.6 / SPEED_MAX, 0, 1) * 180 - 90)}deg)`);

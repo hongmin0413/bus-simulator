@@ -2,7 +2,7 @@
 // 不經過引擎：每格直接設車速，只用 input.drag 轉向（純追蹤）。用法與限制見 .agents/memory/reference-autopilot.md
 import { clamp, dims, rpmPerMs } from './config.js';
 import { setGear } from './engine.js';
-import { resetDrivingInput } from './input.js';
+import { reach, resetDrivingInput } from './input.js';
 import { toast } from './ui.js';
 import * as M from './school.js';
 
@@ -68,8 +68,14 @@ export function installAutopilot(s) {
         this.fsdSave = null; if (!this.fsdResume) this.lpDec = undefined;   // 暫停後繼續沿用先前「有沒有在紅綠燈停」的決定
         s.app.usedFsd = true;
         if ((!sv || !sv.path && sv.stage === 0 && sv.step === 0) && c === 0 && Math.abs(s.bus.v) < 0.05 && Math.hypot(s.bus.x - s.OX - M.START.x, s.bus.z - s.OZ - M.START.z) < 0.5) {   // 還沒起步（什麼都沒做也要能開）：發動、放手煞車、先打左燈等一下再起步（起駛前一定要打方向燈）
-          if (!s.eng.on) { s.eng.on = true; s.eng.rpm = 600; }
-          s.bus.hand = false; s.input.clutch = 1; s.input.gas = 0; s.input.brake = 0; await this.steps(10); this.sig('L'); await this.steps(30); s.bus.v = 0.6; await this.steps(40);
+          s.input.clutch = 1; s.input.gas = 0; s.input.brake = 1;
+          if (!s.eng.on) {
+            reach('R', 'ign'); s.app.reach.dir = 1;
+            s.eng.on = true; s.eng.rpm = 600;
+            await this.steps(36);
+          }
+          if (s.bus.hand) { this.hand(false); await this.steps(36); }
+          this.sig('L'); await this.steps(30); s.input.brake = 0; s.bus.v = 0.6; await this.steps(40);
         }
         for (let q = st; q < stages.length; q++) { this.stage = q; this.stepNo = 0; this.curStep = 0; this.fsdSkip = q === st ? skip : 0; await this[stages[q]](); }
       } catch (e) {
@@ -79,10 +85,10 @@ export function installAutopilot(s) {
           s.app.fsdPause = true;
           if (blocked) {
             b.v = 0;
-            b.hand = true;
+            this.hand(true);
             const garage = e === 'garage-align' || this.activePath?.parking;
             toast(garage ? 'FSD 已停車。請手動拉直車身，回到入庫路線再開啟' : 'FSD 無法通過，已停車。請手動移到有空間的位置', 'bad');
-          } else if (Math.abs(b.pitch) > 0.03) b.hand = true;
+          } else if (Math.abs(b.pitch) > 0.03) this.hand(true);
           if (this.activePath || e === 'fsd-stop') {
             this.fsdSave = { stage: this.stage, step: this.curStep, cur: s.school.cur, len: this.curLen, idx: this.curIdx, path: this.activePath, x: b.x, z: b.z, h: b.h, blocked };
           }
@@ -170,7 +176,7 @@ export function installAutopilot(s) {
         else { let best = 1e9; for (let k = 0; k < Math.max(2, Math.floor(P.length * 0.3)); k++) { const d = Math.hypot(P[k][0] - rx, P[k][1] - rz); if (d < best) { best = d; idx = k; } } }
       }
       this.curLen = P.length; this.curIdx = idx;
-      if (this.fsdOn) s.bus.hand = false;
+      if (this.fsdOn) this.hand(false);
       while (n++ < maxSteps) {
         this.curIdx = idx;
         const b = s.bus, fx = Math.sin(b.h), fz = Math.cos(b.h), x = b.x - s.OX + fx * off, z = b.z - s.OZ + fz * off;
@@ -224,8 +230,9 @@ export function installAutopilot(s) {
     lap(P, n = 300, fixA = 0) { const Q = this.dens(P, 0.5).map((p) => [...p]); let i0 = 1; for (let L = 0; i0 < Q.length - 1 && L < fixA; i0++) L += Math.hypot(Q[i0][0] - Q[i0 - 1][0], Q[i0][1] - Q[i0 - 1][1]); for (let it = 0; it < n; it++) for (let i = i0; i < Q.length - 1; i++) { Q[i][0] = (Q[i - 1][0] + 2 * Q[i][0] + Q[i + 1][0]) / 4; Q[i][1] = (Q[i - 1][1] + 2 * Q[i][1] + Q[i + 1][1]) / 4; } return Q; },   // 兩端固定、中間反覆平均：曲率變化連續，不會出現「打、回、再打」（2026-12-02）
     ahead(d) { return [s.bus.x - s.OX + Math.sin(s.bus.h) * d, s.bus.z - s.OZ + Math.cos(s.bus.h) * d]; },   // 車頭方向 d 公尺（路線起點順著車身）
     near(P, q) { return P.reduce((b, p, i) => (Math.hypot(p[0] - q[0], p[1] - q[1]) < Math.hypot(P[b][0] - q[0], P[b][1] - q[1]) ? i : b), 0); },
-    sig(side) { if (s.bus.signal !== side) s.setSignal(side); },
-    sigOff() { if (s.bus.signal) s.setSignal(s.bus.signal); },
+    hand(on) { if (s.bus.hand !== on) { reach('L', 'hand'); s.toggleHand(); } },
+    sig(side) { if (s.bus.signal !== side) { reach('L', 'sig'); s.setSignal(side); } },
+    sigOff() { if (s.bus.signal) { reach('L', 'sig'); s.setSignal(s.bus.signal); } },
     pos() { return [+(s.bus.x - s.OX).toFixed(1), +(s.bus.z - s.OZ).toFixed(1), +s.bus.h.toFixed(2)]; },
     hits: [], out: [],
     // 從車道中線 CENTER 取一段：從離 (xa, za) 最近的點到離 (xb, zb) 最近的點

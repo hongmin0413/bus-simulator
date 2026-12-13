@@ -47,7 +47,7 @@ const IGNITION_KEYS = new Set(['Enter', 'NumpadEnter']);
 const heldIgnitionKeys = new Set();
 let keyboardHorn = false, pointerHorn = false;
 // 按住式控制共用觸控／鍵盤的手部姿勢，放開其中一種輸入時仍保留另一種。
-const reach = (hand, key, t = 0.7, hold = false) => { Object.assign(app.reach, { hand, key, t, hold }); };
+export const reach = (hand, key, t = 0.7, hold = false) => { Object.assign(app.reach, { hand, key, t, hold }); };
 const releaseReach = (key, time) => {
   if (app.reach.key === key) { app.reach.hold = false; app.reach.t = Math.min(app.reach.t, time); }
 };

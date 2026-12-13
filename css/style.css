@@ -47,7 +47,6 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #stopName { font-size: 15px; font-weight: 700; line-height: 1.15; }
 #nextstop .sub { font-size: 11.5px; opacity: .85; font-variant-numeric: tabular-nums; }
 #stopTimer.late { color: #ff6b6b; }
-#stopTimer.earned { color: #81ffc0; font-weight: 700; white-space: normal; word-break: keep-all; word-spacing: .5em; }
 #map { grid-column: 4; flex: none; width: var(--cd); height: var(--cd); border-radius: 10px; }   /* 跟圓鏡一樣大：下面要留給視野輔助 */
 
 /* 小螢幕的 FSD 對齊排檔上緣，大螢幕放在左後照鏡下方。 */

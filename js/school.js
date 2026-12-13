@@ -880,7 +880,8 @@ function buildSchoolScene() {
     addPipe('ramp', pts, NODRAW, yOf, TUBE_W); ribbon(YELLOW, pts, 0.34, (x, z) => groundY(rxc(z), z) + PAINT_Y); tube(pts, (x, z) => groundY(rxc(z), z)); }
   // 坡道兩側：白色邊線（離牆約 0.9 公尺，照片裡線與緣石牆之間有一小段路面），外面是實心的黃黑緣石牆（高 55 公分，照片裡左邊那面又高又厚、右邊矮一點），碰到算撞到
   for (const sg of [-1, 1]) {
-    ribbon(WHITE, [r.up0 - 0.3, r.up0, r.up1, r.top1, r.dn1, r.dn1 + 0.3].map((z) => [xB2(z) + W_N - LANE_W / 2 + sg * LANE_W / 2, z]), 0.15, (x, z) => groundY(rxc(z), z) + PAINT_Y);   /* 坡道兩側白線就是前後車道白線的延續，一樣寬（照片 上坡起步/1、3） */
+    const offset = (sg > 0 ? W_N : W_N - LANE_W) / Math.cos(DB);   // 與平路用相同的垂直偏移，換算到固定 z 的交點。
+    ribbon(WHITE, [r.up0 - 0.3, r.up0, r.up1, r.top1, r.dn1, r.dn1 + 0.3].map((z) => [xB2(z) + offset, z]), 0.15, (x, z) => groundY(rxc(z), z) + PAINT_Y);   /* 坡道兩側白線就是前後車道白線的延續，一樣寬（照片 上坡起步/1、3） */
     const WH = 0.55, xi = (z) => rxc(z) + sg * r.half, xcz = (z) => rxc(z) + sg * (r.half + 0.25), RP = profFor(WH);
     for (let z = r.up0, k = 0; z < r.dn1 - 1e-6; z += 1.2, k++) {
       const z2 = Math.min(z + 1.2, r.dn1), ya = groundY(rxc(z), z), yb = groundY(rxc(z2), z2), list = k % 2 ? BLACK : YELLOW, xa = xcz(z), xb = xcz(z2);
@@ -996,7 +997,7 @@ function buildSchoolScene() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(list), 3));
     if (map) groundUV(geo);
-    group.add(new THREE.Mesh(geo, basic(color, { map, side: THREE.DoubleSide, ...markOffset(layer) })));
+    group.add(new THREE.Mesh(geo, basic(color, { map, side: THREE.DoubleSide, ...(layer == null ? {} : markOffset(layer)) })));
   };
   // 柏油路面：車道（跟邊線同一份座標）、曲線進退、曲巷、路口圓角、停車格、車庫、兩車道間的槽化線區
   {
@@ -1082,7 +1083,8 @@ function buildSchoolScene() {
     }
     return ISSUES.filter((x) => x.startsWith('green'));
   };
-  flat(ASPHALT, 0x43474e, MARK_LAYER.curb, asphalt);
+  // 柏油已高於地面。坡腳讓平面柏油使用實際深度，避免負偏移遮住斜坡上的白線。
+  flat(ASPHALT, 0x43474e, null, asphalt);
   GREEN.length = 0;   // 緣石外面那一圈抬高的草地帶不畫了（使用者：草地不要凸出安全島；場地本來就是草地）
   flat(GREEN, 0x5f9e4c); flat(DECK, 0x9a9fa6); flat(GREY, 0x26282c); flat(WHITE, 0xe2e2e2, MARK_LAYER.white); flat(YELLOW, 0xf2c200, MARK_LAYER.curb); flat(BLACK, 0x050506, MARK_LAYER.bay);
 

@@ -1,9 +1,10 @@
 // Node 22：在電腦上模擬手機效能（第 4 關），只能比較改前改後的比例，實際數字仍要用手機開 ?fps 實測。環境條件與限制見 .agents/memory/reference-testing-tips.md「電腦模擬手機效能」。
 // 用法（遊戲伺服器要先開著）：
-//   node tests/phone-emulation.cjs perf [--rates=1,4] [--runs=2]      每個放慢倍數的每格時間（中位數、P95、P99）與 ?fps 分段平均
+//   node tests/phone-emulation.cjs perf [--rates=1,2,4] [--runs=2]      每個放慢倍數的每格時間（中位數、P95、P99）與 ?fps 分段平均
 //   node tests/phone-emulation.cjs calibrate <手機的基準 ms>           手機先開 tests/cpu-bench.html 按開始得到基準 ms；依這台電腦換算放慢倍數，再用該倍數跑一次第 4 關
 //   node tests/phone-emulation.cjs draws                               主畫面與鏡子每次的繪製次數與來源（與裝置無關）
 //   node tests/phone-emulation.cjs frames [--frames=600] [--rate=1]    依 rAF 節奏測影格間隔、CPU 提交、GPU 執行、鏡面間隔和資源
+// --desktop=1 使用 1366×768、像素比 1 的桌面設定，預設為橫向手機。
 // 共用選項：--url=http://localhost:8765/  --port=9440（CDP 埠；連不上就自己開一個無頭 Chrome，測完關掉）  --chrome=<chrome 執行檔>（也可用環境變數 CHROME）
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -258,8 +259,12 @@ async function openGame(isolate = false) {
     if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   };
-  // 手機橫放：844×390、像素比 2（遊戲本身上限 1.5）
-  await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true, screenOrientation: { type: 'landscapePrimary', angle: 90 } });
+  const desktop = opt('desktop') === '1';
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: desktop ? 1366 : 844, height: desktop ? 768 : 390,
+    deviceScaleFactor: desktop ? 1 : 2, mobile: !desktop,
+    screenOrientation: { type: 'landscapePrimary', angle: desktop ? 0 : 90 },
+  });
   await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + beforeLoad + ')(' + isolate + ')' });
   const page = new URL(url);
@@ -293,7 +298,7 @@ async function main() {
   const stopChrome = await ensureChrome();
   try {
     if (mode === 'perf') {
-      const rates = opt('rates', '1,4').split(',').map(Number), runs = Number(opt('runs', 2));
+      const rates = opt('rates', '1,2,4').split(',').map(Number), runs = Number(opt('runs', 2));
       for (let run = 1; run <= runs; run++) {
         const game = await openGame(true);   // 和 frames 一樣，建立城市與車流時隔離 Three.js 的亂數
         try {

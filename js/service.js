@@ -125,11 +125,8 @@ export function updateService(dt) {
   } else {
     sv.done = true;
     startDepart();   // 乘客上下車完就開始等起步，之後車子一動就檢查有沒有打左燈（2026-12-03 使用者：現在可以不關門就起步，原本關門才開始算，開著門走就不會判）
-    // 同站加分在站名下顯示到關門，避免連續三則訊息蓋住路口。載客分在每位上車時已入帳。
-    const earned = [];
-    if (sv.passengerPoints) earned.push(`載客+${sv.passengerPoints}`);
-    if (sv.perfect) { addPoints(20, '完美停靠', false); earned.push('完美停靠+20'); }
-    if (sv.onTime) { addPoints(30, '準點到站', false); earned.push('準點+30'); }
-    sv.summary = earned.join(' ');
+    if (sv.passengerPoints) toast(`載客服務 +${sv.passengerPoints} 分`, 'good');
+    if (sv.perfect) addPoints(20, '完美停靠');
+    if (sv.onTime) addPoints(30, '準點到站');
   }
 }

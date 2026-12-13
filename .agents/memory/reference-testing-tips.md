@@ -75,11 +75,13 @@
 
 ## 電腦模擬手機效能（只能看相對比例）
 - 正式腳本：`tests/phone-emulation.cjs`（Node 22，遊戲伺服器要先開著；CDP 埠連不上就自己開無頭 Chrome，測完用 `Browser.close` 關掉並刪掉暫存設定檔）。
-  - `node tests/phone-emulation.cjs perf [--rates=1,4] [--runs=2]`：每個放慢倍數的每格時間（中位數、P95、P99）、?fps 分段平均、CPU 基準。
+  - `node tests/phone-emulation.cjs perf [--rates=1,2,4] [--runs=2]`：每個放慢倍數的每格時間（中位數、P95、P99）、?fps 分段平均、CPU 基準。
   - `node tests/phone-emulation.cjs calibrate <手機基準 ms>`：手機先開 `https://<電腦 IP>:8766/tests/cpu-bench.html` 按「開始」得到基準 ms（`tests/cpu-bench.js`，3 千萬次 `Math.sqrt` 累加、取最快一次）；腳本在電腦跑同一段，二分找出讓電腦基準接近手機（±10%）的放慢倍數，再用該倍數跑一次第 4 關。
   - `node tests/phone-emulation.cjs draws`：主畫面與鏡子每次的繪製次數與來源。`draws`、`perf` 和 `frames` 建立場景時把 Three.js 建物件用的亂數（generateUUID）跟遊戲亂數分開。後兩者在正式計時前切回同一個遊戲亂數產生器，避免取呼叫堆疊干擾計時。
   - `node tests/phone-emulation.cjs frames --frames=1200`：先以 `testFrame(0)` 畫出起點，避免進關到開始計時的差異改變補步格號。每次 rAF 推進固定 16.7 ms，暖機 120 格，每 100 格換位置。加 `--rate=4` 可放慢 CPU 並記錄 `benchMs`。同一支腳本、相同格數先核對 `hash`（建築、車流、行人初態）及 `endHash`（車流、行人、公車位置和得分終態）；若修改了行為，須追查差異首次出現的位置。`interval` 是 rAF 間隔，`cpu` 含提交指令，`gpu` 為 WebGL 2 非同步計時，三者不能相加。檢查 `glError`、`over50`、逐鏡 `mirrorGapFrames`、`gpu.n`；計時擴充不可用或 `disjoint` 時 GPU 資料為空。實際螢幕呈現時間與手機發熱需另外實測。
   - 遇到超過 50 ms 的間隔，先看 `gaps`。`frame` 是間隔後的格號，`callbackDelay` 是上一格 rAF 時戳到回呼開始的時間，`cpu`、`gpu` 也是上一格，`betweenCallbacks` 是上一格量測結束到本格回呼開始的時間。P99 正常仍可能有少數長間隔。
+  - 每次驗收分別用 `frames --desktop=1 --rate=1`、`frames --rate=2`、`frames --rate=4` 跑修改前後。另加 `frames --rate=1` 可比較橫向手機版面本身的成本。4× 出現可重現瓶頸、需要壓力重現，或實機校準接近 8× 時才加跑 8×。
+  - 桌面對照加 `--desktop=1`（1366×768、像素比 1）；預設是橫向手機。兩者用同一份腳本、相同格數與種子分別對照。
   - 共用選項：`--url=`（預設 http://localhost:8765/）、`--port=`（預設 9440）、`--chrome=`（或環境變數 CHROME）。
 - `tests/perf-diagnostics.cjs` 預設 CDP 埠 9441，連線重試後仍有 `EADDRINUSE` 可換 `--port`。`check` 驗證進階診斷，`cpu` 接手原 `frame-benchmark.cjs`（GC 和五輪切關），`traffic-run` 跑多種子長時間車流。這支腳本的 FPS 為合成時鐘；`phone-emulation.cjs frames` 才量實際 rAF，不能同時用 `?performance` 啟動第二個 GPU 計時器。詳見 [診斷說明](../../tests/performance.md)。
 - 為什麼倍數要校準、不能寫死：每台電腦 CPU 不同；而且放慢是週期性暫停執行緒，倍數與實際變慢的比例不是線性（2026-12-07 實測：倍數 1.5 時基準慢了 7 倍、倍數 4 時慢 5.6 倍），所以用二分逼近。這台電腦不放慢時基準本身就會在 45～94 ms 間跳（筆電省電、背景工作），校準出的倍數只當大概值。
