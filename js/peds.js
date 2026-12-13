@@ -1,7 +1,7 @@
 // 行人：在有斑馬線的路口（號誌路口、圓環）走斑馬線過馬路。號誌路口要行人綠燈、而且剩下的時間夠走完才會起步；圓環沒有號誌，看兩邊沒車開過來才走
 import { XWALK, warp, warpH, rand, pick } from './config.js';
 import { NODES, curbLat, offRoad } from './roadnet.js';
-import { THREE, scene, lambert, walkLeftFor, boxGeo, multiTintMat, freezeStatic, indexGeometry, standingCrowd } from './world.js';
+import { THREE, scene, lambert, walkLeftFor, boxGeo, multiTintMat, freezeStatic, indexGeometry, instanceGeometry, standingCrowd } from './world.js';
 import { bg, bus, app } from './state.js';
 import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, setPedWalking, carBody, roadBodyInto, busBody } from './traffic.js';
 import { SHAPES, body, gap } from './collide.js';
@@ -99,8 +99,7 @@ function rebuildStandingPeds() {
 
 // 鏡子（pass 0）與主畫面（pass 1）各自獨立動態緩衝，僅處理正在過馬路的行人
 function makePedPass() {
-  const g = new THREE.BufferGeometry().setIndex(upperBaseGeo.index);
-  for (const k in upperBaseGeo.attributes) g.setAttribute(k, upperBaseGeo.attributes[k]);
+  const g = instanceGeometry(upperBaseGeo);
   const cBuf = new THREE.InstancedInterleavedBuffer(new Float32Array(MAX * 9), 9).setUsage(THREE.DynamicDrawUsage);
   g.setAttribute('aC0', new THREE.InterleavedBufferAttribute(cBuf, 3, 0));
   g.setAttribute('aC1', new THREE.InterleavedBufferAttribute(cBuf, 3, 3));
@@ -111,7 +110,7 @@ function makePedPass() {
   upper.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   freezeStatic(upper); scene.add(upper);
   const makeLimb = (base) => {
-    const m = new THREE.InstancedMesh(base, limbMat, MAX * 2);
+    const m = new THREE.InstancedMesh(instanceGeometry(base), limbMat, MAX * 2);
     m.userData.perfCat = '行人';
     m.frustumCulled = false; m.count = 0; m.visible = false;
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -119,7 +118,7 @@ function makePedPass() {
     freezeStatic(m); scene.add(m);
     return m;
   };
-  return { upper, cBuf, leg: makeLimb(legBaseGeo), arm: makeLimb(armBaseGeo) };
+  return { upper, cBuf, tints: [], leg: makeLimb(legBaseGeo), arm: makeLimb(armBaseGeo) };
 }
 const pedPasses = [makePedPass(), makePedPass()];
 
@@ -167,7 +166,7 @@ export function preparePedsForCamera(cam, pass, frustum) {
   const uMat = cur.upper.instanceMatrix.array, lMat = cur.leg.instanceMatrix.array, aMat = cur.arm.instanceMatrix.array;
   const uc = cur.cBuf.array, lc = cur.leg.instanceColor.array, ac = cur.arm.instanceColor.array;
   const cx = cam.position.x, cz = cam.position.z, farLim = cam.far + 1.5, farLim2 = farLim * farLim;
-  let n = 0;
+  let n = 0, recolor = false;
   for (let i = 0; i < total; i++) {
     const p = walkingPeds[i], wx = p.wx, wy = p.wy, wz = p.wz, dx = wx - cx, dz = wz - cz;
     if (dx * dx + dz * dz > farLim2) continue;
@@ -177,29 +176,34 @@ export function preparePedsForCamera(cam, pass, frustum) {
         p4x * wx + p4y * cy + p4z * wz + p4c < 0 || p5x * wx + p5y * cy + p5z * wz + p5c < 0) continue;
     const cs = p.cs, sn = p.sn, sw = p.sw;
     writeUpperMat(uMat, n, wx, wy, wz, cs, sn);
-    const c9 = n * 9;
-    uc[c9] = p.sr; uc[c9 + 1] = p.sg; uc[c9 + 2] = p.sb;
-    uc[c9 + 3] = p.kr; uc[c9 + 4] = p.kg; uc[c9 + 5] = p.kb;
-    uc[c9 + 6] = p.hr; uc[c9 + 7] = p.hg; uc[c9 + 8] = p.hb;
     const i0 = n * 2, i1 = i0 + 1, l0 = i0 * 3, l1 = i1 * 3;
     writeLimbMat(lMat, i0, wx - 0.11 * cs, wy + 0.66, wz + 0.11 * sn, cs, sn, -sw);
     writeLimbMat(lMat, i1, wx + 0.11 * cs, wy + 0.66, wz - 0.11 * sn, cs, sn, sw);
     writeLimbMat(aMat, i0, wx - 0.3 * cs, wy + 1.27, wz + 0.3 * sn, cs, sn, sw * 0.9);
     writeLimbMat(aMat, i1, wx + 0.3 * cs, wy + 1.27, wz - 0.3 * sn, cs, sn, -sw * 0.9);
-    lc[l0] = lc[l1] = p.pr; lc[l0 + 1] = lc[l1 + 1] = p.pg; lc[l0 + 2] = lc[l1 + 2] = p.pb;
-    ac[l0] = ac[l1] = p.sr; ac[l0 + 1] = ac[l1 + 1] = p.sg; ac[l0 + 2] = ac[l1 + 2] = p.sb;
+    // 同一槽位仍是同一組配色時，只更新動作矩陣。tints 於建立行人時固定。
+    if (cur.tints[n] !== p.tints) {
+      cur.tints[n] = p.tints;
+      recolor = true;
+      const c9 = n * 9;
+      for (let j = 0; j < 9; j++) uc[c9 + j] = p.tints[j];
+      lc[l0] = lc[l1] = p.pr; lc[l0 + 1] = lc[l1 + 1] = p.pg; lc[l0 + 2] = lc[l1 + 2] = p.pb;
+      ac[l0] = ac[l1] = p.sr; ac[l0 + 1] = ac[l1 + 1] = p.sg; ac[l0 + 2] = ac[l1 + 2] = p.sb;
+    }
     n++;
   }
   const show = n > 0;
   cur.upper.count = n; cur.leg.count = cur.arm.count = n * 2;
   cur.upper.visible = cur.leg.visible = cur.arm.visible = show;
   if (show) {
+    if (recolor) {
+      cur.cBuf.clearUpdateRanges(); cur.cBuf.addUpdateRange(0, n * 9); cur.cBuf.needsUpdate = true;
+      cur.leg.instanceColor.clearUpdateRanges(); cur.leg.instanceColor.addUpdateRange(0, n * 6); cur.leg.instanceColor.needsUpdate = true;
+      cur.arm.instanceColor.clearUpdateRanges(); cur.arm.instanceColor.addUpdateRange(0, n * 6); cur.arm.instanceColor.needsUpdate = true;
+    }
     cur.upper.instanceMatrix.clearUpdateRanges(); cur.upper.instanceMatrix.addUpdateRange(0, n * 16); cur.upper.instanceMatrix.needsUpdate = true;
-    cur.cBuf.clearUpdateRanges(); cur.cBuf.addUpdateRange(0, n * 9); cur.cBuf.needsUpdate = true;
     cur.leg.instanceMatrix.clearUpdateRanges(); cur.leg.instanceMatrix.addUpdateRange(0, n * 32); cur.leg.instanceMatrix.needsUpdate = true;
-    cur.leg.instanceColor.clearUpdateRanges(); cur.leg.instanceColor.addUpdateRange(0, n * 6); cur.leg.instanceColor.needsUpdate = true;
     cur.arm.instanceMatrix.clearUpdateRanges(); cur.arm.instanceMatrix.addUpdateRange(0, n * 32); cur.arm.instanceMatrix.needsUpdate = true;
-    cur.arm.instanceColor.clearUpdateRanges(); cur.arm.instanceColor.addUpdateRange(0, n * 6); cur.arm.instanceColor.needsUpdate = true;
   }
 }
 
@@ -280,6 +284,7 @@ function gapClear(p) {
 }
 export function resetPeds(count, rng = 220) {
   peds.length = 0;
+  for (const pass of pedPasses) pass.tints.length = 0;
   range = rng;
   const groups = new Map();   // 同一條斑馬線的人
   const n = Math.min(count, MAX);

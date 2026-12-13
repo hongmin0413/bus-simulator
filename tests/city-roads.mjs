@@ -120,6 +120,20 @@ for (const { in: h } of junction.arms.filter((a) => a.edge.code === 'V5')) {
   assert.ok(exit && tryTurn(h, exit.half, true).best, '建國路銳角右轉進重劃區一路');
 }
 
+// 圓環第一出口：每種進出車道組合都要走短弧，包含兩支路只差 34° 的方向。
+for (const h of HALVES.filter(h => h.to.rb)) {
+  const out = h.exits.find(e => rbExitNo(h, e.half) === 1).half;
+  for (const a of h.type.lanes) for (const b of out.type.lanes) {
+    const start = h.stopS() - 3, p = h.P(start, a);
+    let x = p.x, z = p.z, length = 0;
+    for (const [px, pz] of junctionPath(h, a, start, out, b, out.sIn + 3)) {
+      length += Math.hypot(px - x, pz - z);
+      x = px; z = pz;
+    }
+    assert.ok(length < 100, '圓環第一出口繞遠 ' + h.from.id + ' → ' + out.to.id);
+  }
+}
+
 const east = hillAccess.outbound(), west = hillAccess.inbound();
 assert.notEqual(east.id, west.id);
 for (const lane of [east, west]) {

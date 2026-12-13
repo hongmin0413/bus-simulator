@@ -266,6 +266,35 @@ export async function noScooterLanes(frames = 1200) {
   } finally { Math.random = random; }
 }
 
+// 獨立分頁停用主迴圈，依序跑種子 41～50。把玩家放在中心島，避免干擾車流。
+export async function roundabout(seed, seconds = 300) {
+  const sim = window.__sim, random = Math.random, blocked = new Set();
+  let previous = new Set(), passed = 0, stopped = 0, approach = 0;
+  try {
+    Math.random = seeded(seed);
+    await sim.startLevel(3);
+    const { x, z } = sim.net.RB;
+    placeBusAt(x, z, 0);
+    for (let i = 0; i < seconds; i++) {
+      sim.step(60);
+      const current = new Set();
+      for (const c of sim.cars) {
+        if (!c.active || c.parked) continue;
+        const radius = Math.hypot(c.x - x, c.z - z);
+        if (radius > 65) continue;
+        if (c.phase === 1 && c.node.rb) current.add(c);
+        else if (previous.has(c) && c.hf.from.rb) passed++;
+        if (c.v >= 0.2) continue;
+        if (radius < 44) stopped++;
+        else if (c.hf.to.rb) approach++;
+        if (c.blockT > 2) blocked.add(c);
+      }
+      previous = current;
+    }
+    return { seed, passed, stopped, approach, blocked: blocked.size };
+  } finally { Math.random = random; }
+}
+
 // 每個有號誌的路口各看 80 秒（公車停在附近路外，不擋車）：路口裡停住多久、有沒有繞成一圈互相擋住、有沒有車在路段上掉頭繞圈
 // （2026-12-07 使用者截圖互卡：綠燈但路口不能進時，車衝過停等點又回頭瞄準它，在路口裡繞圈橫著頂住號誌桿與別台車）
 export async function junctionJams(frames = 1600, seed = 77) {

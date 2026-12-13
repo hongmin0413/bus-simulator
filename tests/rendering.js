@@ -21,6 +21,20 @@ function verifyIndexing() {
   original.dispose(); packed.dispose(); expanded.dispose();
 }
 
+// 同一場景重拍全部鏡面後，靜態頂點配置應沿用暖機後的 VAO。
+function verifyBindings(snapshot) {
+  const gl = renderer.getContext(), pointer = gl.vertexAttribPointer;
+  invalidateMirrors();
+  snapshot();
+  let changes = 0;
+  try {
+    gl.vertexAttribPointer = function (...args) { changes++; return pointer.apply(this, args); };
+    invalidateMirrors();
+    snapshot();
+  } finally { gl.vertexAttribPointer = pointer; }
+  assert(changes === 0, '靜止場景重拍時重新設定了 ' + changes + ' 次頂點屬性');
+}
+
 export function run() {
   const sim = window.__sim;
   assert(sim && !sim.app.running, '請從測試分頁的關卡選單執行');
@@ -111,6 +125,7 @@ export function run() {
 
     app.paused = false;
     readPixels = false;
+    verifyBindings(snapshot);
     captures.clear();
     for (let i = 0; i < 60; i++) render(0);
     const counts = [...captures.values()].sort((a, b) => a - b);

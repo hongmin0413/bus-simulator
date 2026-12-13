@@ -33,7 +33,7 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #leftCol { grid-column: 1; position: relative; flex: none; width: var(--mw); align-self: stretch; }
 #leftCol .mirror { position: absolute; inset: 0; width: auto; height: auto; }
 #info { grid-column: 2; flex: none; display: flex; flex-direction: column; gap: var(--infoGap); }
-#stats { height: var(--controlHeight); width: calc(var(--controlHeight) * 2 + var(--buttonGap));   /* 跟下面兩顆按鈕一樣寬，右緣對齊；分數太長時由 hud.js 的 fitScore 縮小字級（2026-12-07 使用者：1000 分以上右緣沒對齊） */
+#stats { height: var(--controlHeight); width: calc(var(--controlHeight) * 2 + var(--buttonGap));   /* 跟下面兩顆按鈕一樣寬，右緣對齊；分數太長時由 hud.js 的 setScore 縮小字級（2026-12-07 使用者：1000 分以上右緣沒對齊） */
   padding: 0 4px; display: grid; align-items: center; text-align: right; font-size: clamp(13px, calc(var(--controlHeight) * 0.41), 22px); line-height: 1.25; white-space: nowrap; }
 #stats b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 #stats > span { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 3px; }

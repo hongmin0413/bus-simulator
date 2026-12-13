@@ -1,7 +1,7 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在道路平面座標上沿路網（roadnet.js）移動，畫的時候才轉成世界座標
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
 import { HALVES, laneAllows, laneFor, EXT_LANE, junctionPath, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft } from './roadnet.js';
-import { THREE, scene, UNIT, boxGeo, boxGeoTint, vcMat, multiTintMat, bakeDoubleSide, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelGeo, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry } from './world.js';
+import { THREE, scene, UNIT, boxGeo, boxGeoTint, vcMat, multiTintMat, bakeDoubleSide, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelGeo, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry, instanceGeometry } from './world.js';
 import { app, bg, bus } from './state.js';
 import { peds } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
@@ -247,25 +247,23 @@ function makeTrafficPass() {
   const bodies = {};
   for (const kind of KIND_LIST) {
     const mk = (base) => {
-      const g = new THREE.BufferGeometry();
-      g.setIndex(base.index);
-      for (const k in base.attributes) g.setAttribute(k, base.attributes[k]);
+      const g = instanceGeometry(base);
       const cBuf = new THREE.InstancedInterleavedBuffer(new Float32Array(MAX_CARS * 9), 9).setUsage(THREE.DynamicDrawUsage);
       g.setAttribute('aC0', new THREE.InterleavedBufferAttribute(cBuf, 3, 0));
       g.setAttribute('aC1', new THREE.InterleavedBufferAttribute(cBuf, 3, 3));
       g.setAttribute('aC2', new THREE.InterleavedBufferAttribute(cBuf, 3, 6));
-      return { mesh: makePool(g, multiTintMat, MAX_CARS), cBuf, tints: [], recolor: false };
+      return { mesh: makePool(g, multiTintMat, MAX_CARS), cBuf, tints: [], recolor: false, moved: false };
     };
     bodies[kind] = { hi: mk(BODY_BASE_GEOS[kind].hi), lo: mk(BODY_BASE_GEOS[kind].lo), nHi: 0, nLo: 0 };
   }
-  const lamp = makePool(UNIT, lampBasicMat, MAX_CARS * 4);
+  const lamp = makePool(instanceGeometry(UNIT), lampBasicMat, MAX_CARS * 4);
   lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CARS * 4 * 3), 3).setUsage(THREE.DynamicDrawUsage);
   return {
     bodies,
-    shade: makePool(shadowGeo, vehicleShadeInst, MAX_CARS),
-    sedanGlass: makePool(sedanGlassGeo, glassDSInst, MAX_CARS, 2),
-    truckGlass: makePool(truckGlassGeo, glassDSInst, MAX_CARS, 2),
-    mirror: makePool(mirUnitGeo, mirrorStaticInst, MAX_CARS * 2),
+    shade: makePool(instanceGeometry(shadowGeo), vehicleShadeInst, MAX_CARS),
+    sedanGlass: makePool(instanceGeometry(sedanGlassGeo), glassDSInst, MAX_CARS, 2),
+    truckGlass: makePool(instanceGeometry(truckGlassGeo), glassDSInst, MAX_CARS, 2),
+    mirror: makePool(instanceGeometry(mirUnitGeo), mirrorStaticInst, MAX_CARS * 2),
     lamp,
   };
 }
@@ -300,9 +298,12 @@ let flashOn = false;
 
 function writeYawMat(arr, idx, wx, wz, cs, sn) {
   const o = idx * 16;
-  // 車身與車窗的實例池預填單位矩陣，只改水平旋轉與位移。
+  // 用和 GPU 相同的 Float32 精度比較。整批車都沒移動時免重送矩陣。
+  if (arr[o] === Math.fround(cs) && arr[o + 8] === Math.fround(sn) &&
+      arr[o + 12] === Math.fround(wx) && arr[o + 14] === Math.fround(wz)) return false;
   arr[o] = cs; arr[o + 2] = -sn; arr[o + 8] = sn; arr[o + 10] = cs;
   arr[o + 12] = wx; arr[o + 14] = wz;
+  return true;
 }
 function writeLocalBoxMat(arr, idx, wx, wz, cs, sn, sx, sy, sz, lx, ly, lz) {
   const o = idx * 16;
@@ -311,11 +312,11 @@ function writeLocalBoxMat(arr, idx, wx, wz, cs, sn, sx, sy, sz, lx, ly, lz) {
   arr[o + 8] = sn * sz; arr[o + 9] = 0; arr[o + 10] = cs * sz; arr[o + 11] = 0;
   arr[o + 12] = wx + lx * cs + lz * sn; arr[o + 13] = ly; arr[o + 14] = wz - lx * sn + lz * cs; arr[o + 15] = 1;
 }
-function flushPool(pool, count, cBuf = null, colored = false) {
+function flushPool(pool, count, cBuf = null, colored = false, moved = true) {
   pool.count = count;
   pool.visible = count > 0;
   if (count > 0) {
-    pool.instanceMatrix.clearUpdateRanges(); pool.instanceMatrix.addUpdateRange(0, count * 16); pool.instanceMatrix.needsUpdate = true;
+    if (moved) { pool.instanceMatrix.clearUpdateRanges(); pool.instanceMatrix.addUpdateRange(0, count * 16); pool.instanceMatrix.needsUpdate = true; }
     if (cBuf) { cBuf.clearUpdateRanges(); cBuf.addUpdateRange(0, count * 9); cBuf.needsUpdate = true; }
     if (colored) { pool.instanceColor.clearUpdateRanges(); pool.instanceColor.addUpdateRange(0, count * 3); pool.instanceColor.needsUpdate = true; }
   }
@@ -339,6 +340,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   const cx = cam.position.x, cz = cam.position.z, farLim = cam.far + 3.2, farLim2 = farLim * farLim;
   const bodies = cur.bodies;
   for (let i = 0; i < KIND_LIST.length; i++) { const bp = bodies[KIND_LIST[i]]; bp.nHi = 0; bp.nLo = 0; }
+  let sedanMoved = false, truckMoved = false;
   let nSedanGl = 0, nTruckGl = 0, nMir = 0, nLamp = 0, nShade = 0;
   const sgArr = cur.sedanGlass.instanceMatrix.array, tgArr = cur.truckGlass.instanceMatrix.array;
   const mirArr = cur.mirror.instanceMatrix.array, lArr = cur.lamp.instanceMatrix.array, lCol = cur.lamp.instanceColor.array;
@@ -363,15 +365,15 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     const bp = bodies[c.kind], near = d2 < LOD_D2;
     const slot = near ? bp.hi : bp.lo, idx = near ? bp.nHi++ : bp.nLo++;
     const cs = c.wcs, sn = c.wsn;
-    writeYawMat(slot.mesh.instanceMatrix.array, idx, wx, wz, cs, sn);
+    if (writeYawMat(slot.mesh.instanceMatrix.array, idx, wx, wz, cs, sn)) slot.moved = true;
     writeLocalBoxMat(cur.shade.instanceMatrix.array, nShade++, wx, wz, cs, sn, c.w * 1.45, 1, c.len * 1.22, 0, 0.055, 0);
     if (slot.tints[idx] !== c.tint) {
       slot.tints[idx] = c.tint;
       slot.cBuf.array.set(c.tint, idx * 9);
       slot.recolor = true;
     }
-    if (c.kind === 'car' || c.kind === 'taxi') writeYawMat(sgArr, nSedanGl++, wx, wz, cs, sn);
-    else if (c.kind === 'truck') writeYawMat(tgArr, nTruckGl++, wx, wz, cs, sn);
+    if (c.kind === 'car' || c.kind === 'taxi') sedanMoved = writeYawMat(sgArr, nSedanGl++, wx, wz, cs, sn) || sedanMoved;
+    else if (c.kind === 'truck') truckMoved = writeYawMat(tgArr, nTruckGl++, wx, wz, cs, sn) || truckMoved;
     const mo = MIRROR_OFF[c.kind];
     writeLocalBoxMat(mirArr, nMir++, wx, wz, cs, sn, 1, 1, 1, mo[0], mo[1], mo[2]);
     writeLocalBoxMat(mirArr, nMir++, wx, wz, cs, sn, 1, 1, 1, -mo[0], mo[1], mo[2]);
@@ -386,13 +388,13 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   }
   for (let i = 0; i < KIND_LIST.length; i++) {
     const bp = bodies[KIND_LIST[i]];
-    flushPool(bp.hi.mesh, bp.nHi, bp.hi.recolor && bp.hi.cBuf);
-    flushPool(bp.lo.mesh, bp.nLo, bp.lo.recolor && bp.lo.cBuf);
-    bp.hi.recolor = bp.lo.recolor = false;
+    flushPool(bp.hi.mesh, bp.nHi, bp.hi.recolor && bp.hi.cBuf, false, bp.hi.moved);
+    flushPool(bp.lo.mesh, bp.nLo, bp.lo.recolor && bp.lo.cBuf, false, bp.lo.moved);
+    bp.hi.recolor = bp.lo.recolor = bp.hi.moved = bp.lo.moved = false;
   }
-  flushPool(cur.sedanGlass, nSedanGl);
+  flushPool(cur.sedanGlass, nSedanGl, null, false, sedanMoved);
   flushPool(cur.shade, nShade);
-  flushPool(cur.truckGlass, nTruckGl);
+  flushPool(cur.truckGlass, nTruckGl, null, false, truckMoved);
   flushPool(cur.mirror, nMir);
   flushPool(cur.lamp, nLamp, null, true);
 }
@@ -643,8 +645,12 @@ function oncoming(c) {
 function busyCross(c, dir = null) {
   const n = c.hf.to, dxU = dir ? dir.x : -c.hf.armIn.u.x, dzU = dir ? dir.z : -c.hf.armIn.u.z;
   const near = carsNear(n.x, n.z, 40);
+  const rightTurn = !dir && c.turn === 'R' && c.kind !== 'scooter';
   for (let i = 0; i < near.length; i++) {
     const o = near[i];
+    // 右轉車起步前先讓同車道前方停等的機車離開，避免車頭切進機車停等區。
+    if (rightTurn && o.hf === c.hf && o.phase === 0 && o.kind === 'scooter' && o.active &&
+        o.v < 0.2 && o.s > c.s && Math.abs(o.lat - c.off) < (c.w + o.w) / 2 + 0.5) return true;
     if (o === c || o.parked || !o.active || o.phase !== 1 || o.node !== n || (o.lwHold && o.v < 0.2)) continue;
     // 同一待轉區的並排機車會匯入同一外側車道，前車還在匯入時留在格內。
     if (dir && o.twoStage && o.hin === c.hf && o.hf === c.next) return true;
@@ -668,13 +674,47 @@ function priorityComing(c) {
   }
   return false;
 }
+const TAU = Math.PI * 2;
+// 圓環出口半邊在環上的角度（出口起點），每條半邊只算一次
+function ringExitAngle(h, n) {
+  if (h._rbA === undefined) { const P = h.P(h.sIn, 0, tmpP); h._rbA = Math.atan2(P.z - n.z, P.x - n.x); }
+  return h._rbA;
+}
 function ringBusy(c) {
-  const n = c.hf.to, h = c.hf, E = h.P(h.sOut, 0, tmpP2), near = carsNear(E.x, E.z, 40);
-  for (let i = 0; i < near.length; i++) {
-    const o = near[i];
-    if (o === c || o.parked || !o.active || o.phase !== 1 || o.node !== n || o.hin === h) continue;
-    if (o.hf.armOut === h.armIn && Math.hypot(o.x - E.x, o.z - E.z) > 6) continue;
-    if (ringComing(h, o.x, o.z, o.fx, o.fz, o.v)) return true;
+  const h = c.hf, n = h.to;
+  // 停等點在環道外約 20 m。以車道和外圈交會處估算匯入空檔，涵蓋從靜止起步的時間。
+  const E = h.P(h.sOut + 11, c.off, tmpP2), aE = Math.atan2(E.z - n.z, E.x - n.x);
+  // 直接查空間格，遇到衝突就返回，不必先把所有鄰車複製到暫存陣列。
+  const { cells, stride, keyOf } = carGrid32;
+  const first = keyOf(E.x - 45, E.z - 45), last = keyOf(E.x + 45, E.z + 45);
+  const width = last % stride - first % stride;
+  for (let row = first; row <= last; row += stride) {
+    for (let j = row; j <= row + width; j++) {
+      const bucket = cells[j];
+      if (!bucket) continue;
+      for (let k = 0; k < bucket.length; k++) {
+        const o = bucket[k];
+        if (o === c || o.phase !== 1 || o.node !== n || !o.active || o.parked) continue;
+        const dx = E.x - o.x, dz = E.z - o.z;
+        if (Math.abs(dx) > 45 || Math.abs(dz) > 45) continue;
+        // 同入口不同車道也會匯成一線，前車先拉開距離。
+        if (o.hin === h) {
+          const x = o.x - c.x, z = o.z - c.z;
+          if (x * x + z * z < 144) return true;
+          continue;
+        }
+        const d2 = dx * dx + dz * dz;
+        if (d2 < 81 && o.v < 3) return true;
+        // 已經越過入口、或會在本車抵達前通過的車，不必等它走完整段環道。
+        if (o.hf.armOut === h.armIn || dx * o.fx + dz * o.fz <= 0) continue;
+        // 環道是逆時針（角度遞減）。對方出口在本入口前至少 0.4 rad（約 15 m），會先出環，不必等。
+        // 出口緊鄰入口時，出環車仍會切過入口附近，照常等。
+        const aO = Math.atan2(o.z - n.z, o.x - n.x), toE = (aO - aE + TAU) % TAU;
+        if (toE < TAU - 0.1 && (aO - ringExitAngle(o.hf, n) + TAU) % TAU < toE - 0.4) continue;
+        const early = o.v * 1.5, late = 7 + o.v * 4;
+        if (d2 > early * early && d2 < late * late) return true;
+      }
+    }
   }
   const rd = Math.hypot(bg.x - n.x, bg.z - n.z);
   return rd < n.radius && rd > 20 && ringComing(h, bg.x, bg.z, bg.fx, bg.fz, Math.abs(bus.v));
@@ -759,7 +799,7 @@ function proceed(c) {
   }
   if (c.turn === 'L' && !protectedLeft(c.hf) && !n.rb && oncoming(c)) return false;
   if (!n.signal && !n.rb && (busyCross(c) || priorityComing(c))) return false;
-  if (n.rb && ringBusy(c)) return false;
+  if (n.rb && (ringBusy(c) || exitBlocked(c))) return false;
   const lw = c.turn === 'L' && c.hf.lwait && c.hf.signal && lightFor(c.hf, true) !== 'g' ? c.hf : null;
   enterRoad(c, hout, exitLane(c));
   c.lwH = lw; c.lwHold = !!lw;
@@ -1193,7 +1233,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     if (ci0 < 0) ci0 = 0; if (ci1 >= gStr) ci1 = gStr - 1;
     if (cj0 < 0) cj0 = 0; if (cj1 >= gStr) cj1 = gStr - 1;
     // 鄰車只能把目標速度下修到 0。已確定停車時，仍照常做行人、路權與碰撞判定。
-    for (let i = ci0; want > 0 && i <= ci1; i++) {
+    follow: for (let i = ci0; want > 0 && i <= ci1; i++) {
       const row = i * gStr;
       for (let j = cj0; j <= cj1; j++) {
         const b = gCells[row + j];
@@ -1212,7 +1252,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
             const extL = Math.abs(a1) * o.len * 0.5 + Math.abs(a2) * o.w * 0.5, extF = Math.abs(b1) * o.len * 0.5 + Math.abs(b2) * o.w * 0.5;
             if (Math.abs(la) > c.w * 0.5 + extL + 0.5 || f2 - extF - c.len * 0.5 > 3 + c.v) continue;
             const w2 = Math.max(0, f2 - extF - c.len * 0.5 - 1.2) * 1.2;
-            if (w2 < want) want = w2;
+            if (w2 < want) { want = w2; if (!want) break follow; }
             continue;
           }
           if (c.phase === 1 && o.phase === 1 && o.blockBy === c && o.blockT > 0.3 && !(o.backT > 0)) continue;
@@ -1220,7 +1260,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
           const fwd = rx * fx + rz * fz, gp = (o.len + c.len) * 0.5 + 2.6;
           if (fwd <= 0 || fwd > gp + look || Math.abs(-rx * fz + rz * fx) > (o.w + c.w) * 0.5 - 0.1) continue;
           const w2 = Math.max(0, fwd - gp) * 1.2;
-          if (w2 < want) want = w2;
+          if (w2 < want) { want = w2; if (!want) break follow; }
         }
       }
     }
@@ -1292,7 +1332,8 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     } else { c.still = 0; c.react = 0; c.going = false; }
 
     let ax = c.tx, az = c.tz;
-    if (c.phase === 0) {
+    // 靜止且本步不會前進時，轉向量必為零。
+    if (c.phase === 0 && (c.v > 0 || want > 0)) {
       let eff = busPass ?? c.off;
       const pkList = parkedByHalf.get(c.hf);
       if (pkList) {

@@ -4,6 +4,7 @@
 //   node tests/phone-emulation.cjs calibrate <手機的基準 ms>           手機先開 tests/cpu-bench.html 按開始得到基準 ms；依這台電腦換算放慢倍數，再用該倍數跑一次第 4 關
 //   node tests/phone-emulation.cjs draws                               主畫面與鏡子每次的繪製次數與來源（與裝置無關）
 //   node tests/phone-emulation.cjs frames [--frames=600] [--rate=1]    依 rAF 節奏測影格間隔、CPU 提交、GPU 執行、鏡面間隔和資源
+//     [--spot=rb --warm=120]：公車停在圓環中心島，先跑 warm 秒讓入口排隊，再量（量圓環讓行的負擔）
 // --desktop=1 使用 1366×768、像素比 1 的桌面設定，預設為橫向手機。
 // 共用選項：--url=http://localhost:8765/  --port=9440（CDP 埠；連不上就自己開一個無頭 Chrome，測完關掉）  --chrome=<chrome 執行檔>（也可用環境變數 CHROME）
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
@@ -128,6 +129,14 @@ async function measureFrames(frames) {
   const hash = hashOf([BUILDINGS.map(b => [b.x, b.z]), sim.cars.map(c => [c.kind, c.x, c.z, c.h, c.v]), sim.peds.map(p => [p.x, p.z, p.speed])]);
   let prev = 0, prevStart = 0, prevEnd = 0, disjoint = false, frame;
   const gaps = [];
+  // --spot=rb：公車停在圓環中心島不動，先跑 --warm 秒讓入口排隊，鏡頭與近處車流都在圓環
+  const ring = window.emuOpt?.spot === 'rb';
+  if (ring) {
+    const { RB } = sim.net;
+    emu.state.placeBusAt(RB.x, RB.z, Math.PI / 2);
+    Object.assign(sim.bus, { v: 0, hand: true });
+    sim.step(Math.round((window.emuOpt.warm ?? 0) * 60));
+  }
   // 只取已完成的舊格，不同步等候 GPU。計時器失效時整輪 GPU 數據作廢。
   const collect = () => {
     if (gl.getParameter(timer.GPU_DISJOINT_EXT)) disjoint = true;
@@ -160,12 +169,12 @@ async function measureFrames(frames) {
         }
       }
       prev = now; prevStart = received;
-      if (frame === -120 || frame % 100 === 0) {
+      if (!ring && (frame === -120 || frame % 100 === 0)) {
         const c = emu.spots[Math.max(0, frame / 100) % emu.spots.length];
         emu.state.placeBusAt(c.x - Math.sin(c.h) * 20, c.z - Math.cos(c.h) * 20, c.h);
         sim.bus.hand = false; sim.bus.v = 10;
       }
-      sim.hold(3);
+      if (!ring) sim.hold(3);
       const query = timer && frame >= 0 && gl.createQuery();
       if (query) gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
       const start = performance.now();
@@ -333,6 +342,7 @@ async function main() {
       const game = await openGame(true);
       try {
         const benchMs = rate > 1 ? await benchAt(game, rate) : undefined;
+        await game.evaluate('window.emuOpt = ' + JSON.stringify({ spot: opt('spot'), warm: Number(opt('warm', 0)) }));
         const result = await game.evaluate('(' + measureFrames + ')(' + frames + ')');
         console.log(JSON.stringify({ rate, benchMs, ...result }));
       } finally { await game.close(); }

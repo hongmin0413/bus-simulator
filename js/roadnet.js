@@ -1037,8 +1037,10 @@ export function junctionPath(hin, offIn, sFrom, hout, offOut, sTo, step = 2.5) {
     const sX = Math.max(sTo, hout.sIn + 1); B = hout.P(sX, offOut);
     // 進環：接到環道車道（內側或外側），逆時針繞到出口，再接出口車道
     const exitNo = rbExitNo(hin, hout), r0 = exitNo <= 1 ? RB.lanes[1] : RB.lanes[0];
-    const aIn = Math.atan2(A.z - n.z, A.x - n.x) - 0.3, aOut0 = Math.atan2(B.z - n.z, B.x - n.x) + 0.3;
-    let aOut = aOut0; while (aOut > aIn - 0.05) aOut -= TAU;
+    // 先算實際逆時針弧長，再分配進出彎。相鄰出口不足兩個 0.3 rad 時也不會多繞一圈。
+    const start = Math.atan2(A.z - n.z, A.x - n.x), end = Math.atan2(B.z - n.z, B.x - n.x);
+    const sweep = (start - end + TAU) % TAU, bend = Math.min(0.3, sweep * 0.45);
+    const aIn = start - bend, aOut = start - sweep + bend;
     const quad = (P, Q, R) => { for (let t = 0.1; t < 1; t += 0.1) pts.push([(1 - t) ** 2 * P[0] + 2 * (1 - t) * t * Q[0] + t * t * R[0], (1 - t) ** 2 * P[1] + 2 * (1 - t) * t * Q[1] + t * t * R[1]]); };
     const ring = (a, r) => [n.x + Math.cos(a) * r, n.z + Math.sin(a) * r];
     const E0 = ring(aIn, r0);

@@ -18,21 +18,24 @@ function cls(id, name, on) {
   if (!m) m = clsCache[id] = Object.create(null);
   if (m[name] !== on) { m[name] = on; el(id).classList.toggle(name, on); }
 }
-// 分數框寬度固定（跟下面兩顆按鈕對齊），分數位數多放不下時縮小字級；短字數跳過強制回流
-let scoreFitLen = 0, scoreShrunk = false;
-function fitScore(v) {
-  if (v.length <= 5 && !scoreShrunk) { scoreFitLen = v.length; return; }
-  if (v.length === scoreFitLen) return;
-  scoreFitLen = v.length;
+// 分數框寬度固定（跟下面兩顆按鈕對齊），分數位數多放不下時縮小字級；同位數沿用量測結果
+let scoreFitKey = 0;
+function setScore(v) {
+  text('scoreText', v);
+  // 負號和數字不同寬，負分轉正時也要重新量。
+  const key = v[0] === '-' ? -v.length : v.length;
+  if (key === scoreFitKey) return;
   const b = el('scoreText');
-  if (scoreShrunk) { b.style.fontSize = ''; scoreShrunk = false; }
-  if (b.clientWidth && b.scrollWidth > b.clientWidth) {
-    b.style.fontSize = `${Math.floor(parseFloat(getComputedStyle(b).fontSize) * b.clientWidth / b.scrollWidth * 10) / 10}px`;
-    scoreShrunk = true;
+  b.style.fontSize = '';
+  const width = b.clientWidth;
+  if (!width) return;   // 面板尚未顯示，下次再量。
+  scoreFitKey = key;
+  if (b.scrollWidth > width) {
+    const size = parseFloat(getComputedStyle(b).fontSize) * (width - 1) / b.scrollWidth;
+    b.style.fontSize = Math.floor(size * 10) / 10 + 'px';
   }
 }
-function setScore(v) { if (cache.scoreText !== v) { text('scoreText', v); fitScore(v); } }
-addEventListener('resize', () => { cache.scoreText = null; scoreFitLen = 0; scoreShrunk = true; });   // 畫面大小變了，下一格重新量
+addEventListener('resize', () => { scoreFitKey = 0; });
 function style(id, prop, v) {
   let m = styleCache[id];
   if (!m) m = styleCache[id] = Object.create(null);

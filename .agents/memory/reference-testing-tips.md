@@ -110,3 +110,5 @@
   - perf 第 4 關不放慢（#11 改前／改後各兩次平均）：每格中位數 19.6／17.3 ms、P95 30.2／23.6、P99 42.8／28.6，模擬 3.3／2.8、鏡子 7.9／6.9、主畫面 9.1／7.9 ms。
   - 這台放慢 4 倍每格中位數 224～266 ms，遠比手機實測（工作 29～40 ms）慢，倍數 4 太重，不代表手機；要接近手機得用手機 cpu-bench 跑 calibrate。這台只做同一時段改前改後的相對比較。
 - 2026-12-07 手機參考（改號誌燈與公車合併之前，第 4 關）：FPS 20～30、工作 29～40 ms、模擬 1～5、鏡子 13～18（倒車 24）、主畫面 15～20、其他 0.4 ms。手機的 CPU 基準還沒量。
+- 停用主迴圈時只擋名為 frame 的 rAF：`const raf = requestAnimationFrame.bind(window); window.requestAnimationFrame = (f) => f.name === 'frame' ? 0 : raf(f)`。把 rAF 全部擋掉會讓 `startLevel` 永遠等不到而卡住。tests/traffic.js 的 roundabout() 即使停用主迴圈也不是決定性的，比較要多跑幾輪取平均。
+- 車流只更新公車 220 m 內的車（`refreshActive`），範圍外的車停住不動。公車停著不動時，附近的車開出範圍就不回來，約 60 秒後圓環附近幾乎沒車。所以在定點量車流負擔時，暖機不要超過 20～30 秒；`phone-emulation.cjs frames --spot=rb` 用 `--warm=20`。tests/traffic.js 的 roundabout() 每組跑 300 秒，後段車很少，數據主要來自前段。

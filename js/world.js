@@ -1582,12 +1582,19 @@ export function lodStops(x, z) {
 }
 export function updateFigs() { stopsDirty = true; }
 
+// Three.js r160 用幾何 ID 快取 VAO。主畫面與鏡面各用自己的幾何 ID，
+// 避免切換實例矩陣時重綁所有屬性。索引、靜態頂點和 GPU 緩衝共用，生命週期與實例池相同。
+export function instanceGeometry(base) {
+  const geo = new THREE.BufferGeometry().setIndex(base.index);
+  for (const k in base.attributes) geo.setAttribute(k, base.attributes[k]);
+  return geo;
+}
+
 // 等過街和候車的人共用裁切邏輯。每個鏡頭看完整的包圍球，鏡子和主畫面各自保留上次的可見名單。
 export function standingCrowd(base, capacity, category = '候車人') {
   const people = [], sphere = new THREE.Sphere(new THREE.Vector3(), 1.3);
   const passes = [0, 1].map(() => {
-    const geo = new THREE.BufferGeometry().setIndex(base.index);
-    for (const k in base.attributes) geo.setAttribute(k, base.attributes[k]);
+    const geo = instanceGeometry(base);
     const colors = new THREE.InstancedInterleavedBuffer(new Float32Array(capacity * 12), 12).setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < 4; i++) geo.setAttribute('aC' + i, new THREE.InterleavedBufferAttribute(colors, 3, i * 3));
     const mesh = new THREE.InstancedMesh(geo, multiTintMat4, capacity);
