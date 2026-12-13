@@ -991,30 +991,42 @@ export function nodeNear(x, z, extra = 0) {
 export const nodeAtXZ = (x, z) => NODES.reduce((b, n) => (hyp(n.x - x, n.z - z) < hyp(b.x - x, b.z - z) ? n : b));
 
 // ───────── 路線 ─────────
+function shortestPath(starts, accept) {
+  // Dijkstra（狀態 = 半邊）
+  const dist = new Map(), back = new Map(), q = [];
+  for (const h of starts) {
+    dist.set(h, h.len); q.push(h);
+  }
+  let goal = null;
+  while (q.length) {
+    q.sort((p, r) => dist.get(p) - dist.get(r));
+    const h = q.shift();
+    if (accept(h)) { goal = h; break; }
+    for (const { half } of h.exits) {
+      const d = dist.get(h) + half.len;
+      if (d < (dist.get(half) ?? Infinity)) { dist.set(half, d); back.set(half, h); q.push(half); }
+    }
+  }
+  if (!goal) return null;
+  const seg = [];
+  for (let h = goal; h; h = back.get(h)) seg.unshift(h);
+  return seg;
+}
+
+// 從合法出口起算，錯過站牌時即使在同一條路也要繞回正確方向。
+export function detour(start, goal) {
+  const path = shortestPath(start.exits.map((x) => x.half), (h) => h === goal);
+  return path && [start, ...path];
+}
+
 // via：依序經過的路口（座標，取最近的路口）。兩個路口之間走最短的合法路徑。回傳依序的半邊
 export function routeHalves(via) {
   const nodes = via.map(([x, z]) => nodeAtXZ(x, z)), out = [];
   for (let k = 0; k + 1 < nodes.length; k++) {
     const from = nodes[k], to = nodes[k + 1], prev = out.at(-1) ?? null;
-    // Dijkstra（狀態 = 半邊）
-    const dist = new Map(), back = new Map(), q = [];
-    for (const a of from.arms) {
-      const h = a.out;
-      if (prev && !prev.exits.some((x) => x.half === h)) continue;
-      dist.set(h, h.len); q.push(h);
-    }
-    let goal = null;
-    while (q.length) {
-      q.sort((p, r) => dist.get(p) - dist.get(r));
-      const h = q.shift();
-      if (h.to === to) { goal = h; break; }
-      for (const { half } of h.exits) {
-        const d = dist.get(h) + half.len;
-        if (d < (dist.get(half) ?? Infinity)) { dist.set(half, d); back.set(half, h); q.push(half); }
-      }
-    }
-    if (!goal) throw Error(`路線找不到路：${from.x},${from.z} → ${to.x},${to.z}`);
-    const seg = []; for (let h = goal; h; h = back.get(h)) seg.unshift(h);
+    const starts = from.arms.map((a) => a.out).filter((h) => !prev || prev.exits.some((x) => x.half === h));
+    const seg = shortestPath(starts, (h) => h.to === to);
+    if (!seg) throw Error(`路線找不到路：${from.x},${from.z} → ${to.x},${to.z}`);
     out.push(...seg);
   }
   return out;
@@ -1026,7 +1038,7 @@ export function rbExitNo(hin, hout) {
   return 0;
 }
 // 穿過路口的行車軌跡（道路平面座標點列）：從進口車道 offIn 的 sFrom，到出口車道 offOut 的 sTo
-export function junctionPath(hin, offIn, sFrom, hout, offOut, sTo, step = 2.5) {
+export function junctionPath(hin, offIn, sFrom, hout, offOut, sTo, step = 2.5, ringBend = 0.3) {
   let A = hin.P(sFrom, offIn), B = hout.P(sTo, offOut);
   const pts = [], n = hin.to;
   if (n.rb) {
@@ -1039,7 +1051,7 @@ export function junctionPath(hin, offIn, sFrom, hout, offOut, sTo, step = 2.5) {
     const exitNo = rbExitNo(hin, hout), r0 = exitNo <= 1 ? RB.lanes[1] : RB.lanes[0];
     // 先算實際逆時針弧長，再分配進出彎。相鄰出口不足兩個 0.3 rad 時也不會多繞一圈。
     const start = Math.atan2(A.z - n.z, A.x - n.x), end = Math.atan2(B.z - n.z, B.x - n.x);
-    const sweep = (start - end + TAU) % TAU, bend = Math.min(0.3, sweep * 0.45);
+    const sweep = (start - end + TAU) % TAU, bend = Math.min(ringBend, sweep * 0.45);
     const aIn = start - bend, aOut = start - sweep + bend;
     const quad = (P, Q, R) => { for (let t = 0.1; t < 1; t += 0.1) pts.push([(1 - t) ** 2 * P[0] + 2 * (1 - t) * t * Q[0] + t * t * R[0], (1 - t) ** 2 * P[1] + 2 * (1 - t) * t * Q[1] + t * t * R[1]]); };
     const ring = (a, r) => [n.x + Math.cos(a) * r, n.z + Math.sin(a) * r];

@@ -165,12 +165,18 @@
     <div id="startHead">
       <h1>大客車模擬器</h1>
       <p id="loading" role="status" hidden></p>
-      <button id="helpBtn">操作說明</button>
+      <span id="startBtns"><button class="settingsBtn" aria-label="設定" title="設定">⚙︎</button> <button id="helpBtn">操作說明</button></span>
     </div>
     <div id="levels" class="busy"></div>   <!-- 卡片由 js/levels.js 產生 -->
     <button id="levelCancel" hidden>取消，回到暫停選單</button>
   </div>
 </div>
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <form method="dialog"><h1 id="settingsTitle">設定</h1><button id="settingsClose">關閉</button></form>
+  <button id="mSens">轉向靈敏度：中</button>
+  <button id="mSound">聲音：開</button>
+</dialog>
+
 <!-- 操作說明：在開始畫面按「操作說明」才跳出來 -->
 <div id="help" hidden>
   <div class="card">
@@ -192,7 +198,7 @@
 </div>
 <div id="menu" hidden>
   <div class="card small" id="menuCard">
-    <div id="menuHead"><h1 id="menuTitle">暫停</h1><span id="menuHeadBtns"><button id="mHelp">操作說明</button> <button class="fsToggle" id="fsMenu" data-label>全螢幕</button></span></div>
+    <div id="menuHead"><h1 id="menuTitle">暫停</h1><span id="menuHeadBtns"><button class="settingsBtn" aria-label="設定" title="設定">⚙︎</button><button id="mHelp">操作說明</button> <button class="fsToggle" id="fsMenu" data-label>全螢幕</button></span></div>
     <div id="result" hidden>
       <div id="resTop">
         <div id="resStars"></div>
@@ -217,8 +223,6 @@
       <button id="mNext" class="main" hidden>下一關</button>
       <button id="mRestart">重新開始</button>
       <button id="mLevels">選擇關卡</button>
-      <button id="mSens">轉向靈敏度：中</button>
-      <button id="mSound">聲音：開</button>
     </div>
   </div>
 </div>

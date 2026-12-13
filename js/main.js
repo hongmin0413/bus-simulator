@@ -8,7 +8,7 @@ import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusCo
 import { setGear, shift, startEngine } from './engine.js';
 import { cars, resetTraffic, updateCars } from './traffic.js';
 import { setNextStop, updateService, toggleDoors } from './service.js';
-import { updateHud, resetHud } from './hud.js';
+import { updateHud, resetHud, stopVoice } from './hud.js';
 import { resetRules } from './rules.js';
 import { layout, render, invalidateMirrors, renderTime } from './view.js';
 import { initAudio, updateAudio, setAudioPaused, setHorn } from './audio.js';
@@ -182,6 +182,7 @@ async function startLevel(n) {
 function openMenu(mode, cont = false) {
   if (!app.running) return;
   app.paused = true;
+  stopVoice();
   setHorn(false);
   setAudioPaused(true);
   resetDrivingInput(app.fsdRunning);
@@ -189,11 +190,8 @@ function openMenu(mode, cont = false) {
   $('menuCard').classList.toggle('result', result && !app.school);
   $('menuTitle').textContent = !result ? '暫停' : !app.school ? `${LEVELS[app.level].name} · 完成一圈！` : school.score >= 70 ? '考驗及格' : '考驗不及格';
   $('mResume').hidden = result && !cont;   // 駕訓班低於 70 分先跳出的結算多一個「繼續」
-  $('mSens').hidden = $('mSound').hidden = result;
   $('mNext').hidden = !result || cont || (app.school && school.score < 70) || app.level >= LEVELS.length - 1;
   $('result').hidden = !result;
-  $('mSens').textContent = '轉向靈敏度：' + SENS_NAME[app.sens];
-  $('mSound').textContent = '聲音：' + (app.muted ? '關' : '開');
   syncFullscreenLabel();
   $('menu').hidden = false;
 }
@@ -308,6 +306,11 @@ function toggleFull() {
   else { wantFull = true; goFull(); }
 }
 document.querySelectorAll('.fsToggle').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); toggleFull(); }));
+document.querySelectorAll('.settingsBtn').forEach((button) => button.addEventListener('click', () => {
+  $('mSens').textContent = '轉向靈敏度：' + SENS_NAME[app.sens];
+  $('mSound').textContent = '聲音：' + (app.muted ? '關' : '開');
+  $('settings').showModal();
+}));
 $('mSound').addEventListener('click', () => {
   app.muted = !app.muted;
   store.set('bus-muted', app.muted);
@@ -319,7 +322,7 @@ $('mSens').addEventListener('click', () => {
   $('mSens').textContent = '轉向靈敏度：' + SENS_NAME[app.sens];
 });
 addEventListener('keydown', (e) => {
-  if (e.code !== 'KeyP' || e.repeat || !app.running || !$('start').classList.contains('hide') || !$('result').hidden) return;
+  if ($('settings').open || e.code !== 'KeyP' || e.repeat || !app.running || !$('start').classList.contains('hide') || !$('result').hidden) return;
   if (app.paused) closeMenu(); else openMenu('pause');
 });
 // 退出全螢幕或切到別的 App 時自動暫停；按「繼續」會再進全螢幕

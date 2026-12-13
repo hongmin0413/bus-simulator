@@ -1,6 +1,7 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在道路平面座標上沿路網（roadnet.js）移動，畫的時候才轉成世界座標
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
-import { HALVES, laneAllows, laneFor, EXT_LANE, junctionPath, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft } from './roadnet.js';
+import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
+import { HALVES, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft } from './roadnet.js';
 import { THREE, scene, UNIT, boxGeo, boxGeoTint, vcMat, multiTintMat, bakeDoubleSide, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelGeo, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry, instanceGeometry } from './world.js';
 import { app, bg, bus } from './state.js';
 import { peds } from './peds.js';
@@ -33,7 +34,7 @@ function laneOff(c, h, lane) {
   const road = h.type;
   if (c.kind !== 'scooter') return lane === -1 ? (h.ext?.off ?? EXT_LANE.off) : road.lanes[Math.max(0, Math.min(lane, road.n - 1))];
   // 大道內側車道禁行機車（路面有黃字）：鑽車縫也只在最外側車道裡，不壓到旁邊那條車道（2026-12-07 使用者：禁行機車要真的沒有機車）
-  if (c.pref === 'split' && road.n > 1) return road.bounds[road.n - 1] + (road.name === 'L' ? 0.6 : 0.1);
+  if (c.pref === 'split' && road.n > 1) return road.bounds[road.n - 1] + 0.6;
   if (c.pref === 'mid') return road.lanes[road.n - 1];
   return road.half - EDGE - 0.75;
 }
@@ -131,7 +132,29 @@ function wiperItemsFor(kind) {
   const m2 = new THREE.Matrix4().compose(new THREE.Vector3(-0.12, wy, wz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 1.47)), new THREE.Vector3(1, 1, 1));
   return [[g1, m1], [g2, m2]];
 }
-function vehicleParts(kind, paint, jacket, helmet, tinted) {
+// 車頭在局部 +Z，左側在 +X。燈座和亮燈鏡片共用座標。
+function lampSpecs(kind) {
+  const bike = kind === 'scooter', truck = kind === 'truck', hl = KINDS[kind].len / 2;
+  const pair = (w, h, x, y, z) => [x, -x].map((a) => [w, h, 0.06, a, y, z]);
+  const rear = bike ? -0.765 : -hl - 0.012;
+  const back = pair(bike ? 0.11 : 0.16, 0.11, bike ? 0.16 : 0.78, bike ? 0.69 : truck ? 0.69 : 0.66, rear);
+  const front = pair(bike ? 0.11 : 0.16, 0.11, bike ? 0.16 : 0.74, bike ? 0.7 : truck ? 0.72 : 0.66, bike ? 0.765 : truck ? 2.51 : hl + 0.012);
+  return {
+    brake: bike ? [[0.2, 0.1, 0.06, 0, 0.8, -0.78]] : pair(truck ? 0.29 : 0.39, 0.14, truck ? 0.8 : 0.62, truck ? 0.5 : 0.85, rear - 0.01),
+    reverse: bike ? [] : pair(truck ? 0.27 : 0.19, 0.12, truck ? 0.55 : 0.25, truck ? 0.62 : 0.82, rear - 0.01),
+    L: [back[0], front[0]], R: [back[1], front[1]], flash: [...back, ...front],
+  };
+}
+const LAMP_SPECS = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, lampSpecs(kind)]));
+function vehicleParts(kind, ...args) {
+  const parts = bodyParts(kind, ...args);
+  for (const [w, h, , x, y, z] of LAMP_SPECS[kind].flash) {
+    parts.push([w + 0.035, h + 0.035, 0.14, x, y, z - Math.sign(z) * 0.055, 0x804413, 0.02]);
+  }
+  if (kind === 'truck') parts.push([1.94, 0.4, 0.32, 0, 0.56, -2.39, DARK, 0.03]);
+  return parts;
+}
+function bodyParts(kind, paint, jacket, helmet, tinted) {
   const K = KINDS[kind], hl = K.len / 2;
   const sP = tinted ? 1 : 0, sJ = tinted ? 2 : 0, sH = tinted ? 3 : 0;
   if (kind === 'scooter') return [
@@ -256,8 +279,8 @@ function makeTrafficPass() {
     };
     bodies[kind] = { hi: mk(BODY_BASE_GEOS[kind].hi), lo: mk(BODY_BASE_GEOS[kind].lo), nHi: 0, nLo: 0 };
   }
-  const lamp = makePool(instanceGeometry(UNIT), lampBasicMat, MAX_CARS * 4);
-  lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CARS * 4 * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  const lamp = makePool(instanceGeometry(UNIT), lampBasicMat, MAX_CARS * 8);
+  lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CARS * 8 * 3), 3).setUsage(THREE.DynamicDrawUsage);
   return {
     bodies,
     shade: makePool(instanceGeometry(shadowGeo), vehicleShadeInst, MAX_CARS),
@@ -274,23 +297,6 @@ function hideTrafficPass(tp) {
     bp.hi.mesh.visible = bp.lo.mesh.visible = false;
   }
   tp.shade.visible = tp.sedanGlass.visible = tp.truckGlass.visible = tp.mirror.visible = tp.lamp.visible = false;
-}
-const LAMP_SPECS = {};
-for (const kind of KIND_LIST) {
-  const K = KINDS[kind], hl = K.len / 2, hw = K.w / 2;
-  const lampY = kind === 'scooter' ? 0.8 : kind === 'truck' ? 0.5 : 0.85;
-  const lampX = kind === 'scooter' ? 0 : kind === 'truck' ? 0.8 : 0.7;
-  const back = kind === 'scooter' ? -0.78 : -hl - 0.02;
-  const fx = kind === 'truck' ? 0.8 : kind === 'scooter' ? 0.22 : 0.62;
-  const fw = kind === 'truck' ? 0.3 : kind === 'scooter' ? 0.14 : 0.4;
-  const fy = kind === 'truck' ? 0.5 : kind === 'scooter' ? 0.8 : 0.85;
-  const bx = kind === 'scooter' ? 0.22 : hw - 0.1;
-  LAMP_SPECS[kind] = {
-    brake: kind === 'scooter' ? [[0.22, 0.12, 0.08, 0, lampY, back + 0.02]] : [[0.42, 0.18, 0.08, lampX, lampY, back + 0.02], [0.42, 0.18, 0.08, -lampX, lampY, back + 0.02]],
-    L: [[0.16, 0.14, 0.1, bx, lampY, back + 0.02], [0.16, 0.14, 0.1, bx, lampY - (kind === 'scooter' ? -0.25 : 0.05), -back - 0.02]],
-    R: [[0.16, 0.14, 0.1, -bx, lampY, back + 0.02], [0.16, 0.14, 0.1, -bx, lampY - (kind === 'scooter' ? -0.25 : 0.05), -back - 0.02]],
-    flash: [fx, -fx].flatMap((x) => [hl, -hl].map((z) => [fw, 0.16, 0.1, x, fy, z + Math.sign(z) * 0.005])),
-  };
 }
 const cTmp = new THREE.Color(), trafficTints = new Map();
 const BRAKE_RGB = [1, 0x2a / 255, 0x1a / 255], BLINK_RGB = [1, 0xb0 / 255, 0];
@@ -381,6 +387,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     if (c.parked) pushLamps(ls.flash, wx, wz, cs, sn, fR, fG, fB);
     else {
       const ud = c.mesh.userData;
+      if (ud.reverse?.visible) pushLamps(ls.reverse, wx, wz, cs, sn, 1, 1, 1);
       if (ud.brake.visible) pushLamps(ls.brake, wx, wz, cs, sn, BRAKE_RGB[0], BRAKE_RGB[1], BRAKE_RGB[2]);
       if (ud.L.visible) pushLamps(ls.L, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
       if (ud.R.visible) pushLamps(ls.R, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
@@ -431,6 +438,7 @@ export function buildMesh(kind, flashing) {
     p.visible = false; m.add(p); return p;
   };
   const ls = LAMP_SPECS[kind];
+  if (ls.reverse.length) m.userData.reverse = part('reverse', ls.reverse, lampBasicMat);
   m.userData.brake = part('b', ls.brake, brakeLit);
   m.userData.L = part('L', ls.L, blinkLit);
   m.userData.R = part('R', ls.R, blinkLit);
@@ -453,6 +461,7 @@ function makeInstProxy(kind) {
   const o = new THREE.Object3D();
   // 代理物件不在場景中，關閉 Euler→Quaternion 回呼避免每次同步朝向白算四元數
   o.rotation._onChange(() => {});
+  if (LAMP_SPECS[kind].reverse.length) o.userData.reverse = { visible: false };
   o.userData.brake = { visible: false };
   o.userData.L = { visible: false };
   o.userData.R = { visible: false };
@@ -523,8 +532,7 @@ export function enterRoad(c, hout, lane) {
   const hin = c.hf;
   c.lwH = null; c.lwHold = false;
   const outLane = Math.max(0, Math.min(lane, hout.type.n - 1)), offOut = laneOff(c, hout, outLane), sTo = Math.min(hout.sIn + 3, hout.len / 2);
-  c.path = c.phase === 3 ? (() => { const B = hout.P(sTo, offOut), o = []; for (let k = 1; k <= 6; k++) o.push([c.x + (B.x - c.x) * k / 6, c.z + (B.z - c.z) * k / 6]); return o; })()
-    : junctionPath(hin, c.off, c.s, hout, offOut, sTo);
+  c.path = vehiclePath(c, hout, offOut, sTo);
   c.pi = 0; c.node = hin.to; c.phase = 1; c.hin = hin;
   c.hf = hout; c.lane = outLane; c.off = offOut; c.pk = -1;
   const last = c.path.at(-1); c.tx = last[0]; c.tz = last[1];
@@ -758,8 +766,8 @@ function approachLength(c, staging) {
     lwaitPos(c.hf.lwait, a.x, a.z, lwq);
     length = Math.max(0, c.hf.lwait.front(lwq.lat) - lwq.t - c.len / 2);
   } else {
-    const path = slot ? boxPath(c, slot, a.x, a.z) : junctionPath(c.hf, c.off, c.ts0, hout,
-      laneOff(c, hout, exitLane(c)), Math.min(hout.sIn + 3, hout.len / 2));
+    const path = slot ? boxPath(c, slot, a.x, a.z) : vehiclePath(c, hout,
+      laneOff(c, hout, exitLane(c)), Math.min(hout.sIn + 3, hout.len / 2), true);
     let x = a.x, z = a.z;
     length = slot ? 0 : c.len / 2;
     for (const [px, pz] of path) { length += Math.hypot(px - x, pz - z); x = px; z = pz; }
@@ -788,6 +796,14 @@ export function lwaitUsed(h, except = null, withBus = true) {
 function proceed(c) {
   const n = c.hf.to, hout = c.next;
   if (signalBlocked(c)) return false;
+  // 機車停在汽車停止線前時，先等它駛離，避免被卡在路口內直到下個綠燈。
+  if (n.signal && c.kind !== 'scooter') {
+    for (const o of carsNear(c.x, c.z, 10)) {
+      if (o.kind !== 'scooter' || o.hf !== c.hf || o.phase !== 0 || o.v > 0.5) continue;
+      const dx = o.x - c.x, dz = o.z - c.z, ahead = dx * c.fx + dz * c.fz;
+      if (ahead > 0 && ahead < c.len / 2 + 5 && Math.abs(dx * c.fz - dz * c.fx) < (c.w + o.w) / 2 + 0.25) return false;
+    }
+  }
   if (c.twoStage) {
     const slot = freeSlot(c.hf.turnBox);
     if (!slot) return false;
@@ -825,8 +841,12 @@ function releaseSlot(c) {
 function freeSlot(b) { for (const s of boxSlots(b)) if (!slotTaken(s)) return s; return null; }
 function boxPath(c, slot, x0 = c.x, z0 = c.z) {
   const dx = -c.hf.armIn.u.x, dz = -c.hf.armIn.u.z, L = Math.hypot(slot.x - x0, slot.z - z0);
-  const p1x = x0 + dx * L * 0.5, p1z = z0 + dz * L * 0.5, p2x = slot.x - dx * 2, p2z = slot.z - dz * 2, out = [];
-  for (let k = 1; k <= 12; k++) { const t = k / 12, m = 1 - t; out.push([m * m * m * x0 + 3 * m * m * t * p1x + 3 * m * t * t * p2x + t * t * t * slot.x, m * m * m * z0 + 3 * m * m * t * p1z + 3 * m * t * t * p2z + t * t * t * slot.z]); }
+  const u = c.hf.turnBox.u;
+  // 先靠外再轉進格，最後一段沿第二段出發方向直行。
+  const a = [x0, z0], b = [x0 + dx * L * 0.5, z0 + dz * L * 0.5];
+  const end = [slot.x - u.x * 0.55, slot.z - u.z * 0.55];
+  const out = cubicPath(a, b, [end[0] - u.x * 3, end[1] - u.z * 3], end);
+  out.push([slot.x - u.x * 0.28, slot.z - u.z * 0.28], [slot.x, slot.z]);
   return out;
 }
 function boxGroup(c) {
@@ -1122,14 +1142,6 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     const ud = c.mesh.userData;
     if (c.phase === 3) {
       const b = c.hf.turnBox, u = b?.u;
-      if (u) {
-        const e = angDiff(Math.atan2(u.x, u.z), c.h);
-        if (Math.abs(e) > 1e-3) {
-          c.h += clamp(e, -0.8 * dt, 0.8 * dt);
-          c.fx = Math.sin(c.h); c.fz = Math.cos(c.h);
-          syncMesh(c);
-        }
-      }
       const ahead = c.slot && c.slot.row > 0 && boxSlots(b).some((o) => o.col === c.slot.col && o.row < c.slot.row && slotTaken(o) && o.occ.phase === 3);
       const group = boxGroup(c), cls = c.node.cls;
       if (!ahead && phaseState(cls, group, app.time) === 'g') {
@@ -1146,10 +1158,10 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     if (c.phase === 0) track(c);
     const dx = c.tx - c.x, dz = c.tz - c.z, dist = Math.sqrt(dx * dx + dz * dz);
     const fx = c.fx, fz = c.fz;
-    let want = c.phase === 1 ? Math.min(c.vmax, 6.5) : c.phase === 2 ? Math.min(7, 0.3 + dist * 1.5) : c.vmax;
+    let want = c.phase === 1 ? Math.min(c.vmax, 6.5) : c.phase === 2 ? Math.min(5, 0.2 + dist * 1.3) : c.vmax;
     // 鑽車縫的機車靠近禁行車道，轉進大道要對準出口才改看遠方，否則會切進內側。待轉格位也要停準，才不會擋到下一格。
     const alignExit = c.phase === 1 && c.kind === 'scooter' && c.pref === 'split' && c.hf.type.name === 'L';
-    const arrived = c.go && c.phase === 0 ? c.s >= c.ts0 - 2.5 : (c.phase !== 1 || c.pi >= c.path.length - 1) && (dist < (c.phase === 2 ? 0.25 : alignExit ? 0.5 : 2.5) || (dist < (c.phase === 2 ? 0.8 : 10) && dx * fx + dz * fz < 0));
+    const arrived = c.go && c.phase === 0 ? c.s >= c.ts0 - 2.5 : (c.phase !== 1 || c.pi >= c.path.length - 1) && (dist < (c.phase === 2 ? 0.08 : alignExit ? 0.5 : 2.5) || (dist < (c.phase === 2 ? 0.8 : 10) && dx * fx + dz * fz < 0));
 
     if (c.phase === 0 && dist < 20 && c.wantLane !== c.lane && c.kind !== 'scooter') {
       const cur = c.hf.exits.find((x) => x.half === c.next);
@@ -1349,7 +1361,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       ax = A.x; az = A.z;
     }
     if (c.phase === 1 || (c.phase === 2 && c.path)) {
-      while (c.pi < c.path.length - 1) { const w = c.path[c.pi], wx = w[0] - c.x, wz = w[1] - c.z; if (wx * wx + wz * wz < (c.phase === 2 ? 1.2 : 10.24) || wx * fx + wz * fz < 0) c.pi++; else break; }
+      c.pi = pathIndex(c.path, c.pi, c.x, c.z, c);
       ax = c.path[c.pi][0]; az = c.path[c.pi][1];
     }
 
@@ -1375,10 +1387,13 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     else if (c.backT > 0) { c.backT -= dt; want = -1.2; }
     else if (c.blockT > 2 && c.blockBy && (c.blockBy.parked || (c.blockBy.blockBy === c && c.id > c.blockBy.id))) { c.backT = 1.2; c.blockT = 0; if (!c.backAt) c.backAt = { x: c.x, z: c.z, n: 0 }; c.backAt.n++; }
     c.v += clamp(want - c.v, -9 * dt, c.acc * dt);
-    const turn = c.v > 0 ? (c.phase === 2 ? Math.max(c.v / 1.0, 1.2) : c.v / (c.kind === 'scooter' ? 1.6 : 3.5)) * dt : 0;
     const ox = c.x, oz = c.z, oh = c.h;
     const previous = Math.abs(c.v) > 1e-5 ? copyBody(prevBody, carBody(c)) : null;
-    if (turn) c.h += clamp(angDiff(Math.atan2(ax - c.x, az - c.z), c.h), -turn, turn);
+    if (c.v > 0) {
+      const limit = c.v * dt / (c.phase === 2 ? 0.62 : c.kind === 'scooter' ? 1.6 : 3.5);
+      c.h += c.phase === 1 ? pathTurn(c, ax - c.x, az - c.z, c.v * dt)
+        : clamp(angDiff(Math.atan2(ax - c.x, az - c.z), c.h), -limit, limit);
+    }
     const nextFx = c.v ? Math.sin(c.h) : fx, nextFz = c.v ? Math.cos(c.h) : fz;
     c.x += nextFx * c.v * dt;
     c.z += nextFz * c.v * dt;
@@ -1409,6 +1424,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     }
     if (blk && blk !== true && !(c.backT > 0)) { c.blockT = (c.blockT || 0) + dt; c.blockBy = blk; STATS.blocks++; } else if (c.v > 0.5) { c.blockT = 0; c.blockBy = null; if (c.crash && (c.okT = (c.okT || 0) + dt) > 1) c.crash = c.okT = 0; }
     if (c.blockT > 3 && !c.crash && !c.blockBy.parked && Math.cos(c.h - c.blockBy.h) < 0.85) { c.crash = true; c.okT = 0; STATS.crashes++; }
+    if (ud.reverse) ud.reverse.visible = c.v < -0.01; // 單車檢視與批次繪製共用倒車判斷
     if (arrived) {
       if (c.phase === 1) { c.pk = -1; track(c); targetExit(c); }
       else if (c.phase === 2) { c.phase = 3; c.v = 0; }   // 待轉先停住，綠燈後再按正常轉向進入新車道

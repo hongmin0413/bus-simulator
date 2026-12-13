@@ -1,0 +1,57 @@
+// node --test tests/traffic-path.mjs。獨立路口的車身掃掠，不包含前車、行人和避讓。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { STOP_LINE } from '../js/config.js';
+import { HALVES, laneCenter, laneFor, isSolid, detour } from '../js/roadnet.js';
+import { vehiclePath, pathIndex, pathTurn } from '../js/traffic-path.js';
+
+test('從合法出口繞回錯過的站牌，終點與站牌同向', () => {
+  for (const h of HALVES) {
+    const path = detour(h, h);
+    assert.ok(path?.length > 1, '無法繞回 ' + h.id);
+    assert.equal(path.at(-1), h);
+    for (let k = 1; k < path.length; k++) assert.ok(path[k - 1].exits.some((e) => e.half === path[k]));
+  }
+});
+
+const vehicles = [
+  ['car', 4.3, 1.9], ['taxi', 4.4, 1.9], ['truck', 5.2, 2],
+  ['scooter', 1.9, 0.7, 'mid'], ['scooter', 1.9, 0.7, 'edge'], ['scooter', 1.9, 0.7, 'split'],
+];
+for (const [kind, len, w, pref] of vehicles) test([kind, pref].join(' ').trim() + ' 路口掃掠', () => {
+  const bike = kind === 'scooter';
+  function offset(h, lane) {
+    if (!bike) return laneCenter(h, lane);
+    if (pref === 'split' && h.type.n > 1) return h.type.bounds.at(-2) + 0.6;
+    return pref === 'mid' ? h.type.lanes.at(-1) : h.type.half - 1.15;
+  }
+  for (const h of HALVES) for (const { half: out, turn } of h.exits) {
+    if (bike && turn === 'L' && (h.turnBox || h.type.name === 'L')) continue;
+    const lane = bike ? h.type.n - 1 : laneFor(h, turn) === -2 ? 0 : laneFor(h, turn);
+    const off = offset(h, lane), dest = offset(out, turn === 'R' ? out.type.n - 1 : turn === 'L' ? 0 : lane);
+    const s = h.stopBase(bike, lane) - 1.6 - len / 2, p = h.P(s, off);
+    const car = { kind, len, w, hf: h, lane, s, off, x: p.x, z: p.z, fx: p.tx, fz: p.tz, turn };
+    const path = vehiclePath(car, out, dest, Math.min(out.sIn + 3, out.len / 2));
+    let angle = Math.atan2(p.tx, p.tz), index = 0, arrived = false;
+    const where = h.id + ' → ' + out.id;
+    for (let k = 0; k < 2000; k++) {
+      index = pathIndex(path, index, car.x, car.z, car);
+      const dx = path[index][0] - car.x, dz = path[index][1] - car.z;
+      if (index === path.length - 1 && Math.hypot(dx, dz) < 2.5) { arrived = true; break; }
+      angle += pathTurn(car, dx, dz, 0.15);
+      const fx = car.fx = Math.sin(angle), fz = car.fz = Math.cos(angle);
+      car.x += fx * 0.15; car.z += fz * 0.15;
+      for (const i of [-1, 0, 1]) for (const j of [-1, 1]) {
+        const x = car.x + fx * i * len / 2 - fz * j * w / 2;
+        const z = car.z + fz * i * len / 2 + fx * j * w / 2;
+        assert.ok(!isSolid(x, z), where + ' 路緣');
+        const a = h.project(x, z), b = out.project(x, z);
+        if (Math.abs(a.lat) <= h.type.half && a.s < h.stopS(bike, lane) + h.xs(a.lat))
+          assert.ok(Math.abs(a.lat - (bike ? h.type.lanes.at(-1) : off)) <= 1.7, where + ' 進口');
+        if (Math.abs(b.lat) <= out.type.half && b.s > out.sIn + (out.from.xwalk ? STOP_LINE : 0.8) + out.xin(b.lat))
+          assert.ok(Math.abs(b.lat - (bike ? out.type.lanes.at(-1) : dest)) <= 1.7, where + ' 出口');
+      }
+    }
+    assert.ok(arrived, where + ' 未出路口');
+  }
+});
