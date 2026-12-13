@@ -28,6 +28,7 @@ function snapStops(level, halves) {
     fromLeg = best.leg;
     const h = best.h;
     // 同一段路開到底要左轉的：從停靠區前緣到雙白實線，每跨一條車道預留 LEAVE 公尺。
+    // 路段太短放不下時，停靠區擺到最上游（下面的 Math.max），虛線每線至少要 15 m（tests/routes.js 的 MIN_CHANGE，新手練習公園站）。
     // 有指向線的路口（號誌、兩線以上）：停靠區前緣離指向線至少 3 m，不要黏在一起（#11 追蹤項 02，文化中心）
     const arrows = h.to.signal && h.type.n >= 2;
     // 停靠區在最外側車道：停止線、指向線照那條車道實際的位置（畫面上跟道路垂直，平面上是斜的，h.xs）；起點那邊的斑馬線也是（h.xin）

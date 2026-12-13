@@ -13,7 +13,8 @@ import { lightFor } from '../js/world.js';
 import { dims, STOP_LINE, BAY_L } from '../js/config.js';
 import { tick } from './helpers.js';
 
-const BUS_CHANGE = 25;   // 公車換一次車道大約要的距離（約 30 km/h、3 秒）
+const BUS_CHANGE = 25;   // 公車換一次車道大約要的距離（約 30 km/h、3 秒）；markings.js 有空間時照這個擺站
+const MIN_CHANGE = 15;   // 出站低速換道每線至少要的白虛線（2026-12-13 使用者：離雙白線夠遠就可以；測試駕駛每線 14 m 無扣分）
 // 半邊 h 上可以換道的白虛線範圍（跟 markings.js 一樣：起點停止線後、終點前 solid 公尺是雙白實線）
 export function dashRange(h) {
   return [h.sIn + (h.from.signal ? STOP_LINE : 0.8), h.stopS(false) - solidLen(h)];
@@ -39,9 +40,9 @@ export function auditLevel(sim) {
       spans.push(Math.max(0, b - from));
     }
     const dash = spans.reduce((x, y) => x + y, 0);
-    // 三線道出站左轉可能跨兩條線，仍須每次都有 25 m 虛線。
+    // 三線道出站左轉可能跨兩條線。每跨一線最好有 BUS_CHANGE，路段太短時最少 MIN_CHANGE（tight 標出來）。
     const maxCross = hl.type.n >= 3 ? 2 : 1;
-    rows.push({ stop: k + 1, name: st.name, left: `n${hl.to.id}（${li - st.leg} 個路口後）`, lanes: H[st.leg].type.n + '→' + hl.type.n, leftLanes: allowed.join(','), cross, dash: +dash.toFixed(0), spans: spans.map((v) => v.toFixed(0)).join('+'), ok: cross <= maxCross && dash >= cross * BUS_CHANGE });
+    rows.push({ stop: k + 1, name: st.name, left: `n${hl.to.id}（${li - st.leg} 個路口後）`, lanes: H[st.leg].type.n + '→' + hl.type.n, leftLanes: allowed.join(','), cross, dash: +dash.toFixed(0), spans: spans.map((v) => v.toFixed(0)).join('+'), tight: dash < cross * BUS_CHANGE, ok: cross <= maxCross && dash >= cross * MIN_CHANGE });
   }
   return rows;
 }
@@ -71,7 +72,11 @@ function plan(sim, a, b, opt = {}) {
     const s0 = i === A.leg ? A.s : h.sIn + 3, sEnd = i === B.leg ? B.s : h.stopS(false) - 0.5;
     const want = i < B.leg ? laneFrom(h, lane, turn) : h.type.n - 1;
     const dashEnd = h.stopS(false) - solidLen(h) - 2;
-    const steps = Math.abs(want - lane), need = steps * 22, cStart = Math.max(s0 + (i === A.leg ? 12 : 6), Math.min(dashEnd - need, s0 + 25));
+    // 平常每換一線用 22 m；出站後虛線不夠（例如新手練習公園站），每線壓到最少 MIN_CHANGE，出站也提早開始換。
+    const steps = Math.abs(want - lane), room = dashEnd - s0 - (i === A.leg ? 8 : 6);
+    const need = steps * Math.max(MIN_CHANGE, Math.min(22, steps ? room / steps : 22));
+    const leave = i === A.leg ? Math.min(12, Math.max(8, dashEnd - need - s0)) : 6;
+    const cStart = Math.max(s0 + leave, Math.min(dashEnd - need, s0 + 25));
     const latAt = (s) => {
       if (i === A.leg && s < A.s + 12) return A.lat + (laneCenter(h, lane) - A.lat) * Math.max(0, (s - A.s) / 12);   // 出站：停靠區接到外側車道
       if (i === B.leg && s > B.s - 22) { const f = Math.min(1, (s - (B.s - 22)) / 18); return laneCenter(h, lane) + (B.lat - laneCenter(h, lane)) * f; }   // 進站

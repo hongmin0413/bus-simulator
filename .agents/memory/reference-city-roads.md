@@ -56,6 +56,7 @@
 - junctions.mjs 2026-12-08 新增：6d 停止線、停等區框線、讓路線含線寬四角不能在人行道／分隔島上或伸進對向車道；6e 線頭超出（車道線、中線、待轉區線接停止線，停止線接街角邊線、路面邊線，端點穿過那條線再多出 3 cm 以上就算；修正前 45 處）。
 - #11 追蹤項的瀏覽器測試（遊戲分頁 `(await import('./tests/檔名.js?' + Date.now()))`，2026-12-08 使用者要求把相似的合併）：`routes.js`（audit 站間跨線稽核、leg／legs 站間實際開）、`right-of-way.js`（yieldAll 無號誌路口路權、ringAll 圓環讓環內車）、`turn-areas.js`（lwaitAll 汽車左彎待轉區、boxRun／boxForced 機車待轉區）、`smallroad.js`（小路停止線退縮、熟練右轉 skilledAll）、`tilt.js`（暫停回來傾斜轉向）。各檔第一行寫用法。
 - 同步 #22 後移動國小、公園、大學城、海濱公園、體育館五站。`markings.js` 從停靠區前緣到左轉前雙白實線每換一線預留 25 m；`tests/routes.js` 的 `audit()` 允許三線道跨兩線，但仍要 50 m 虛線，取消低速出站特例。22 站稽核通過，無車流測試駕駛右轉先往前帶一個軸距，19 段到站；市區環線 3→4 跨雙黃線、下班尖峰 5→6 與 7→8 壓路緣各一次。尖峰實際換道仍待實測。
+- 2026-12-13 使用者要求新手練習國小、公園放回原位（國小 (160, 211)、公園回中山路 (100, 183)，那段放不下 50 m，停靠區擺到最上游，虛線約 32 m）。規則改成：有空間照每線 25 m 擺站；放不下時每線至少 15 m（`tests/routes.js` 的 `MIN_CHANGE`，`audit()` 標 `tight`）。測試駕駛換道會依虛線長度壓縮，每線 14 m 出站左轉無扣分。
 - 重現直行車受阻：[前後截圖](../../images/issue-11-compare/left-turn.jpg)。比較 `6abdaef` 和 `714946e`，啟動第 4 關後將亂數換成 `seeded(3)`（現位於 `tests/helpers.js`）再 `__sim.loadLevel(3)`，只保留進口 85 中間車道的左轉轎車及直行貨車，清空行人。時間歸零後 `__sim.step(642)`，舊版兩車在同車道，新版轎車靠內、貨車已越過停止線。`junctions.mjs` 檢查許可方向與中間車道實際箭頭寬度，`traffic.js` 的 `junctionJams()` 檢查左轉車目標車道。
 - 瀏覽器 `(await import('/tests/traffic.js')).all()`：contacts 的車改從種子 41 往後找離停止線 45 m 以上的（原本那台 8 m 後就停紅燈被追撞）。2026-12-07 contacts、crossings、respawns、hiddenRespawns、indexes、bodyReach、frozenBlockers 全過。
 
