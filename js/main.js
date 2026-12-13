@@ -450,9 +450,10 @@ function frame(now) {
   if (perf?.measuring) perf.mark('lights', lightsStart);
   if (!app.school) {
     // 用世界座標算到光柱的距離，末站回總站時也能淡出（zone.dist 仍指向末站）。
+    // 固定亮度、不閃爍，一直看得到；靠近時淡到 0.15，只有公車開進光柱裡（6 m 內，鏡頭會被罩住）才藏起來。
     const dist = Math.hypot(bus.x - beam.position.x, bus.z - beam.position.z);
-    beam.visible = dist > 17;
-    beam.material.opacity = clamp((dist - 17) / 28, 0, 1) * (0.165 + 0.045 * Math.sin(now / 300));
+    beam.visible = dist > 6;
+    beam.material.opacity = 0.15 + 0.23 * clamp((dist - 10) / 30, 0, 1);
   }
   render(dt);
   const work = measure ? performance.now() - workStart : 0;

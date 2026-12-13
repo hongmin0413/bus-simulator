@@ -1772,10 +1772,10 @@ export function buildRoute(level) {
     updateFigs(st);
   });
 }
-// 下一站的指示光柱
+// 下一站的指示光柱：青色跟號誌、黃線、街景暖色都分得開（2026-12-14 使用者嫌原本的琥珀色不明顯）
 export const beam = new THREE.Mesh(
   new THREE.CylinderGeometry(0.72, 1.1, 50, 16, 1, true),
-  basic(0xffc342, { transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
+  basic(0x2ee8ff, { transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
 );
 freezeStatic(beam);
 beam.userData.perfCat = '站牌';   // 效能診斷分類用
