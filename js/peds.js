@@ -1,7 +1,7 @@
 // 行人：在有斑馬線的路口（號誌路口、圓環）走斑馬線過馬路。號誌路口要行人綠燈、而且剩下的時間夠走完才會起步；圓環沒有號誌，看兩邊沒車開過來才走
 import { XWALK, warp, warpH, rand, pick } from './config.js';
 import { NODES, curbLat, offRoad } from './roadnet.js';
-import { THREE, scene, lambert, walkLeftFor, boxGeo, multiTintMat, freezeStatic, indexGeometry, instanceGeometry, standingCrowd } from './world.js';
+import { THREE, scene, lambert, walkLeftFor, walkingGeo, pedestrianParts, standingFigure, multiTintMat, freezeStatic, indexGeometry, instanceGeometry, standingCrowd } from './world.js';
 import { bg, bus, app } from './state.js';
 import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, setPedWalking, carBody, roadBodyInto, busBody } from './traffic.js';
 import { SHAPES, body, gap } from './collide.js';
@@ -14,80 +14,12 @@ const COLORS = [0xe57373, 0x64b5f6, 0xffd54f, 0x81c784, 0xba68c8, 0xff8a65, 0x4d
 const SKINS = [0xf1c9a5, 0xe0b48f, 0xc98f6a, 0x9d6b47], HAIRS = [0x1b1612, 0x2a2018, 0x4a3524, 0x8a8a8a, 0x111111], PANTS = [0x2b3a55, 0x3a3a3f, 0x4a4338, 0x23282f];
 
 // 軀幹、頭、頭髮、雙眼相對靜止，合併為單一多色實例網格（6 次繪製降為 3 次），並於每次鏡頭繪製前做視錐裁切
-function buildUpperBaseGeo() {
-  const specs = [
-    { geo: boxGeo([[0.44, 0.6, 0.25, 0, 0.98, 0, 0xffffff, 0.09]], 1), slot: 1, col: 0xffffff },
-    { geo: new THREE.SphereGeometry(0.15, 10, 8).translate(0, 1.43, 0.01), slot: 2, col: 0xffffff },
-    { geo: new THREE.SphereGeometry(0.162, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.42).translate(0, 1.45, 0), slot: 3, col: 0xffffff },
-    { geo: new THREE.SphereGeometry(0.02, 8, 6).translate(-0.055, 1.44, 0.147), slot: 0, col: 0x14100c },
-    { geo: new THREE.SphereGeometry(0.02, 8, 6).translate(0.055, 1.44, 0.147), slot: 0, col: 0x14100c },
-  ];
-  const prepared = specs.map((sp) => {
-    const owned = !!sp.geo.index;
-    const g = owned ? sp.geo.toNonIndexed() : sp.geo;
-    return { g, owned, orig: sp.geo, slot: sp.slot, col: new THREE.Color(sp.col), n: g.attributes.position.count };
-  });
-  const total = prepared.reduce((s, p) => s + p.n, 0);
-  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3), tint = new Float32Array(total);
-  let vo = 0;
-  for (const p of prepared) {
-    const o3 = vo * 3;
-    pos.set(p.g.attributes.position.array, o3);
-    nor.set(p.g.attributes.normal.array, o3);
-    const r = p.col.r, g = p.col.g, b = p.col.b;
-    for (let i = 0; i < p.n; i++) {
-      const k = o3 + i * 3;
-      col[k] = r; col[k + 1] = g; col[k + 2] = b;
-      tint[vo + i] = p.slot;
-    }
-    vo += p.n;
-    if (p.owned) p.g.dispose();
-    p.orig.dispose();
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  out.setAttribute('aTint', new THREE.BufferAttribute(tint, 1));
-  return out;
-}
-const upperBaseGeo = buildUpperBaseGeo();
-const limbMat = lambert(0xffffff);
-const limbGeo = (w, h, d) => boxGeo([[w, h, d, 0, -h / 2, 0, 0xffffff, w * 0.45]], 1);   // 軸在頂端；圓角方塊（使用者：行人要有點圓弧）。2026-12-04 效能：行人一次上百個，圓角只切一刀（每塊 300 降到 108 個三角形）
-const legBaseGeo = limbGeo(0.17, 0.66, 0.17), armBaseGeo = limbGeo(0.11, 0.54, 0.11);
-
-// 站立等候的行人（佔 85%+）四肢不擺動，合併為單一全身網格，僅在名單或視野改變時上傳。
-function buildStandingPedGeo() {
-  const specs = [
-    { geo: upperBaseGeo, slot: null, owned: false },
-    { geo: legBaseGeo.clone().translate(-0.11, 0.66, 0), slot: 4, owned: true },
-    { geo: legBaseGeo.clone().translate(0.11, 0.66, 0), slot: 4, owned: true },
-    { geo: armBaseGeo.clone().translate(-0.3, 1.27, 0), slot: 1, owned: true },
-    { geo: armBaseGeo.clone().translate(0.3, 1.27, 0), slot: 1, owned: true },
-  ];
-  const total = specs.reduce((s, p) => s + p.geo.attributes.position.count, 0);
-  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3), tint = new Float32Array(total);
-  let vo = 0;
-  for (const sp of specs) {
-    const g = sp.geo, n = g.attributes.position.count, o3 = vo * 3;
-    pos.set(g.attributes.position.array, o3);
-    nor.set(g.attributes.normal.array, o3);
-    col.set(g.attributes.color.array, o3);
-    if (sp.slot === null) tint.set(g.attributes.aTint.array, vo);
-    else tint.fill(sp.slot, vo, vo + n);
-    vo += n;
-    if (sp.owned) g.dispose();
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  out.setAttribute('aTint', new THREE.BufferAttribute(tint, 1));
-  return indexGeometry(out);
-}
-const standingPeds = standingCrowd(buildStandingPedGeo(), MAX, '行人');
-// 全身模型先用展開的零件組好，走路用的零件才各自建立索引。
-indexGeometry(upperBaseGeo); indexGeometry(legBaseGeo); indexGeometry(armBaseGeo);
+const pieces = pedestrianParts();
+const upperBaseGeo = indexGeometry(walkingGeo(pieces.upper));
+const armBaseGeo = indexGeometry(walkingGeo(pieces.arm));
+const legBaseGeo = indexGeometry(walkingGeo(pieces.leg));
+const limbMat = lambert(0xffffff, { vertexColors:true });
+const standingPeds = standingCrowd(standingFigure(1), MAX, '行人');
 const walkingPeds = [];
 let standingDirty = false;
 
@@ -109,16 +41,22 @@ function makePedPass() {
   upper.frustumCulled = false; upper.count = 0; upper.visible = false;
   upper.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   freezeStatic(upper); scene.add(upper);
-  const makeLimb = (base) => {
-    const m = new THREE.InstancedMesh(instanceGeometry(base), limbMat, MAX * 2);
+  const makeLimb = (base, material) => {
+    const m = new THREE.InstancedMesh(instanceGeometry(base), material, MAX * 2);
     m.userData.perfCat = '行人';
     m.frustumCulled = false; m.count = 0; m.visible = false;
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage);
     freezeStatic(m); scene.add(m);
     return m;
   };
-  return { upper, cBuf, tints: [], leg: makeLimb(legBaseGeo), arm: makeLimb(armBaseGeo) };
+  const arm = makeLimb(armBaseGeo,multiTintMat), leg = makeLimb(legBaseGeo,limbMat);
+  // 左右手共用一組衣服和膚色，不增加手掌的繪製次數。
+  const sleeves = new THREE.InstancedInterleavedBuffer(new Float32Array(MAX*6),6,2).setUsage(THREE.DynamicDrawUsage);
+  for (const [name,offset] of [['aC0',0],['aC1',3],['aC2',0]]) {
+    arm.geometry.setAttribute(name,new THREE.InterleavedBufferAttribute(sleeves,3,offset));
+  }
+  leg.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX*6),3).setUsage(THREE.DynamicDrawUsage);
+  return { upper, cBuf, tints: [], leg, arm, sleeves };
 }
 const pedPasses = [makePedPass(), makePedPass()];
 
@@ -164,7 +102,7 @@ export function preparePedsForCamera(cam, pass, frustum) {
   const p4x = pl[4].normal.x, p4y = pl[4].normal.y, p4z = pl[4].normal.z, p4c = pl[4].constant + 1.3;
   const p5x = pl[5].normal.x, p5y = pl[5].normal.y, p5z = pl[5].normal.z, p5c = pl[5].constant + 1.3;
   const uMat = cur.upper.instanceMatrix.array, lMat = cur.leg.instanceMatrix.array, aMat = cur.arm.instanceMatrix.array;
-  const uc = cur.cBuf.array, lc = cur.leg.instanceColor.array, ac = cur.arm.instanceColor.array;
+  const uc = cur.cBuf.array, lc = cur.leg.instanceColor.array, ac = cur.sleeves.array;
   const cx = cam.position.x, cz = cam.position.z, farLim = cam.far + 1.5, farLim2 = farLim * farLim;
   let n = 0, recolor = false;
   for (let i = 0; i < total; i++) {
@@ -177,10 +115,10 @@ export function preparePedsForCamera(cam, pass, frustum) {
     const cs = p.cs, sn = p.sn, sw = p.sw;
     writeUpperMat(uMat, n, wx, wy, wz, cs, sn);
     const i0 = n * 2, i1 = i0 + 1, l0 = i0 * 3, l1 = i1 * 3;
-    writeLimbMat(lMat, i0, wx - 0.11 * cs, wy + 0.66, wz + 0.11 * sn, cs, sn, -sw);
-    writeLimbMat(lMat, i1, wx + 0.11 * cs, wy + 0.66, wz - 0.11 * sn, cs, sn, sw);
-    writeLimbMat(aMat, i0, wx - 0.3 * cs, wy + 1.27, wz + 0.3 * sn, cs, sn, sw * 0.9);
-    writeLimbMat(aMat, i1, wx + 0.3 * cs, wy + 1.27, wz - 0.3 * sn, cs, sn, -sw * 0.9);
+    writeLimbMat(lMat, i0, wx - 0.104 * cs, wy + 0.66, wz + 0.104 * sn, cs, sn, -sw);
+    writeLimbMat(lMat, i1, wx + 0.104 * cs, wy + 0.66, wz - 0.104 * sn, cs, sn, sw);
+    writeLimbMat(aMat, i0, wx - 0.252 * cs, wy + 1.233, wz + 0.252 * sn, cs, sn, sw * 0.9);
+    writeLimbMat(aMat, i1, wx + 0.252 * cs, wy + 1.233, wz - 0.252 * sn, cs, sn, -sw * 0.9);
     // 同一槽位仍是同一組配色時，只更新動作矩陣。tints 於建立行人時固定。
     if (cur.tints[n] !== p.tints) {
       cur.tints[n] = p.tints;
@@ -188,7 +126,7 @@ export function preparePedsForCamera(cam, pass, frustum) {
       const c9 = n * 9;
       for (let j = 0; j < 9; j++) uc[c9 + j] = p.tints[j];
       lc[l0] = lc[l1] = p.pr; lc[l0 + 1] = lc[l1 + 1] = p.pg; lc[l0 + 2] = lc[l1 + 2] = p.pb;
-      ac[l0] = ac[l1] = p.sr; ac[l0 + 1] = ac[l1 + 1] = p.sg; ac[l0 + 2] = ac[l1 + 2] = p.sb;
+      for (let j = 0; j < 6; j++) ac[l0+j] = p.tints[j];
     }
     n++;
   }
@@ -199,7 +137,7 @@ export function preparePedsForCamera(cam, pass, frustum) {
     if (recolor) {
       cur.cBuf.clearUpdateRanges(); cur.cBuf.addUpdateRange(0, n * 9); cur.cBuf.needsUpdate = true;
       cur.leg.instanceColor.clearUpdateRanges(); cur.leg.instanceColor.addUpdateRange(0, n * 6); cur.leg.instanceColor.needsUpdate = true;
-      cur.arm.instanceColor.clearUpdateRanges(); cur.arm.instanceColor.addUpdateRange(0, n * 6); cur.arm.instanceColor.needsUpdate = true;
+      cur.sleeves.clearUpdateRanges(); cur.sleeves.addUpdateRange(0, n * 6); cur.sleeves.needsUpdate = true;
     }
     cur.upper.instanceMatrix.clearUpdateRanges(); cur.upper.instanceMatrix.addUpdateRange(0, n * 16); cur.upper.instanceMatrix.needsUpdate = true;
     cur.leg.instanceMatrix.clearUpdateRanges(); cur.leg.instanceMatrix.addUpdateRange(0, n * 32); cur.leg.instanceMatrix.needsUpdate = true;

@@ -4,6 +4,7 @@
 //   node tests/phone-emulation.cjs calibrate <手機的基準 ms>           手機先開 tests/cpu-bench.html 按開始得到基準 ms；依這台電腦換算放慢倍數，再用該倍數跑一次第 4 關
 //   node tests/phone-emulation.cjs draws                               主畫面與鏡子每次的繪製次數與來源（與裝置無關）
 //   node tests/phone-emulation.cjs frames [--frames=600] [--rate=1]    依 rAF 節奏測影格間隔、CPU 提交、GPU 執行、鏡面間隔和資源
+//     [--pax=45]：固定車內可見人數，只改測試分頁的乘客網格顯示，不影響上下車與計分。
 //     [--spot=rb --warm=120]：公車停在圓環中心島，先跑 warm 秒讓入口排隊，再量（量圓環讓行的負擔）
 // --desktop=1 使用 1366×768、像素比 1 的桌面設定，預設為橫向手機。
 // 共用選項：--url=http://localhost:8765/  --port=9440（CDP 埠；連不上就自己開一個無頭 Chrome，測完關掉）  --chrome=<chrome 執行檔>（也可用環境變數 CHROME）
@@ -111,6 +112,14 @@ async function measureFrames(frames) {
   window.useSceneRandom();
   const { renderer, scene, camera, BUILDINGS } = await import('./js/world.js');
   const { renderTime } = await import('./js/view.js');
+  const { rig } = await import('./js/bus.js');
+  const pax = window.emuOpt?.pax;
+  const setPax = rig.setPax;
+  if (pax != null) {
+    if (!Number.isInteger(pax) || pax < 0 || pax > rig.pax.length) throw Error('乘客數超出範圍');
+    rig.setPax = () => setPax(pax);
+    rig.setPax();
+  }
   const gl = renderer.getContext(), timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   const sim = window.__sim, mirrors = new Map(), pending = [], draw = renderer.render;
   const samples = { interval: [], cpu: [], main: [], mirror: [], gpu: [], mainCalls: [], mirrorCalls: [], mainTriangles: [], mirrorTriangles: [] };
@@ -195,6 +204,10 @@ async function measureFrames(frames) {
       collect();
     }
   } finally {
+    if (pax != null) {
+      rig.setPax = setPax;
+      setPax(sim.game.onboard.length);
+    }
     renderer.render = draw;
     for (const q of pending) gl.deleteQuery(q);
   }
@@ -203,7 +216,7 @@ async function measureFrames(frames) {
   for (const gap of gaps) gap.gpu = samples.gpu[gap.frame - 1];
   const endHash = hashOf([sim.cars.map(c => [c.kind, c.x, c.z, c.h, c.v, c.phase]), sim.peds.map(p => [p.x, p.z, p.walking]), sim.bus.x, sim.bus.z, sim.game.score]);
   return {
-    hash, endHash, fps: +(samples.mainCalls.length * 1000 / samples.interval.reduce((s, x) => s + x)).toFixed(2),
+    hash, endHash, pax, fps: +(samples.mainCalls.length * 1000 / samples.interval.reduce((s, x) => s + x)).toFixed(2),
     over50: gaps.length, gaps, disjoint,
     stats: Object.fromEntries(Object.entries(samples).map(([key, a]) => [key, summary(a)])),
     mirrorGapFrames: [...mirrors.values()].map(a => summary(a.slice(1).map((v, i) => v - a[i]))),
@@ -342,7 +355,7 @@ async function main() {
       const game = await openGame(true);
       try {
         const benchMs = rate > 1 ? await benchAt(game, rate) : undefined;
-        await game.evaluate('window.emuOpt = ' + JSON.stringify({ spot: opt('spot'), warm: Number(opt('warm', 0)) }));
+        await game.evaluate('window.emuOpt = ' + JSON.stringify({ pax: opt('pax') === undefined ? undefined : Number(opt('pax')), spot: opt('spot'), warm: Number(opt('warm', 0)) }));
         const result = await game.evaluate('(' + measureFrames + ')(' + frames + ')');
         console.log(JSON.stringify({ rate, benchMs, ...result }));
       } finally { await game.close(); }

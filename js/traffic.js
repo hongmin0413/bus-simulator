@@ -2,10 +2,11 @@
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
 import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
 import { HALVES, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft } from './roadnet.js';
-import { THREE, scene, UNIT, boxGeo, boxGeoTint, vcMat, multiTintMat, bakeDoubleSide, winMat, mirrorStatic, mirrorGeo, mergeParts, wheelGeo, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry, instanceGeometry } from './world.js';
+import { THREE, scene, UNIT, boxGeo, multiTintMat, mergeParts, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry, instanceGeometry } from './world.js';
 import { app, bg, bus } from './state.js';
 import { peds } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
+import { vehicleModel, coloredBody, scooterLamps } from './vehicle-model.js';
 import { vehicleShadeInst } from './scenery.js';
 
 export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長），公車碰撞判定會用到；parked = true 是違停車
@@ -19,7 +20,7 @@ let retryTime = 0, retryMisses = 0;   // retryMisses：補車連續失敗次數
 let range = 220, carId = 0, unjamT = 0;
 
 // w / len：車寬、車長；vmax：最高速範圍 (m/s)；acc：一般起步的加速度（市區開車不會全油門）
-const KINDS = {
+export const KINDS = {
   car: { w: 1.9, len: 4.3, vmax: [9, 13], acc: 2.2 },
   taxi: { w: 1.9, len: 4.4, vmax: [10, 14], acc: 2.6 },
   truck: { w: 2.0, len: 5.2, vmax: [8, 10.5], acc: 1.6 },
@@ -39,209 +40,48 @@ function laneOff(c, h, lane) {
   return road.half - EDGE - 0.75;
 }
 
-const CAR_COLORS = [0xc62828, 0x1565c0, 0xeeeeee, 0x424242, 0x2e7d32, 0x6a1b9a, 0xbdbdbd, 0x90a4ae, 0x212121];
-const SCOOTER_COLORS = [0xd32f2f, 0x1976d2, 0xfafafa, 0x212121, 0xf57c00, 0x00897b, 0xec407a];
+const CAR_COLORS = [0xf7f7f2, 0x233c57, 0xe3e6e8, 0x464951, 0x832735, 0xbcb6aa, 0xc5c9ce, 0x8795a0, 0x191c21];
+const SCOOTER_COLORS = [0x982738, 0x254780, 0xfafafa, 0x212121, 0x686c72, 0x457572, 0xd5aba8];
 const JACKET_COLORS = [0x37474f, 0x5d4037, 0x1a237e, 0xfdd835, 0x558b2f, 0xad1457, 0xe0e0e0];
-const DARK = 0x17181a, TAIL = 0x5a1010;
-// 小客車／小貨車裡面坐的人（擋風玻璃是透明的，看得到司機與乘客）：座椅、椅背、身體、頭
-const seatAt = (x, y0, z, shirt, arm = 0.38, hy = 0.3) => [[0.42, 0.1, 0.42, x, y0, z, 0x1c2128, 0.04], [0.42, 0.5, 0.08, x, y0 + 0.26, z - 0.22, 0x1c2128], [0.36, 0.36, 0.2, x, y0 + 0.22, z, shirt, 0.07], [0.2, 0.2, 0.2, x, y0 + 0.5, z, 0xe0b48f, 0.1], [0.22, 0.09, 0.22, x, y0 + 0.59, z - 0.012, 0x2a2018, 0.05], [0.04, 0.04, 0.03, x - 0.05, y0 + 0.52, z + 0.1, 0x14100c, 0.0145], [0.04, 0.04, 0.03, x + 0.05, y0 + 0.52, z + 0.1, 0x14100c, 0.0145],
-  ...[1, -1].flatMap((sx) => [[0.07, 0.07, arm, x + sx * 0.2, y0 + hy, z + arm / 2 + 0.05, shirt, 0.03], [0.09, 0.09, 0.09, x + sx * 0.18, y0 + hy, z + arm + 0.08, 0xe0b48f, 0.045]])];
-const seatBase = (x, y0, z) => [[0.42, 0.1, 0.42, x, y0, z, 0x1c2128, 0.04], [0.42, 0.5, 0.08, x, y0 + 0.26, z - 0.22, 0x1c2128, 0.03]];
-const rider = (x, y0, z, shirt) => [[0.36, 0.36, 0.2, x, y0 + 0.22, z, shirt, 0.07], [0.2, 0.2, 0.2, x, y0 + 0.5, z, 0xe0b48f, 0.1], [0.22, 0.09, 0.22, x, y0 + 0.59, z - 0.012, 0x2a2018, 0.05], [0.04, 0.04, 0.03, x - 0.05, y0 + 0.52, z + 0.1, 0x14100c, 0.0145], [0.04, 0.04, 0.03, x + 0.05, y0 + 0.52, z + 0.1, 0x14100c, 0.0145],
-  ...[1, -1].flatMap((sx) => [[0.07, 0.28, 0.07, x + sx * 0.21, y0 + 0.2, z + 0.02, shirt, 0.03], [0.09, 0.09, 0.09, x + sx * 0.15, y0 + 0.08, z + 0.18, 0xe0b48f, 0.045]])];
-const dashBoard = (x, y, z, w) => [[w, 0.16, 0.5, x, y, z, 0x5a626c, 0.05], [0.34, 0.1, 0.03, x + w * 0.28, y + 0.12, z - 0.2, 0x9ec9ee, 0.02], [0.2, 0.1, 0.03, x + w * 0.05, y + 0.12, z - 0.2, 0x9ec9ee, 0.02], [0.3, 0.04, 0.05, x - w * 0.3, y + 0.09, z - 0.18, 0x2a2f36, 0.015]];
-const withSteer = (kind, g) => kind === 'scooter' ? g : mergeParts([g, ...(kind === 'truck' ? steerGeo(0.45, 1.4, 1.68, 0.2, 0.87) : steerGeo(0.45, 0.99, 0.33, 0.185, 0.44))].map((q) => [q]));
-function steerGeo(x, y, z, r, tilt) {
-  const col = (g, c) => { g = g.toNonIndexed(); const n = g.attributes.position.count, a = new Float32Array(n * 3), k = new THREE.Color(c); for (let i = 0; i < n; i++) k.toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
-  const rim = col(new THREE.TorusGeometry(r, 0.016, 6, 20), 0x2a2f36);
-  const hub = col(new THREE.CylinderGeometry(0.05, 0.05, 0.05, 10).rotateX(Math.PI / 2), 0x3a4049);
-  const spoke = col(new THREE.BoxGeometry(r * 2, 0.03, 0.02), 0x2a2f36);
-  const column = col(new THREE.CylinderGeometry(0.025, 0.025, 0.3, 6).rotateX(Math.PI / 2).translate(0, 0, 0.15), 0x1c2128);
-  return [rim, hub, spoke, column].map((g) => g.rotateX(tilt).translate(x, y, z));
-}
 const flasher = basic(0x6a4a00);      // 獨立 buildMesh 用
 const brakeLit = basic(0xff2a1a);
 const blinkLit = basic(0xffb000);
+const mirrorBlink = basic(0xff9900,{side:THREE.DoubleSide});
 const geoCache = {};
 const cached = (key, make) => (geoCache[key] ||= make());
 
-const glassDS = winMat.clone(); glassDS.side = THREE.DoubleSide; glassDS.forceSinglePass = true;
-const glassDSInst = winMat.clone(); glassDSInst.side = THREE.DoubleSide; glassDSInst.forceSinglePass = true;
-const mirrorStaticInst = mirrorStatic.clone();
-const paintMats = {}, paintMat = (c) => (paintMats[c] ||= new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide }));
+const glassDS = new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide,
+  transparent: true, opacity: 0.54, depthWrite: false, shininess: 55, specular: 0x65849a });
+glassDS.forceSinglePass = true;
+const glassDSInst = glassDS.clone();
+const carMat = new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide, shininess: 42, specular: 0x292c31 });
+const carInst = carMat.clone();
+carInst.onBeforeCompile = multiTintMat.onBeforeCompile;
+carInst.customProgramCacheKey = () => 'vehicleTint';
 
-function roundPath(pts, rs, closed = false, n = 6) {
-  const out = [], N = pts.length;
-  for (let i = 0; i < N; i++) {
-    const P = pts[i], r = rs[i] || 0;
-    if (!r || (!closed && (i === 0 || i === N - 1))) { out.push(P); continue; }
-    const A = pts[(i - 1 + N) % N], C = pts[(i + 1) % N], la = Math.hypot(A[0] - P[0], A[1] - P[1]), lc = Math.hypot(C[0] - P[0], C[1] - P[1]);
-    const u = [(A[0] - P[0]) / la, (A[1] - P[1]) / la], v = [(C[0] - P[0]) / lc, (C[1] - P[1]) / lc], ang = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1])));
-    const rr = Math.min(r, Math.tan(ang / 2) * Math.min(la, lc) * 0.49), t = rr / Math.tan(ang / 2), bl = Math.hypot(u[0] + v[0], u[1] + v[1]) || 1, b = [(u[0] + v[0]) / bl, (u[1] + v[1]) / bl], d = rr / Math.sin(ang / 2), O = [P[0] + b[0] * d, P[1] + b[1] * d];
-    const T1 = [P[0] + u[0] * t, P[1] + u[1] * t], T2 = [P[0] + v[0] * t, P[1] + v[1] * t], a1 = Math.atan2(T1[1] - O[1], T1[0] - O[0]);
-    let da = Math.atan2(T2[1] - O[1], T2[0] - O[0]) - a1; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
-    for (let k = 0; k <= n; k++) out.push([O[0] + rr * Math.cos(a1 + da * k / n), O[1] + rr * Math.sin(a1 + da * k / n)]);
-  }
-  return out;
-}
-const clipHalf = (poly, q, nrm) => { const f = (p) => (p[0] - q[0]) * nrm[0] + (p[1] - q[1]) * nrm[1], out = []; for (let i = 0; i < poly.length; i++) { const p = poly[i], r = poly[(i + 1) % poly.length], fp = f(p), fr = f(r); if (fp >= 0) out.push(p); if ((fp >= 0) !== (fr >= 0)) { const t = fp / (fp - fr); out.push([p[0] + (r[0] - p[0]) * t, p[1] + (r[1] - p[1]) * t]); } } return out; };
-const toSide = (x0) => new THREE.Matrix4().set(0, 0, 1, x0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1);
-const shapeOf = (poly) => new THREE.Shape(poly.map(([z, y]) => new THREE.Vector2(-z, y)));
-function sideFrame(outline, holes, x0, depth) { const sh = shapeOf(outline); for (const h of holes) sh.holes.push(new THREE.Path(h.map(([z, y]) => new THREE.Vector2(-z, y)))); return new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false, curveSegments: 1 }).applyMatrix4(toSide(x0)); }
-const sidePane = (poly, x) => new THREE.ShapeGeometry(shapeOf(poly)).applyMatrix4(toSide(x));
-function sweepX(pts, x0, x1) {
-  const pos = [], uv = [], L = [0]; for (let i = 1; i < pts.length; i++) L.push(L[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-  const tot = L.at(-1) || 1;
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const [z1, y1] = pts[i], [z2, y2] = pts[i + 1], v1 = L[i] / tot, v2 = L[i + 1] / tot;
-    pos.push(x0, y1, z1, x1, y1, z1, x1, y2, z2, x0, y1, z1, x1, y2, z2, x0, y2, z2); uv.push(0, v1, 1, v1, 1, v2, 0, v1, 1, v2, 0, v2);
-  }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals(); return g;
-}
-function sedanTop() {
-  const B = 1.02, W0 = [1.0, B], RF = [0.16, 1.55], RR = [-0.98, 1.55], R0 = [-1.55, B], N = 6;
-  const prof = roundPath([W0, RF, RR, R0], [0, 0.32, 0.36, 0], false, N);
-  const roof = prof.slice(1, 2 * N + 3), wind = [prof[0], prof[1]], rear = [prof[2 * N + 2], prof.at(-1)];
-  const inward = (P, Q, d) => { const dx = Q[0] - P[0], dy = Q[1] - P[1], l = Math.hypot(dx, dy); let n = [-dy / l, dx / l]; if ((-0.3 - P[0]) * n[0] + (1.25 - P[1]) * n[1] < 0) n = [-n[0], -n[1]]; return [[P[0] + n[0] * d, P[1] + n[1] * d], n]; };
-  let win = [[3, B + 0.05], [3, 3], [-3, 3], [-3, B + 0.05]];
-  for (const [P, Q, d] of [[W0, RF, 0.07], [RF, RR, 0.07], [RR, R0, 0.1]]) { const [q, n] = inward(P, Q, d); win = clipHalf(win, q, n); }
-  const rnd = (poly) => roundPath(poly, poly.map((p) => (p[1] > 1.3 ? 0.16 : 0.025)), true, 5);
-  const front = rnd(clipHalf(win, [-0.22, 0], [1, 0])), back = rnd(clipHalf(win, [-0.32, 0], [-1, 0]));
-  return { roof: sweepX(roof, -0.87, 0.87), glass: [sweepX(wind, -0.84, 0.84), sweepX(rear, -0.84, 0.84)], frames: [sideFrame(prof, [front, back], 0.82, 0.05), sideFrame(prof, [front, back], -0.87, 0.05)], panes: [front, back].flatMap((w) => [sidePane(w, 0.845), sidePane(w, -0.845)]) };
-}
-function truckTop() {
-  const outline = roundPath([[2.5, 1.225], [2.02, 1.88], [1.05, 1.88], [1.05, 1.225]], [0, 0.14, 0.04, 0], true, 6);
-  const win = roundPath([[2.36, 1.34], [2.04, 1.78], [1.2, 1.78], [1.2, 1.34]], [0.06, 0.12, 0.08, 0.06], true, 6);
-  const rr = (w, h, r) => { const sh = new THREE.Shape(), x = w / 2, y = h / 2; sh.moveTo(-x + r, -y); sh.lineTo(x - r, -y); sh.absarc(x - r, -y + r, r, -Math.PI / 2, 0); sh.lineTo(x, y - r); sh.absarc(x - r, y - r, r, 0, Math.PI / 2); sh.lineTo(-x + r, y); sh.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI); sh.lineTo(-x, -y + r); sh.absarc(-x + r, -y + r, r, Math.PI, 1.5 * Math.PI); return new THREE.ShapeGeometry(sh, 6); };
-  return { frames: [sideFrame(outline, [win], 0.9, 0.05), sideFrame(outline, [win], -0.95, 0.05)], panes: [sidePane(win, 0.925), sidePane(win, -0.925)], wind: rr(1.66, 0.7, 0.12).rotateX(-Math.atan2(0.48, 0.655)).translate(0, 1.55, 2.27), back: rr(1.1, 0.36, 0.06).translate(0, 1.6, 0.995) };
-}
-
-function wheelGeoFor(kind) {
-  return cached('wh' + kind, () => withSteer(kind, kind === 'scooter'
-    ? wheelGeo([[0.26, 0.14, 0, 0.26, 0.9, 0x0c0d0f], [0.26, 0.14, 0, 0.26, -0.9, 0x0c0d0f], [0.15, 0.17, 0, 0.26, 0.9, 0xc9ced6], [0.15, 0.17, 0, 0.26, -0.9, 0xc9ced6]])
-    : kind === 'truck'
-      ? wheelGeo([[0.8, 0.26, 0.88, 0.34, 1.6], [0.8, 0.26, -0.88, 0.34, 1.6], [0.8, 0.26, 0.88, 0.34, -1.5], [0.8, 0.26, -0.88, 0.34, -1.5]].map(([r, w, x, y, z]) => [0.34, w, x, y, z, 0x0c0d0f]).concat([[0.88, 1.6], [-0.88, 1.6], [0.88, -1.5], [-0.88, -1.5]].map(([x, z]) => [0.21, 0.28, x + Math.sign(x) * 0.01, 0.34, z, 0xc9ced6])))
-      : wheelGeo([[0.86, 1.35], [-0.86, 1.35], [0.86, -1.35], [-0.86, -1.35]].flatMap(([x, z]) => [[0.31, 0.24, x, 0.31, z, 0x0c0d0f], [0.19, 0.26, x + Math.sign(x) * 0.005, 0.31, z, 0xc9ced6]]))));
-}
-function wiperItemsFor(kind) {
-  if (kind === 'scooter') return [];
-  const wz = kind === 'truck' ? 2.52 : 1.04, wy = kind === 'truck' ? 1.22 : 1.05, big = kind === 'truck' ? 1.3 : 1.0;
-  const wiperOf = (len) => boxGeo([[0.05, 0.05, 0.035, 0, 0, 0, 0x1c2026, 0.02], [0.02, 0.4 * len * big, 0.016, 0, 0.2 * len * big, 0.003, 0x3a4048, 0.008], [0.035, 0.05, 0.026, 0, 0.38 * len * big, -0.008, 0x14171b, 0.012], [0.026, 0.66 * len * big, 0.014, 0, 0.4 * len * big, -0.02, 0x08090b, 0.006]]);
-  const g1 = cached('wiperA' + kind, () => wiperOf(1)), g2 = cached('wiperB' + kind, () => wiperOf(0.82));
-  const m1 = new THREE.Matrix4().compose(new THREE.Vector3(0.5, wy, wz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 1.5)), new THREE.Vector3(1, 1, 1));
-  const m2 = new THREE.Matrix4().compose(new THREE.Vector3(-0.12, wy, wz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 1.47)), new THREE.Vector3(1, 1, 1));
-  return [[g1, m1], [g2, m2]];
-}
 // 車頭在局部 +Z，左側在 +X。燈座和亮燈鏡片共用座標。
 function lampSpecs(kind) {
   const bike = kind === 'scooter', truck = kind === 'truck', hl = KINDS[kind].len / 2;
-  const pair = (w, h, x, y, z) => [x, -x].map((a) => [w, h, 0.06, a, y, z]);
-  const rear = bike ? -0.765 : -hl - 0.012;
-  const back = pair(bike ? 0.11 : 0.16, 0.11, bike ? 0.16 : 0.78, bike ? 0.69 : truck ? 0.69 : 0.66, rear);
-  const front = pair(bike ? 0.11 : 0.16, 0.11, bike ? 0.16 : 0.74, bike ? 0.7 : truck ? 0.72 : 0.66, bike ? 0.765 : truck ? 2.51 : hl + 0.012);
-  return {
-    brake: bike ? [[0.2, 0.1, 0.06, 0, 0.8, -0.78]] : pair(truck ? 0.29 : 0.39, 0.14, truck ? 0.8 : 0.62, truck ? 0.5 : 0.85, rear - 0.01),
-    reverse: bike ? [] : pair(truck ? 0.27 : 0.19, 0.12, truck ? 0.55 : 0.25, truck ? 0.62 : 0.82, rear - 0.01),
-    L: [back[0], front[0]], R: [back[1], front[1]], flash: [...back, ...front],
-  };
+  const pair = (w, h, x, y, z) => [x, -x].map((a) => [w, h, 0.026, a, y, z]);
+  const rear = -hl - 0.041;
+  const back = bike ? scooterLamps.back
+    : truck ? pair(0.13, 0.135, 0.852, 0.55, rear) : pair(0.126, 0.036, 0.647, 0.749, rear);
+  const front = bike ? scooterLamps.front
+    : truck ? pair(0.119, 0.083, 0.74, 0.755, 2.579) : pair(0.105, 0.035, 0.685, 0.659, hl + 0.042);
+  const brake = bike ? scooterLamps.brake
+    : truck ? pair(0.22, 0.135, 0.66, 0.55, rear) : pair(0.364, 0.046, 0.546, 0.84, rear);
+  if (!bike && !truck) brake.push([0.36, 0.035, 0.026, 0, 1.071, -1.274]);
+  const reverse = bike ? [] : truck ? pair(0.12, 0.135, 0.475, 0.55, rear) : pair(0.117, 0.036, 0.508, 0.749, rear);
+  const L = [back[0], front[0]], R = [back[1], front[1]];
+  if (truck) for (const side of [1,-1]) {
+    (side>0 ? L : R).push([0.025,0.067,0.144,side*0.958,0.918,2.167]);
+  }
+  return { brake, reverse, L, R, flash: [...L, ...R] };
 }
 const LAMP_SPECS = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, lampSpecs(kind)]));
-function vehicleParts(kind, ...args) {
-  const parts = bodyParts(kind, ...args);
-  for (const [w, h, , x, y, z] of LAMP_SPECS[kind].flash) {
-    parts.push([w + 0.035, h + 0.035, 0.14, x, y, z - Math.sign(z) * 0.055, 0x804413, 0.02]);
-  }
-  if (kind === 'truck') parts.push([1.94, 0.4, 0.32, 0, 0.56, -2.39, DARK, 0.03]);
-  return parts;
-}
-function bodyParts(kind, paint, jacket, helmet, tinted) {
-  const K = KINDS[kind], hl = K.len / 2;
-  const sP = tinted ? 1 : 0, sJ = tinted ? 2 : 0, sH = tinted ? 3 : 0;
-  if (kind === 'scooter') return [
-    [0.5, 0.55, 1.5, 0, 0.6, 0, paint, 0.18, '', sP],
-    [0.16, 0.3, 1.4, 0, 0.5, 0, DARK, 0.06], [0.08, 0.52, 0.08, 0, 1.1, 0.66, DARK, 0.035], [0.66, 0.05, 0.05, 0, 1.36, 0.66, DARK, 0.025],
-    [0.5, 0.75, 0.42, 0, 1.25, -0.15, jacket, 0.14, 'y-', sJ],
-    [0.34, 0.34, 0.36, 0, 1.82, -0.12, helmet, 0.17, '', sH],
-    [0.26, 0.1, 0.04, 0, 1.8, 0.07, 0x1b2733, 0.04],
-    ...[1, -1].flatMap((sx) => [[0.09, 0.09, 0.78, sx * 0.24, 1.38, 0.2, jacket, 0.04, '', sJ], [0.1, 0.1, 0.1, sx * 0.26, 1.34, 0.62, 0xe0b48f, 0.05]]),
-    [0.2, 0.1, 0.08, 0, 0.8, -0.74, TAIL, 0.04], [0.2, 0.14, 0.09, 0, 0.98, 0.76, 0xf3f0dc, 0.06],
-    ...[1, -1].flatMap((sx) => [[0.03, 0.2, 0.03, sx * 0.2, 1.46, 0.64, DARK, 0.012], [0.16, 0.03, 0.03, sx * 0.27, 1.55, 0.63, DARK, 0.012], [0.17, 0.12, 0.03, sx * 0.36, 1.57, 0.62, DARK, 0.05]]),
-  ];
-  if (kind === 'truck') return [
-    [1.9, 0.75, 1.5, 0, 0.85, 1.75, paint, 0.2, 'z-,y+', sP], [1.9, 0.15, 1.0, 0, 1.95, 1.5, paint, 0.07, 'y-', sP], [1.9, 0.65, 0.1, 0, 1.55, 1.05, paint, 0, '', sP],
-    ...[1, -1].flatMap((sx) => [[0.02, 0.75, 0.03, sx * 0.955, 0.85, 1.05, 0x0c0d0f], [0.02, 0.75, 0.03, sx * 0.955, 0.85, 2.3, 0x0c0d0f], [0.03, 0.04, 0.2, sx * 0.96, 1.0, 1.7, 0x9aa0a6], [0.14, 0.1, 0.08, sx * 1.08, 1.5, 2.28, 0x14171c, 0.03], [0.14, 0.04, 0.05, sx * 0.99, 1.47, 2.28, 0x14171c]]),
-    ...seatAt(0.45, 1.3, 1.35, 0x3b5b8c, 0.22, 0.12), ...dashBoard(0, 1.42, 2.08, 1.7),
-    [1.96, 0.08, 3.5, 0, 0.76, -0.8, 0x3d434b], ...[0.5, -0.5].map((x) => [0.12, 0.12, 3.6, x, 0.66, -0.8, DARK]),
-    ...[1, -1].flatMap((sx) => [[0.05, 0.42, 3.5, sx * 0.975, 1.01, -0.8, 0x2f6fbf, 0.015], [0.07, 0.04, 3.5, sx * 0.975, 1.22, -0.8, 0x24589a, 0.015], [0.07, 0.03, 3.5, sx * 0.975, 1.0, -0.8, 0x24589a]]), [1.96, 0.42, 0.05, 0, 1.01, -2.525, 0x2f6fbf, 0.015], [1.96, 0.42, 0.05, 0, 1.01, 0.925, 0x2f6fbf, 0.015],
-    [1.8, 0.3, 4.6, 0, 0.45, 0, DARK, 0.1],
-    [0.3, 0.14, 0.08, 0.8, 0.5, -hl + 0.02, TAIL, 0.04], [0.3, 0.14, 0.08, -0.8, 0.5, -hl + 0.02, TAIL, 0.04],
-    [0.28, 0.14, 0.08, 0.55, 0.62, -hl + 0.02, 0xcfd2d6, 0.04], [0.28, 0.14, 0.08, -0.55, 0.62, -hl + 0.02, 0xcfd2d6, 0.04],
-    [0.32, 0.18, 0.09, 0.75, 0.95, 2.5, 0xf3f0dc, 0.045], [0.32, 0.18, 0.09, -0.75, 0.95, 2.5, 0xf3f0dc, 0.045],
-  ];
-  return [
-    [1.9, 0.6, hl - 0.85, 0, 0.72, (hl + 0.85) / 2, paint, 0.2, 'z-', sP], [1.9, 0.6, hl - 1.35, 0, 0.72, -(hl + 1.35) / 2, paint, 0.2, 'z+', sP], [1.8, 0.1, 2.2, 0, 0.5, -0.25, 0x1c2128], [0.05, 0.5, 2.2, 0.925, 0.77, -0.25, paint, 0, '', sP], [0.05, 0.5, 2.2, -0.925, 0.77, -0.25, paint, 0, '', sP],
-    [1.5, 0.36, 0.08, 0, 1.2, -0.98, 0x1c2128], ...dashBoard(0, 1.1, 0.68, 1.6),
-    ...[1, -1].flatMap((sx) => [[0.02, 0.52, 0.03, sx * 0.955, 0.78, 0.85, 0x0c0d0f], [0.02, 0.52, 0.03, sx * 0.955, 0.78, -0.25, 0x0c0d0f], [0.02, 0.52, 0.03, sx * 0.955, 0.78, -1.15, 0x0c0d0f], [0.03, 0.04, 0.2, sx * 0.96, 0.92, 0.5, 0x9aa0a6], [0.03, 0.04, 0.2, sx * 0.96, 0.92, -0.6, 0x9aa0a6], [0.14, 0.1, 0.08, sx * 1.08, 1.07, 0.8, paint, 0.03, '', sP], [0.14, 0.04, 0.05, sx * 0.99, 1.04, 0.8, paint, 0, '', sP]]),
-    ...seatAt(0.45, 0.76, 0.0, 0x3b5b8c, 0.22, 0.24),
-    ...seatBase(-0.45, 0.76, 0.0), ...(!tinted && paint % 2 ? rider(-0.45, 0.76, 0.0, 0xc45b3a) : []),
-    ...seatBase(0.45, 0.76, -0.85), ...seatBase(-0.45, 0.76, -0.85), ...(!tinted && paint % 3 === 0 ? rider(0.45, 0.76, -0.85, 0x7a8fa6) : []), ...(!tinted && paint % 5 === 0 ? rider(-0.45, 0.76, -0.85, 0x6b8f71) : []),
-    [1.94, 0.2, K.len + 0.06, 0, 0.38, 0, DARK, 0.09],
-    [0.4, 0.16, 0.08, 0.62, 0.85, -hl + 0.02, TAIL, 0.04], [0.4, 0.16, 0.08, -0.62, 0.85, -hl + 0.02, TAIL, 0.04],
-    [0.2, 0.12, 0.08, 0.25, 0.82, -hl + 0.02, 0xcfd2d6, 0.04], [0.2, 0.12, 0.08, -0.25, 0.82, -hl + 0.02, 0xcfd2d6, 0.04],
-    [0.4, 0.14, 0.08, 0.62, 0.85, hl - 0.02, 0xf3f0dc, 0.04], [0.4, 0.14, 0.08, -0.62, 0.85, hl - 0.02, 0xf3f0dc, 0.04],
-    ...(kind === 'taxi' ? [[0.5, 0.18, 0.25, 0, 1.64, -0.4, 0xf5f5f5, 0.04]] : []),
-  ];
-}
-
 // ── GPU Instancing 車流批次池：將 500+ 台車與違停車（~2,900 個節點、73 次繪製）壓至 ~8–10 次繪製並逐鏡頭視錐裁切 ──
 const MAX_CARS = 600;
-function buildTintedBodyGeo(kind, detail) {
-  const base = boxGeoTint(vehicleParts(kind, 0xffffff, 0xffffff, 0xffffff, true), detail);
-  const extras = [[wheelGeoFor(kind), null, 0], ...wiperItemsFor(kind).map(([g, m]) => [g, m, 0])];
-  if (kind === 'truck') {
-    const t = cached('toptruck', truckTop);
-    const fr = mergeParts(t.frames.map((g) => [g]));
-    const frDS = bakeDoubleSide(fr);
-    const n = frDS.attributes.position.count, col = new Float32Array(n * 3); col.fill(1);
-    frDS.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    extras.push([frDS, null, 1, true]);
-  } else if (kind !== 'scooter') {
-    const t = cached('topcar', sedanTop);
-    const fr = mergeParts([t.roof, ...t.frames].map((g) => [g]));
-    const frDS = bakeDoubleSide(fr);
-    const n = frDS.attributes.position.count, col = new Float32Array(n * 3); col.fill(1);
-    frDS.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    extras.push([frDS, null, 1, true]);
-  }
-  const list = [[base, null, null, true], ...extras];
-  const prepared = list.map(([geo, mat, fixedSlot, owned]) => {
-    const g = geo.index ? geo.toNonIndexed() : (mat ? geo.clone() : geo);
-    const temp = g !== geo;
-    if (mat) g.applyMatrix4(mat);
-    if (!g.attributes.normal) g.computeVertexNormals();
-    return { g, temp, owned, orig: geo, fixedSlot, n: g.attributes.position.count };
-  });
-  const total = prepared.reduce((s, p) => s + p.n, 0);
-  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3), tint = new Float32Array(total);
-  let vo = 0;
-  for (const p of prepared) {
-    const o3 = vo * 3;
-    pos.set(p.g.attributes.position.array, o3);
-    nor.set(p.g.attributes.normal.array, o3);
-    col.set(p.g.attributes.color.array, o3);
-    if (p.fixedSlot === null) tint.set(p.g.attributes.aTint.array, vo);
-    else if (p.fixedSlot > 0) tint.fill(p.fixedSlot, vo, vo + p.n);
-    vo += p.n;
-    if (p.temp) p.g.dispose();
-    if (p.owned) p.orig.dispose();
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  out.setAttribute('aTint', new THREE.BufferAttribute(tint, 1));
-  return indexGeometry(out);
-}
+const MAX_LAMPS = MAX_CARS * Math.max(...Object.values(LAMP_SPECS).map(s => s.flash.length + s.brake.length + s.reverse.length));
 function makePool(geo, mat, max, renderOrder = 0) {
   const m = new THREE.InstancedMesh(geo, mat, max);
   m.userData.perfCat = '車流';
@@ -253,15 +93,12 @@ function makePool(geo, mat, max, renderOrder = 0) {
 }
 const KIND_LIST = ['car', 'taxi', 'truck', 'scooter'];
 const BODY_BASE_GEOS = {};
-for (const kind of KIND_LIST) BODY_BASE_GEOS[kind] = { hi: buildTintedBodyGeo(kind, 2), lo: buildTintedBodyGeo(kind, 0) };
-const sedanGlassGeo = cached('glMcar', () => { const t = cached('topcar', sedanTop); return indexGeometry(mergeParts([...t.glass, ...t.panes].map((g) => [g]))); });
-const truckGlassGeo = cached('glMtruck', () => { const t = cached('toptruck', truckTop); return indexGeometry(mergeParts([...t.panes, t.wind, t.back].map((g) => [g]))); });
-const mirUnitGeo = (() => {
-  const g = mirrorGeo(0.12, 0.08, 0.012);
-  const mx = new THREE.Matrix4().compose(new THREE.Vector3(0, 0, 0), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI, 0)), new THREE.Vector3(-1, 1, 1));
-  return indexGeometry(mergeParts([[g, mx]]));
-})();
-const MIRROR_OFF = { scooter: [0.36, 1.57, 0.603], truck: [1.08, 1.5, 2.355], car: [1.08, 1.07, 0.76], taxi: [1.08, 1.07, 0.76] };
+for (const kind of KIND_LIST) {
+  const hi = vehicleModel(kind, KINDS[kind].len, LAMP_SPECS[kind], true);
+  const lo = vehicleModel(kind, KINDS[kind].len, LAMP_SPECS[kind], false);
+  BODY_BASE_GEOS[kind] = { hi: hi.body, lo: lo.body, hiCount: hi.baseCount, loCount: lo.baseCount, lenses: hi.lenses, glass: kind === 'taxi' ? BODY_BASE_GEOS.car.glass : hi.glass };
+}
+const sedanGlassGeo = BODY_BASE_GEOS.car.glass, truckGlassGeo = BODY_BASE_GEOS.truck.glass;
 const lampBasicMat = basic(0xffffff);
 const shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 
@@ -275,18 +112,17 @@ function makeTrafficPass() {
       g.setAttribute('aC0', new THREE.InterleavedBufferAttribute(cBuf, 3, 0));
       g.setAttribute('aC1', new THREE.InterleavedBufferAttribute(cBuf, 3, 3));
       g.setAttribute('aC2', new THREE.InterleavedBufferAttribute(cBuf, 3, 6));
-      return { mesh: makePool(g, multiTintMat, MAX_CARS), cBuf, tints: [], recolor: false, moved: false };
+      return { mesh: makePool(g, carInst, MAX_CARS), cBuf, tints: [], recolor: false, moved: false };
     };
     bodies[kind] = { hi: mk(BODY_BASE_GEOS[kind].hi), lo: mk(BODY_BASE_GEOS[kind].lo), nHi: 0, nLo: 0 };
   }
-  const lamp = makePool(instanceGeometry(UNIT), lampBasicMat, MAX_CARS * 8);
-  lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CARS * 8 * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  const lamp = makePool(instanceGeometry(UNIT), lampBasicMat, MAX_LAMPS);
+  lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_LAMPS * 3), 3).setUsage(THREE.DynamicDrawUsage);
   return {
     bodies,
     shade: makePool(instanceGeometry(shadowGeo), vehicleShadeInst, MAX_CARS),
     sedanGlass: makePool(instanceGeometry(sedanGlassGeo), glassDSInst, MAX_CARS, 2),
     truckGlass: makePool(instanceGeometry(truckGlassGeo), glassDSInst, MAX_CARS, 2),
-    mirror: makePool(instanceGeometry(mirUnitGeo), mirrorStaticInst, MAX_CARS * 2),
     lamp,
   };
 }
@@ -296,7 +132,7 @@ function hideTrafficPass(tp) {
     const bp = tp.bodies[KIND_LIST[i]];
     bp.hi.mesh.visible = bp.lo.mesh.visible = false;
   }
-  tp.shade.visible = tp.sedanGlass.visible = tp.truckGlass.visible = tp.mirror.visible = tp.lamp.visible = false;
+  tp.shade.visible = tp.sedanGlass.visible = tp.truckGlass.visible = tp.lamp.visible = false;
 }
 const cTmp = new THREE.Color(), trafficTints = new Map();
 const BRAKE_RGB = [1, 0x2a / 255, 0x1a / 255], BLINK_RGB = [1, 0xb0 / 255, 0];
@@ -347,14 +183,20 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   const bodies = cur.bodies;
   for (let i = 0; i < KIND_LIST.length; i++) { const bp = bodies[KIND_LIST[i]]; bp.nHi = 0; bp.nLo = 0; }
   let sedanMoved = false, truckMoved = false;
-  let nSedanGl = 0, nTruckGl = 0, nMir = 0, nLamp = 0, nShade = 0;
+  let nSedanGl = 0, nTruckGl = 0, nLamp = 0, nShade = 0;
   const sgArr = cur.sedanGlass.instanceMatrix.array, tgArr = cur.truckGlass.instanceMatrix.array;
-  const mirArr = cur.mirror.instanceMatrix.array, lArr = cur.lamp.instanceMatrix.array, lCol = cur.lamp.instanceColor.array;
+  const lArr = cur.lamp.instanceMatrix.array, lCol = cur.lamp.instanceColor.array;
   const fR = flashOn ? 1 : 0x6a / 255, fG = flashOn ? 0xb0 / 255 : 0x4a / 255, fB = 0;
   const pushLamps = (specs, wx, wz, cs, sn, r, g, b) => {
     for (let j = 0; j < specs.length; j++) {
       const sp = specs[j];
       writeLocalBoxMat(lArr, nLamp, wx, wz, cs, sn, sp[0], sp[1], sp[2], sp[3], sp[4], sp[5]);
+      if (sp.length === 8) {
+        const offset = nLamp * 16;
+        lArr[offset] += sn * sp[7];
+        lArr[offset+1] = sp[6];
+        lArr[offset+2] += cs * sp[7];
+      }
       const c3 = nLamp * 3; lCol[c3] = r; lCol[c3 + 1] = g; lCol[c3 + 2] = b;
       nLamp++;
     }
@@ -373,16 +215,19 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     const cs = c.wcs, sn = c.wsn;
     if (writeYawMat(slot.mesh.instanceMatrix.array, idx, wx, wz, cs, sn)) slot.moved = true;
     writeLocalBoxMat(cur.shade.instanceMatrix.array, nShade++, wx, wz, cs, sn, c.w * 1.45, 1, c.len * 1.22, 0, 0.055, 0);
-    if (slot.tints[idx] !== c.tint) {
-      slot.tints[idx] = c.tint;
-      slot.cBuf.array.set(c.tint, idx * 9);
+    let tint=c.tint;
+    if(c.mirrorTints){
+      const ud=c.mesh.userData;
+      const mask=c.parked ? (flashOn ? 3 : 0) : (ud.L.visible ? 1 : 0) | (ud.R.visible ? 2 : 0);
+      tint=c.mirrorTints[mask];
+    }
+    if (slot.tints[idx] !== tint) {
+      slot.tints[idx] = tint;
+      slot.cBuf.array.set(tint, idx * 9);
       slot.recolor = true;
     }
     if (c.kind === 'car' || c.kind === 'taxi') sedanMoved = writeYawMat(sgArr, nSedanGl++, wx, wz, cs, sn) || sedanMoved;
     else if (c.kind === 'truck') truckMoved = writeYawMat(tgArr, nTruckGl++, wx, wz, cs, sn) || truckMoved;
-    const mo = MIRROR_OFF[c.kind];
-    writeLocalBoxMat(mirArr, nMir++, wx, wz, cs, sn, 1, 1, 1, mo[0], mo[1], mo[2]);
-    writeLocalBoxMat(mirArr, nMir++, wx, wz, cs, sn, 1, 1, 1, -mo[0], mo[1], mo[2]);
     const ls = LAMP_SPECS[c.kind];
     if (c.parked) pushLamps(ls.flash, wx, wz, cs, sn, fR, fG, fB);
     else {
@@ -402,39 +247,52 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   flushPool(cur.sedanGlass, nSedanGl, null, false, sedanMoved);
   flushPool(cur.shade, nShade);
   flushPool(cur.truckGlass, nTruckGl, null, false, truckMoved);
-  flushPool(cur.mirror, nMir);
   flushPool(cur.lamp, nLamp, null, true);
 }
 
 // 單獨測試用 buildMesh（保留給 tests/ 或主控台單獨建立一台車檢視）
-export function buildMesh(kind, flashing) {
-  const K = KINDS[kind], hl = K.len / 2, hw = K.w / 2;
-  const paint = kind === 'scooter' ? pick(SCOOTER_COLORS) : kind === 'taxi' ? 0xf7c600 : kind === 'truck' ? 0x1e5aa8 : pick(CAR_COLORS);
+export function buildMesh(kind, flashing, palette) {
+  const paint = palette?.[0] ?? (kind === 'scooter' ? pick(SCOOTER_COLORS) : kind === 'taxi' ? 0xf7c600 : kind === 'truck' ? 0x1e5aa8 : pick(CAR_COLORS));
   const extra = kind === 'scooter' ? Math.floor(rand(0, 4)) : 0;
   const jacket = JACKET_COLORS[(extra * 3 + paint) % 7], helmet = SCOOTER_COLORS[(extra + paint) % 7];
-  const key = kind + paint + extra;
-  const hi = cached('bmHi' + key, () => mergeParts([[boxGeo(vehicleParts(kind, paint, jacket, helmet, false))], [wheelGeoFor(kind)], ...wiperItemsFor(kind)]));
-  const lo = cached('bmLo' + key, () => mergeParts([[boxGeo(vehicleParts(kind, paint, jacket, helmet, false), 0)], [wheelGeoFor(kind)], ...wiperItemsFor(kind)]));
-  const m = new THREE.Mesh(hi, vcMat);
+  const key = kind + ':' + (palette ? palette.join(',') : paint + ':' + extra);
+  const geo = BODY_BASE_GEOS[kind], colors = palette || [paint, jacket, helmet];
+  const single = (detail) => {
+    const g=coloredBody(detail?geo.hi:geo.lo,colors);
+    if(geo.lenses.L) g.setDrawRange(0,detail?geo.hiCount:geo.loCount);
+    return g;
+  };
+  const hi = cached('bmHi'+key,()=>single(true)), lo = cached('bmLo'+key,()=>single(false));
+  const m = new THREE.Mesh(hi, carMat);
   m.userData.lod = [hi, lo];
-  if (kind === 'truck') {
-    const t = cached('toptruck', truckTop);
-    m.add(new THREE.Mesh(cached('frMtruck', () => mergeParts(t.frames.map((g) => [g]))), paintMat(paint)));
-    const gl = new THREE.Mesh(cached('glMtruck', () => mergeParts([...t.panes, t.wind, t.back].map((g) => [g]))), glassDS); gl.renderOrder = 2; m.add(gl);
-  } else if (kind !== 'scooter') {
-    const t = cached('topcar', sedanTop);
-    m.add(new THREE.Mesh(cached('frMcar', () => mergeParts([t.roof, ...t.frames].map((g) => [g]))), paintMat(paint)));
-    const gl = new THREE.Mesh(cached('glMcar', () => mergeParts([...t.glass, ...t.panes].map((g) => [g]))), glassDS); gl.renderOrder = 2; m.add(gl);
+  if (geo.glass) {
+    const gl = new THREE.Mesh(geo.glass, glassDS);
+    gl.renderOrder = 2;
+    m.add(gl);
   }
-  const mo = MIRROR_OFF[kind];
-  m.add(new THREE.Mesh(cached('mirM' + kind, () => mergeParts([[mirUnitGeo, new THREE.Matrix4().makeTranslation(mo[0], mo[1], mo[2])], [mirUnitGeo, new THREE.Matrix4().makeTranslation(-mo[0], mo[1], mo[2])]])), mirrorStatic));
+  for(const [dir,g] of Object.entries(geo.lenses)){
+    const lens=new THREE.Mesh(g,carMat);
+    m.userData[dir+'Lens']=lens;
+    m.add(lens);
+  }
+  if(geo.lenses.L) m.userData.syncLenses=()=>{
+    for(const dir of ['L','R']){
+      const on=flashing ? flashOn : m.userData[dir].visible;
+      m.userData[dir+'Lens'].material=on ? mirrorBlink : carMat;
+    }
+  };
+  const litGeometry = list => {
+    if (kind !== 'scooter') return boxGeo(list.map(([sx,sy,sz,x,y,z])=>[sx,sy,sz,x,y,z,0,0.04]));
+    return mergeParts(list.map(([w,h,d,x,y,z,rise,sweep])=>[UNIT,new THREE.Matrix4().set(
+      w,0,0,x, rise,h,0,y, sweep,0,d,z, 0,0,0,1)]));
+  };
   if (flashing) {
     const ls = LAMP_SPECS[kind].flash;
-    m.add(new THREE.Mesh(cached('f' + kind, () => boxGeo(ls.map(([sx, sy, sz, x, y, z]) => [sx, sy, sz, x, y, z, 0, 0.05]))), flasher));
+    m.add(new THREE.Mesh(cached('f' + kind, () => litGeometry(ls)), flasher));
     return m;
   }
   const part = (k, list, mat) => {
-    const p = new THREE.Mesh(cached(k + kind, () => boxGeo(list.map(([sx, sy, sz, x, y, z]) => [sx, sy, sz, x, y, z, 0, 0.04]))), mat);
+    const p = new THREE.Mesh(cached(k + kind, () => litGeometry(list)), mat);
     p.visible = false; m.add(p); return p;
   };
   const ls = LAMP_SPECS[kind];
@@ -443,6 +301,21 @@ export function buildMesh(kind, flashing) {
   m.userData.L = part('L', ls.L, blinkLit);
   m.userData.R = part('R', ls.R, blinkLit);
   return m;
+}
+// 同色車共用四種燈態，切換時只更新原有的實例色彩緩衝。
+const mirrorPalette=new Map();
+function mirrorColors(paint,base){
+  if(!mirrorPalette.has(paint)){
+    const colors=[0,1,2,3].map(mask=>{
+      const tint=base.slice();
+      tint.fill(1,3);
+      if(mask&1) tint.set([2.8,0.72,0.008],3);
+      if(mask&2) tint.set([2.8,0.72,0.008],6);
+      return tint;
+    });
+    mirrorPalette.set(paint,colors);
+  }
+  return mirrorPalette.get(paint);
 }
 function makeInstProxy(kind) {
   // 保持與舊 buildMesh 完全相同的 Math.random() 消耗順序，使基準測試場景雜湊一致
@@ -465,7 +338,8 @@ function makeInstProxy(kind) {
   o.userData.brake = { visible: false };
   o.userData.L = { visible: false };
   o.userData.R = { visible: false };
-  return { mesh: o, tint, instanced: true };
+  const mirrorTints=kind==='car'||kind==='taxi' ? mirrorColors(paint,tint) : null;
+  return { mesh: o, tint, mirrorTints, instanced: true };
 }
 
 const tmp = {}, tmpP = { x: 0, z: 0, tx: 0, tz: 0 }, tmpP2 = { x: 0, z: 0, tx: 0, tz: 0 };
@@ -653,11 +527,11 @@ function oncoming(c) {
 function busyCross(c, dir = null) {
   const n = c.hf.to, dxU = dir ? dir.x : -c.hf.armIn.u.x, dzU = dir ? dir.z : -c.hf.armIn.u.z;
   const near = carsNear(n.x, n.z, 40);
-  const rightTurn = !dir && c.turn === 'R' && c.kind !== 'scooter';
+  const checkBikes = !dir && c.kind !== 'scooter' && (c.turn === 'R' || (!c.turn && n.signal));
   for (let i = 0; i < near.length; i++) {
     const o = near[i];
-    // 右轉車起步前先讓同車道前方停等的機車離開，避免車頭切進機車停等區。
-    if (rightTurn && o.hf === c.hf && o.phase === 0 && o.kind === 'scooter' && o.active &&
+    // 直行與右轉在停止線前就讓側前方機車先走。彎道上用道路橫距，車頭朝向會隨前進改變。
+    if (checkBikes && o.hf === c.hf && o.phase === 0 && o.kind === 'scooter' && o.active &&
         o.v < 0.2 && o.s > c.s && Math.abs(o.lat - c.off) < (c.w + o.w) / 2 + 0.5) return true;
     if (o === c || o.parked || !o.active || o.phase !== 1 || o.node !== n || (o.lwHold && o.v < 0.2)) continue;
     // 同一待轉區的並排機車會匯入同一外側車道，前車還在匯入時留在格內。
