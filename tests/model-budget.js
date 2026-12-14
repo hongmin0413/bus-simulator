@@ -72,7 +72,7 @@ export async function trafficModels(){
       const sample=sim.cars.find(c=>c.kind===kind&&c.instanced&&!c.parked);
       if(!sample) throw Error('缺少 '+kind);
       const lamp={L:{},R:{},brake:{},reverse:{}};
-      const c={...sample,mesh:{userData:lamp},wx:0,wcs:1,wsn:0};
+      const c={...sample,mesh:{userData:lamp},rollCos:0,rollSin:1,wx:0,wcs:1,wsn:0};
       act.length=0;
       act.push(c);
       for(const pass of [0,1]) for(const near of [true,false]) {
@@ -87,8 +87,11 @@ export async function trafficModels(){
             state==='brake'?(sedan?3:kind==='truck'?2:1):kind==='truck'?3:2;
           const expected=budget[kind+(near?'Near':'Far')]+lights*12;
           if(total!==expected) throw Error([kind,pass,near,state,total,expected].join(' '));
+          const color=meshes.find(o=>o.geometry.attributes.aC1).geometry.attributes;
+          const {aAxle,aRoll}=color;
+          if(aRoll.getX(0)!==0||aRoll.getY(0)!==1||new Set(aAxle.array.filter((v,i)=>i%2)).size!==3)
+            throw Error('前後輪與車身分組或旋轉錯誤 '+kind);
           if(sedan){
-            const color=meshes.find(o=>o.geometry.attributes.aC1).geometry.attributes;
             if((color.aC1.getX(0)>1)!==(state==='L')||(color.aC2.getX(0)>1)!==(state==='R'))
               throw Error('外鏡燈色錯誤 '+kind+' '+state);
           }

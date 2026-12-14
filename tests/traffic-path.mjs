@@ -33,12 +33,13 @@ for (const [kind, len, w, pref] of vehicles) test([kind, pref].join(' ').trim() 
     const car = { kind, len, w, hf: h, lane, s, off, x: p.x, z: p.z, fx: p.tx, fz: p.tz, turn };
     const path = vehiclePath(car, out, dest, Math.min(out.sIn + 3, out.len / 2));
     let angle = Math.atan2(p.tx, p.tz), index = 0, arrived = false;
+    const aim = {};
     const where = h.id + ' → ' + out.id;
     for (let k = 0; k < 2000; k++) {
-      index = pathIndex(path, index, car.x, car.z, car);
+      index = pathIndex(path, index, car.x, car.z, car, aim);
       const dx = path[index][0] - car.x, dz = path[index][1] - car.z;
       if (index === path.length - 1 && Math.hypot(dx, dz) < 2.5) { arrived = true; break; }
-      angle += pathTurn(car, dx, dz, 0.15);
+      angle += pathTurn(car, aim.x - car.x, aim.z - car.z, 0.15, k * 0.15);
       const fx = car.fx = Math.sin(angle), fz = car.fz = Math.cos(angle);
       car.x += fx * 0.15; car.z += fz * 0.15;
       for (const i of [-1, 0, 1]) for (const j of [-1, 1]) {
@@ -54,4 +55,15 @@ for (const [kind, len, w, pref] of vehicles) test([kind, pref].join(' ').trim() 
     }
     assert.ok(arrived, where + ' 未出路口');
   }
+});
+
+test('前視點越過取樣點時連續，抵達終點不外插', () => {
+  const path = [[0, 0], [0, 2], [3, 6]], car = { kind: 'scooter', fx: 0, fz: 1 };
+  const before = {}, after = {};
+  const i = pathIndex(path, 0, 0, 0.9999, car, before);
+  assert.equal(pathIndex(path, i, 0, 1.0001, car, after), 2);
+  assert.ok(Math.hypot(after.x - before.x, after.z - before.z) < 0.0003);
+  assert.ok(Math.abs(Math.hypot(after.x, after.z - 1.0001) - 1) < 1e-8);
+  pathIndex(path, 2, 2.9, 5.9, car, after);
+  assert.deepEqual(after, { x: 3, z: 6 });
 });

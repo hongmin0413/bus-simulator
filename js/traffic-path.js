@@ -3,10 +3,12 @@ import { LANE_W, STOP_LINE, clamp } from './config.js';
 import { isSolid, junctionPath } from './roadnet.js';
 
 // 純追蹤法依前視點算曲率。轉角隨行駛距離累積，停車時不旋轉。
-export function pathTurn(car, dx, dz, distance) {
+export function pathTurn(car, dx, dz, distance, entered = 1) {
   const radius = car.kind === 'scooter' ? 1.6 : 3.5;
   const curvature = 2 * (dx * car.fz - dz * car.fx) / Math.max(0.01, dx * dx + dz * dz);
-  return distance * clamp(curvature, -1 / radius, 1 / radius);
+  // 入彎前半公尺漸進打方向，以步長中點估算這一步的轉角。
+  const gain = Math.min(1, (entered + distance * 0.5) / 0.5);
+  return distance * gain * clamp(curvature, -1 / radius, 1 / radius);
 }
 
 export function cubicPath(a, b, c, d) {
@@ -22,7 +24,7 @@ export function cubicPath(a, b, c, d) {
 // 以車身四角及兩側中點檢查路緣和分隔島；進出口的實線區另檢查車道邊界。
 function incursions(car, a, path, h, out, off, limit = Infinity) {
   let count = 0, [x, z] = a, pi = 0;
-  const q = {}, bike = car.kind === 'scooter';
+  const q = {}, aim = {}, bike = car.kind === 'scooter';
   const start = h.stopS(bike, car.lane), end = out.sIn + (out.from.xwalk ? STOP_LINE : 0.8);
   const fromLat = bike ? h.type.lanes.at(-1) : car.off, toLat = bike ? out.type.lanes.at(-1) : off;
   const pose = { kind: car.kind, fx: car.fx, fz: car.fz };
@@ -31,10 +33,9 @@ function incursions(car, a, path, h, out, off, limit = Infinity) {
   // 轉向半徑受限，實際車身不會完全貼合曲線。用相同的追蹤器預走到出口。
   for (let step = 0; step < 700; step++) {
     if (count >= limit) return count;
-    pi = pathIndex(path, pi, x, z, pose);
-    const dx = path[pi][0] - x, dz = path[pi][1] - z;
-    if (pi === path.length - 1 && dx * dx + dz * dz < 6.25) return count;
-    angle += pathTurn(pose, dx, dz, 0.15);
+    pi = pathIndex(path, pi, x, z, pose, aim);
+    if (pi === path.length - 1 && (path[pi][0] - x) ** 2 + (path[pi][1] - z) ** 2 < 6.25) return count;
+    angle += pathTurn(pose, aim.x - x, aim.z - z, 0.15, step * 0.15);
     const fx = pose.fx = Math.sin(angle), fz = pose.fz = Math.cos(angle);
     x += fx * 0.15; z += fz * 0.15;
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j += 2) {
@@ -50,12 +51,27 @@ function incursions(car, a, path, h, out, off, limit = Infinity) {
   return Infinity;
 }
 
-export function pathIndex(path, index, x, z, car) {
+export function pathIndex(path, index, x, z, car, aim) {
   const look2 = car.phase === 2 ? 0.025 : car.kind === 'scooter' ? 1 : 3.24;
   while (index < path.length - 1) {
     const dx = path[index][0] - x, dz = path[index][1] - z;
     if (dx * dx + dz * dz >= look2 && dx * car.fx + dz * car.fz >= 0) break;
     index++;
+  }
+  aim.x = path[index][0]; aim.z = path[index][1];
+  // 取線段離開前視圓的交點。跨過取樣點時，目標仍沿著折線連續移動。
+  if (index > 0) {
+    const prev = path[index - 1], px = prev[0] - x, pz = prev[1] - z;
+    const inside = look2 - px * px - pz * pz;
+    const dx = aim.x - prev[0], dz = aim.z - prev[1];
+    const len2 = dx * dx + dz * dz;
+    if (inside > 0 && len2 > 1e-10) {
+      const dot = px * dx + pz * dz;
+      const t = (Math.sqrt(dot * dot + len2 * inside) - dot) / len2;
+      if (t < 1 && (px + t * dx) * car.fx + (pz + t * dz) * car.fz >= 0) {
+        aim.x = prev[0] + t * dx; aim.z = prev[1] + t * dz;
+      }
+    }
   }
   return index;
 }

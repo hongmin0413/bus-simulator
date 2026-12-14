@@ -196,3 +196,9 @@
 - main 靜止／移動 2.20／3.20 ms，MinorGC 16 次，GC 共 40.20 ms。五輪回收後 JS 堆積 MB 29.1/29.2/29.2/29.3/29.4，幾何 131/133/134/134/134。
 - 整合前 靜止／移動 2.58／3.11 ms，MinorGC 16 次，GC 共 37.75 ms。五輪回收後 JS 堆積 MB 29.6/30/29.9/30/30.1，幾何 130/131/133/133/133。
 - tests/model-budget.js 的 trafficModels 在測試分頁檢查兩鏡頭、四車種、遠近五種燈態共 80 組，全部通過。另通過 traffic-path 7 項、clearance、scooterClearance、bodyReach。行人動作矩陣及 WebGL 180 格檢查通過。實機長跑、發熱與降頻待驗。
+
+## 2026-12-14 車輪與轉彎碰撞回歸
+
+- 車流的 aAxle 標記輪軸，aRoll 由各車實際世界位移換算，鏡面及主畫面分別上傳。未分拆輪圈批次。tests/traffic.js 的 wheelMotion 檢查前進、停車及倒車，trafficModels 驗證遠近和鏡面。四車側面以 0、0.37、0 弧度讀回像素，前後輪區均有變化，車身上半部不變且回復一致。
+- 比對 2417c05 和本次修改。進第 4 關後設 Math.random = seeded(77)，sim.loadLevel(3)，每次 sim.step(1) 共 3600 步。對 act 裡前後兩步車速皆至少 2 m/s 的非停放車輛，取同階段連續兩步車頭轉角差的最大絕對值。路段 8.87° → 1.50°，路口 1.89° → 0.59°，待轉進格 3.39° → 0.85°。兩版軌跡和樣本數會不同。
+- node --test tests/traffic-path.mjs tests/junctions.mjs tests/city-roads.mjs 通過 10 項。Chrome 的 traffic.js 全項通過，junctionJams 最久 17 秒（323,437 機車），無互擋循環或掉頭。另跑 boxForced(8)、lwaitAll、boxRun。調整過程中曾有兩機車相距 5.1 公分互擋超過 3 秒，會計入 STATS.crashes，不能直接當成車身重疊。最後一輪 boxRun 無事故、重疊或卡格。未跑效能及實機。

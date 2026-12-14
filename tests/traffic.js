@@ -6,6 +6,36 @@ import { seeded } from './helpers.js';
 
 const patterns = [[4], [3], [2], [1], [1, 3, 2]];
 
+export async function wheelMotion() {
+  const sim = window.__sim, random = Math.random;
+  const { wheelRadius } = await import('../js/vehicle-model.js');
+  try {
+    await sim.startLevel(3);
+    Math.random = seeded(77);
+    resetPeds(0);
+    resetTraffic({ cars: 50, scooters: 10, range: 2000 });
+    const checked = [];
+    for (const kind of Object.keys(wheelRadius)) {
+      const c = sim.cars.find(o => o.kind === kind && o.ts - o.s > 35);
+      if (!c) throw Error('缺少測試車 ' + kind);
+      for (const v of [4, 0, -1]) {
+        const { wx, wz, roll = 0 } = c;
+        c.v = v;
+        c.parked = !v;
+        c.backT = v < 0 ? 1 : 0;
+        sim.step(1);
+        const distance = Math.hypot(c.wx - wx, c.wz - wz);
+        const angle = roll + Math.sign(v) * distance / wheelRadius[kind];
+        if (!!distance !== !!v || Math.abs(c.rollCos - Math.cos(angle)) > 1e-6 ||
+            Math.abs(c.rollSin - Math.sin(angle)) > 1e-6 || !Number.isFinite(c.rollCos + c.rollSin))
+          throw Error('車輪轉動錯誤 ' + kind + ' ' + v);
+      }
+      checked.push(kind);
+    }
+    return checked;
+  } finally { Math.random = random; }
+}
+
 export async function contacts() {
   const sim = window.__sim, random = Math.random, rows = [];
   try {
@@ -428,6 +458,6 @@ export async function clearance() {
 }
 
 export async function all() {
-  return { contacts: (await contacts()).length, crossings: (await crossings()).length,
+  return { wheels: await wheelMotion(), contacts: (await contacts()).length, crossings: (await crossings()).length,
     respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers(), noScooterLanes: await noScooterLanes(), junctionJams: await junctionJams(), clearance: await clearance(), scooterClearance: await scooterClearance() };
 }

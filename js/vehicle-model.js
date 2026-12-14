@@ -144,12 +144,30 @@ class Surface {
     } else if (buriedEnds) this.grid(rings,color,true);
     else this.solid(rings,color);
   }
+  markWheel(start, radius, z) {
+    (this.axles ??= []).push({ start, end: this.slots.length, radius, z });
+  }
   finish() {
     const g = new THREE.BufferGeometry();
     g.setIndex(this.indices);
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.xyz, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
     g.setAttribute('aTint', new THREE.Float32BufferAttribute(this.slots, 1));
+    if (this.axles) {
+      const centers = new THREE.BufferAttribute(new Float32Array(this.slots.length * 2), 2);
+      for (const { start, end, radius, z } of this.axles)
+        for (let i = start; i < end; i++) centers.setXY(i, radius, z);
+      g.setAttribute('aAxle', centers);
+    }
+    if (this.plates) {
+      const glyph = new THREE.BufferAttribute(new Uint8Array(this.slots.length * 3), 3);
+      for (const start of this.plates) for (let k = 0; k < 8; k++) {
+        const i = start + 4 * k;
+        glyph.setXYZ(i, 0, 1, k+1); glyph.setXYZ(i+1, 1, 1, k+1);
+        glyph.setXYZ(i+2, 1, 0, k+1); glyph.setXYZ(i+3, 0, 0, k+1);
+      }
+      g.setAttribute('aGlyph', glyph);
+    }
     g.computeVertexNormals();
     if(this.hiddenFaces?.length) {
       const src=g.index.array;
@@ -167,10 +185,7 @@ class Surface {
 }
 
 const glyphs = {
-  A: '010101111101101', B: '110101110101110', C: '111100100100111', I: '111010010010111',
-  M: '101111111101101', R: '110101110101101', T: '111010010010010', X: '101101010101101',
-  '-': '000000111000000', 0: '111101101101111', 1: '010110010010111', 2: '111001111100111',
-  3: '111001111001111', 5: '111100111001111', 6: '111100111101111', 8: '111101111101111',
+  A: '010101111101101', I: '111010010010111', T: '111010010010010', X: '101101010101101',
 };
 function lettering(faces, text, w, h, y, z, ink, sign = Math.sign(z)) {
   const dx = w / (text.length * 4 - 1), dy = h / 5;
@@ -189,11 +204,13 @@ function lettering(faces, text, w, h, y, z, ink, sign = Math.sign(z)) {
   }
 }
 
-function wheels(m, bike, truck) {
-  const radius = bike ? 0.248 : truck ? 0.34 : 0.316;
+export const wheelRadius = { scooter: 0.248, truck: 0.34, car: 0.316, taxi: 0.316 };
+
+function wheels(m, bike, truck, radius) {
   const w = bike ? 0.067 : 0.112, x = bike ? 0 : truck ? 0.88 : 0.831;
   const rim = radius * (truck ? 0.56 : 0.672);
   for (const z of bike ? [-0.674, 0.676] : truck ? [-1.53, 1.63] : [-1.343, 1.343]) {
+    const start = m.slots.length;
     for (const s of sides) {
       const ring = (offset, r) => circle(bike && r<0.03 ? 10 : m.hi ? 24 : 12, a => [s*(x + offset), radius + r*Math.cos(a), z + r*Math.sin(a)]);
       if (!bike || s === 1) {
@@ -215,6 +232,7 @@ function wheels(m, bike, truck) {
       m.tube([px-s*(bike?0.028:0.024),radius,z],[px+s*0.012,radius,z],truck ? 0.091 : 0.052,chrome,truck ? 0.081 : 0.047,10,bike);
       m.panel(ring(w+0.022,0.026),trim);
     }
+    m.markWheel(start, radius, z);
   }
 }
 
@@ -705,9 +723,11 @@ function scooterBody(m) {
 // 合併輪圈與側壁、前叉與擋泥板等細節，避免把近景的每件飾板再畫一次。
 function distantScooter(m) {
   for (const z of [-0.674,0.676]) {
-    const ring = (x,r,n)=>circle(n,a=>[x,0.248+r*Math.cos(a),z+r*Math.sin(a)]);
-    m.solid(sides.map(s=>ring(s*0.067,0.248,12)),0x1b1c20);
+    const start = m.slots.length, radius = wheelRadius.scooter;
+    const ring = (x,r,n)=>circle(n,a=>[x,radius+r*Math.cos(a),z+r*Math.sin(a)]);
+    m.solid(sides.map(s=>ring(s*0.067,radius,12)),0x1b1c20);
     for (const s of sides) m.panel(ring(s*0.069,0.161,8),0x737e87);
+    m.markWheel(start, radius, z);
   }
   m.box(0,0.249,0,0.438,0.139,0.966,black);
   m.hull([[0.311,0.128,-0.584,-0.013,0.102],[0.699,0.254,-0.856,0.016,0.153],
@@ -742,7 +762,7 @@ export function vehicleModel(kind, len, lights, detail) {
   const hl = len / 2;
   if (bike && !detail) distantScooter(m);
   else {
-    wheels(m,bike,truck);
+    wheels(m,bike,truck,wheelRadius[kind]);
     if (bike) scooterBody(m);
     else if (truck) truckBody(m,glass);
     else sedan(m,glass,hl,taxi);
@@ -771,8 +791,13 @@ export function vehicleModel(kind, len, lights, detail) {
       m.panel([[-w/2,y-h/2,z-0.006],[w/2,y-h/2,z-0.006],[w/2,y+h/2,z-0.006],[-w/2,y+h/2,z-0.006]],0xf0efe9);
     } else m.box(0,y,z,w,h,0.012,0xf0efe9);
     if (detail) {
-      lettering(faces,bike ? 'MRT-581' : taxi ? 'TAX-3086' : truck ? 'BTR-5236' : 'BRC-5286',
-        w*0.87,h*0.57,y,z+sign*0.009,taxi ? 0xb42a28 : black);
+      // 前後牌使用同一組字碼，從車外看都是由左至右。
+      (m.plates ??= []).push(m.slots.length);
+      const dx = sign * w * 0.94 / 8, low = y - h * 0.44, high = y + h * 0.44, face = z + sign * 0.009;
+      for (let k = 0; k < 8; k++) {
+        const a = (k - 4) * dx, b = a + dx;
+        m.panel([[a,low,face],[b,low,face],[b,high,face],[a,high,face]],taxi ? 0xb42a28 : black);
+      }
       if (taxi) lettering(faces,'TAXI',0.302,0.097,1.611,-0.352+sign*0.113,black,sign);
     }
   }
@@ -796,6 +821,7 @@ export function coloredBody(source, colors) {
   const g = new THREE.BufferGeometry();
   g.setIndex(source.index);
   for (const k of ['position','normal','aTint']) g.setAttribute(k,source.attributes[k]);
+  if (source.attributes.aGlyph) g.setAttribute('aGlyph', source.attributes.aGlyph);
   const col = source.attributes.color.clone(), tint = source.attributes.aTint.array;
   const palette = colors.map(x=>new THREE.Color(x));
   for (let i=0;i<tint.length;i++) if (tint[i]) {
