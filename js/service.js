@@ -5,11 +5,12 @@ import { checkArrive, startDepart } from './rules.js';
 import { bus, bg, eng, game, zone, app, busCenter } from './state.js';
 import { toast, addPoints } from './ui.js';
 import { sfx } from './audio.js';
-import { setBusSign } from './bus.js';
+import { setBusSign, setStopDisplay } from './bus.js';
 import { signalAllowance } from './roadnet.js';
 
 export function setNextStop(i) {
   game.next = i;
+  setStopDisplay(stops[i]?.name);
   game.bell = false;
   zone.inZone = false;
   const s = stops[i];
@@ -68,6 +69,7 @@ function finishStop() {
     beam.position.set(w[0], 25, w[1]);
     beam.updateMatrix();
     beam.updateMatrixWorld(true);
+    setStopDisplay('');
     setBusSign('不載客');   // 最後一站之後路線牌改成「不載客」（回總站；真實客運的寫法查不到，先用意思最明確的字）；下次開始關卡時 main.js 會換回路線牌
     toast('回總站', 'good');   // 怎麼走交給轉彎提示（2026-12-09 使用者：第 4 關最後一站後寫「前方路口左轉」，其實還要直行過一個路口；第 3 關也一樣）
   } else setNextStop(game.next + 1);

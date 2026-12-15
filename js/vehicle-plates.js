@@ -38,8 +38,9 @@ export function issuePlate(kind) {
 let atlas;
 function glyphAtlas() {
   const canvas = document.createElement('canvas');
-  canvas.width = 320; canvas.height = 320;
+  canvas.width = canvas.height = 960;
   const ctx = canvas.getContext('2d');
+  ctx.scale(3, 3);
   ctx.textAlign = 'center';
   ctx.font = 'bold 80px Arial, sans-serif';
   ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.fillStyle = ctx.strokeStyle = '#000';
@@ -51,6 +52,7 @@ function glyphAtlas() {
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.flipY = false;
+  texture.anisotropy = 8;
   return texture;
 }
 
@@ -77,7 +79,7 @@ export function plateShader(shader, plate) {
       varying vec2 plateUV;`)
     .replace('#include <color_fragment>', `#include <color_fragment>
       if (plateUV.x >= 0.0) {
-        float ink = texture2D(plateAtlas, plateUV).a;
+        float ink = smoothstep(.22, .66, texture2D(plateAtlas, plateUV, -.45).a);
         diffuseColor.rgb = mix(vec3(0.8714, 0.8632, 0.8148), diffuseColor.rgb, ink);
       }`);
 }

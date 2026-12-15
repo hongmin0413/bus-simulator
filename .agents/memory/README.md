@@ -5,7 +5,7 @@
 | 名稱 | 內容 | md 指向 |
 |---|---|---|
 | worklog | 工作日誌（舊到新，同日合併，列點） | [worklog.md](worklog.md) |
-| project-status | 目前做到哪：分支與進度、#17 車流轉彎與燈具、四車種外觀、內裝與亂數車牌、窗框接縫、行人乘客整合與實機待驗、#19 設定、#20 偏航重算、離站直行、轉彎與圓環語音去重、#11 和 #22 同步與 PR 順序、台灣街景四階段、上游畫面對照、待辦的診斷開關、市區交通、總站、關卡選單啟動與 HUD、駕訓班現況、尚未實測、待辦與想法 | [project-status.md](project-status.md) |
+| project-status | 目前做到哪：分支與進度、#17 車流轉彎與燈具、大客車正式整合、車門與乘客對位、前擋接縫、門框與儀表台閃爍、倒檔頭部回正、交替換握、舵角微調與跟趾動畫、碰撞輪廓、站名連動及本機同步比較、第一人稱操作介面與三鏡、窄 A 柱與轉頭視角、折門、後排階梯與市區車前後門刷卡機、投幣箱及站名板、四車種外觀、內裝與亂數車牌、窗框接縫、行人乘客整合與實機待驗、#19 設定、#20 偏航重算、離站直行、轉彎與圓環語音去重、#11 和 #22 同步與 PR 順序、台灣街景四階段、上游畫面對照、待辦的診斷開關、市區交通、總站、關卡選單啟動與 HUD、駕訓班現況、尚未實測、待辦與想法 | [project-status.md](project-status.md) |
 | feedback-user-preferences | 使用者偏好與工作方式：溝通、GitHub Issues 網址與範圍指令、git／分支規矩、遊戲設計與操作圖示要求、功能要對應真實情況、駕訓班場地工作方式、示範停點 | [feedback-user-preferences.md](feedback-user-preferences.md) |
 | reference-driving-model | 動力、煞車、排檔、離合器、方向燈自動熄滅、平順度扣款與實測數據；調手感前先看 | [reference-driving-model.md](reference-driving-model.md) |
 | reference-city-roads | #11 海濱路網、圓環匯入與出口、路線對照、斜停止線、方向號誌、#22 路口淨空與待轉匯入、單左轉與出站換道、車道介面、驗收、路網重規劃決定 | [reference-city-roads.md](reference-city-roads.md) |
@@ -15,7 +15,7 @@
 | reference-driving-exam-steps | 大客車考照要領（使用者提供）：各步驟怎麼開、方向燈打在哪、方向盤轉幾圈 | [reference-driving-exam-steps.md](reference-driving-exam-steps.md) |
 | reference-driving-school-rules | 駕訓班畫法規則與硬性要求：安全島／黃線配黑管／白線分工、各項目現行尺寸、還不確定的；重做場地前必讀 | [reference-driving-school-rules.md](reference-driving-school-rules.md) |
 | reference-driving-school-level | 駕訓班關卡做法：教練車、架構與座標、判定與扣分、坡道起步、測試方法 | [reference-driving-school-level.md](reference-driving-school-level.md) |
-| reference-autopilot | FSD 自動駕駛：按鈕行為、輸入接管、暫停與手動移動後續接、各段路線、整條重跑驗證、示範方式、追蹤演算法、最佳紀錄分類 | [reference-autopilot.md](reference-autopilot.md) |
+| reference-autopilot | FSD 自動駕駛：按鈕行為、輸入接管、停穩關門與起步檢查、暫停與手動移動後續接、各段路線、整條重跑驗證、示範方式、追蹤演算法、最佳紀錄分類 | [reference-autopilot.md](reference-autopilot.md) |
 | reference-game-engine-skill | 每次需要時讀取本機 game-engine 技能，並依本專案架構與手機需求調整做法 | [reference-game-engine-skill.md](reference-game-engine-skill.md) |
 | reference-codebase-memory | 程式碼知識圖譜（可選）：何時用與不用、索引設定與排除項、確認索引狀態、自動更新、手動重新索引、不開 persistence 的原因 | [reference-codebase-memory.md](reference-codebase-memory.md) |
 | reference-traffic-performance | 車輪滾動與轉彎碰撞回歸、四車種與人物正式整合、滿載效能、GC 和切關、人物減面、三角形上限、junctionJams 超時追查與直行讓機車回歸、#16 與 #14 基準、圓環與計分板效能、鏡面與主畫面 VAO 共用緩衝、遠距行人與碰撞回歸、台灣街景 CPU／GPU 與緩衝對照、單左轉及 #11、#22 同步前後量測、同車流重播與五種子長跑、逐鏡像素、切關與實機待驗項目 | [reference-traffic-performance.md](reference-traffic-performance.md) |

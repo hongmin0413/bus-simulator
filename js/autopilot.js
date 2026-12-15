@@ -69,13 +69,16 @@ export function installAutopilot(s) {
         s.app.usedFsd = true;
         if ((!sv || !sv.path && sv.stage === 0 && sv.step === 0) && c === 0 && Math.abs(s.bus.v) < 0.05 && Math.hypot(s.bus.x - s.OX - M.START.x, s.bus.z - s.OZ - M.START.z) < 0.5) {   // 還沒起步（什麼都沒做也要能開）：發動、放手煞車、先打左燈等一下再起步（起駛前一定要打方向燈）
           s.input.clutch = 1; s.input.gas = 0; s.input.brake = 1;
+          if (this.needsDoorHold()) { await this.waitForDoors(); this.chk(); }
           if (!s.eng.on) {
             reach('R', 'ign'); s.app.reach.dir = 1;
             s.eng.on = true; s.eng.rpm = 600;
             await this.steps(36);
           }
           if (s.bus.hand) { this.hand(false); await this.steps(36); }
-          this.sig('L'); await this.steps(30); s.input.brake = 0; s.bus.v = 0.6; await this.steps(40);
+          this.sig('L'); await this.steps(30);
+          if (this.needsDoorHold()) { await this.waitForDoors(); this.chk(); }
+          s.input.brake = 0; s.bus.v = 0.6; await this.steps(40);
         }
         for (let q = st; q < stages.length; q++) { this.stage = q; this.stepNo = 0; this.curStep = 0; this.fsdSkip = q === st ? skip : 0; await this[stages[q]](); }
       } catch (e) {
@@ -98,6 +101,24 @@ export function installAutopilot(s) {
         this.runGen = undefined; s.app.fsdRunning = false; this.fsdOn = false; this.fsdSkip = 0; this.pace = 0; this.gearOverride = null; btn.classList.remove('on'); { const sp = document.getElementById('fsdSpd'); if (sp) sp.hidden = true; this.timeScale = 1; } window.__apOwnT = 0; s.input.drag = null; s.input.gas = 0; s.input.brake = 0; { const g = s.eng.gear, vv = Math.abs(s.bus.v); if (vv < 0.5) s.bus.v = 0; s.input.clutch = g !== 'N' && Math.abs(s.bus.v) * rpmPerMs(g) < 700 ? 1 : 0; } }   // 還在慢慢滑的話也踩著離合器（放開的話車一慢下來、轉速掉到怠速以下就熄火；使用者：FSD 在曲線停住時會熄火）   // 太慢的話離合器先踩著（放開會熄火），夠快就放開（不要一直踩著）   // 交還給玩家：車還在動就先踩著煞車
     },
     chk() { if (this.runGen !== undefined && this.runGen !== this.gen) throw 'fsd-abort'; },   // 換過關卡（resetFsd）了：舊的這一輪在任何會動到遊戲狀態的地方之前都要先檢查，一發現就結束
+    // 行進中不另插停車點。既有的停等時間可用來關門，起步前才補足剩餘門程。
+    needsDoorHold() {
+      return this.fsdOn && s.bus.v === 0 && (s.bus.doors || s.bus.doorT > 0);
+    },
+    async waitForDoors() {
+      this.chk();
+      // 關門期間用手煞車固定車身，避免坡道溜車和起步時殘留腳煞車壓力。
+      const { clutch, gas } = s.input, parked = s.bus.hand;
+      this.hand(true);
+      s.input.clutch = 1;
+      s.input.gas = 0;
+      while (this.needsDoorHold()) {
+        await this.steps(1);
+        this.chk();
+      }
+      Object.assign(s.input, { clutch, gas });
+      if (!parked) this.hand(false);
+    },
     async steps(n) {
       this.chk();   // pace > 0：照真實時間推進（每秒 60 格，不快轉）。用虛擬時鐘：跑得比真實快就睡一下，落後就連續多算幾格，每 6 格讓出一次給畫面更新
       for (let k = 0; k < n; k++) {
@@ -111,6 +132,10 @@ export function installAutopilot(s) {
           this.lastT = s.school.time; if (waited) this.clk = 0;
           if (this.fsdStop) throw 'fsd-stop'; }   // 按關閉就立刻交還（使用者：以前會先踩離合器、再往前一些才關掉）；車速保留，交還時離合器放不放由 finally 依車速決定
         if (this.pace) { const now = performance.now(); if (!this.clk || now - this.clkLast > 500) this.clk = now; window.__apOwnT = now; }
+        if (this.fsdOn && s.bus.v === 0 && s.bus.doors) {
+          reach('R', 'door');
+          s.toggleDoors();
+        }
         s.step(1);
         if (this.pace) {
           this.clk += 1000 / 60 / this.timeScale; const now = performance.now(); this.clkLast = now;
@@ -176,6 +201,7 @@ export function installAutopilot(s) {
         else { let best = 1e9; for (let k = 0; k < Math.max(2, Math.floor(P.length * 0.3)); k++) { const d = Math.hypot(P[k][0] - rx, P[k][1] - rz); if (d < best) { best = d; idx = k; } } }
       }
       this.curLen = P.length; this.curIdx = idx;
+      if (this.needsDoorHold()) { await this.waitForDoors(); this.chk(); }
       if (this.fsdOn) this.hand(false);
       while (n++ < maxSteps) {
         this.curIdx = idx;
@@ -203,6 +229,7 @@ export function installAutopilot(s) {
             if (M.garagePathBlocked(b.x + Math.sin(yaw) * travel, b.z + Math.cos(yaw) * travel, yaw)) throw 'fsd-blocked';
           }
         }
+        if (this.needsDoorHold()) { await this.waitForDoors(); this.chk(); }
         { const vn = Math.abs(b.v); if (this.fsdStop) b.v = dir * Math.max(0, vn - 0.03); else if (this.shiftT <= 0) b.v = dir * (vn > speed ? Math.max(speed, vn - 0.05) : Math.min(speed, Math.max(vn, 0.5) + 0.03)); }   // 車速慢慢加、慢慢減（不是瞬間跳到目標）
         this.hud(dir, speed, throttle); const before = s.school.log.length; await this.steps(1);
         if (this.fsdOn && b.obstructed) throw 'fsd-blocked';

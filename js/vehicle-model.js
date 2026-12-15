@@ -622,7 +622,7 @@ function scooterLens(m,[w,h,,x,y,z,rise,sweep],brake) {
     x+w*u*side*scale,y+(rise*u*side+2.1*h*v)*scale,z+sweep*u*side*scale+dir*depth
   ]);
   const lens = ring(1.17,-0.004);
-  const color = brake ? 0xb61727 : 0xe57b17;
+  const color = brake ? 0xb61727 : 0x743003;
   if (m.hi) {
     const rim = ring(1.31,-0.009);
     m.grid([ring(1.25,-0.096),rim,lens],black,true,[0.45,1,1.6]);
@@ -774,7 +774,7 @@ export function vehicleModel(kind, len, lights, detail) {
     }
     for (const spec of lights.flash) scooterLens(m,spec,false);
     for (const spec of lights.brake) scooterLens(m,spec,true);
-  } else for (const [list,ink] of [[lights.flash,0xb35515],[lights.brake,0xb11520],[lights.reverse,0xc7d5db]]) {
+  } else for (const [list,ink] of [[lights.flash,0x682703],[lights.brake,0xb11520],[lights.reverse,0xc7d5db]]) {
     for (const [w,h,d,x,y,z] of list) {
       const side = d > w;
       m.box(x-(side ? Math.sign(x)*0.014 : 0),y,z-(side ? 0 : Math.sign(z)*0.023),side ? 0.034 : w+0.006,h+0.006,side ? d : 0.051,ink);

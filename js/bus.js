@@ -13,7 +13,7 @@ import { peds } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, gap, postGap } from './collide.js';
 import { updateRules, updateComfort, checkDoors } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES } from './school.js';
-import { buildBus, CITY, SCHOOL_BUS, WIPER_REST, WIPER_SWEEP, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
+import { buildBus, CITY, SCHOOL_BUS, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
 export const rigs = { city: buildBus(CITY), school: buildBus(SCHOOL_BUS) };
 rigs.school.mesh.visible = false;
 // 總站左右兩格停著的別台公車：跟市區公車一樣，但路線牌是空的（沒有號碼、站名），沒有司機。只有一般關卡才放（setupDepot）
@@ -67,10 +67,16 @@ export let rig = rigs.city;   // 目前使用中的那一台
 // 換關卡時呼叫：切換車身模型與尺寸（尺寸在 config.js 的 dims，物理、鏡頭、判定都讀它）
 // 市區公車前後的路線牌：路線號碼加起訖站（使用者：哪到哪要寫對）
 export function setBusSign(txt) { rigs.city.setSign(txt); }
+export function setStopDisplay(name) { rigs.city.setNextStop(name); }
 export function setBusModel(school) {
   rig = school ? rigs.school : rigs.city;
   rig.steeringWheel.rotation.z = rig.extWheel.rotation.z = 0;
   rig.resetDriverGrip();
+  rig.setDoorT(0);
+  for (const wiper of rig.wipers) {
+    wiper.rotation.z = 0;
+    if (wiper.parallel) wiper.parallel.rotation.z = 0;
+  }
   rigs.city.mesh.visible = !school;
   rigs.school.mesh.visible = school;
   Object.assign(dims, school ? { wb: SCHOOL_BUS.wb, zr: SCHOOL_BUS.zr, zf: SCHOOL_BUS.zf } : { wb: CITY.wb, zr: CITY.zr, zf: CITY.zf });
@@ -386,18 +392,19 @@ function updateModel(dt, braking) {
   const { frontWheels, steeringWheel, wipers, brakeMat, reverseMat, sigMat } = rig;
   rig.setPax(game.onboard.length);   // 乘客是一個合併的物件，只畫前 n 位
   const wheelAngle = bus.steerFrac * Math.PI * 6;   // 方向盤左右各三圈
-  const wheelSpeed = (wheelAngle - rig.extWheel.rotation.z) / dt;
-  steeringWheel.rotation.z = rig.extWheel.rotation.z = wheelAngle;
-  rig.animDriver(bus, input, eng.gear, dt, app.knob, app.reach, wheelSpeed);
+  const wheelSpeed = dt > 0 ? (wheelAngle - rig.extWheel.rotation.z) / dt : 0;
+  rig.extWheel.rotation.z = wheelAngle;
+  steeringWheel.rotation.z = -wheelAngle;   // 儀表台局部座標朝向駕駛，與手部骨架的 Z 軸相反。
   rig.pedals[0].rotation.x = PEDAL_REST + input.clutch * PEDAL_TRAVEL; rig.pedals[1].rotation.x = PEDAL_REST + input.brake * PEDAL_TRAVEL; rig.pedals[2].rotation.x = PEDAL_REST + input.gas * PEDAL_TRAVEL;   /* 落地式踏板：踩下去往前倒 */
+  rig.animDriver(bus, input, eng.gear, dt, app.knob, app.reach, wheelSpeed);
   const doorBefore = bus.doorT;
   bus.doorT = clamp(doorBefore + (bus.doors ? 1 : -1) * dt * 2, 0, 1);
   if (bus.doorT !== doorBefore && (bus.doorT === 0 || bus.doorT === 1)) sfx.doorStop(bus.doors);
   rig.setDoorT(bus.doorT);
+  for (const wheel of rig.wheels) wheel.rotation.x = (wheel.rotation.x + bus.v * dt / 0.5) % (2 * Math.PI);
   frontWheels.forEach((w) => (w.rotation.y = -Math.max(-0.55, Math.min(0.55, bus.steer))));   // 視覺上的轉角最多約 31 度（輪洞夠大，轉到底也不會卡住），輪子才不會鑽進車身
   // 雨刷：開著就一直來回擺；關掉後擺完這一趟回到原位才停
   const wiperActive = bus.wiper || bus.wiperT > 0;
-  rig.setWiperActive(wiperActive);
   if (wiperActive) {
     const before = bus.wiperT;
     bus.wiperT += dt / 1.3;
@@ -406,15 +413,14 @@ function updateModel(dt, braking) {
     const s = (1 - Math.cos(bus.wiperT * 2 * Math.PI)) / 2;   // 0 = 站著（停放），1 = 擺到最外側
     for (const wp of wipers) {
       const u = wp.userData;
-      if (u.blade) { wp.rotation.z = u.rest * (1 - s); u.blade.rotation.z = u.fold * (1 - Math.min(1, s * 1.6)); }   // 折疊式：臂往上擺的同時折角打開，擺到上面伸直
-      else wp.rotation.z = u.rest + u.dir * s * (u.sweep ?? WIPER_SWEEP);
+      wp.rotation.z = u.dir * s * u.sweep;
+      if (wp.parallel) wp.parallel.rotation.z = -wp.rotation.z;
     }
-    if (!bus.wiper && bus.wiperT === 0) rig.setWiperActive(false);
   }
   brakeMat.color.setHex(braking ? 0xff2020 : 0x661111);
   reverseMat.color.setHex(eng.gear === 'R' && eng.on ? 0xffffff : 0x8a8f96);
   updateSignals(dt);
-  for (const side of ['L', 'R']) sigMat[side].color.setHex(lampOn(side) ? 0xffb000 : 0x6a4a00);
+  for (const side of ['L', 'R']) sigMat[side].color.setHex(lampOn(side) ? 0xff6800 : 0x592100);
   syncBusMesh();
 }
 export function syncBusMesh() {

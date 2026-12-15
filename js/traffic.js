@@ -44,10 +44,10 @@ function laneOff(c, h, lane) {
 const CAR_COLORS = [0xf7f7f2, 0x233c57, 0xe3e6e8, 0x464951, 0x832735, 0xbcb6aa, 0xc5c9ce, 0x8795a0, 0x191c21];
 const SCOOTER_COLORS = [0x982738, 0x254780, 0xfafafa, 0x212121, 0x686c72, 0x457572, 0xd5aba8];
 const JACKET_COLORS = [0x37474f, 0x5d4037, 0x1a237e, 0xfdd835, 0x558b2f, 0xad1457, 0xe0e0e0];
-const flasher = basic(0x6a4a00);      // 獨立 buildMesh 用
+const flasher = basic(0x592100);      // 獨立 buildMesh 用
 const brakeLit = basic(0xff2a1a);
-const blinkLit = basic(0xffb000);
-const mirrorBlink = basic(0xff9900,{side:THREE.DoubleSide});
+const blinkLit = basic(0xff6800);
+const mirrorBlink = basic(0xff6800,{side:THREE.DoubleSide});
 const geoCache = {};
 const cached = (key, make) => (geoCache[key] ||= make());
 
@@ -157,7 +157,7 @@ function hideTrafficPass(tp) {
   tp.shade.visible = tp.sedanGlass.visible = tp.truckGlass.visible = tp.lamp.visible = false;
 }
 const cTmp = new THREE.Color(), trafficTints = new Map();
-const BRAKE_RGB = [1, 0x2a / 255, 0x1a / 255], BLINK_RGB = [1, 0xb0 / 255, 0];
+const BRAKE_RGB = [1, 0x2a / 255, 0x1a / 255], BLINK_RGB = blinkLit.color.toArray(), BLINK_OFF = new THREE.Color(0x592100).toArray();
 let flashOn = false;
 
 function writeYawMat(arr, idx, wx, wz, cs, sn) {
@@ -224,7 +224,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   let nSedanGl = 0, nTruckGl = 0, nLamp = 0, nShade = 0;
   const sgArr = cur.sedanGlass.instanceMatrix.array, tgArr = cur.truckGlass.instanceMatrix.array;
   const lArr = cur.lamp.instanceMatrix.array, lCol = cur.lamp.instanceColor.array;
-  const fR = flashOn ? 1 : 0x6a / 255, fG = flashOn ? 0xb0 / 255 : 0x4a / 255, fB = 0;
+  const [fR, fG, fB] = flashOn ? BLINK_RGB : BLINK_OFF;
   const pushLamps = (specs, wx, wz, cs, sn, r, g, b) => {
     for (let j = 0; j < specs.length; j++) {
       const sp = specs[j];
@@ -361,8 +361,8 @@ function mirrorColors(paint,base){
     const colors=[0,1,2,3].map(mask=>{
       const tint=base.slice();
       tint.fill(1,3);
-      if(mask&1) tint.set([2.8,0.72,0.008],3);
-      if(mask&2) tint.set([2.8,0.72,0.008],6);
+      if(mask&1) tint.set([2.8,0.39,0.003],3);
+      if(mask&2) tint.set([2.8,0.39,0.003],6);
       return tint;
     });
     mirrorPalette.set(paint,colors);
@@ -1050,7 +1050,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
   if (first) {
     if (actT <= 0) { actT = 0.2; refreshActive(); }
     flashOn = app.time % 0.9 < 0.45;
-    flasher.color.setHex(flashOn ? 0xffb000 : 0x6a4a00);
+    flasher.color.setHex(flashOn ? 0xff6800 : 0x592100);
   }
   actT -= stepDt;
 
