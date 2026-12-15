@@ -265,7 +265,8 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #settings::backdrop { background: rgba(8,12,18,.86); }
 #settings form { display: flex; align-items: center; justify-content: space-between; }
 #settings h1 { margin: 0; font-size: 19px; }
-#startHead .settingsBtn, #menuHead .settingsBtn { color: #7fd4ff; border-color: currentColor; padding: 0 9px; font: 22px/1.3 sans-serif; }
+/* 設定鈕用中性灰，跟藍色的操作說明、深藍底的卡片分開 */
+#startHead .settingsBtn, #menuHead .settingsBtn { color: #f0f0f0; background: #4a4d52; border-color: #9a9ea5; padding: 0 9px; font: 22px/1.3 sans-serif; }
 #mSens, #mSound { display: block; width: 100%; margin-top: 12px; padding: 12px; border-radius: 10px; background: #223046; color: white; border: 1px solid #506583; font-size: 16px; }
 #resTop { display: flex; align-items: baseline; justify-content: center; gap: 12px; flex-wrap: wrap; }
 #resStars { font-size: 24px; color: #ffd54a; letter-spacing: 3px; line-height: 1.05; }

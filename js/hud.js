@@ -209,7 +209,7 @@ function drawMap(nav) {
 // 換關卡後呼叫：重畫小地圖的底圖
 let frameNo = 0, cachedNav = null, cachedRing = null;
 let plan = null, spoken = '', voice = null, nearSpoken = false;
-let departed = 0, straightUntil = 0;
+let departed = -1, straightUntil = 0, depotHold = false;   // departed：已經出發離開的站數，-1 是還沒從總站出發
 export function stopVoice() {
   if (voice) { window.speechSynthesis.cancel(); voice = null; }
 }
@@ -227,7 +227,7 @@ function announce(key, message, near = false) {
 }
 export function resetHud() {
   stopVoice(); spoken = ''; nearSpoken = false; plan = null;
-  departed = 0; straightUntil = 0;
+  departed = -1; straightUntil = 0; depotHold = false;
   frameNo = 0; cachedNav = cachedRing = null; drawBase();
 }
 
@@ -358,18 +358,25 @@ export function updateHud() {
 
   const hs = busRoute.halves, endTarget = hs.length ? { leg: hs.length - 1, s: hs.at(-1).len - DEPOT.xc } : null;
   const navFrom = game.final ? (stops.length ? stops.at(-1).leg : 0) : game.next === 0 ? 0 : stops[game.next - 1]?.leg ?? 0, navTo = game.final ? endTarget : s;
-  // 關門換站後等車真的前進，沿用出站打燈判定的 1 m/s 門檻。末站回庫也算一次。
+  // 導航語音等出發才播：總站要發動、放手煞車、入檔；各站（含末站後回庫）車門一關就播，不等起步。
   const completed = game.final ? stops.length : game.next;
   const leaving = !sc && completed > departed;
-  const movingOff = leaving && bus.v > 1;
-  const mapTick = frameNo++ % 4 === 0 || movingOff;
-  if (sc || onDepotGround) plan = cachedNav = cachedRing = null;
+  const ready = completed === 0 && !game.final ? eng.on && !bus.hand && eng.gear !== 'N' : !bus.doors;
+  const setOff = leaving && ready;
+  const mapTick = frameNo++ % 4 === 0 || setOff;
+  // 末站後一轉進總站門口就不再重算導航，直到開離總站一帶；不然轉彎中定位到對向車道會跳出別的轉彎提示。
+  if (sc || !game.final) depotHold = false;
+  else if (onDepotGround || (bg.z > DEPOT.roadZ && Math.abs(bg.x - DEPOT.xc) < DEPOT.gateHalf + 4 && bg.fz > 0.3)) depotHold = true;
+  else if (depotHold && (Math.abs(bg.x - DEPOT.xc) > DEPOT.hw + 8 || bg.z < DEPOT.roadZ - 12)) depotHold = false;
+  // 出庫時車頭朝北穿過門口，也先維持「出庫後右轉」，等轉正再接一般導航。
+  const exiting = !sc && completed === 0 && !game.final && game.served === 0 && bg.z > DEPOT.roadZ && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2 && bg.fz < -0.3;
+  if (sc || onDepotGround || depotHold || exiting) plan = cachedNav = cachedRing = null;
   else if (mapTick) { cachedNav = navInfo(navTo, navFrom); cachedRing = ringInfo(); }
   const nav = cachedNav, ring = cachedRing;
   // 出庫和回總站的專用提示
   let depText = '';
   if (!sc && !game.final && game.next === 0 && game.served === 0 && hs.length) {
-    if (bg.z > DEPOT.z0 + 1 && bg.z < DEPOT.z0 + DEPOT.D + 2 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2) depText = '出庫後右轉';
+    if (exiting || (bg.z > DEPOT.z0 + 1 && bg.z < DEPOT.z0 + DEPOT.D + 2 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2)) depText = '出庫後右轉';
   }
   if (!sc && game.final) {
     const r10 = (v) => Math.max(10, Math.round(v / 10) * 10);
@@ -383,7 +390,7 @@ export function updateHud() {
   const metres = nav ? Math.round(nav.dist / 10) * 10 : 0;
   const upcoming = nav && nav.dist <= 100 && metres > 0;
   const straight = nav?.side === 'S' && !nav.exitNo;
-  if (movingOff) {
+  if (setOff) {
     departed = completed;
     // 同一路段就能到下一站、下一個路口直行或距轉彎還遠，都先報直行。
     straightUntil = !depText && plan && (!nav || straight || nav.dist > 100) ? app.time + 3 : 0;
@@ -405,7 +412,7 @@ export function updateHud() {
     }
     text('turn', message);
     // 進環後保留出口編號，只在剩兩個或一個出口時播報。
-    if ((!leaving || movingOff) && (!inRing || ring.next >= ring.exitNo - 1)) {
+    if ((!leaving || setOff) && (!inRing || ring.next >= ring.exitNo - 1)) {
       announce(completed + '/' + action, near ? '前方' + direction : message, near);
     }
   }
