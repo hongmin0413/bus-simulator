@@ -1,7 +1,7 @@
 // 場景、城市（道路、標線、街廓，路網在 roadnet.js）、紅綠燈與行人號誌、路線與站牌
 import * as THREE from '../lib/three.module.min.js';   // three 0.160.0 壓縮版（2026-12-04 換掉 1.2 MB 的未壓縮版，約 0.67 MB），直接放在版本庫裡，GitHub Pages 才載得到
 import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
-import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, redLeftOf, walkLeftOf, walkWaitOf } from './roadnet.js';
+import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, arrowYellow, redLeftOf, walkLeftOf, walkWaitOf } from './roadnet.js';
 import { app } from './state.js';
 import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from './markings.js';
 import { LEVELS } from './levels.js';
@@ -1505,7 +1505,8 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
   const time = app.time;
   for (let i = 0; i < KEYS.length; i++) {
     const shown = KEYS[i], { key, cls, g } = shown;
-    const st = phaseState(cls, g, time), on = 'ryg'.indexOf(st), left = redLeftOf(cls, g, time), arrow = arrowOn(cls, g, time);
+    const st = phaseState(cls, g, time), left = redLeftOf(cls, g, time), arrow = arrowOn(cls, g, time);
+    const arrowY = arrowYellow(cls, g, time), on = arrowY ? 1 : 'ryg'.indexOf(st);   // 左轉箭頭熄滅後只亮黃燈，紅燈等黃燈結束才亮
     if (shown.lamp !== on) { shown.lamp = on; for (let k = 0; k < 3; k++) { tmpColor.set(k === on ? LAMP_ON[k] : LAMP_OFF[k]); for (const [m, n] of (lampSets[key][k] ?? [])) { m.setColorAt(n, tmpColor); m.instanceColor.needsUpdate = true; } } }
     const slots = arrowSlots[key], arrowState = (arrow ? 2 : 0) | (st === 'g' ? 1 : 0);
     if (slots && shown.arrow !== arrowState) {
@@ -1515,7 +1516,7 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
       }
     }
     // 車用號誌：紅燈倒數（左轉箭頭亮的時候不顯示）
-    const cv = st === 'r' && !(arrow && slots?.[1].L !== undefined) ? Math.ceil(left) : '';
+    const cv = st === 'r' && !arrowY && !(arrow && slots?.[1].L !== undefined) ? Math.ceil(left) : '';
     if (shown.seconds !== cv) { shown.seconds = cv; drawDigitsInAtlas(sigTransTex, sigTransCols, countSlots[key], String(cv), '#ff4030', true); }
     // 行人號誌：橫越這條路的行人，在車子紅燈時是綠燈（最後 5 秒閃爍），其餘時間紅燈並倒數還要等多久
     const walkTime = walkLeftOf(cls, g, time), walk = walkTime > 0;
@@ -1672,7 +1673,7 @@ function drawStopBoardAt(g, ox, oy, name, idx, lines) {
   g.restore();
 }
 
-const FIG_LOD_D = 40;
+const FIG_LOD_D = [18, 28, 40];   // 依畫質（低、中、高）：候車的人在這個距離內用細緻模型；高是原本的畫質
 let stopsDirty = true, lastStopLodX = -1e9, lastStopLodZ = -1e9;
 export function lodStops(x, z) {
   if (!stopsDirty && (x - lastStopLodX) * (x - lastStopLodX) + (z - lastStopLodZ) * (z - lastStopLodZ) < 36) return;
@@ -1750,7 +1751,7 @@ function rebuildStopFigs(cx, cz) {
   stopsDirty = false;
   stopFigHi.clear(); stopFigLo.clear();
   if (app.school || !PHYS.length) return;
-  const lodD2 = (FIG_LOD_D + 5) * (FIG_LOD_D + 5);
+  const lodD2 = (FIG_LOD_D[app.quality] + 5) ** 2;
   for (let i = 0; i < PHYS.length; i++) {
     const s = PHYS[i], cnt = s.waiting < FIGS ? s.waiting : FIGS;
     if (cnt <= 0) continue;

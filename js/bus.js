@@ -19,7 +19,8 @@ export const rigs = { city: buildBus(CITY), school: buildBus(SCHOOL_BUS) };
 rigs.school.mesh.visible = false;
 // 總站左右兩格停著的別台公車：跟市區公車一樣，但路線牌是空的（沒有號碼、站名），沒有司機。只有一般關卡才放（setupDepot）
 const DEPOT_SLOTS = [-2, -1, 1, 2];   // 中間那格（0）是玩家的，其他四格各停一台
-const depotBase = buildBus({ ...CITY, sign: '' }, { driver: false, noCabin: true });
+const DEPOT_PLATES = ['KKA-6102', 'KKA-7351', 'KKA-8093', 'KKB-1275'];   // 玩家那台是 KKA-8256
+const depotBase = buildBus({ ...CITY, sign: '', plates: DEPOT_PLATES }, { driver: false, noCabin: true });
 depotBase.cabin.parent.remove(depotBase.cabin); mergeStatic(depotBase.mesh);   // 2026-12-02 渲染優化：停著的公車不會動，一台一百多個網格依材質併成幾個（下面四台共用這一台的形狀）
 /* 2026-12-07 效能：四台一樣的公車原本各自複製一份（每台約 16 個網格，每格畫 4×16 次）。改成每個網格一個 InstancedMesh、四個實例：
    每格只畫約 16 次，形狀與材質共用、不另外複製。四台擺在相鄰車格，啟用範圍幾乎同時進出，共用一個群組切換顯示 */
@@ -38,6 +39,8 @@ depotGroup.visible = false;
     depotParts.push([im, new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)]);
     depotGroup.add(im);
   });
+  depotParts.push([depotBase.numbers, new THREE.Matrix4()]);   // 車號各台不同，另外一個網格
+  depotGroup.add(depotBase.numbers);
   freezeStatic(depotGroup);
 }
 // 每台各給一個不畫的定位物件當 mesh：碰撞與粗篩讀它的 position、rotation；車流依距離切換它的 visible 時，四台有任一台啟用就顯示整個群組

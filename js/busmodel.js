@@ -229,11 +229,13 @@ export function buildBus(spec, opts = {}) {
   // 儀表台旁真的有的控制桿與開關（使用者：手去按按鈕時不能是空點）：左手方向燈撥桿與手煞車桿，右手雨刷撥桿、雙黃燈、車門開關、發動鑰匙。按到的時候會動
   const pv = (x, y, z) => { const g0 = new THREE.Group(); g0.position.set(x, y, z); cabGrp.add(g0); return g0; };
   const cbox = (g0, w, h, d, x, y, z, col, rr = 0) => { const q = new THREE.Mesh(boxGeo([[w, h, d, x, y, z, col, rr]]), vcMat); g0.add(q); return q; };
-  const stalkY = extPivot.position.y - 0.18, stalkZ = extPivot.position.z + 0.115;
-  const stalkSig = pv(0.85, stalkY, stalkZ); cbox(stalkSig, 0.3, 0.035, 0.035, 0.15, 0, 0, 0x14171c, 0.015); cbox(stalkSig, 0.06, 0.06, 0.06, 0.3, 0, 0, 0x2a2e35, 0.025);   // 方向燈撥桿（從方向盤轉向柱伸向左側）
-  const stalkWip = pv(0.75, stalkY, stalkZ);   // 朝車頭看時，x 較小的一側是駕駛右手邊。
-  cbox(stalkWip, 0.28, 0.035, 0.035, -0.14, 0, 0, 0x14171c, 0.015);
-  cbox(stalkWip, 0.081, 0.056, 0.049, -0.29, 0, 0, 0x2a2e35, 0.02);   // 整支雨刷撥桿下扳至作動位置。
+  // 兩支撥桿跟方向盤同一個斜面，從轉向柱伸到輪框正後方，握著方向盤的手伸指就撥得到（#35）
+  const STALK_TILT = 0.4, stalk = (side) => { const g0 = pv(0, 0, 0); g0.position.set(side * 0.05, 0, 0.075).applyEuler(extPivot.rotation).add(extPivot.position); g0.rotation.x = extPivot.rotation.x; return g0; };
+  const stalkBox = (g0, side, ...b) => { cbox(g0, ...b).rotation.z = side * STALK_TILT; };
+  const stalkSig = stalk(1); stalkBox(stalkSig, 1, 0.23, 0.028, 0.028, 0.115, 0, 0, 0x14171c, 0.012); stalkBox(stalkSig, 1, 0.07, 0.042, 0.042, 0.215, 0, 0, 0x2a2e35, 0.018);   // 方向燈撥桿（從方向盤轉向柱伸向左側）
+  const stalkWip = stalk(-1);   // 朝車頭看時，x 較小的一側是駕駛右手邊。
+  stalkBox(stalkWip, -1, 0.23, 0.028, 0.028, -0.115, 0, 0, 0x14171c, 0.012);
+  stalkBox(stalkWip, -1, 0.075, 0.046, 0.042, -0.215, 0, 0, 0x2a2e35, 0.018);   // 整支雨刷撥桿下扳至作動位置。
   const leverHand = pv(1.15, 1.5, zf - 0.85); cbox(leverHand, 0.04, 0.32, 0.04, 0, 0.16, 0, 0x2a2e35, 0.015); cbox(leverHand, 0.08, 0.07, 0.07, 0, 0.34, 0, 0x8a1c1c, 0.03);   // 手煞車桿（從地板立起來，在方向燈撥桿下面一點、左手邊）
   const lightSwitch = new THREE.Group();
   const hazBtn = new THREE.Group(), doorSw = new THREE.Group(), ignKey = new THREE.Group();
@@ -368,7 +370,7 @@ export function buildBus(spec, opts = {}) {
     const toLocal = (obj) => drv.worldToLocal(obj.getWorldPosition(w.set(0, 0, 0)));
     // 握住時固定盤面接觸點。只有離開握持區才啟動換握，換握進度不隨微幅反打倒退。
     const gripStroke = 2.62, regripStroke = 1.15;
-    const makeGrip = (point, rest, start) => ({ point, rest, start, offset: rest, lift: 0, dir: 0, progress: 0, blocked: 0, single: false });
+    const makeGrip = (point, rest, start) => ({ point, rest, start, offset: rest, lift: 0, dir: 0, progress: 0, blocked: 0, single: false, home: -1 });
     const left = makeGrip(handL, .5, .70), right = makeGrip(handR, Math.PI - .5, gripStroke - .70);
     let overRight = .5;
     resetDriverGrip = () => {
@@ -376,58 +378,79 @@ export function buildBus(spec, opts = {}) {
         hand.offset = hand.rest;
         hand.lift = hand.dir = hand.progress = hand.blocked = 0;
         hand.single = false;
+        hand.home = -1;
       }
       overRight = .5;
       handPoseReady = false;
       shiftT = shiftReach = rch.L = rch.R = 0;
       lastGear = 'N';
     };
+    // 方向盤回到中間後，手還停在別的位置（轉多圈或單手打完會交叉、偏一邊）：偏得多的手先抬起來放回定位，再換另一手（#35）
+    let centered = 0;
+    const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+    const homeHands = (speed, reaching, dt) => {
+      centered = Math.abs(extWheel.rotation.z) < .25 && speed < .6 && !reaching ? centered + dt : 0;
+      if (centered < .15 || left.dir || right.dir || left.home >= 0 || right.home >= 0) return;
+      const dl = Math.abs(wrapAngle(left.offset - left.rest)), dr = Math.abs(wrapAngle(right.offset - right.rest));
+      if (Math.max(dl, dr) < .05) return;
+      const hand = dl > dr ? left : right;
+      hand.home = 0;
+      hand.from = hand.rest + wrapAngle(hand.offset - hand.rest);
+      hand.single = false;
+    };
     const updateGrip = (hand, other, otherReach, dt) => {
       const wheel = extWheel.rotation.z;
-      if (!hand.dir) hand.lift = Math.max(0, hand.lift - dt * 10);
-      if (otherReach > .005) {
-        // 另一手操作控制件，留在盤上的手維持當前握點。
-        hand.dir = 0;
-        hand.single = true;
-      } else if (!hand.dir && !other.dir) {
-        const wasSingle = hand.single;
-        if (wasSingle) {
-          // 單手可能已轉過數圈，接續當下的接觸點，不補做錯過的換握。
-          const delta = wheel + hand.offset - hand.rest;
-          hand.offset = hand.rest + Math.atan2(Math.sin(delta), Math.cos(delta)) - wheel;
-          hand.single = false;
-        }
-        const phase = wheel + hand.offset - hand.rest + hand.start;
-        // 落手後反向需多轉約 9° 才觸發；微調時仍緊握相同位置。
-        const lo = hand.blocked === -1 ? -.16 : 0;
-        const hi = gripStroke + (hand.blocked === 1 ? .16 : 0);
-        const dir = phase > hi ? 1 : phase < lo ? -1 : 0;
-        if (dir) {
-          hand.dir = dir;
-          hand.progress = 0;
-          hand.from = hand.offset;
-          hand.edge = wasSingle ? wheel : wheel - (phase - (dir > 0 ? hi : lo));
-        }
-      }
-      if (hand.dir) {
-        const dir = hand.dir;
-        const distance = dir * (wheel - hand.edge);
-        // 快轉沿用原有曲線，慢轉或停在半途也在 0.22 秒內落回輪緣。
-        const t = hand.progress = Math.min(1, Math.max(hand.progress + dt / .22, distance / regripStroke));
-        const ease = t * t * (3 - 2 * t);
-        const end = hand.rest - hand.start + (dir > 0 ? 0 : gripStroke) - (hand.edge + dir * regripStroke);
-        const carry = dir * Math.max(0, t * regripStroke - distance);
-        hand.offset = hand.from + (end - hand.from) * ease + carry;
-        hand.lift = 16 * t * t * (1 - t) * (1 - t);
-        if (t === 1) {
-          hand.blocked = -dir;
+      if (hand.home >= 0) {
+        const t = hand.home = Math.min(1, hand.home + dt / .28);
+        hand.offset = hand.from + (hand.rest - hand.from) * t * t * (3 - 2 * t);
+        hand.lift = 16 * t * t * (1 - t) * (1 - t) * Math.min(1, Math.abs(hand.from - hand.rest) * 2);
+        if (t === 1) { hand.home = -1; hand.blocked = 0; }
+      } else {
+        if (!hand.dir) hand.lift = Math.max(0, hand.lift - dt * 10);
+        if (otherReach > .005) {
+          // 另一手操作控制件，留在盤上的手維持當前握點。
           hand.dir = 0;
+          hand.single = true;
+        } else if (!hand.dir && !other.dir && other.home < 0) {
+          const wasSingle = hand.single;
+          if (wasSingle) {
+            // 單手可能已轉過數圈，接續當下的接觸點，不補做錯過的換握。
+            const delta = wheel + hand.offset - hand.rest;
+            hand.offset = hand.rest + Math.atan2(Math.sin(delta), Math.cos(delta)) - wheel;
+            hand.single = false;
+          }
+          const phase = wheel + hand.offset - hand.rest + hand.start;
+          // 落手後反向需多轉約 9° 才觸發；微調時仍緊握相同位置。
+          const lo = hand.blocked === -1 ? -.16 : 0;
+          const hi = gripStroke + (hand.blocked === 1 ? .16 : 0);
+          const dir = phase > hi ? 1 : phase < lo ? -1 : 0;
+          if (dir) {
+            hand.dir = dir;
+            hand.progress = 0;
+            hand.from = hand.offset;
+            hand.edge = wasSingle ? wheel : wheel - (phase - (dir > 0 ? hi : lo));
+          }
+        }
+        if (hand.dir) {
+          const dir = hand.dir;
+          const distance = dir * (wheel - hand.edge);
+          // 快轉沿用原有曲線，慢轉或停在半途也在 0.22 秒內落回輪緣。
+          const t = hand.progress = Math.min(1, Math.max(hand.progress + dt / .22, distance / regripStroke));
+          const ease = t * t * (3 - 2 * t);
+          const end = hand.rest - hand.start + (dir > 0 ? 0 : gripStroke) - (hand.edge + dir * regripStroke);
+          const carry = dir * Math.max(0, t * regripStroke - distance);
+          hand.offset = hand.from + (end - hand.from) * ease + carry;
+          hand.lift = 16 * t * t * (1 - t) * (1 - t);
+          if (t === 1) {
+            hand.blocked = -dir;
+            hand.dir = 0;
+          }
         }
       }
       const angle = wheel + hand.offset, radius = extRimRadius - .04 * hand.lift;
       hand.point.position.set(radius * Math.cos(angle), radius * Math.sin(angle), -.038 - .15 * hand.lift);
     };
-    const hornPad = grip(extPivot, -0.02, 0, -0.09), shiftGrip = grip(shifter, 0, .429, .044);
+    const hornPad = grip(extPivot, -0.02, 0, -0.09), shiftGrip = grip(shifter, 0, .468, .026);   // 掌心從上面蓋住圓球（球心高 .429、半徑 .048）
     hornPad.name = 'driver-horn-contact'; shiftGrip.name = 'driver-shift-grip';
     const hl = new THREE.Vector3(), hr = new THREE.Vector3(), handOffset = new THREE.Vector3();
     const followHand = (fist, goal, dt) => {
@@ -436,12 +459,15 @@ export function buildBus(spec, opts = {}) {
       fist.position.lerp(goal, handPoseReady ? blend : 1);
     };
     const REACH = {
-      sig: grip(stalkSig, 0.30, 0, -0.055), hand: grip(leverHand, 0, 0.34, -0.025),
-      horn: hornPad, wiper: grip(stalkWip, -0.29, 0, -0.05),
+      sig: grip(stalkSig, 0, 0, 0), hand: grip(leverHand, 0, 0.34, -0.025),
+      horn: hornPad, wiper: grip(stalkWip, 0, 0, 0),
       headlights: grip(lightSwitch, 0, 0, .06),
       hazard: grip(hazBtn, 0, 0, .063),
       door: grip(doorSw, 0, 0, .06), ign: grip(ignKey, 0, 0, .059),
     };
+    // 撥桿的手在撥動方向的反側：往下撥時手在桿子上面，往上撥時在下面，開和關剛好相反
+    const placeFlick = (point, side, push) => { const c = Math.cos(STALK_TILT), s = Math.sin(STALK_TILT); point.position.set(side * (.222 * c + push * .052 * s), .222 * s - push * .052 * c, -.045); };
+    const FLICK = { sig: [stalkSig, 1, 1], wiper: [stalkWip, -1, 1] };
     const rch = { L: 0, R: 0 }, tg = { L: null, R: null }, lastSleeve = new Float64Array(18);
     const handGoals = [['L', hl], ['R', hr]];
     animDriver = (b, inp, gear, dt, kn, reach, wheelSpeed = 0) => {
@@ -463,6 +489,11 @@ export function buildBus(spec, opts = {}) {
       // 只有司機主動操作時才等手靠近，方向燈自動回位跟著遊戲狀態。
       const approach = (key) => reaching && reach.key === key && rch[reach.hand] < 0.84 ? 0 : 1;
       const signalAngle = b.signal === 'L' ? -sigAngle : b.signal === 'R' ? sigAngle : 0;
+      for (const key in FLICK) {
+        const f = FLICK[key], move = (key === 'sig' ? signalAngle : b.wiper ? wipAngle : 0) - f[0].rotation.z;
+        if (Math.abs(move) > .02) f[2] = Math.sign(move) * f[1];   // 1：桿頭往上，−1：往下
+        placeFlick(REACH[key], f[1], f[2]);
+      }
       stalkSig.rotation.z += (signalAngle - stalkSig.rotation.z) * Math.min(1, dt * 16) * approach('sig');
       stalkWip.rotation.z += ((b.wiper ? wipAngle : 0) - stalkWip.rotation.z) * Math.min(1, dt * 16) * approach('wiper');
       leverHand.rotation.x += ((b.hand ? brakeBack : brakeForward) - leverHand.rotation.x) * Math.min(1, dt * 14) * approach('hand');
@@ -476,6 +507,7 @@ export function buildBus(spec, opts = {}) {
       shiftReach += ((shiftT > 0 ? 1 : 0) - shiftReach) * Math.min(1, dt * 15);
       const leftReach = rch.L, rightReach = 1 - (1 - rch.R) * (1 - shiftReach);
       const speed = Math.abs(wheelSpeed);
+      homeHands(speed, Math.max(leftReach, rightReach) > .005, dt);
       updateGrip(left, right, rightReach, dt);
       updateGrip(right, left, leftReach, dt);
       hl.copy(handL.position).applyQuaternion(extPivot.quaternion).add(extPivot.position);
@@ -489,7 +521,7 @@ export function buildBus(spec, opts = {}) {
         if (amount <= 0.005 || !target) continue;
         hand.lerp(toLocal(target), amount);
         // 先讓開輪框再伸手到控制件，放手時沿同一條路徑回來。
-        handOffset.set(0, 0, -0.10 * Math.sin(Math.PI * amount)).applyQuaternion(extPivot.quaternion);
+        handOffset.set(0, 0, (target === REACH.sig || target === REACH.wiper ? -0.02 : -0.10) * Math.sin(Math.PI * amount)).applyQuaternion(extPivot.quaternion);
         hand.add(handOffset);
       }
       if (rch.L > 0.005) followHand(fistL, hl, dt); else fistL.position.copy(hl);
@@ -522,8 +554,9 @@ export function buildBus(spec, opts = {}) {
         lastSleeve[9] = pR.x; lastSleeve[10] = pR.y; lastSleeve[11] = pR.z;
         lastSleeve[12] = leftReach; lastSleeve[13] = rightReach;
         lastSleeve[14] = lt; lastSleeve[15] = rt; lastSleeve[16] = cl; lastSleeve[17] = cr;
-        bendArm(0, shL, fistL, 1, leftReach, lt, dt, cl);
-        bendArm(1, shR, fistR, -1, rightReach, rt, dt, cr);
+        // 撥桿就在輪框後面，手掌維持握方向盤的角度，只動手腕
+        bendArm(0, shL, fistL, 1, leftReach * (tg.L === REACH.sig ? .25 : 1), lt, dt, cl);
+        bendArm(1, shR, fistR, -1, shiftReach > .05 ? rightReach : rightReach * (tg.R === REACH.wiper ? .25 : 1), rt, dt, cr);
         sleevePos.needsUpdate = true;
         sleeveNormal.needsUpdate = true;
       }

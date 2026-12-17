@@ -376,7 +376,7 @@ for (const n of NODES) if (n.signal && !n.rb) {
 // 行人在另一組綠燈時過這條路臂的斑馬線（以前保護左轉路口最後 26 秒全紅給行人，紅燈太久）。2026-12-07 使用者：主要是遊玩不是等紅燈，紅燈縮短、左轉箭頭放在綠燈後
 // 同類型路口共用時相（只分奇偶錯開半個週期），燈號材質才不用每個路口一份
 const CYCLE = 36, GREEN = 15, YELLOW = 3, T_GREEN = 12, T_CYCLE = 45, P_GREEN = 18, P_ARROW = 21, P_ARROW_END = 31;
-const P_THROUGH = P_ARROW + 1, P_LEFT = P_ARROW_END + 1;
+const P_THROUGH = P_ARROW + 1, P_LEFT = P_ARROW_END + YELLOW;   // 左轉箭頭熄滅後先亮黃燈 3 秒清尾，再轉紅換另一組（#35）
 const PROTECTED_PHASES = { p: [P_LEFT, P_LEFT], p0: [P_LEFT, P_THROUGH], p1: [P_THROUGH, P_LEFT] };
 for (const n of NODES) {
   if (!n.signal) continue;
@@ -405,7 +405,7 @@ const tOf = (cls, g, time) => {
 // 某類路口第 g 組的燈：'g'／'y'／'r'；left = 保護左轉時段的左轉箭頭
 export function phaseState(cls, g, time, left = false) {
   const t = tOf(cls, g, time);
-  if (PROTECTED_PHASES[cls]) return left ? (arrowOn(cls, g, time) ? 'g' : 'r') : t < P_GREEN ? 'g' : t < P_GREEN + YELLOW ? 'y' : 'r';
+  if (PROTECTED_PHASES[cls]) return left ? (arrowOn(cls, g, time) ? 'g' : arrowYellow(cls, g, time) ? 'y' : 'r') : t < P_GREEN ? 'g' : t < P_GREEN + YELLOW ? 'y' : 'r';
   if (cls === 't') return t < T_GREEN ? 'g' : t < T_GREEN + YELLOW ? 'y' : 'r';
   return t < GREEN ? 'g' : t < GREEN + YELLOW ? 'y' : 'r';
 }
@@ -414,10 +414,16 @@ export function arrowOn(cls, g, time) {
   const t = tOf(cls, g, time);
   return t >= P_ARROW && t < P_ARROW_END;
 }
-// 目前通行時窗到下一個衝突時相的秒數。直行可用黃燈清尾，箭頭可用末段全紅清尾；不變更顯示燈色。
+// 左轉箭頭熄滅後的黃燈。直行這時仍是紅燈，只有燈面上的紅燈暫時不亮
+export function arrowYellow(cls, g, time) {
+  if (PROTECTED_PHASES[cls]?.[g] !== P_LEFT) return false;
+  const t = tOf(cls, g, time);
+  return t >= P_ARROW_END && t < P_LEFT;
+}
+// 目前通行時窗到下一個衝突時相的秒數。直行與箭頭都可用黃燈清尾；不變更顯示燈色。
 export function clearanceWindow(cls, group, time, arrow = false) {
   const t = tOf(cls, group, time), phases = PROTECTED_PHASES[cls];
-  if (arrow) return phases?.[group] === P_LEFT && t >= P_ARROW && t < P_ARROW_END ? P_LEFT - t : 0;
+  if (arrow) return phases?.[group] === P_LEFT && t >= P_ARROW && t < P_LEFT ? P_LEFT - t : 0;
   const end = phases ? (phases[group] === P_LEFT ? P_ARROW : P_THROUGH) : cls === 't' ? T_GREEN + YELLOW : GREEN + YELLOW;
   return Math.max(0, end - t);
 }

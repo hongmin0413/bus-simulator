@@ -158,20 +158,63 @@ function label(p,x,y,z,w,h,t,ink,font){
   text(c,t,cw/2,ch/2,cw*.94,ch*.77,ink,font);
  });
 }
+function numberLabel(p,x,y,z,w,h,n,ink,font){
+ if(Array.isArray(n))n.push({p,x,y,z,w,h,ink,font});else label(p,x,y,z,w,h,n,ink,font);
+}
+// 多台共用一台模型時的車牌與車身車號：所有位置併成一份網格，每台一列圖格，各台用實例屬性選自己那列，一次畫完。
+function fleetNumbers(spots,texts){
+ const styles=[],W=512,H=128,pos=[],uv=[],nor=[],idx=[],v=new T.Vector3();
+ for(const o of spots){
+  const key=[o.plate,o.w,o.h,o.ink,o.font].join('|');
+  let k=styles.findIndex(s=>s.key===key);
+  if(k<0){k=styles.length;styles.push({...o,key});}
+  const i=pos.length/3,normal=new T.Vector3(0,0,1).transformDirection(o.m);
+  for(const [a,b] of [[0,1],[1,1],[0,0],[1,0]]){
+   v.set((a-.5)*o.w,(b-.5)*o.h,0).applyMatrix4(o.m);
+   pos.push(v.x,v.y,v.z);nor.push(normal.x,normal.y,normal.z);uv.push(k+a,b);
+  }
+  idx.push(i,i+2,i+1,i+2,i+3,i+1);
+ }
+ const canvas=document.createElement('canvas');canvas.width=W*styles.length;canvas.height=H*texts.length;
+ const c=canvas.getContext('2d');
+ texts.forEach((t,row)=>styles.forEach((s,k)=>{
+  c.save();c.translate(k*W,row*H);
+  if(s.plate){c.scale(W/s.w,H/s.h);plateFace(c,t,true);}
+  else text(c,t,W/2,H/2,W*.92,H*.72,s.ink,s.font);
+  c.restore();
+ }));
+ const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
+ for(let i=0;i<uv.length;i+=2){uv[i]/=styles.length;uv[i+1]=1-(1-uv[i+1])/texts.length;}
+ const geo=new T.BufferGeometry();
+ geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));geo.setAttribute('normal',new T.Float32BufferAttribute(nor,3));
+ geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.setIndex(idx);
+ geo.setAttribute('aRow',new T.InstancedBufferAttribute(new Float32Array(texts.map((_,i)=>i/texts.length)),1));
+ const mat=new T.MeshLambertMaterial({map,transparent:true,depthWrite:false});
+ mat.onBeforeCompile=shader=>{
+  shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float aRow;').replace('#include <uv_vertex>','#include <uv_vertex>\nvMapUv.y -= aRow;');
+ };
+ mat.customProgramCacheKey=()=>'fleetNumbers';
+ const mesh=new T.InstancedMesh(geo,mat,texts.length);mesh.renderOrder=5;mesh.name='fleet-numbers';
+ return mesh;
+}
 function gradient(c,h,...colors){
  const g=c.createLinearGradient(0,0,0,h);colors.forEach((col,i)=>g.addColorStop(i/(colors.length-1),col));c.fillStyle=g;
 }
 // 車牌維持獨立貼圖，不寫死複製進共用圖集，保留未來每車不同車牌的彈性。
+function plateFace(c,n,city){
+ const ink=city?'#fafafa':'#006832';c.fillStyle=city?'#086740':'#ffffff';c.fillRect(0,0,.39,.17);
+ c.strokeStyle=ink;c.lineWidth=.003;c.strokeRect(.005,.005,.39-.01,.17-.01);
+ text(c,n,.39/2,.092,.344,.115,ink,'Arial');
+ for(const x of [.092,.298]){c.fillStyle='#4e5458';c.beginPath();c.arc(x,.017,.006,0,7);c.fill()}
+}
 function plate(p,y,z,n,city){
  panel(p,0,y,z,.422,.197,.087,.017,dark);
+ if(Array.isArray(n)){n.push({p,x:0,y,z:z+.012,w:.39,h:.17,plate:true});return;}
  const key='plate|'+city+'|'+n;
  if(!texCache.has(key)){
   const a=document.createElement('canvas');a.width=1024;a.height=Math.round(1024*.17/.39);
   const c=a.getContext('2d');c.scale(a.width/.39,a.height/.17);
-  const ink=city?'#fafafa':'#006832';c.fillStyle=city?'#086740':'#ffffff';c.fillRect(0,0,.39,.17);
-  c.strokeStyle=ink;c.lineWidth=.003;c.strokeRect(.005,.005,.39-.01,.17-.01);
-  text(c,n,.39/2,.092,.344,.115,ink,'Arial');
-  for(const x of [.092,.298]){c.fillStyle='#4e5458';c.beginPath();c.arc(x,.017,.006,0,7);c.fill()}
+  plateFace(c,n,city);
   const t=new T.CanvasTexture(a);t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;
   texCache.set(key,new T.MeshBasicMaterial({map:t,transparent:true,depthWrite:false}));
  }
@@ -298,7 +341,7 @@ function fascia(parent,s,n,rig){
   panel(r,0,2.087,.025,2.24,1.17,.078,.04,dark);
   label(r,0,2.612,.04,.819,.124,'青 禾 客 運','#f0f5f6');
   label(r,0,2.38,.04,1.14,.235,'行車請保持安全距離','#ffe8aa');
-  label(r,0,1.94,.043,1.24,.31,n,'#ffffff','Arial');
+  numberLabel(r,0,1.94,.043,1.24,.31,n,'#ffffff','Arial');
   panel(r,0,1.06,.048,1.54,.74,.065,.024,0xed7622);
   for(let i=0;i<11;i++)box(r,0,.879+i*.046,.059,1.42,.022,.023,0x542f23);
   panel(r,0,.564,.072,2.36,.229,.105,.05,s.paint);
@@ -344,9 +387,10 @@ function sides(parent,s,n,rig){
   const doors=a===1?[]:rig.doorZs;
   if(a===1){
    paint(b,u(s.zf-.4),.609,.027,.495,.261,'weight'+city,(c,w,h)=>{
-    const rows=city?['甲類大客車','低地板公車',n]:['甲類大客車','核定座位  36 人','總重  13.5 公噸'];
-    rows.forEach((t,i)=>text(c,t,w/2,.054+.074*i,w*.86,.054,'#faf8ec'));
+    const rows=city?['甲類大客車','低地板公車',Array.isArray(n)?null:n]:['甲類大客車','核定座位  36 人','總重  13.5 公噸'];
+    rows.forEach((t,i)=>t&&text(c,t,w/2,.054+.074*i,w*.86,.054,'#faf8ec'));
    });
+   if(Array.isArray(n))numberLabel(b,u(s.zf-.4),.609-.0715,.028,.447,.07,n,'#faf8ec');
   }
   const min=s.zr+.13,max=s.zf-.13;
   const pieces=[];let prev=min;
@@ -401,13 +445,13 @@ function sides(parent,s,n,rig){
   }
   if(city){
    label(b,u(a===1?2.865:4.273),1.259,.02,2.066,.251,'青 禾 客 運','#fffff6');
-   label(b,u(-1.72),2.864,.028,1.04,.208,n,'#f1f5ef');
+   numberLabel(b,u(-1.72),2.864,.028,1.04,.208,n,'#f1f5ef');
    if(a<0){
     sign(group(b,u(3.83),0,0),2.086,.047,1.54,.30,s.signMat);
     panel(b,u(4.55),.878,.024,.236,.231,.027,.036,0x005892);
     label(b,u(4.55),.878,.035,.215,.21,'♿','#ffffff','Segoe UI Symbol');
    }
-   label(b,u(-1.83),1.289,.025,1.074,.176,n,'#ffffff','Arial');
+   numberLabel(b,u(-1.83),1.289,.025,1.074,.176,n,'#ffffff','Arial');
   }else{
    label(b,u(2.355),1.826,.026,3.77,.268,'青　峰　高　中',s.ink ?? '#124d49','DFKai-SB');
    label(b,u(-1.73),1.823,.026,1.035,.193,n,s.ink ?? '#103f39','Arial');
@@ -1502,7 +1546,7 @@ function buildViewStatics(rig,trim,body){
 
 export function dressBus(rig,spec,opts){
  const s={...spec,signMat:rig.signMat,parked:!!opts.noCabin};
- const n=s.oneDoor?(opts.noCabin?(s.paint===0xe9e9e4?'529-FS':s.paint===0x2a62c9?'526-FS':'523-FS'):'518-FS'):'KKA-8256';
+ const n=s.oneDoor?(opts.noCabin?(s.paint===0xe9e9e4?'529-FS':s.paint===0x2a62c9?'526-FS':'523-FS'):'518-FS'):s.plates?[]:'KKA-8256';   // plates：同一台模型要畫成多台時，車號的位置先記下來，由 fleetNumbers 各台分開畫
  rig.panels=[];
  buildMirrors(rig,s);
  const trim=group(rig.ext,0,0,0),body=group(rig.ext,0,0,0);
@@ -1520,6 +1564,11 @@ export function dressBus(rig,spec,opts){
    for(const draw of rig.panels)draw(value);
   };
   rig.setNextStop(opts.noCabin?null:'');
+ }
+ if(s.plates){
+  rig.mesh.updateMatrixWorld(true);
+  const inv=new T.Matrix4().copy(rig.mesh.matrixWorld).invert();
+  rig.numbers=fleetNumbers(n.map(o=>({...o,m:new T.Matrix4().multiplyMatrices(inv,o.p.matrixWorld).multiply(new T.Matrix4().makeTranslation(o.x,o.y,o.z))})),s.plates);
  }
  finishBatches(rig,trim,body,!!opts.noCabin);
  if(opts.noCabin)return;

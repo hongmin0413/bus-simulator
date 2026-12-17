@@ -70,12 +70,12 @@
 - [`js/levels.js`](js/levels.js) 的 `LEVELS` 定義各關的名稱、說明、三星分數、路線、站名、車流與行人數量、候車人潮及到站時限倍率，並依此產生選單卡片。
 - 新增或調整關卡：只要改 [`js/levels.js`](js/levels.js) 的 `LEVELS`。陣列順序就是選單與「下一關」的順序；`id` 用來存最佳紀錄，改了舊紀錄會對不上。
 - [`tests/rendering.js`](tests/rendering.js) 驗證網格索引化前後的頂點屬性、繪製範圍及鏡面更新次數，並比對換關、調整鏡框尺寸、重掛 R 檔和候車人數改變後的鏡面首格。啟動本機版後，在獨立測試分頁停留於關卡選單，於開發者工具主控台執行 `(await import('./tests/rendering.js')).run()`。
-- 本機伺服器啟動後，用 Node.js 22 和 Chrome 執行 `node tests/phone-emulation.cjs frames --frames=1200`，比較「下班尖峰」固定場景的影格間隔、CPU 工作、GPU 計時與後照鏡更新。可加 `--rate=4` 放慢 CPU。手機實測時在遊戲網址後加 `?fps` 查看每秒格數和各階段耗時。
+- 本機伺服器啟動後，用 Node.js 和 Chrome 執行 `node tests/phone-emulation.cjs frames --frames=1200`，比較「下班尖峰」固定場景的影格間隔、CPU 工作、GPU 計時與後照鏡更新。可加 `--rate=4` 放慢 CPU。手機實測時在遊戲網址後加 `?performance` 查看每秒格數和各階段耗時。
 - 進階量測：網址加 `?performance` 查看 FPS、CPU／GPU 時間與繪製次數，或加 `?performance=detail` 開啟分類統計及記錄匯出。用法見 [`tests/performance.md`](tests/performance.md)。
 
 ### 測試入口
 
-Node 測試直接在專案目錄執行。瀏覽器回歸與效能診斷先啟動 `node server.js`；效能腳本用 Node.js 22 內建的 WebSocket 控制本機 Chrome。
+Node 測試直接在專案目錄執行。瀏覽器回歸與效能診斷先啟動 `node server.js`；效能腳本用 Node.js 內建的 WebSocket 控制本機 Chrome。
 
 | 類別 | 指令／入口 | 內容 |
 | --- | --- | --- |

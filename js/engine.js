@@ -73,6 +73,28 @@ export function shift(g) {
   sfx.shift();
 }
 
+// 離合器放太快的頓挫：引擎扭力瞬間灌進傳動軸，軸像彈簧一樣扭緊再彈回，車身連續往前頓、往後縮，約 1.5 秒才停；
+// 高檔低速硬拖（轉速遠低於怠速）時每次點火都推一下，會一直抖到踩離合器、補油門或熄火為止。
+// 慢慢放（接合超過約 0.6 秒）或轉速已經對上就不會有；踩下離合器動力一斷就停。平均是零，不影響車速
+const BUCK_W = 14, BUCK_DAMP = 0.11, BUCK_MAX = 2.6;   // 約每秒 2.2 下
+function driveline(dt, grip, slip, ratio, v) {
+  const rate = (grip - eng.grip) / dt;
+  eng.grip = grip;
+  if (grip < 0.3 || !eng.on) {
+    eng.buck *= Math.exp(-14 * dt); eng.buckV *= Math.exp(-14 * dt);
+    return eng.buck;
+  }
+  if (rate > 2.6 && slip > 120) eng.buckV += Math.min(rate - 2.6, 30) * Math.min(1, slip / 400) * 40 * dt;
+  const drag = grip > 1.2 && Math.abs(v) * ratio > 60 ? clamp((550 - eng.rpm) / 120, 0, 1) : 0;   // 半離合的抖動另外由 eng.lug 表現
+  // 拖檔時阻尼變負，抖動自己越來越大；由 BUCK_MAX 限制幅度
+  const damp = BUCK_DAMP - 0.2 * drag;
+  if (drag && Math.abs(eng.buck) + Math.abs(eng.buckV) < 0.5) eng.buckV = -16 * drag;
+  eng.buckV -= (BUCK_W * BUCK_W * eng.buck + 2 * damp * BUCK_W * eng.buckV) * dt;
+  eng.buck += eng.buckV * dt;
+  if (Math.abs(eng.buck) > BUCK_MAX) { eng.buck = Math.sign(eng.buck) * BUCK_MAX; eng.buckV = 0; }
+  return eng.buck;
+}
+
 // 推進引擎與離合器，回傳引擎經離合器傳到車輪的加速度 (m/s²)
 export function updateEngine(dt) {
   eng.thr += clamp((input.gas - eng.thr) * Math.min(1, dt * 8), -6 * dt, 4 * dt);
@@ -109,7 +131,9 @@ export function updateEngine(dt) {
   // GEAR_ACC 是空車的數值；載了乘客車變重，同樣的扭力加速度變小（引擎煞車也一樣）
   const load = loadFactor();
   const STEPS = 4, h = dt / STEPS, ratio = grip ? rpmPerMs(g) : 0, acc = grip ? GEAR_ACC[g] * load : 0;
-  let v = bus.v, sum = 0, tq = 0;
+  if (bus.v === 0) eng.buckDv = 0;
+  let v = bus.v - eng.buckDv, sum = 0, tq = 0;   // 頓挫是車身在傳動軸上前後晃，引擎看到的是扣掉晃動後的平均車速，熄不熄火跟以前一樣
+  const startSlip = Math.abs(eng.rpm - v * dir * ratio);
   for (let k = 0; k < STEPS; k++) {
     const rpm = eng.rpm;
     let torque = 0;
@@ -149,5 +173,7 @@ export function updateEngine(dt) {
     sfx.thump(0.35);
     toast('熄火了', 'bad');
   }
-  return sum / STEPS;
+  const buck = dir * driveline(dt, grip, startSlip, ratio, v);
+  eng.buckDv = (eng.buckDv + buck * dt) * Math.exp(-dt * 1.5);
+  return sum / STEPS + buck;
 }

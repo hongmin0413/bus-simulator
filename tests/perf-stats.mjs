@@ -1,4 +1,4 @@
-// Node 22：node tests/perf-stats.mjs
+// Node：node tests/perf-stats.mjs
 // 效能診斷的單元測試：已知樣本的分位數、分段與切換、晚回傳的 GPU 結果、GPU 計時器（假的 WebGL：不支援、正常、disjoint、逾時、佇列滿、context lost/restored、query 不洩漏）
 globalThis.WebGL2RenderingContext ??= class {};
 const { Hist, Ring, exactQuantile, Recorder } = await import('../js/perf-stats.js');

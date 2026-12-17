@@ -399,7 +399,7 @@ export async function scooterClearance() {
   await sim.startLevel(3);
   resetPeds(0);
   const passed = [];
-  for (const [id, kind, w, len, green, side] of [[144, 'car', 1.9, 4.3, 32, 1], [132, 'truck', 2, 5.2, 18, -1]]) {
+  for (const [id, kind, w, len, green, side] of [[144, 'car', 1.9, 4.3, 34, 1], [132, 'truck', 2, 5.2, 18, -1]]) {
     const hf = sim.net.HALVES[id], lane = hf.type.n - 1, off = hf.type.lanes[lane];
     for (const close of [true, false]) {
       resetTraffic({ range: 1000 });
@@ -448,7 +448,7 @@ export async function clearance() {
   if (c.phase !== 0 || !c.windowHold || STATS.windowHolds !== 1) throw Error('綠燈末段未停等或重複計數');
   const exit = next.P(next.sIn + 5, next.type.lanes[lane]);
   placeBusAt(exit.x, exit.z, Math.atan2(exit.tx, exit.tz));
-  sim.app.time = 64;
+  sim.app.time = 68;   // 保護左轉路口一輪 68 秒
   sim.step(30);
   if (c.phase !== 0 || c.windowHold || !c.sigHold) throw Error('出口被公車擋住仍進路口');
   placeBusAt(p.x - 30 * p.tx, p.z - 30 * p.tz, c.h);

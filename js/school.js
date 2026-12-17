@@ -582,13 +582,16 @@ const lightCv = document.createElement('canvas'), lightTex = new THREE.CanvasTex
 const lampMats = LAMP_OFF.map((c) => basic(c));
 function buildSchoolScene() {
   // 地面：場地內是柏油，外面是草地
-  const ground = (x0, z0, x1, z1, color, y) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-PI / 2), lambert(color));
+  // 草地與柏油只差 1 毫米，兩片又是幾百公尺的大三角形，手機的深度精度分不出上下，倒車畫面會整片閃綠色（#35）。
+  // 草地先畫、不寫深度，之後畫的柏油一定蓋得住。深度由底下 20 公分的外圍地面寫（不然最後畫的天空會蓋掉草地）
+  const ground = (x0, z0, x1, z1, color, y, order, depthWrite = true) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-PI / 2), lambert(color, { depthWrite }));
+    m.renderOrder = order;
     m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
     group.add(m);
   };
-  ground(-450, -400, 510, 600, 0x8a857a, -0.06);   // 場地外面是偏灰的泥土／碎石色（使用者）
-  ground(BOUND.x0, BOUND.z0, BOUND.x1, BOUND.z1, 0x6f9d5b, 0);   // 路面（車道、各項目）與下面兩塊例外之外，安全島跟白線以外都是草地（使用者）
+  ground(-450, -400, 510, 600, 0x8a857a, -0.2, -3);   // 場地外面是偏灰的泥土／碎石色（使用者）
+  ground(BOUND.x0, BOUND.z0, BOUND.x1, BOUND.z1, 0x6f9d5b, 0, -2, false);   // 路面（車道、各項目）與下面兩塊例外之外，安全島跟白線以外都是草地（使用者）
 
   // 起點線（終點線）
   line(acrossA1(FINISH), 0.5);

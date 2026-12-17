@@ -16,7 +16,7 @@
 // 6h. 橫跨道路的標線（停止線、斑馬線、停等區、待轉區、停靠區、總站黃網線）在畫面上跟道路垂直
 import assert from 'node:assert/strict';
 import { XWALK, MOTO_BOX, EDGE, STOP_LINE, BAY_L, DEPOT, warp, unwarp } from '../js/config.js';
-import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide, leftWaitEdge, guideSide, mainApproach, signalFace, protectedLeft, phaseState, arrowOn, clearanceWindow, turnBoxConflicts, turnBoxCorners, laneAllows, solidLen, turnOf } from '../js/roadnet.js';
+import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexOverlap, offRoad, leftGuide, leftWaitEdge, guideSide, mainApproach, signalFace, protectedLeft, phaseState, arrowOn, arrowYellow, clearanceWindow, turnBoxConflicts, turnBoxCorners, laneAllows, solidLen, turnOf } from '../js/roadnet.js';
 import { buildMarkings, stopLayout, TURN_BOX_LINE, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from '../js/markings.js';
 import { readFileSync } from 'node:fs';
 // 關卡模組載入時會建立選單；這裡只要站的位置（公車站前後的紅線）
@@ -39,30 +39,35 @@ const issues = [];
     assert.deepEqual(signalFace(h), { slots: ['r', 'y', 'g'], farVertical: false });
   }
   for (const h of signaled.filter((h) => h.type.island)) assert.ok([4, 5].includes(signalFace(h).slots.length));
-  // 直行黃燈可清尾，保護左轉另有末段全紅，但箭頭熄滅後不能再起步。
+  // 直行與左轉箭頭都用黃燈清尾，黃燈結束就輪到另一組。
   assert.equal(clearanceWindow('p', 0, 20.5), 0.5);
   assert.equal(clearanceWindow('p', 0, 21), 0);
-  assert.equal(clearanceWindow('p', 0, 30.5, true), 1.5);
-  assert.equal(clearanceWindow('p', 0, 31, true), 0);
-  assert.equal(clearanceWindow('p0', 1, 32), 22);
+  assert.equal(clearanceWindow('p', 0, 30.5, true), 3.5);
+  assert.equal(clearanceWindow('p', 0, 34, true), 0);
+  assert.equal(clearanceWindow('p0', 1, 34), 22);
   assert.equal(clearanceWindow('t', 2, 44), 1);
   assert.equal(clearanceWindow('n0', 1, 18), 0);
   for (const h of signaled.filter((h) => signalFace(h).slots.length === 5)) {
     assert.ok(protectedLeft(h));
     const { cls } = h.to, g = h.armIn.group;
-    let sawGreen = false, sawArrow = false;
-    for (let t = 0; t < 128; t += 0.25) {
+    let sawGreen = false, sawArrow = false, yellow = 0;
+    for (let t = 0; t < 136; t += 0.25) {
       const light = phaseState(cls, g, t), arrow = arrowOn(cls, g, t);
       sawGreen ||= light === 'g';
       sawArrow ||= arrow;
       assert.equal(phaseState(cls, g, t, true) === 'g', arrow);
-      if (arrow) {
+      const arrowY = arrowYellow(cls, g, t);
+      assert.equal(phaseState(cls, g, t, true) === 'y', arrowY);
+      yellow += arrowY ? 0.25 : 0;
+      if (arrow || arrowY) {
         assert.equal(light, 'r');
         assert.equal(phaseState(cls, 1 - g, t), 'r');
         assert.equal(arrowOn(cls, 1 - g, t), false);
       }
     }
     assert.ok(sawGreen && sawArrow);
+    assert.equal(yellow % 3, 0);   // 每次箭頭後的黃燈 3 秒，跟直行黃燈一樣長
+    assert.ok(yellow >= 3);
   }
   const jianguo = signaled.filter((h) => h.edge.code === 'V5' && h.to.arms.some((a) => a.edge.code === 'R1'));
   assert.equal(jianguo.length, 2);

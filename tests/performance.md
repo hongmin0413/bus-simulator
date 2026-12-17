@@ -8,7 +8,6 @@
 | --- | --- |
 | `https://hongmin0413.github.io/bus-simulator/?performance` | 線上版，精簡顯示 |
 | `…/?performance=detail` | 一開始就打開詳細頁，並開啟「分類」統計（較耗效能，只在找問題時用） |
-| `…/?fps` | 顯示每秒格數和模擬、鏡子、主畫面的 JS 耗時，不啟動進階診斷或 GPU 計時 |
 
 本機測試時把網址換成 `http://localhost:8765/`（電腦）或伺服器列出的 HTTPS 網址（手機，埠 8766）。
 
@@ -80,7 +79,7 @@
 - `node tests/perf-diagnostics.cjs bench`：跑固定場景的基準測試，可加：
   - `--runs=2`、`--scenes=L4,L2`、`--frames=360`、`--out=檔名`
   - `--mode=detail`：多一份分類表（哪一類物件畫了幾次、幾個三角形）
-  - `--ab=fps`：同一版本交錯比較只開診斷與同時開啟 `?fps` 的成本
+  - `--ab=參數`：同一版本交錯比較原網址與加上其他網址參數的成本
   - `--cpu=1,4`：在 CPU 放慢 1 倍、4 倍下各跑一次，模擬手機算得比較慢
   - `--isolate`：three.js 建物件用另一組亂數，改模型前後車流照樣相同，比較繪製次數用（會拖慢 CPU 計時，不要拿來比 CPU）
 - `node tests/perf-diagnostics.cjs calibrate <手機的基準 ms>`：手機先開 `tests/cpu-bench.html` 按「開始」得到一個數字，電腦用它找出要放慢幾倍才接近這支手機，之後 `bench --cpu=1,<倍數>` 比較改前改後。
@@ -92,9 +91,9 @@
 
 自動化測試的影格間隔與鏡面 Hz 是模擬時鐘算的，只有 CPU、GPU、draws、三角形是真實量到的。CPU 放慢只影響 JavaScript，繪製在另一個 GPU 程序不受影響；發熱降頻也模擬不出來，所以電腦上只能比改前改後的比例。
 
-要看瀏覽器實際影格間隔，另跑 `node tests/phone-emulation.cjs frames --frames=1200`。這支工具會自行開啟 `?fps` 並計時 GPU，請使用沒有 `performance` 參數的網址，避免重複計時。
+要看瀏覽器實際影格間隔，另跑 `node tests/phone-emulation.cjs frames --frames=1200`。這支工具會自行計時 CPU 與 GPU，請使用沒有 `performance` 參數的網址，避免重複計時。
 
 ### FSD 統計與長影格事件（`schemaVersion: 2`）
 - 匯出 JSON 維持 `format: "bus-simulator-perf/1"` 相容並附 `schemaVersion: 2`。
-- 保留原 `cpuMs`（主 `frame()` 回呼工作時間）語意，另新增 `trackedJsMsPerSecond`（主回呼＋FSD 同步步進＋FSD 決策 CPU 不重疊總和）、`raf`（`callbacks`／`rendered`／`capSkipped`）、`sim.actualSteps`／`actualStepsPerSec`／`targetSimRate`／`actualSimRate`，以及 FSD 段落專用的 `fsd`（`steps`、`stepCpuMs`、`decisionCpuTotalMs`、`cpuMsPerSecond`、`cpuMsPerFrame`、`yields`、`avgBatchSteps`、`wakeRaf`、`wakeTimer`、`clockResets`、`waitWallMs`、`backlogMaxWallMs`、`droppedWallMs`、`droppedSimMs`）。`?fps` 在 FSD 執行時會於模擬欄位標示 `(不含FSD)`。
+- 保留原 `cpuMs`（主 `frame()` 回呼工作時間）語意，另新增 `trackedJsMsPerSecond`（主回呼＋FSD 同步步進＋FSD 決策 CPU 不重疊總和）、`raf`（`callbacks`／`rendered`／`capSkipped`）、`sim.actualSteps`／`actualStepsPerSec`／`targetSimRate`／`actualSimRate`，以及 FSD 段落專用的 `fsd`（`steps`、`stepCpuMs`、`decisionCpuTotalMs`、`cpuMsPerSecond`、`cpuMsPerFrame`、`yields`、`avgBatchSteps`、`wakeRaf`、`wakeTimer`、`clockResets`、`waitWallMs`、`backlogMaxWallMs`、`droppedWallMs`、`droppedSimMs`）。
 - 每個段落補齊 `frameMs.p999`、`cpuMs.p999`、`overBudgetMs`、`frameThresholds` 與 `cpuThresholds`（`>33/50/100/150/200/250 ms` 與每分鐘率）；當單格間隔或工作時間 `>= 50 ms` 時寫入有上限（200 筆、`longFramesLost` 計超量）的 `summary.longFrames` 事件列表，含 `frameId`、`atMs`、`intervalMs`、`workMs`、`simMs`、`mirrorsMs`、`mainMs`、`steps`、`droppedMs`、`passCpu`、`busPose`、`activeCars`、`walkingPeds` 與資源數。

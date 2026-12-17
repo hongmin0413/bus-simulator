@@ -2,7 +2,7 @@
 import { $, DEPOT, dims, clamp } from './config.js';
 import * as net from './roadnet.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
-import { renderer, scene, camera, updateLights, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
+import { renderer, scene, camera, updateLights, updateFigs, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
 import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
@@ -31,8 +31,8 @@ try {
   localStorage.removeItem('bus-best2');
 } catch { /* 瀏覽器可能禁止存取 */ }
 const recordModes = [['manual', '個人'], ['fsd', 'FSD']];
-const SENS_NAME = ['低', '中', '高'];
 app.sens = [0, 1, 2].includes(store.get('bus-sens', 1)) ? store.get('bus-sens', 1) : 1;
+app.quality = [0, 1, 2].includes(store.get('bus-quality', 2)) ? store.get('bus-quality', 2) : 2;
 // 每秒最多 60 格、解析度上限 1.5 倍：很多手機螢幕是 90／120 Hz，不限制的話顯示晶片會一直全速運轉、發燙
 // 2026-12-04 效能：暫停、選單畫面每秒只畫 10 格（解析度曾試降到 1.25，使用者要求維持 1.5）
 const FPS = 60, IDLE_FPS = 10;
@@ -56,7 +56,7 @@ function loadLevel(n, background = false) {
   buildRoute(L);
   Object.assign(game, { score: 0, serviced: new Set(), served: 0, onboard: [], service: null, timeMul: L.timeMul, lapDone: false, failPop: false, started: false, final: false, finalT: 0, stats: emptyStats(stops.length) });
   Object.assign(bus, { doors: false, doorT: 0, jolt: 0, drivePitch: 0, roll: 0, brakeP: 0, headlights: 0, wiper: false, wiperT: 0, steerFrac: 0, hand: true, signal: null, hazard: false, blink: false });
-  Object.assign(eng, { clutch: 0, rpm: 0, on: false, thr: 0, crank: 0, lug: 0, tq: 0, stalls: 0 });   // 開場引擎是熄火的，要踩離合器按「發動」
+  Object.assign(eng, { clutch: 0, rpm: 0, on: false, thr: 0, crank: 0, lug: 0, buck: 0, buckV: 0, buckDv: 0, grip: 0, tq: 0, stalls: 0 });   // 開場引擎是熄火的，要踩離合器按「發動」
   resetDrivingInput();
   // 起點：路線第一個路口往東 24 公尺、貼著路緣
   if (app.school) {
@@ -301,6 +301,17 @@ $('levelCancel').addEventListener('click', () => {
   $('menu').hidden = false;
   layout();
 });
+const settings = {
+  quality: { get: () => app.quality, set(v) { app.quality = v; store.set('bus-quality', v); updateFigs(); layout(); } },
+  sens: { get: () => app.sens, set(v) { app.sens = v; store.set('bus-sens', v); } },
+  sound: { get: () => app.muted ? 0 : 1, set(v) { app.muted = !v; store.set('bus-muted', app.muted); } },
+};
+const settingTabs = (name) => document.querySelectorAll(`[data-set="${name}"] button`);
+function showSetting(name) {
+  const value = settings[name].get();
+  for (const b of settingTabs(name)) b.setAttribute('aria-checked', +b.dataset.v === value);
+}
+for (const name in settings) for (const b of settingTabs(name)) b.addEventListener('click', () => { settings[name].set(+b.dataset.v); showSetting(name); });
 function syncFullscreenLabel() {
   $('fsMenu').textContent = document.fullscreenElement ? '退出全螢幕' : '全螢幕';
 }
@@ -310,20 +321,9 @@ function toggleFull() {
 }
 document.querySelectorAll('.fsToggle').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); toggleFull(); }));
 document.querySelectorAll('.settingsBtn').forEach((button) => button.addEventListener('click', () => {
-  $('mSens').textContent = '轉向靈敏度：' + SENS_NAME[app.sens];
-  $('mSound').textContent = '聲音：' + (app.muted ? '關' : '開');
+  for (const name in settings) showSetting(name);
   $('settings').showModal();
 }));
-$('mSound').addEventListener('click', () => {
-  app.muted = !app.muted;
-  store.set('bus-muted', app.muted);
-  $('mSound').textContent = '聲音：' + (app.muted ? '關' : '開');
-});
-$('mSens').addEventListener('click', () => {
-  app.sens = (app.sens + 1) % 3;
-  store.set('bus-sens', app.sens);
-  $('mSens').textContent = '轉向靈敏度：' + SENS_NAME[app.sens];
-});
 addEventListener('keydown', (e) => {
   if ($('settings').open || e.code !== 'KeyP' || e.repeat || !app.running || !$('start').classList.contains('hide') || !$('result').hidden) return;
   if (app.paused) closeMenu(); else openMenu('pause');
@@ -391,11 +391,6 @@ const development = !!document.querySelector('meta[name="bus-simulator-env"][con
 let fps = null;   // 開發模式 __DEBUG__ 用的每秒格數
 let frameCount = 0;
 let sampleStart = null;
-// ?fps 保留手機精簡讀值；?performance 另記錄逐鏡提交與 GPU 時間（js/perf-core.js）。
-const fpsBox = new URLSearchParams(location.search).has('fps') ? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'fpsBox' })) : null;
-const measure = perf || fpsBox;
-let workSum = 0, workMax = 0;
-const part = { sim: 0, mirrors: 0, main: 0 };
 
 if (development) {
   // 每次讀取都回傳當下的純資料，方便主控台與 Playwright 驗證。
@@ -430,7 +425,7 @@ function frame(now) {
   perf?.rafTick(now, false);
   due = Math.max(due + interval, now);
   perf?.frameBegin(now);
-  const workStart = measure ? performance.now() : 0;
+  const workStart = perf ? performance.now() : 0;
   let simMs = 0;
   const elapsed = Math.max(0, (now - last) / 1000);
   const dt = Math.min(0.05, elapsed);
@@ -440,9 +435,9 @@ function frame(now) {
     if (app.fsdRunning || now - (window.__apOwnT || -Infinity) < 300) {
       simTime = 0;
     } else {
-      const t = measure ? performance.now() : 0;
+      const t = perf ? performance.now() : 0;
       advanceFrame(elapsed);
-      if (measure) simMs = performance.now() - t;
+      if (perf) simMs = performance.now() - t;
     }
     let t = perf?.measuring ? performance.now() : 0;
     updateHud();
@@ -464,24 +459,13 @@ function frame(now) {
     beam.material.opacity = 0.15 + 0.23 * clamp((dist - 10) / 30, 0, 1);
   }
   render(dt);
-  const work = measure ? performance.now() - workStart : 0;
+  const work = perf ? performance.now() - workStart : 0;
   perf?.frameEnd(work, simMs, renderTime.mirrors, renderTime.main);
-  if (fpsBox) {
-    workSum += work; workMax = Math.max(workMax, work);
-    part.sim += simMs; part.mirrors += renderTime.mirrors; part.main += renderTime.main;
-  }
-  if (development || fpsBox) {
+  if (development) {
     sampleStart ??= now;
     const elapsed = now - sampleStart;
     if (elapsed >= 1000) {
       fps = Math.round(frameCount * 1000 / elapsed);
-      if (fpsBox) {
-        const avg = (v) => (v / frameCount).toFixed(1);
-        fpsBox.textContent = `${fps} FPS・工作 ${avg(workSum)} ms（最長 ${workMax.toFixed(0)}）
-模擬${app.fsdRunning ? '(不含FSD)' : ''} ${avg(part.sim)}・鏡子 ${avg(part.mirrors)}・主畫面 ${avg(part.main)}・其他 ${avg(workSum - part.sim - part.mirrors - part.main)}`;
-        part.sim = part.mirrors = part.main = 0;
-        workSum = workMax = 0;
-      }
       frameCount = 0;
       sampleStart = now;
     }

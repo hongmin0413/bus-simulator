@@ -128,7 +128,7 @@ export function layout() {
   const doorWidth = $('doorBtn').getBoundingClientRect().width;
   const dashWidth = doorWidth + 'px';
   if (doorWidth > 0 && hud.style.getPropertyValue('--dashButtonWidth') !== dashWidth) hud.style.setProperty('--dashButtonWidth', dashWidth);
-  const pixelRatio = Math.min(devicePixelRatio, 1.5);
+  const pixelRatio = Math.min(devicePixelRatio, [1, 1.25, 1.5][app.quality]);
   if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
   if (w !== viewWidth || h !== viewHeight) {
     viewWidth = w; viewHeight = h;

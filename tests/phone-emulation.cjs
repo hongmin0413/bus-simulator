@@ -1,6 +1,6 @@
-// Node 22：在電腦上模擬手機效能（第 4 關），只能比較改前改後的比例，實際數字仍要用手機開 ?fps 實測。環境條件與限制見 .agents/memory/reference-testing-tips.md「電腦模擬手機效能」。
+// Node（需內建 WebSocket）：在電腦上模擬手機效能（第 4 關），只能比較改前改後的比例，實際數字仍要用手機開 ?performance 實測。環境條件與限制見 .agents/memory/reference-testing-tips.md「電腦模擬手機效能」。
 // 用法（遊戲伺服器要先開著）：
-//   node tests/phone-emulation.cjs perf [--rates=1,2,4] [--runs=2]      每個放慢倍數的每格時間（中位數、P95、P99）與 ?fps 分段平均
+//   node tests/phone-emulation.cjs perf [--rates=1,2,4] [--runs=2]      每個放慢倍數的每格時間（中位數、P95、P99）與鏡子、主畫面分段
 //   node tests/phone-emulation.cjs calibrate <手機的基準 ms>           手機先開 tests/cpu-bench.html 按開始得到基準 ms；依這台電腦換算放慢倍數，再用該倍數跑一次第 4 關
 //   node tests/phone-emulation.cjs draws                               主畫面與鏡子每次的繪製次數與來源（與裝置無關）
 //   node tests/phone-emulation.cjs frames [--frames=600] [--rate=1]    依 rAF 節奏測影格間隔、CPU 提交、GPU 執行、鏡面間隔和資源
@@ -39,9 +39,10 @@ async function setup() {
   };
 }
 
-// 每 every 格把公車放到某台車後方 20 m 開，回傳每格時間、?fps 第二行的分段平均與 ?fps 各數字的中位數
-function drive(frames, every) {
-  const sim = window.__sim, emu = window.emu, times = [], lines = [];
+// 每 every 格把公車放到某台車後方 20 m 開，回傳每格時間與鏡子、主畫面的分段平均（不含前 120 格）。
+async function drive(frames, every) {
+  const sim = window.__sim, emu = window.emu, times = [], parts = { 鏡子: 0, 主畫面: 0, 其他: 0 };
+  const { renderTime } = await import('./js/view.js');
   for (let i = 0; i < frames; i++) {
     if (i % every === 0) {
       const c = emu.spots[(i / every) % emu.spots.length];
@@ -52,23 +53,14 @@ function drive(frames, every) {
     sim.hold(3);
     const start = performance.now();
     window.testFrame(emu.time += 16.7);
-    times.push(performance.now() - start);
-    const box = document.getElementById('fpsBox');
-    if (box && i >= 120 && i % 60 === 59) lines.push(box.textContent);
+    const work = performance.now() - start;
+    times.push(work);
+    if (i >= 120) { parts.鏡子 += renderTime.mirrors; parts.主畫面 += renderTime.main; parts.其他 += work - renderTime.mirrors - renderTime.main; }
   }
   times.sort((a, b) => a - b);
-  const pick = p => +times[Math.ceil(p * times.length) - 1].toFixed(1), parts = {};
-  const shown = {}, add = (name, v) => (shown[name] ??= []).push(+v);
-  for (const text of lines) {
-    const [first, second] = text.split('\n'), m = first.match(/(\d+) FPS・工作 ([\d.]+) ms（最長 (\d+)）/);
-    add('FPS', m[1]); add('工作', m[2]); add('最長', m[3]);
-    for (const seg of second.split('・')) { const [name, ms] = seg.trim().split(' '); (parts[name] ??= []).push(+ms); add(name, ms); }
-  }
-  for (const name in parts) parts[name] = +(parts[name].reduce((a, b) => a + b) / parts[name].length).toFixed(1);
-  // ?fps 每秒顯示的各數字取中位數
-  const mid = v => { v.sort((a, b) => a - b); const k = v.length >> 1; return +(v.length % 2 ? v[k] : (v[k - 1] + v[k]) / 2).toFixed(1); };
-  for (const name in shown) shown[name] = mid(shown[name]);
-  return { median: pick(0.5), p95: pick(0.95), p99: pick(0.99), parts, shown };
+  const pick = p => +times[Math.ceil(p * times.length) - 1].toFixed(1);
+  for (const name in parts) parts[name] = +(parts[name] / Math.max(1, frames - 120)).toFixed(2);
+  return { median: pick(0.5), p95: pick(0.95), p99: pick(0.99), parts };
 }
 
 // 包裝 renderBufferDirect 計算每次繪製的來源，主畫面（camera）與鏡子（其他相機）分開
@@ -98,7 +90,7 @@ async function countDraws(frames, every) {
     current = which && tallies[which];
     try { return render.call(this, sc, cam); } finally { current = null; }
   };
-  try { window.emuDrive(frames, every); } finally { renderer.renderBufferDirect = direct; renderer.render = render; }
+  try { await window.emuDrive(frames, every); } finally { renderer.renderBufferDirect = direct; renderer.render = render; }
   const out = {};
   for (const which of ['main', 'mirror']) {
     const n = Math.max(1, renders[which]), rows = [...tallies[which]].map(([k, v]) => [k, +(v / n).toFixed(1)]).sort((a, b) => b[1] - a[1]);
@@ -290,7 +282,6 @@ async function openGame(isolate = false) {
   await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + beforeLoad + ')(' + isolate + ')' });
   const page = new URL(url);
-  page.searchParams.set('fps', '');
   await send('Page.navigate', { url: page.href });
   const deadline = Date.now() + 90000;
   while (!await evaluate('Boolean(window.testFrame && window.__sim?.ap)')) {

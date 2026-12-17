@@ -174,8 +174,9 @@
 </div>
 <dialog id="settings" aria-labelledby="settingsTitle">
   <form method="dialog"><h1 id="settingsTitle">設定</h1><button id="settingsClose">關閉</button></form>
-  <button id="mSens">轉向靈敏度：中</button>
-  <button id="mSound">聲音：開</button>
+  <div class="setRow" data-set="quality" role="radiogroup" aria-labelledby="setQuality"><span id="setQuality" class="setName">畫質</span><span class="setColon">：</span><span class="setTabs"><button role="radio" data-v="0">低</button><button role="radio" data-v="1">中</button><button role="radio" data-v="2">高</button></span></div>
+  <div class="setRow" data-set="sens" role="radiogroup" aria-labelledby="setSens"><span id="setSens" class="setName">轉向靈敏度</span><span class="setColon">：</span><span class="setTabs"><button role="radio" data-v="0">低</button><button role="radio" data-v="1">中</button><button role="radio" data-v="2">高</button></span></div>
+  <div class="setRow" data-set="sound" role="radiogroup" aria-labelledby="setSound"><span id="setSound" class="setName">聲音</span><span class="setColon">：</span><span class="setTabs"><button role="radio" data-v="0">關</button><button role="radio" data-v="1">開</button></span></div>
 </dialog>
 
 <!-- 操作說明：在開始畫面按「操作說明」才跳出來 -->

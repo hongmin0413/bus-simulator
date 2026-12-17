@@ -229,7 +229,7 @@ function pushLamps(lArr, lCol, nLamp, specs, wx, wz, cs, sn, r, g, b) {
   }
   return nLamp;
 }
-const LOD_D = 45, LOD_D2 = LOD_D * LOD_D;
+const LOD_D2 = [20 ** 2, 32 ** 2, 45 ** 2];   // 依畫質（低、中、高）：這個距離內用近景模型；高是原本的畫質（#35）
 export function prepareTrafficForCamera(cam, pass, frustum) {
   const cur = trafficPasses[pass];
   hideTrafficPass(trafficPasses[1 - pass]);
@@ -245,7 +245,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   const p4x = pl[4].normal.x, p4y = pl[4].normal.y, p4z = pl[4].normal.z, p4c = pl[4].constant + 3.2;
   const p5x = pl[5].normal.x, p5y = pl[5].normal.y, p5z = pl[5].normal.z, p5c = pl[5].constant + 3.2;
   const cx = cam.position.x, cz = cam.position.z, farLim = cam.far + 3.2, farLim2 = farLim * farLim;
-  const bodies = cur.bodies;
+  const bodies = cur.bodies, lodD2 = LOD_D2[app.quality];
   for (let i = 0; i < KIND_LIST.length; i++) { const bp = bodies[KIND_LIST[i]]; bp.nHi = 0; bp.nLo = 0; }
   let sedanMoved = false, truckMoved = false, shadeMoved = false;
   let nSedanGl = 0, nTruckGl = 0, nLamp = 0, nShade = 0;
@@ -261,7 +261,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     if (p0x * wx + p0y * cy + p0z * wz + p0c < 0 || p1x * wx + p1y * cy + p1z * wz + p1c < 0 ||
         p2x * wx + p2y * cy + p2z * wz + p2c < 0 || p3x * wx + p3y * cy + p3z * wz + p3c < 0 ||
         p4x * wx + p4y * cy + p4z * wz + p4c < 0 || p5x * wx + p5y * cy + p5z * wz + p5c < 0) continue;
-    const bp = bodies[c.kind], near = d2 < LOD_D2;
+    const bp = bodies[c.kind], near = d2 < lodD2;
     const slot = near ? bp.hi : bp.lo, idx = near ? bp.nHi++ : bp.nLo++;
     const cs = c.wcs, sn = c.wsn;
     if (writeYawMat(slot.mesh.instanceMatrix.array, idx, wx, wz, cs, sn)) slot.moved = true;
