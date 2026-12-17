@@ -333,7 +333,7 @@ export function buildBus(spec, opts = {}) {
       along.subVectors(fist.position, shoulder);
       const half = along.length() / 2;
       along.normalize();
-      down.set(side * (0.42 + 0.95 * over), -1 + 1.28 * over, -0.18 - 0.35 * over);
+      down.set(side * (0.42 + 0.3 * over), -1 + 0.6 * over, -0.18 - 0.2 * over);
       down.addScaledVector(along, -down.dot(along)).normalize();
       elbow.copy(shoulder).lerp(fist.position, 0.5).addScaledVector(down, Math.sqrt(Math.max(0, 0.33 ** 2 - half ** 2)));
       // 掌心朝盤面，指尖沿前臂在盤面上的方向伸出，袖口接到手掌根部。
@@ -368,87 +368,69 @@ export function buildBus(spec, opts = {}) {
       fist.quaternion.slerp(wristRotation, handPoseReady && reachAmount > 0.005 ? Math.min(1, dt * 24) : 1);
     };
     const toLocal = (obj) => drv.worldToLocal(obj.getWorldPosition(w.set(0, 0, 0)));
-    // 握住時固定盤面接觸點。只有離開握持區才啟動換握，換握進度不隨微幅反打倒退。
-    const gripStroke = 2.62, regripStroke = 1.15;
-    const makeGrip = (point, rest, start) => ({ point, rest, start, offset: rest, lift: 0, dir: 0, progress: 0, blocked: 0, single: false, home: -1 });
-    const left = makeGrip(handL, .5, .70), right = makeGrip(handR, Math.PI - .5, gripStroke - .70);
-    let overRight = .5;
+    // 交叉換手（角度以駕駛視角從盤面左側往上算）。往右轉時左手推過頂端，右手跨過左手臂接手往下拉；往左轉鏡像。
+    // 方向盤每轉 CYCLE 度兩手各換一次，左右各三圈剛好是五個循環，所以打到底和回正時手都正好在定位，不會停了還多換一次。
+    // hold 是握著的是第幾個循環的位置；swing 是換手進度，跟著方向盤走，轉得慢或停住時在 SWING 秒內完成。
+    const LOOK_ON = .1, LOOK_OFF = .025;   // 方向盤轉過 108 度開始看後照鏡，回到 27 度內看回前方
+    let lookSide = 0;
+    const DEG = Math.PI / 180, CYCLE = 216, SWING = .17;
+    // 換手區間 [開始, 結束, 慢轉時往外的觸發角, 慢轉時往回的觸發角]。第一次較晚換，70 度以內兩手都不離開方向盤。
+    const PULL = [[70, 155, 105, 90], [22, 110, 102, 88]], PUSH = [[150, 232, 126, 111], [110, 194, 128, 114]];
+    const makeGrip = (point, home, right) => ({ point, right, home: home / DEG, min: right ? 45 : -25, max: right ? 205 : 135, a: home / DEG, hold: 0, from: 0, swing: -1, lift: 0 });
+    const left = makeGrip(handL, .5, false), right = makeGrip(handR, Math.PI - .5, true);
+    let overRight = .5, lastWheel = 0, turnDir = 0;
     resetDriverGrip = () => {
-      for (const hand of [left, right]) {
-        hand.offset = hand.rest;
-        hand.lift = hand.dir = hand.progress = hand.blocked = 0;
-        hand.single = false;
-        hand.home = -1;
-      }
-      overRight = .5;
+      for (const hand of [left, right]) { hand.a = hand.home; hand.hold = hand.lift = 0; hand.swing = -1; }
+      overRight = .5; lastWheel = extWheel.rotation.z / DEG; turnDir = lookSide = 0;
+      head.rotation.set(0, 0, 0, 'YXZ');
       handPoseReady = false;
       shiftT = shiftReach = rch.L = rch.R = 0;
       lastGear = 'N';
     };
-    // 方向盤回到中間後，手還停在別的位置（轉多圈或單手打完會交叉、偏一邊）：偏得多的手先抬起來放回定位，再換另一手（#35）
-    let centered = 0;
-    const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
-    const homeHands = (speed, reaching, dt) => {
-      centered = Math.abs(extWheel.rotation.z) < .25 && speed < .6 && !reaching ? centered + dt : 0;
-      if (centered < .15 || left.dir || right.dir || left.home >= 0 || right.home >= 0) return;
-      const dl = Math.abs(wrapAngle(left.offset - left.rest)), dr = Math.abs(wrapAngle(right.offset - right.rest));
-      if (Math.max(dl, dr) < .05) return;
-      const hand = dl > dr ? left : right;
-      hand.home = 0;
-      hand.from = hand.rest + wrapAngle(hand.offset - hand.rest);
-      hand.single = false;
-    };
-    const updateGrip = (hand, other, otherReach, dt) => {
-      const wheel = extWheel.rotation.z;
-      if (hand.home >= 0) {
-        const t = hand.home = Math.min(1, hand.home + dt / .28);
-        hand.offset = hand.from + (hand.rest - hand.from) * t * t * (3 - 2 * t);
-        hand.lift = 16 * t * t * (1 - t) * (1 - t) * Math.min(1, Math.abs(hand.from - hand.rest) * 2);
-        if (t === 1) { hand.home = -1; hand.blocked = 0; }
-      } else {
-        if (!hand.dir) hand.lift = Math.max(0, hand.lift - dt * 10);
-        if (otherReach > .005) {
-          // 另一手操作控制件，留在盤上的手維持當前握點。
-          hand.dir = 0;
-          hand.single = true;
-        } else if (!hand.dir && !other.dir && other.home < 0) {
-          const wasSingle = hand.single;
-          if (wasSingle) {
-            // 單手可能已轉過數圈，接續當下的接觸點，不補做錯過的換握。
-            const delta = wheel + hand.offset - hand.rest;
-            hand.offset = hand.rest + Math.atan2(Math.sin(delta), Math.cos(delta)) - wheel;
-            hand.single = false;
-          }
-          const phase = wheel + hand.offset - hand.rest + hand.start;
-          // 落手後反向需多轉約 9° 才觸發；微調時仍緊握相同位置。
-          const lo = hand.blocked === -1 ? -.16 : 0;
-          const hi = gripStroke + (hand.blocked === 1 ? .16 : 0);
-          const dir = phase > hi ? 1 : phase < lo ? -1 : 0;
-          if (dir) {
-            hand.dir = dir;
-            hand.progress = 0;
-            hand.from = hand.offset;
-            hand.edge = wasSingle ? wheel : wheel - (phase - (dir > 0 ? hi : lo));
-          }
-        }
-        if (hand.dir) {
-          const dir = hand.dir;
-          const distance = dir * (wheel - hand.edge);
-          // 快轉沿用原有曲線，慢轉或停在半途也在 0.22 秒內落回輪緣。
-          const t = hand.progress = Math.min(1, Math.max(hand.progress + dt / .22, distance / regripStroke));
-          const ease = t * t * (3 - 2 * t);
-          const end = hand.rest - hand.start + (dir > 0 ? 0 : gripStroke) - (hand.edge + dir * regripStroke);
-          const carry = dir * Math.max(0, t * regripStroke - distance);
-          hand.offset = hand.from + (end - hand.from) * ease + carry;
-          hand.lift = 16 * t * t * (1 - t) * (1 - t);
-          if (t === 1) {
-            hand.blocked = -dir;
-            hand.dir = 0;
-          }
-        }
+    const gripAngle = (hand, hold, wheel) => Math.max(hand.min, Math.min(hand.max, hand.home + wheel - hold * CYCLE));
+    let swingSpan = 88;
+    // 照目前角度與轉動方向，這隻手該握在第幾個循環
+    const wantedHold = (hand, hold, wheel, dir, speed) => {
+      for (let n = 0; n < 6; n++) {
+        const edge = dir > 0 ? hold : hold - 1, out = edge >= 0, turn = out ? edge : -edge - 1;   // 往左轉時用另一隻手的區間
+        const [start, end, slowOut, slowIn] = (hand.right === out ? PULL : PUSH)[Math.min(turn, 1)];
+        const at = Math.abs(wheel) * ((wheel >= 0) === out ? 1 : -1) - turn * CYCLE, lead = speed * SWING;
+        const cross = (dir > 0) === out ? at >= Math.max(Math.min(start, slowOut), Math.min(slowOut, end - lead)) : at <= Math.min(Math.max(end, slowIn), Math.max(slowIn, start + lead));
+        if (!cross) break;
+        swingSpan = end - start;
+        hold += dir;
       }
-      const angle = wheel + hand.offset, radius = extRimRadius - .04 * hand.lift;
-      hand.point.position.set(radius * Math.cos(angle), radius * Math.sin(angle), -.038 - .15 * hand.lift);
+      return hold;
+    };
+    // 方向盤停住就不再開始換手，已經在換的做完
+    const updateGrips = (leftReach, rightReach, dt) => {
+      const wheel = extWheel.rotation.z / DEG, turn = wheel - lastWheel, speed = dt > 0 ? Math.abs(turn) / dt : 0;
+      lastWheel = wheel;
+      if (Math.abs(turn) > 1e-4) turnDir = Math.sign(turn);
+      for (const hand of [left, right]) {
+        const other = hand === left ? right : left, away = (hand === left ? leftReach : rightReach) > .1;
+        if (turnDir && (away || (Math.abs(turn) > 1e-4 && hand.swing < 0 && (other.swing < 0 || other.swing > .8)))) {
+          const hold = wantedHold(hand, hand.hold, wheel, turnDir, speed);
+          if (hold !== hand.hold) {
+            hand.from = hand.hold; hand.hold = hold;
+            hand.swing = away ? -1 : 0; hand.span = swingSpan;
+          }
+        }
+        let goal = gripAngle(hand, hand.hold, wheel);
+        hand.lift = 0;
+        if (away) hand.swing = -1;
+        else if (hand.swing >= 0) {
+          const t = hand.swing = Math.min(1, hand.swing + Math.max(dt / SWING, Math.abs(turn) / hand.span));
+          const ease = t - .35 * Math.sin(2 * Math.PI * t) / (2 * Math.PI), old = gripAngle(hand, hand.from, wheel);
+          goal = old + (goal - old) * ease;
+          hand.lift = Math.sin(Math.PI * t) ** 2;
+          if (t === 1) hand.swing = -1;
+        }
+        // 手機甩得比手快時，讓輪圈滑過手掌
+        hand.a += Math.max(-2000 * dt, Math.min(2000 * dt, goal - hand.a));
+        const radius = extRimRadius - .03 * hand.lift, angle = hand.a * DEG;
+        hand.point.position.set(radius * Math.cos(angle), radius * Math.sin(angle), -.038 - .11 * hand.lift);
+      }
     };
     const hornPad = grip(extPivot, -0.02, 0, -0.09), shiftGrip = grip(shifter, 0, .468, .026);   // 掌心從上面蓋住圓球（球心高 .429、半徑 .048）
     hornPad.name = 'driver-horn-contact'; shiftGrip.name = 'driver-shift-grip';
@@ -507,9 +489,7 @@ export function buildBus(spec, opts = {}) {
       shiftReach += ((shiftT > 0 ? 1 : 0) - shiftReach) * Math.min(1, dt * 15);
       const leftReach = rch.L, rightReach = 1 - (1 - rch.R) * (1 - shiftReach);
       const speed = Math.abs(wheelSpeed);
-      homeHands(speed, Math.max(leftReach, rightReach) > .005, dt);
-      updateGrip(left, right, rightReach, dt);
-      updateGrip(right, left, leftReach, dt);
+      updateGrips(leftReach, rightReach, dt);
       hl.copy(handL.position).applyQuaternion(extPivot.quaternion).add(extPivot.position);
       hr.copy(handR.position).applyQuaternion(extPivot.quaternion).add(extPivot.position);
       if (shiftReach > 0.005) {
@@ -528,8 +508,10 @@ export function buildBus(spec, opts = {}) {
       if (rch.R > 0.005 || shiftReach > 0.005) followHand(fistR, hr, dt); else fistR.position.copy(hr);
       torso.rotation.z = b.steerFrac * -0.08;
       torso.rotation.x = -Math.max(-0.1, Math.min(0.1, (inp.brake - inp.gas) * 0.1));
+      const reachOut = (shoulder, fist) => { const d = shoulder.distanceTo(fist.position); shoulder.lerp(fist.position, Math.min(.07, Math.max(0, d - .56)) / d); };   // 手伸遠時肩膀跟著往前送，手臂不會打直
       shL.copy(torsoShoulderL).applyQuaternion(torso.quaternion).add(torso.position);
       shR.copy(torsoShoulderR).applyQuaternion(torso.quaternion).add(torso.position);
+      reachOut(shL, fistL); reachOut(shR, fistR);
       const leftTwist = tg.L === REACH.hand ? 0.35 : tg.L === REACH.sig ? stalkSig.rotation.z : 0;
       const rightTwist = tg.R === REACH.wiper ? -stalkWip.rotation.z : tg.R === REACH.ign ? ignKey.rotation.z : 0;
       const separation = handR.position.x - handL.position.x;
@@ -576,7 +558,16 @@ export function buildBus(spec, opts = {}) {
       kneeR.set(hipR.x + (ankR.x - hipR.x) * .35, hipR.y + 0.03, hipR.z + 0.2); kneeL.set(hipL.x, hipL.y + 0.03, hipL.z + 0.2);   /* 2026-12-01 使用者：沒踩踏板時小腿要垂直（大腿太長）。大腿縮短，膝蓋在踏板後面、正好在休息的腳踝上方；踩踏板時小腿往前斜，長度跟垂直時差不多 */
       aim(legR, hipR, kneeR); aim(shinR, kneeR, ankR); aim(legL, hipL, kneeL); aim(shinL, kneeL, ankle(footL, ankL));
       // 前進和倒車共用正前方基準，方向盤回正時頭部也回正。
-      head.rotation.y = -b.steerFrac * 0.5;
+      // 轉彎時直接轉頭看那一側的後照鏡並看住，方向盤回正才看回前方；不跟著圈數一點一點轉（使用者）
+      const steer = b.steerFrac;
+      if (Math.abs(steer) > LOOK_ON) lookSide = Math.sign(steer);
+      else if (Math.abs(steer) < LOOK_OFF || steer * lookSide < 0) lookSide = 0;
+      const mirror = lookSide && mirrorViews[lookSide > 0 ? 'R' : 'L'].pos;
+      const seat = cabGrp.position;   // 市區公車的駕駛座比較低
+      const dx = mirror ? mirror.x - seat.x - head.position.x : 0, dy = mirror ? mirror.y - seat.y - head.position.y : 0, dz = mirror ? mirror.z - seat.z - head.position.z : 1;
+      const nod = handPoseReady ? 1 - Math.exp(-dt * 9) : 1;
+      head.rotation.y += (Math.atan2(dx, dz) - head.rotation.y) * nod;
+      head.rotation.x += (Math.atan2(-dy, Math.hypot(dx, dz)) / 3 - head.rotation.x) * nod;   // 上下主要靠眼睛，頭只微抬或微低
     };
     // 將駕駛座 動態零件打包成單一 SkinnedMesh；袖子的頂點逐格變形，另畫。
     cabGrp.updateMatrixWorld(true);

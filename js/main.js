@@ -55,8 +55,8 @@ function loadLevel(n, background = false) {
   setSchoolVisible(app.school);
   buildRoute(L);
   Object.assign(game, { score: 0, serviced: new Set(), served: 0, onboard: [], service: null, timeMul: L.timeMul, lapDone: false, failPop: false, started: false, final: false, finalT: 0, stats: emptyStats(stops.length) });
-  Object.assign(bus, { doors: false, doorT: 0, jolt: 0, drivePitch: 0, roll: 0, brakeP: 0, headlights: 0, wiper: false, wiperT: 0, steerFrac: 0, hand: true, signal: null, hazard: false, blink: false });
-  Object.assign(eng, { clutch: 0, rpm: 0, on: false, thr: 0, crank: 0, lug: 0, buck: 0, buckV: 0, buckDv: 0, grip: 0, tq: 0, stalls: 0 });   // 開場引擎是熄火的，要踩離合器按「發動」
+  Object.assign(bus, { doors: false, doorT: 0, jolt: 0, harsh: 0, drivePitch: 0, roll: 0, brakeP: 0, headlights: 0, wiper: false, wiperT: 0, steerFrac: 0, hand: true, signal: null, hazard: false, blink: false });
+  Object.assign(eng, { clutch: 0, rpm: 0, on: false, thr: 0, crank: 0, lug: 0, buck: 0, buckV: 0, buckDv: 0, push: 0, lead: 0, wheelDa: 0, grip: 0, tq: 0, stalls: 0 });   // 開場引擎是熄火的，要踩離合器按「發動」
   resetDrivingInput();
   // 起點：路線第一個路口往東 24 公尺、貼著路緣
   if (app.school) {
@@ -195,7 +195,7 @@ function openMenu(mode, cont = false) {
   $('mResume').hidden = result && !cont;   // 駕訓班低於 70 分先跳出的結算多一個「繼續」
   $('mNext').hidden = !result || cont || (app.school && school.score < 70) || app.level >= LEVELS.length - 1;
   $('result').hidden = !result;
-  syncFullscreenLabel();
+  syncFullscreenIcon();
   $('menu').hidden = false;
 }
 function closeMenu() {
@@ -312,8 +312,12 @@ function showSetting(name) {
   for (const b of settingTabs(name)) b.setAttribute('aria-checked', +b.dataset.v === value);
 }
 for (const name in settings) for (const b of settingTabs(name)) b.addEventListener('click', () => { settings[name].set(+b.dataset.v); showSetting(name); });
-function syncFullscreenLabel() {
-  $('fsMenu').textContent = document.fullscreenElement ? '退出全螢幕' : '全螢幕';
+function syncFullscreenIcon() {
+  const on = !!document.fullscreenElement, text = on ? '退出全螢幕' : '進入全螢幕';
+  for (const b of document.querySelectorAll('.fsToggle')) {
+    b.title = text; b.setAttribute('aria-label', text);
+    b.querySelector('use').setAttribute('href', on ? '#icon-exit-fullscreen' : '#icon-fullscreen');
+  }
 }
 function toggleFull() {
   if (document.fullscreenElement) { wantFull = false; document.exitFullscreen().catch(() => {}); }
@@ -331,7 +335,7 @@ addEventListener('keydown', (e) => {
 // 退出全螢幕或切到別的 App 時自動暫停；按「繼續」會再進全螢幕
 document.addEventListener('fullscreenchange', () => {
   const on = !!document.fullscreenElement;
-  syncFullscreenLabel();
+  syncFullscreenIcon();
   layout();
   if (on) wasFull = true;
   else if (wasFull && wantFull && app.running && !app.paused) openMenu('pause');   // 不是自己按鈕退出的（例如按返回鍵）才暫停

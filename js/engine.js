@@ -76,22 +76,26 @@ export function shift(g) {
 // 離合器放太快的頓挫：引擎扭力瞬間灌進傳動軸，軸像彈簧一樣扭緊再彈回，車身連續往前頓、往後縮，約 1.5 秒才停；
 // 高檔低速硬拖（轉速遠低於怠速）時每次點火都推一下，會一直抖到踩離合器、補油門或熄火為止。
 // 慢慢放（接合超過約 0.6 秒）或轉速已經對上就不會有；踩下離合器動力一斷就停。平均是零，不影響車速
-const BUCK_W = 14, BUCK_DAMP = 0.11, BUCK_MAX = 2.6;   // 約每秒 2.2 下
+// 檔位越高，傳動軸晃得越快、幅度越小。1 檔約 2 Hz 有文獻，其他檔照小客車各檔的比例推算
+const BUCK_HZ = { 1: 2.2, 2: 2.9, 3: 3.6, 4: 4.1, 5: 4.4, 6: 4.6, R: 2.2 };
+const BUCK_DAMP = 0.16, BUCK_MAX = 1.1;   // 幅度上限（1 檔，m/s²）
+const WINDUP = 0.1;   // 傳動軸扭緊、把力傳到車身的時間（秒，估的）：放太快時往前衝的尖峰比離合器扭力的尖峰低
 function driveline(dt, grip, slip, ratio, v) {
+  const hz = BUCK_HZ[eng.gear] ?? 2.2, w = 2 * Math.PI * hz, size = 2.2 / hz;
   const rate = (grip - eng.grip) / dt;
   eng.grip = grip;
   if (grip < 0.3 || !eng.on) {
     eng.buck *= Math.exp(-14 * dt); eng.buckV *= Math.exp(-14 * dt);
     return eng.buck;
   }
-  if (rate > 2.6 && slip > 120) eng.buckV += Math.min(rate - 2.6, 30) * Math.min(1, slip / 400) * 40 * dt;
+  if (rate > 2.6 && slip > 120) eng.buckV += Math.min(rate - 2.6, 30) * Math.min(1, slip / 400) * 17 * dt;
   const drag = grip > 1.2 && Math.abs(v) * ratio > 60 ? clamp((550 - eng.rpm) / 120, 0, 1) : 0;   // 半離合的抖動另外由 eng.lug 表現
-  // 拖檔時阻尼變負，抖動自己越來越大；由 BUCK_MAX 限制幅度
-  const damp = BUCK_DAMP - 0.2 * drag;
-  if (drag && Math.abs(eng.buck) + Math.abs(eng.buckV) < 0.5) eng.buckV = -16 * drag;
-  eng.buckV -= (BUCK_W * BUCK_W * eng.buck + 2 * damp * BUCK_W * eng.buckV) * dt;
+  // 拖檔時阻尼變負，抖動自己變大；幅度越大阻尼越回正，停在約 0.6 m/s²
+  const damp = BUCK_DAMP - 0.26 * drag * (1 - (eng.buck / (0.5 * size)) ** 2);
+  if (drag && Math.abs(eng.buck) + Math.abs(eng.buckV) < 0.5) eng.buckV = -6 * drag;
+  eng.buckV -= (w * w * eng.buck + 2 * damp * w * eng.buckV) * dt;
   eng.buck += eng.buckV * dt;
-  if (Math.abs(eng.buck) > BUCK_MAX) { eng.buck = Math.sign(eng.buck) * BUCK_MAX; eng.buckV = 0; }
+  if (Math.abs(eng.buck) > BUCK_MAX * size) { eng.buck = Math.sign(eng.buck) * BUCK_MAX * size; eng.buckV = 0; }
   return eng.buck;
 }
 
@@ -99,6 +103,7 @@ function driveline(dt, grip, slip, ratio, v) {
 export function updateEngine(dt) {
   eng.thr += clamp((input.gas - eng.thr) * Math.min(1, dt * 8), -6 * dt, 4 * dt);
   const g = eng.gear, dir = g === 'R' ? -1 : 1;
+  let smooth = false;   // 鍵盤正在自動慢放：車身不抖（使用者）
   if (input.clutchSlow && !app.fsdRunning) {
     // 鍵盤：按下約 0.2 秒踩到底；放開時自動幫忙做半離合——
     // 還沒接合前放得快，進入接合區後看轉速差慢慢放，引擎快被拖熄火就先停住不放，轉速接上了再整個放開
@@ -117,11 +122,14 @@ export function updateEngine(dt) {
     const assist = eng.on && !bus.obstructed && g !== 'N' && (moving ? !bus.hand : canStart);
     if (assist && eng.clutch <= CLUTCH_BITE + 0.02 && eng.clutch > CLUTCH_BITE - CLUTCH_RANGE) {
       const slip = Math.abs(eng.rpm - wheelRpm);
-      down = slip < 80 ? 2 : eng.rpm < 570 ? 0 : 0.3;
+      smooth = !uphill;   // 坡道起步要靠車身微抖知道可以放煞車，保留
+      // 平地放少一點，轉速留在怠速附近就不會抖；上坡要讓轉速再低一點，調速器才補得出撐住車子的扭力
+      const hold = uphill ? 570 : 580;
+      down = slip < 80 ? 2 : eng.rpm < hold ? 0 : 0.3;
       // 上坡放開煞車後：車子還沒被帶動的話再多放一點（放到引擎快撐不住為止），不然 2 檔會卡在原地不動
       if (uphill && !bus.hand && input.brake < 0.1 && slip >= 80 && eng.rpm >= 552) down = 0.2;
       // 轉速還在掉（例如踩著煞車或拉著手煞車）就把離合器踩回去一點，停在半離合不熄火
-      if (slip >= 80 && eng.rpm < 545 && input.clutch < eng.clutch) eng.clutch = Math.min(CLUTCH_BITE, eng.clutch + 1.2 * dt);
+      if (slip >= 80 && eng.rpm < hold - (uphill ? 25 : 8) && input.clutch < eng.clutch) eng.clutch = Math.min(CLUTCH_BITE, eng.clutch + 1.2 * dt);
     }
     eng.clutch += clamp(input.clutch - eng.clutch, -down * dt, 5 * dt);
   } else eng.clutch += clamp(input.clutch - eng.clutch, -12 * dt, 14 * dt);   // 觸控：完全跟著手指
@@ -131,8 +139,8 @@ export function updateEngine(dt) {
   // GEAR_ACC 是空車的數值；載了乘客車變重，同樣的扭力加速度變小（引擎煞車也一樣）
   const load = loadFactor();
   const STEPS = 4, h = dt / STEPS, ratio = grip ? rpmPerMs(g) : 0, acc = grip ? GEAR_ACC[g] * load : 0;
-  if (bus.v === 0) eng.buckDv = 0;
-  let v = bus.v - eng.buckDv, sum = 0, tq = 0;   // 頓挫是車身在傳動軸上前後晃，引擎看到的是扣掉晃動後的平均車速，熄不熄火跟以前一樣
+  if (bus.v === 0) eng.buckDv = eng.lead = 0;
+  let v = bus.v - eng.buckDv + eng.lead, sum = 0, tq = 0;   // 頓挫是車身在傳動軸上前後晃，引擎看到的是扣掉晃動後的平均車速，熄不熄火跟以前一樣
   const startSlip = Math.abs(eng.rpm - v * dir * ratio);
   for (let k = 0; k < STEPS; k++) {
     const rpm = eng.rpm;
@@ -160,7 +168,7 @@ export function updateEngine(dt) {
   eng.tq = tq;
   // 半離合時引擎被車子拖著、轉速掉到怠速以下：車身會抖（駕駛靠這個感覺知道離合器咬住了）
   const slipping = grip > 0 && Math.abs(eng.rpm - Math.abs(v) * ratio) > 60;
-  eng.lug += ((eng.on && slipping ? clamp((IDLE - 15 - eng.rpm) / 50, 0, 1) : 0) - eng.lug) * Math.min(1, dt * 10);
+  eng.lug += ((eng.on && slipping && !smooth ? clamp((IDLE - 15 - eng.rpm) / 50, 0, 1) : 0) - eng.lug) * Math.min(1, dt * 10);
   if (eng.crank > 0) {
     eng.crank -= dt;
     // 離合器放掉，啟動馬達就斷電。發動中容許踏板稍微鬆一點（手機上另一隻手去按發動鈕時，踩離合器的手指容易往下滑）
@@ -173,7 +181,13 @@ export function updateEngine(dt) {
     sfx.thump(0.35);
     toast('熄火了', 'bad');
   }
+  // 車身受到的力慢一點點跟上輪子的力；eng.lead 是輪子比車身快多少，引擎看的是輪子，熄火條件不受影響
+  const push = sum / STEPS;
+  eng.push += (push - eng.push) * (1 - Math.exp(-dt / WINDUP));
+  eng.lead += (push - eng.push) * dt;
+  eng.lead += (eng.push * WINDUP - eng.lead) * Math.min(1, dt * 1.5);
   const buck = dir * driveline(dt, grip, startSlip, ratio, v);
   eng.buckDv = (eng.buckDv + buck * dt) * Math.exp(-dt * 1.5);
-  return sum / STEPS + buck;
+  eng.wheelDa = push - eng.push - buck;   // 輪子端比車身多的加速度：平順度扣分看輪子端，跟加入傳動軸晃動以前一樣嚴
+  return eng.push + buck;
 }

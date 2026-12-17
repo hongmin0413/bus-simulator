@@ -41,6 +41,7 @@ addEventListener('orientationchange', () => { tilt.needCal = true; });
 
 // ───────── 鍵盤 ─────────
 const PEDAL = { KeyW: 'gas', ArrowUp: 'gas', KeyS: 'brake', ArrowDown: 'brake', ShiftLeft: 'clutch', ShiftRight: 'clutch' };
+const DRAG_FULL = [150, 110, 77];   // 拖曳幾 px 打到底，依轉向靈敏度低、中、高
 const HOLD = { KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right' };
 const drivingKeys = new Set(), touchPedals = new Set();
 const IGNITION_KEYS = new Set(['Enter', 'NumpadEnter']);
@@ -429,7 +430,7 @@ tap($('calBtn'), () => calibrate(false));
       }
       p.x = e.clientX; p.y = e.clientY;
       if (pts.size === 2) { const s = spread(); if (pinch > 0 && s > 0) zoom(pinch / s); pinch = s; }
-    } else if (manual() && e.pointerId === id) input.drag = clamp((e.clientX - sx) / 110, -1, 1);
+    } else if (manual() && e.pointerId === id) input.drag = clamp((e.clientX - sx) / DRAG_FULL[app.sens], -1, 1);
   });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) cv.addEventListener(ev, (e) => {
     pts.delete(e.pointerId);

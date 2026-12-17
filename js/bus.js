@@ -236,8 +236,8 @@ function bodyHit(x, z, h) {
   return pedHit ? { ped: pedHit } : null;
 }
 
-// 轉向靈敏度（低、中、高）：手機轉幾弧度打到底，約 32、23、16 度
-export const SENS = [0.55, 0.4, 0.28];
+// 轉向靈敏度（低、中、高）：手機轉幾弧度打到底，約 32、23、16 度；鍵盤每秒轉多少，打到底約 1.8、1.4、1.2 秒。拖曳的在 input.js
+export const SENS = [0.55, 0.4, 0.28], KEY_RATE = [0.55, 0.7, 0.85];
 const MAX_STEER = 0.85;
 let pedCool = 0, hitCooldown = 0, peakP = 0, prevBrk = 0;
 function crash(text) {
@@ -253,7 +253,7 @@ export function updateBus(dt) {
   hitCooldown -= dt;
 
   // 方向盤：手機傾斜 > 畫面拖曳 > 鍵盤
-  let target, rate = 1.6;
+  let target, rate = KEY_RATE[app.sens];   // 鍵盤。再快司機的手部動作會跟不上
   // FSD 開著時轉向完全交給 FSD（input.drag，還沒設的時候就是 0），手機的傾斜、畫面拖曳、鍵盤一律不管。
   // 以前手機一收到第一筆傾斜資料，轉向就只看手機的傾斜、忽略 FSD 的指令（使用者：手機版 FSD 有時失敗、點校正也沒用）；
   // 第一次修只擋「FSD 正在設 drag 的時候」，FSD 剛開始、還沒設 drag 的那幾秒仍會被傾斜帶著轉，所以改成整段 FSD 都不看傾斜
@@ -301,6 +301,7 @@ export function updateBus(dt) {
   if (v0 === 0 && Math.abs(drive) < 0.09) bus.v = 0;
   bus.v = clamp(bus.v, -6, 30);
   // 加減速造成的點頭感（離合器放太快時特別明顯）
+  bus.harsh += (clamp((bus.v - v0) / dt + (bus.v === 0 ? 0 : eng.wheelDa), -8, 8) - bus.harsh) * Math.min(1, dt * 9);
   bus.jolt += (clamp((bus.v - v0) / dt, -8, 8) - bus.jolt) * Math.min(1, dt * 9);
   // 車身與駕駛座使用同一份俯仰。輕踩時反應小，重煞仍能感受到點頭。
   const drivePitch = clamp(bus.jolt * (0.0035 + 0.00065 * Math.min(4, Math.abs(bus.jolt))), -0.031, 0.031);

@@ -163,7 +163,7 @@ function numberLabel(p,x,y,z,w,h,n,ink,font){
 }
 // 多台共用一台模型時的車牌與車身車號：所有位置併成一份網格，每台一列圖格，各台用實例屬性選自己那列，一次畫完。
 function fleetNumbers(spots,texts){
- const styles=[],W=512,H=128,pos=[],uv=[],nor=[],idx=[],v=new T.Vector3();
+ const styles=[],W=512,H=128,pos=[],uv=[],nor=[],flat=[],idx=[],v=new T.Vector3();
  for(const o of spots){
   const key=[o.plate,o.w,o.h,o.ink,o.font].join('|');
   let k=styles.findIndex(s=>s.key===key);
@@ -171,7 +171,7 @@ function fleetNumbers(spots,texts){
   const i=pos.length/3,normal=new T.Vector3(0,0,1).transformDirection(o.m);
   for(const [a,b] of [[0,1],[1,1],[0,0],[1,0]]){
    v.set((a-.5)*o.w,(b-.5)*o.h,0).applyMatrix4(o.m);
-   pos.push(v.x,v.y,v.z);nor.push(normal.x,normal.y,normal.z);uv.push(k+a,b);
+   pos.push(v.x,v.y,v.z);nor.push(normal.x,normal.y,normal.z);uv.push(k+a,b);flat.push(o.plate?1:0);
   }
   idx.push(i,i+2,i+1,i+2,i+3,i+1);
  }
@@ -188,10 +188,13 @@ function fleetNumbers(spots,texts){
  const geo=new T.BufferGeometry();
  geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));geo.setAttribute('normal',new T.Float32BufferAttribute(nor,3));
  geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.setIndex(idx);
+ geo.setAttribute('aFlat',new T.Float32BufferAttribute(flat,1));
  geo.setAttribute('aRow',new T.InstancedBufferAttribute(new Float32Array(texts.map((_,i)=>i/texts.length)),1));
  const mat=new T.MeshLambertMaterial({map,transparent:true,depthWrite:false});
  mat.onBeforeCompile=shader=>{
-  shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float aRow;').replace('#include <uv_vertex>','#include <uv_vertex>\nvMapUv.y -= aRow;');
+  shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float aRow;\nattribute float aFlat;\nvarying float vFlat;').replace('#include <uv_vertex>','#include <uv_vertex>\nvMapUv.y -= aRow;\nvFlat = aFlat;');
+  // 車牌跟其他車一樣是固定亮度，噴在車身上的車號才受光
+  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vFlat;').replace('#include <opaque_fragment>','outgoingLight = mix(outgoingLight, diffuseColor.rgb, vFlat);\n#include <opaque_fragment>');
  };
  mat.customProgramCacheKey=()=>'fleetNumbers';
  const mesh=new T.InstancedMesh(geo,mat,texts.length);mesh.renderOrder=5;mesh.name='fleet-numbers';
