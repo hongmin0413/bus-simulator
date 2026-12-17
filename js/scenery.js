@@ -107,6 +107,48 @@ function paving(tiles) {
   return map;
 }
 export const asphalt = paving(false);
+
+// 地面用預烘焙的基本材質。直接在原有地表計算兩道光斑，坡道與鏡面共用車頭座標。
+const beamPose = new THREE.Vector4(), beamMode = { value: 0 };
+export function setRoadBeams(bus, front) {
+  beamMode.value = bus.headlights;
+  if (!bus.headlights) return;
+  const x = Math.sin(bus.h), z = Math.cos(bus.h);
+  beamPose.set(bus.x + front*x, bus.z + front*z, x, z);
+}
+
+export function roadMaterial(material) {
+  material.onBeforeCompile = shader => {
+    shader.uniforms.beamPose = { value: beamPose };
+    shader.uniforms.beamMode = beamMode;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        uniform vec4 beamPose;
+        varying vec2 vBeam;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec2 delta = (modelMatrix * vec4(position,1.0)).xz - beamPose.xy;
+        vBeam = vec2(dot(delta,vec2(beamPose.w,-beamPose.z)), dot(delta,beamPose.zw));`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float beamMode;
+        varying vec2 vBeam;`)
+      .replace('#include <opaque_fragment>', `
+        float ahead = vBeam.y;
+        if (beamMode > 0.5 && ahead > 0.0 && ahead < 50.0) {
+          float lat = abs(vBeam.x);
+          float low = (1.0 - smoothstep(0.95 + ahead*0.12, 1.85 + ahead*0.35, lat))
+                    * smoothstep(0.2, 3.0, ahead) * (1.0 - smoothstep(7.0, 22.0, ahead));
+          outgoingLight += vec3(0.14,0.12,0.078) * low;
+          if (beamMode > 1.5) {
+            float high = (1.0 - smoothstep(0.85 + ahead*0.09, 1.85 + ahead*0.24, lat))
+                       * smoothstep(3.0, 11.0, ahead) * (1.0 - smoothstep(18.0, 50.0, ahead));
+            outgoingLight += vec3(0.15,0.165,0.185) * high;
+          }
+        }
+        #include <opaque_fragment>`);
+  };
+  return material;
+}
 export const sidewalk = paving(true);
 
 // ShapeGeometry 保留水平面旋轉前的 x、z 公尺座標。細碎反光只在近處可見，遠處由 mipmap 自然混色。

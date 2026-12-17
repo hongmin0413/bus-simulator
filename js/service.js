@@ -1,11 +1,11 @@
 // 到站服務：開關門、乘客上下車、載客服務分與下一站
-import { CAP, rand, DEPOT } from './config.js';
+import { rand, DEPOT } from './config.js';
 import { stops, updateFigs, beam, route } from './world.js';
 import { checkArrive, startDepart } from './rules.js';
 import { bus, bg, eng, game, zone, app, busCenter } from './state.js';
 import { toast, addPoints } from './ui.js';
 import { sfx } from './audio.js';
-import { setBusSign, setStopDisplay } from './bus.js';
+import { rig, setBusSign, setStopDisplay } from './bus.js';
 import { signalAllowance } from './roadnet.js';
 
 export function setNextStop(i) {
@@ -46,7 +46,7 @@ export function toggleDoors() {
       const alight = last ? game.onboard.length : game.onboard.filter((d) => d === game.next).length;
       game.service = {
         stop: game.next, alight, passengerPoints: 0, t: 0.7, done: false, last,
-        board: last ? 0 : Math.min(s.waiting, CAP - (game.onboard.length - alight)),
+        board: last ? 0 : Math.min(s.waiting, rig.pax.length - (game.onboard.length - alight)),
         perfect: Math.abs(zone.along) < 1.5 && Math.abs(zone.lat) < 0.8,
         onTime: game.timeLeft > 0,
       };

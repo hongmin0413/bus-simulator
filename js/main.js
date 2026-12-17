@@ -55,7 +55,7 @@ function loadLevel(n, background = false) {
   setSchoolVisible(app.school);
   buildRoute(L);
   Object.assign(game, { score: 0, serviced: new Set(), served: 0, onboard: [], service: null, timeMul: L.timeMul, lapDone: false, failPop: false, started: false, final: false, finalT: 0, stats: emptyStats(stops.length) });
-  Object.assign(bus, { doors: false, doorT: 0, jolt: 0, drivePitch: 0, roll: 0, brakeP: 0, wiper: false, wiperT: 0, steerFrac: 0, hand: true, signal: null, hazard: false, blink: false });
+  Object.assign(bus, { doors: false, doorT: 0, jolt: 0, drivePitch: 0, roll: 0, brakeP: 0, headlights: 0, wiper: false, wiperT: 0, steerFrac: 0, hand: true, signal: null, hazard: false, blink: false });
   Object.assign(eng, { clutch: 0, rpm: 0, on: false, thr: 0, crank: 0, lug: 0, tq: 0, stalls: 0 });   // 開場引擎是熄火的，要踩離合器按「發動」
   resetDrivingInput();
   // 起點：路線第一個路口往東 24 公尺、貼著路緣

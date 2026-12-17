@@ -9,7 +9,7 @@
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
 import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, drawLed, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
-import { asphalt, groundUV, vehicleShade } from './scenery.js';
+import { asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { MARK_LAYER, markOffset } from './markings.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
@@ -911,7 +911,7 @@ function buildSchoolScene() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
     geo.computeVertexNormals();
-    group.add(new THREE.Mesh(groundUV(geo), basic(0x43474e, { side: THREE.DoubleSide, map: asphalt })));
+    group.add(new THREE.Mesh(groundUV(geo), roadMaterial(basic(0x43474e, { side: THREE.DoubleSide, map: asphalt }))));
     const gs = new THREE.BufferGeometry();
     gs.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PS), 3));
     gs.computeVertexNormals();
@@ -997,7 +997,8 @@ function buildSchoolScene() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(list), 3));
     if (map) groundUV(geo);
-    group.add(new THREE.Mesh(geo, basic(color, { map, side: THREE.DoubleSide, ...(layer == null ? {} : markOffset(layer)) })));
+    const mat = basic(color, { map, side: THREE.DoubleSide, ...(layer == null ? {} : markOffset(layer)) });
+    group.add(new THREE.Mesh(geo, map === asphalt ? roadMaterial(mat) : mat));
   };
   // 柏油路面：車道（跟邊線同一份座標）、曲線進退、曲巷、路口圓角、停車格、車庫、兩車道間的槽化線區
   {
@@ -1095,9 +1096,22 @@ function buildSchoolScene() {
   B.push([3.6, 0.3, 30, XB2 + 5.6, 4.6, RAMP.up0 + 15, 0x9aa3ad]);   // 車棚：夾在坡道旁黃黑塊（外緣 XB2+3.55）與大客車（西緣 XA1−5.95）中間   // 坡道旁的車棚（位置跟著坡道車道 XB2 走；車道間距改過之後不能再壓到車道）                                                            // 坡道旁的車棚
   for (const px of [XB2 + 4.2, XB2 + 7.0]) for (const pz of [RAMP.up0 + 1, RAMP.up0 + 29]) B.push([0.3, 4.5, 0.3, px, 2.25, pz, POST]);   /* 車棚頂 z 從坡道起點起算 30 公尺，後面的柱子要在頂下面（原本在 dn1 - 1 = 起點 + 31，跑到外面去；使用者） */
   // 開的那台（南上）的左邊（中間空地、東邊車道西側）停一排三台大客車（使用者：停在開的那台的左側；照片能停兩輛以上）；停著的別台大客車：跟玩家開的那台教練車用同一個模型（長一模一樣、有透明車窗、座位、方向盤、踏板、後照鏡、門），只有顏色不同、沒有司機（使用者）
-  for (const [px, pz, c] of [[XA1 - 3.9, Z0 + 10, SCHOOL_BUS.paint], [XA1 - 3.9, Z0 + 22.5, 0xe9e9e4], [XA1 - 3.9, Z0 + 35, 0x2a62c9]]   /* 2026-12-09 使用者：別台教練車只留三台（起點旁那排），黃（跟開的那台一樣、綠車頂）、白、藍；白、藍的車頂先維持車身色 */   /* 2026-12-01 使用者：旁邊的車黏在一起、裡面的車再往裡面。教練車加長到 10.2 後：路邊那排前後間距 12.5、離白線約 1 公尺；裡面那排 XB2 + 11.3 → + 10，兩排之間空 2 公尺多 */) {
-    if (!COACH_PROTO.has(c)) { const r0 = buildBus({ ...SCHOOL_BUS, paint: c, band: c, roof: c === SCHOOL_BUS.paint ? SCHOOL_BUS.roof : c }, { parent: new THREE.Group(), driver: false, noCabin: true }); r0.mesh.parent.remove(r0.mesh); r0.cabin.parent.remove(r0.cabin); mergeStatic(r0.mesh); COACH_PROTO.set(c, r0.mesh); }   /* 停著的車不會動：一台八十幾個網格併成十個以內 */
-    const r = { mesh: COACH_PROTO.get(c).clone(true) }; group.add(r.mesh);
+  // 起點旁三台車身中心相隔 12.5 公尺，車頂與裙邊同色。
+  for (const [offset, paint, trim, ink] of [
+    [10, SCHOOL_BUS.paint],
+    [22.5, 0xe9e9e4, 0xb03950, '#74182f'],
+    [35, 0x2a62c9, 0xb9c5d2, '#ffffff'],
+  ]) {
+    const px = XA1 - 3.9, pz = Z0 + offset;
+    if (!COACH_PROTO.has(paint)) {
+      const spec = trim ? { ...SCHOOL_BUS, paint, band: paint, roof: trim, skirt: trim, ink } : SCHOOL_BUS;
+      const r0 = buildBus(spec, { parent: new THREE.Group(), driver: false, noCabin: true });
+      r0.mesh.parent.remove(r0.mesh);
+      r0.cabin.parent.remove(r0.cabin);
+      mergeStatic(r0.mesh);
+      COACH_PROTO.set(paint, r0.mesh);
+    }
+    const r = { mesh: COACH_PROTO.get(paint).clone(true) }; group.add(r.mesh);
     r.mesh.position.set(px, 0, pz + (SCHOOL_BUS.zr + SCHOOL_BUS.zf) / 2); r.mesh.rotation.y = PI;   // 車頭朝 -z；模型原點在後軸，pz 是車身中心
     coachRigs.push(r); COACHES.push({ x: OX + px, z: OZ + pz, h: PI });   // 碰撞用（世界座標的車身中心；bus.js 換成格子座標）
   }

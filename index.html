@@ -97,16 +97,17 @@
     <div class="mirror" id="mirR"></div>
   </div>
 
-  <!-- 中下：上排是喇叭、雙黃燈、雨刷、車門（都是儀表台上的開關）；下排是手煞車、儀表（時速表、方向燈指示與檔位與警示燈、轉速表）、發動鈕 -->
+  <!-- 中下：上排是大燈、喇叭、雙黃燈、雨刷、車門（都是儀表台上的開關）；下排是手煞車、儀表（時速表、方向燈指示與檔位與警示燈、轉速表）、發動鈕 -->
   <div id="center">
     <!-- 轉頭鈕：一個在手煞車上面、一個在發動鈕上面，點一下自動轉頭看左、右再轉回 -->
     <button id="lookL" class="look" aria-label="向左看" title="向左看"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="8" r="4"/><path d="M5 21v-3a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v3"/><path d="M5 5H1m0 0 3-3M1 5l3 3"/></svg></button>
     <button id="lookR" class="look" aria-label="向右看" title="向右看"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="8" r="4"/><path d="M5 21v-3a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v3"/><path d="M19 5h4m0 0-3-3m3 3-3 3"/></svg></button>
     <div id="lamps">
-      <!-- 轉彎提示（含直行、圓環）：雙黃燈上方，左方向燈與向左看之間（使用者：放上方會擋到紅綠燈） -->
+      <!-- 轉彎提示（含直行、圓環）：左緣對齊大燈，右緣對齊車門（使用者：放上方會擋到紅綠燈） -->
       <div class="panel" id="turn" hidden></div>
-      <!-- 方向燈：喇叭左邊，上面是左、下面是右 -->
+      <!-- 方向燈：手煞車上方，上面是左、下面是右 -->
       <div id="signals"><button id="sigL" data-sig="L" aria-label="左方向燈" title="左方向燈">◀</button><button id="sigR" data-sig="R" aria-label="右方向燈" title="右方向燈">▶</button></div>
+      <button id="headBtn" title="大燈（L）近光、遠光、關閉">大燈</button>
       <button id="horn">喇叭</button>
       <button id="hazard" title="雙黃燈（警示燈）" aria-label="雙黃燈">▲</button>
       <button id="wiperBtn">雨刷</button>
@@ -193,7 +194,7 @@
       <li><b>駕訓班</b>：依序過 11 個項目，100 分起算、70 分及格。壓黃色壓管、壓白線、熄火、沒打方向燈會扣分。</li>
       <li><b>其他</b>：點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="切換視角"><use href="#icon-camera"/></svg> 切換駕駛座與車外。車外可拖曳轉動、用兩指捏合縮放。倒車時自動顯示車後畫面。手煞車、發動鈕上面的轉頭鈕點一下，會自動轉頭看左邊、右邊再轉回來（鍵盤 Z、C），車子照常開。左上「II」暫停，點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="切換全螢幕"><use href="#icon-fullscreen"/></svg> 切換全螢幕。駕訓班有「FSD」鈕：從目前的項目開始自動駕駛，再按一次關掉、換你開。</li>
     </ul>
-    <p class="kb">鍵盤：W 油門・S 煞車・Shift 離合器・A D 方向・按住 Shift 再按住 Enter 發動・1–6 / R / N 檔位・空白鍵 手煞車・Q E 方向燈・H 雙黃燈・G 喇叭・F 車門・X 雨刷・Z 向左看・C 向右看・V 切換視角・M 靜音・P 暫停</p>
+    <p class="kb">鍵盤：W 油門・S 煞車・Shift 離合器・A D 方向・按住 Shift 再按住 Enter 發動・1–6 / R / N 檔位・空白鍵 手煞車・Q E 方向燈・H 雙黃燈・L 大燈（近光、遠光、關閉）・G 喇叭・F 車門・X 雨刷・Z 向左看・C 向右看・V 切換視角・M 靜音・P 暫停</p>
   </div>
 </div>
 <div id="menu" hidden>

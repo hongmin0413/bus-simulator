@@ -351,6 +351,9 @@ export function updateHud() {
   cls('wPark', 'on', bus.hand);
   cls('wDoor', 'on', bus.doors);
   cls('doorBtn', 'on', bus.doors);
+  text('headBtn', bus.headlights === 2 ? '遠光' : bus.headlights === 1 ? '近光' : '大燈');
+  cls('headBtn', 'low', bus.headlights === 1);
+  cls('headBtn', 'high', bus.headlights === 2);
   cls('wiperBtn', 'on', bus.wiper);
   cls('wStop', 'on', game.bell);
 

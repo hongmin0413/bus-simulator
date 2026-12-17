@@ -13,6 +13,7 @@ import { peds } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, gap, postGap } from './collide.js';
 import { updateRules, updateComfort, checkDoors } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES } from './school.js';
+import { setRoadBeams } from './scenery.js';
 import { buildBus, CITY, SCHOOL_BUS, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
 export const rigs = { city: buildBus(CITY), school: buildBus(SCHOOL_BUS) };
 rigs.school.mesh.visible = false;
@@ -426,17 +427,28 @@ function updateModel(dt, braking) {
   }
   const c = rig.controls;
   rig.setControlsActive?.(
+    Math.abs(c.headlights.position.z - 0.044) > 1e-4 ||
     Math.abs(c.hazard.position.z - 0.037) > 1e-4 ||
     Math.abs(c.door.rotation.x + 0.19) > 1e-3 ||
     Math.abs(c.ign.rotation.z) > 1e-3
   );
-  brakeMat.color.setHex(braking ? 0xff2020 : 0x661111);
+  brakeMat.color.setHex(braking ? 0xff2020 : bus.headlights ? 0xb81a1e : 0x551012);
   reverseMat.color.setHex(eng.gear === 'R' && eng.on ? 0xffffff : 0x8a8f96);
   updateSignals(dt);
   for (const side of ['L', 'R']) sigMat[side].color.setHex(lampOn(side) ? 0xff6800 : 0x592100);
   syncBusMesh();
 }
 export function syncBusMesh() {
+  if (rig.lightMode !== bus.headlights) {
+    rig.lightMode = bus.headlights;
+    rig.headBeam.color.setHex(bus.headlights === 2 ? 0xffffff : bus.headlights ? 0xfff0c4 : 0x85939d);
+    rig.dashHeadMat.color.setHex(bus.headlights ? 0x5dd787 : 0x687077);
+  }
+  if (rig.doorLamp !== bus.doors) {
+    rig.doorLamp = bus.doors;
+    rig.dashDoorMat.color.setHex(bus.doors ? 0x5dd787 : 0x687077);
+  }
+  setRoadBeams(bus, rig.zf);
   const { mesh: busMesh, ext, cabin, doorRoot, axles } = rig;
   // 坡道：前後軸所在的地面高度決定車身的高度與仰角
   if (app.school) {

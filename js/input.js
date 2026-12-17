@@ -141,6 +141,7 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyN') shift('N');
   else if (e.code === 'KeyF') { reach('R', 'door'); toggleDoors(); }
   else if (e.code === 'KeyV') cycleCam();
+  else if (e.code === 'KeyL') cycleHeadlights();
   else if (e.code === 'KeyX') { reach('R', 'wiper'); toggleWiper(); }
   else if (e.code === 'KeyM') { app.muted = !app.muted; toast(app.muted ? '靜音' : '開聲音'); }
 });
@@ -323,6 +324,11 @@ bindPedal('clutch', 'clutch', 0);
   draw();
 }
 // 雨刷開關
+function cycleHeadlights() {
+  if (!app.running || app.paused) return;
+  reach('R', 'headlights');
+  bus.headlights = (bus.headlights + 1) % 3;
+}
 function toggleWiper() { if (app.running) bus.wiper = !bus.wiper; }
 
 // 方向燈（左手）、雙黃燈（儀表上方）、手煞車與發動鈕（儀表兩側）
@@ -364,6 +370,7 @@ document.querySelectorAll('#signals [data-sig]').forEach((b) => tap(b, () => set
 tap($('hazard'), toggleHazard, 'R', 'hazard');
 tap($('hand'), () => { if (manual()) toggleHand(); }, 'L', 'hand');
 tap($('doorBtn'), () => { if (manual()) toggleDoors(); }, 'R', 'door');
+tap($('headBtn'), cycleHeadlights);
 tap($('wiperBtn'), toggleWiper, 'R', 'wiper');
 tap($('camBtn'), cycleCam);
 // 轉頭（看人行道的行人）：點一下就自動轉到一定角度、停一下再轉回來（不用按住）；再點一次同一邊就提早轉回來。鍵盤 Z 看左、V 看右。車子照常開

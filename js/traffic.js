@@ -7,7 +7,7 @@ import { app, bg, bus } from './state.js';
 import { peds } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
 import { issuePlate, plateShader } from './vehicle-plates.js';
-import { vehicleModel, wheelRadius, coloredBody, scooterLamps } from './vehicle-model.js';
+import { vehicleModel, wheelRadius, coloredBody, scooterLamps, FRONT_RIGHT, REAR_LEFT, REAR_RIGHT } from './vehicle-model.js';
 import { vehicleShadeInst } from './scenery.js';
 
 export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長），公車碰撞判定會用到；parked = true 是違停車
@@ -61,12 +61,13 @@ const carInst = carMat.clone();
 carInst.onBeforeCompile = shader => {
   multiTintMat.onBeforeCompile(shader);
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute vec2 aAxle;\nattribute vec2 aRoll;')
+    .replace('#include <common>', '#include <common>\nattribute vec2 aAxle;\nattribute vec3 aRoll;')
     .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
       mat2 spin = mat2(aRoll.x, aRoll.y, -aRoll.y, aRoll.x);
       if (aAxle.x > 0.0) objectNormal.yz = spin * objectNormal.yz;`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>
-      if (aAxle.x > 0.0) transformed.yz = aAxle + spin * (transformed.yz - aAxle);`);
+      if (aAxle.x > 0.0) transformed.yz = aAxle + spin * (transformed.yz - aAxle);
+      else if (aAxle.x < 0.0 && mod(floor(aRoll.z / -aAxle.x), 2.0) == 0.0) transformed = vec3(0.0);`);
 };
 carInst.customProgramCacheKey = () => 'vehicleTintRoll';
 const nearCarInst = carInst.clone();
@@ -84,7 +85,7 @@ function lampSpecs(kind) {
   const back = bike ? scooterLamps.back
     : truck ? pair(0.13, 0.135, 0.852, 0.55, rear) : pair(0.126, 0.036, 0.647, 0.749, rear);
   const front = bike ? scooterLamps.front
-    : truck ? pair(0.119, 0.083, 0.74, 0.755, 2.579) : pair(0.105, 0.035, 0.685, 0.659, hl + 0.042);
+    : truck ? pair(0.119, 0.083, 0.74, 0.755, 2.579) : pair(0.105, 0.035, 0.697, 0.665, hl + 0.042);
   const brake = bike ? scooterLamps.brake
     : truck ? pair(0.22, 0.135, 0.66, 0.55, rear) : pair(0.364, 0.046, 0.546, 0.84, rear);
   if (!bike && !truck) brake.push([0.36, 0.035, 0.026, 0, 1.071, -1.274]);
@@ -129,7 +130,8 @@ function makeTrafficPass() {
       g.setAttribute('aC0', new THREE.InterleavedBufferAttribute(cBuf, 3, 0));
       g.setAttribute('aC1', new THREE.InterleavedBufferAttribute(cBuf, 3, 3));
       g.setAttribute('aC2', new THREE.InterleavedBufferAttribute(cBuf, 3, 6));
-      const roll = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CARS * 2), 2).setUsage(THREE.DynamicDrawUsage);
+      // xy 為輪胎旋轉，z 為乘客座位遮罩。空座的人物三角形在頂點著色器收成一點。
+      const roll = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CARS * 3), 3).setUsage(THREE.DynamicDrawUsage);
       g.setAttribute('aRoll', roll);
       const codes = base.attributes.aGlyph
         ? new THREE.InstancedBufferAttribute(new Uint16Array(MAX_CARS * 4), 4).setUsage(THREE.DynamicDrawUsage) : null;
@@ -195,7 +197,7 @@ function flushBody(slot, count) {
   }
   if (slot.rolled) {
     slot.roll.clearUpdateRanges();
-    slot.roll.addUpdateRange(0, count * 2);
+    slot.roll.addUpdateRange(0, count * 3);
     slot.roll.needsUpdate = true;
   }
   flushPool(slot.mesh, count, slot.recolor && slot.cBuf, false, slot.moved);
@@ -269,9 +271,10 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
       ca[o4] = pc[0]; ca[o4 + 1] = pc[1]; ca[o4 + 2] = pc[2]; ca[o4 + 3] = pc[3];
       slot.replate = true;
     }
-    const rc = Math.fround(c.rollCos ?? 1), rs = Math.fround(c.rollSin ?? 0), ra = slot.roll.array, r2 = idx * 2;
-    if (ra[r2] !== rc || ra[r2 + 1] !== rs) {
-      ra[r2] = rc; ra[r2 + 1] = rs;
+    const rc = Math.fround(c.rollCos ?? 1), rs = Math.fround(c.rollSin ?? 0), ra = slot.roll.array;
+    const r3 = idx * 3, seats = c.seats ?? 0;
+    if (ra[r3] !== rc || ra[r3 + 1] !== rs || ra[r3 + 2] !== seats) {
+      ra[r3] = rc; ra[r3 + 1] = rs; ra[r3 + 2] = seats;
       slot.rolled = true;
     }
     if (writeShadeMat(shArr, nShade++, wx, wz, cs, sn, c.w * 1.45, c.len * 1.22)) shadeMoved = true;
@@ -384,6 +387,19 @@ function mirrorColors(paint,base){
   }
   return mirrorPalette.get(paint);
 }
+// 每個座位獨立抽一次，沿用車牌的獨立亂數來源，不改變車流重播順序。
+const seatDraw = new Uint8Array(3);
+function pickSeats(kind) {
+  if (kind === 'scooter') return 0;
+  crypto.getRandomValues(seatDraw);
+  let seats = seatDraw[0] < 85 ? FRONT_RIGHT : 0;
+  if (kind !== 'truck') {
+    if (seatDraw[1] < 85) seats |= REAR_LEFT;
+    if (seatDraw[2] < 85) seats |= REAR_RIGHT;
+  }
+  return seats;
+}
+
 function makeInstProxy(kind) {
   // 保持與舊 buildMesh 完全相同的 Math.random() 消耗順序，使基準測試場景雜湊一致
   const paint = kind === 'scooter' ? pick(SCOOTER_COLORS) : kind === 'taxi' ? 0xf7c600 : kind === 'truck' ? 0x1e5aa8 : pick(CAR_COLORS);
@@ -406,7 +422,7 @@ function makeInstProxy(kind) {
   o.userData.L = { visible: false };
   o.userData.R = { visible: false };
   const mirrorTints=kind==='car'||kind==='taxi' ? mirrorColors(paint,tint) : null;
-  return { mesh: o, tint, mirrorTints, plate: issuePlate(kind), instanced: true };
+  return { mesh: o, tint, mirrorTints, plate: issuePlate(kind), seats: pickSeats(kind), instanced: true };
 }
 
 const tmp = {}, tmpP = { x: 0, z: 0, tx: 0, tz: 0 }, tmpP2 = { x: 0, z: 0, tx: 0, tz: 0 };

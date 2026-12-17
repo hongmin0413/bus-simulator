@@ -1,7 +1,6 @@
 // 常數與小工具：道路規格、彎曲座標轉換、總站、動力系統數值
 export const WORLD = 600;      // 城市平面 600 × 600 公尺（路網在 js/roadnet.js）
-// CAP 對應市區公車的 24 個座位（後區 16、側向 8）和走道 21 個站位。
-export const WHEELBASE = 6, CAP = 45, LIMIT_KMH = 50;
+export const WHEELBASE = 6, LIMIT_KMH = 50;
 // 公車：長 12 公尺、軸距 6、前懸 2.7、後懸 3.3。BODY_MID 是車身中心在後軸前方多遠；
 // BODY_Z 是車身模型（照 z = -3 ~ 9 寫的）要往後移多少，後懸才會是 3.3
 export const BODY_MID = 2.7, BODY_Z = -0.3;

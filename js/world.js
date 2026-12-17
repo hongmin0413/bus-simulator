@@ -5,7 +5,7 @@ import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, EXT_LANE, blockAt, 
 import { app } from './state.js';
 import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from './markings.js';
 import { LEVELS } from './levels.js';
-import { paint, skyDome, asphalt, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy } from './scenery.js';
+import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy } from './scenery.js';
 import { cityFacades } from './facades.js';
 
 export { THREE };
@@ -257,9 +257,9 @@ export const passengerHead = (x,y,z,skin,hair=0x2a2018) => [
 ];
 export const person = (x, y0, z, shirt, skin = 0xe0b48f) => [[0.419, 0.6, 0.26, x, y0 + 0.4, z, shirt, 0.099], ...passengerHead(x,y0+0.86,z,skin),
   ...[-1,1].flatMap(s => [
-    [0.098,0.343,0.108,x+s*0.227,y0+0.435,z,shirt,0.048],
-    [0.095,0.094,0.253,x+s*0.207,y0+0.288,z+0.091,shirt,0.045],
-    [0.097,0.093,0.114,x+s*0.182,y0+0.274,z+0.238,skin,0.044],
+    [0.098,0.343,0.108,x+s*0.173,y0+0.435,z+0.111,shirt,0.048],
+    [0.095,0.094,0.253,x+s*0.173,y0+0.288,z+0.163,shirt,0.045],
+    [0.097,0.093,0.114,x+s*0.166,y0+0.274,z+0.295,skin,0.044],
     [0.147,0.092,0.227,x+s*0.1,y0-0.246,z+0.457,0x20252b,0.039],
   ]),
   [0.15, 0.13, 0.42, x - 0.1, y0 + 0.14, z + 0.22, 0x2b3a55, 0.05], [0.15, 0.13, 0.42, x + 0.1, y0 + 0.14, z + 0.22, 0x2b3a55, 0.05], [0.14, 0.4, 0.14, x - 0.1, y0 - 0.06, z + 0.42, 0x2b3a55, 0.04], [0.14, 0.4, 0.14, x + 0.1, y0 - 0.06, z + 0.42, 0x2b3a55, 0.04]];
@@ -1000,6 +1000,7 @@ const groundSurfaces = [];
   for (const g of parks) bgParts.push([g, new THREE.Color(0x80af62)]);
   const ground = (parts, map, size) => {
     const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true });
+    if (map === asphalt) roadMaterial(material);
     const geo = bakeDaylight(mergeColored(parts), hemi, sun);
     const m = new THREE.Mesh(indexGeometry(groundUV(geo, size, true)), material);
     m.renderOrder = 2;   // 先畫建物，省去被遮住的地表取樣

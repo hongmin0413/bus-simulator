@@ -157,6 +157,9 @@ class Surface {
       const centers = new THREE.BufferAttribute(new Float32Array(this.slots.length * 2), 2);
       for (const { start, end, radius, z } of this.axles)
         for (let i = start; i < end; i++) centers.setXY(i, radius, z);
+      // 輪軸半徑為正，乘客用負值標記座位，靜態車身維持零。
+      for (const { start, end, bit } of this.seats ?? [])
+        for (let i = start; i < end; i++) centers.setX(i, -bit);
       g.setAttribute('aAxle', centers);
     }
     if (this.plates) {
@@ -259,12 +262,61 @@ function scooterHelmet(m,center) {
   }
 }
 
-function person(m, bike, truck) {
-  const x = bike ? 0 : 0.431, y = bike ? 0.824 : truck ? 1.02 : 0.589, z = bike ? -0.117 : truck ? 1.426 : -0.103;
-  const shirt = bike ? jacket : 0x37526c;
+// 三點式織帶沿胸前折向肩後，腰帶繞過兩側。兩種軀幹的前緣深度不同。
+function seatBelt(m, p, bus = false) {
+  const belt = 0x101218;
+  const shoulder = bus
+    ? [[-0.17,0.08,0.127],[-0.11,0.16,0.14],[0.12,0.49,0.14],[0.163,0.588,0.093],[0.18,0.592,-0.06],[0.19,0.55,-0.25]]
+    : [[-0.16,0.08,0.168],[-0.09,0.17,0.21],[0.10,0.434,0.249],[0.16,0.49,0.2],[0.205,0.46,-0.19]];
+  m.grid(shoulder.map(([x,y,z]) => [p(x-0.02,y+0.013,z),p(x+0.02,y-0.013,z)]),belt);
+  const waist = bus
+    ? [[-0.22,-0.24],[-0.218,0.01],[-0.143,0.141],[0.143,0.141],[0.218,0.01],[0.22,-0.24]]
+    : [[-0.17,-0.09],[-0.113,0.201],[0.113,0.201],[0.17,-0.09]];
+  m.grid(waist.map(([x,z]) => [p(x,0.102,z),p(x,0.058,z)]),belt);
+  const z = bus ? 0.149 : 0.195;
+  m.panel([p(-0.184,0.058,z-0.044),p(-0.125,0.058,z),p(-0.125,0.114,z),p(-0.184,0.114,z-0.044)],0x59616b);
+}
+
+export function busSeatBelt() {
+  const m = new Surface(true);
+  seatBelt(m, (x,y,z) => [x,y-0.3,z], true);
+  return m.finish();
+}
+
+// 座位位元與車流實例共用，乘客與安全帶一起加入車身網格。
+export const FRONT_RIGHT = 1, REAR_LEFT = 2, REAR_RIGHT = 4;
+function person(m, bike, truck, seat = 0) {
+  const passenger = seat !== 0, rear = seat === REAR_LEFT || seat === REAR_RIGHT;
+  const right = seat === FRONT_RIGHT || seat === REAR_RIGHT;
+  const x = bike ? 0 : right ? -0.431 : 0.431;
+  const y = bike ? 0.824 : truck ? 1.02 : rear ? 0.524 : 0.589;
+  const z = bike ? -0.117 : truck ? 1.426 : rear ? -0.921 : -0.103;
+  const shirt = bike ? jacket : seat === REAR_LEFT ? 0x578573 : seat === REAR_RIGHT ? 0x92638a : passenger ? 0xb96848 : 0x37526c;
   const along = (a,b,t) => a.map((v,i)=>v+(b[i]-v)*t);
   const p = (a,b,c) => [x+a,y+b,z+c];
   const bend = (a,b,c) => along(along(a,b,0.9),along(b,c,0.1),0.5);
+  if (!bike) {
+    seatBelt(m, right ? (a,b,c) => p(-a,b,c) : p);
+    const n = rear ? 8 : 10, rings = rear && m.hi ? 4 : 0;
+    m.oval(...p(0,0.657,0.115),0.116,0.13,0.118,skin,n,rings);
+    m.oval(...p(0,0.721,0.091),0.126,0.082,0.128,0x211c1b,n,rings);
+  }
+  if (rear || (passenger && !m.hi)) {
+    // 後排和遠景共用簡化軀幹，底面藏在椅墊內，後排近景補臉和前臂。
+    const ring = (h,w,d) => circle(6, a => p(w*Math.sin(a),h,0.08+d*Math.cos(a)));
+    m.grid([ring(0,0.18,0.1),ring(0.42,0.24,0.15),ring(0.55,0.09,0.08)],shirt,true);
+    if (m.hi) {
+      m.oval(...p(0,0.65,0.215),0.023,0.029,0.019,skin,4,3);
+      for (const s of sides) {
+        m.tube(p(s*0.095,0.051,0.04),p(s*0.095,0.05,0.37),0.078,0x283248,0.069,4);
+        m.oval(...p(s*0.05,0.677,0.224),0.019,0.017,0.013,black,4,3);
+        m.tube(p(s*0.205,0.14,0.2),p(s*0.09,0.13,0.354),0.05,skin,0.042,4);
+      }
+    }
+    for (const s of sides) m.grid([0.12,0.41].map(h => circle(4, a =>
+      p(s*0.205+0.06*Math.sin(a),h,0.25-0.37*h+0.07*Math.cos(a)))),shirt,true);
+    return;
+  }
   m.hull([[y,0.15,z-0.081,z+0.176,0.076,x],[y+0.22,0.173,z-0.064,z+0.2,0.082,x],
     [y+0.443,0.21,z-0.041,z+0.236,0.106,x],[y+0.51,0.096,z+0.015,z+0.17,0.064,x]], shirt,[0.48,0.86,1,0.72]);
   m.tube(p(0,0.474,0.096),p(0,0.585,0.129),0.063,skin);
@@ -272,14 +324,12 @@ function person(m, bike, truck) {
     scooterHelmet(m,p(0,0.702,0.122));
     m.line([p(-0.128,0.745,0.292),p(0,0.765,0.331),p(0.128,0.745,0.292)],0.008,0x667e91);
   } else {
-    m.oval(...p(0,0.657,0.115),0.116,0.13,0.118,skin);
-    m.oval(...p(0,0.721,0.091),0.126,0.082,0.128,0x211c1b);
     m.oval(...p(0,0.65,0.215),0.023,0.029,0.019,skin);
-    m.tube(p(0.207,0.486,0.137),p(-0.14,0.055,0.203),0.022,black);
   }
   for (const s of sides) {
-    const shoulder = p(s*0.181,0.407,0.087), elbow = p(s*0.245,0.226,bike ? 0.31 : 0.243);
-    const hand = p(s*(bike ? 0.284 : 0.154),bike ? 0.351 : 0.399,bike ? 0.586 : 0.452);
+    const shoulder = p(s*0.181,0.407,0.087), elbow = p(s*0.245,0.226,bike ? 0.31 : passenger ? 0.135 : 0.243);
+    if (passenger) m.tube(p(s*0.097,0.083,0.06),p(s*0.097,0.085,0.411),0.086,0x283248,0.073);
+    const hand = passenger ? p(s*0.095,0.194,0.34) : p(s*(bike ? 0.284 : 0.154),bike ? 0.351 : 0.399,bike ? 0.586 : 0.452);
     if (bike) {
       // 從肩到袖口一體成形，避免圓球關節穿過衣袖。
       m.line([along(shoulder,elbow,-0.19),along(shoulder,elbow,-0.08),along(shoulder,elbow,0.13),
@@ -312,6 +362,7 @@ function cabin(m, truck) {
   const dash = z+0.646, lip = truck ? 0.18 : 0.4;
   m.box(0,y-0.16,truck ? z+0.261 : 0,1.746,0.1,truck ? 1.36 : 1.972,black);
   if (!truck) {
+    m.box(0,0.473,-0.816,1.334,0.102,0.452,trim);
     m.box(0,0.77,-1.111,1.334,0.456,0.169,trim);
     m.box(0,0.95,-1.32,1.57,0.067,0.41,black);
   }
@@ -395,6 +446,12 @@ function cabin(m, truck) {
   m.oval(0.431,y+0.375,z+0.387,0.025,0.014,0.005,chrome);
   m.tube([0.431,y+0.33,z+0.426],[0.431,y+0.216,z+0.375],0.021,chrome);
   person(m,false,truck);
+  m.seats = [];
+  for (const bit of truck ? [FRONT_RIGHT] : [FRONT_RIGHT, REAR_LEFT, REAR_RIGHT]) {
+    const start = m.slots.length;
+    person(m,false,truck,bit);
+    m.seats.push({ start, end: m.slots.length, bit });
+  }
 }
 
 // 用輪拱採樣點切出裙線，前後端逐漸內收。車頂和側窗共用上緣，避免 A 柱漏光。
@@ -521,8 +578,8 @@ function sedanTrim(m, hl) {
     nose(flip([[0.308,0.619],[0.599,0.575],[0.815,0.612],[0.824,0.637],[0.58,0.604]]),0xf2feff,0.039);
     nose(flip([[0.596,0.368],[0.71,0.272],[0.841,0.361],[0.823,0.542],[0.716,0.51]]),black,0.006);
     nose(flip([[0.709,0.325],[0.795,0.352],[0.814,0.511],[0.785,0.478]]),chrome,0.025);
-    m.tube([s*0.58,0.655,hl+0.022],[s*0.58,0.655,hl+0.044],0.044,trim,0.041,12);
-    m.tube([s*0.58,0.655,hl+0.044],[s*0.58,0.655,hl+0.048],0.031,0xe9fbff);
+    m.tube([s*0.563,0.655,hl+0.022],[s*0.563,0.655,hl+0.044],0.044,trim,0.041,12);
+    m.tube([s*0.563,0.655,hl+0.044],[s*0.563,0.655,hl+0.048],0.031,0xe9fbff);
     tail(flip([[0.211,0.866],[0.791,0.896],[0.863,0.831],[0.785,0.703],[0.486,0.699]]),0x5d101a,0.006);
     tail(flip([[0.266,0.849],[0.799,0.874],[0.851,0.828],[0.797,0.803],[0.419,0.799]]),0xd01c29,0.023);
     tail(flip([[0.831,0.815],[0.771,0.718],[0.719,0.719],[0.757,0.835]]),0xe52831,0.027);
@@ -585,7 +642,7 @@ function truckBody(m, glass) {
       m.tube([s*0.699,0.921,2.564],[s*0.699,0.921,2.581],0.071,0x899fae,0.064,12);
       m.tube([s*0.699,0.921,2.578],[s*0.699,0.921,2.584],0.046,0xf8ffff,0.041,10);
     }
-    m.box(s*0.698,0.755,2.549,0.24,0.084,0.038,0x92a7b2);
+    m.box(s*0.698,0.755,2.549,0.24,0.084,0.038,0x394452);
     m.box(s*0.712,0.47,2.58,0.171,0.066,0.029,0xdee6d5);
     m.box(s*0.976,0.994,-0.807,0.048,0.45,3.541,paint);
     for (const y of [0.807,1.009,1.21]) {
@@ -649,6 +706,8 @@ function scooterHeadlight(m,s) {
     const reflector = ring(0.72,0.006);
     m.grid([glass,reflector],0x74899c,true);
     m.panel(reflector,0xdceaf0);
+    m.tube(point(0.123,0.889,0.006),point(0.123,0.889,0.015),0.025,0x384654,0.022,6);
+    m.tube(point(0.123,0.889,0.014),point(0.123,0.889,0.018),0.017,0xf2feff,0.015,5);
     // 導光條下緣直接接反射面，沿燈眉收尖。
     m.grid([[glass[5],glass[4],glass[3]],[reflector[5],reflector[4],reflector[3]].map(
       ([x,y,z])=>[x,y,z+0.003])],0xf3ffff);

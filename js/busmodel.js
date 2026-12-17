@@ -1,4 +1,5 @@
 // 公車車身模型（駕訓班教練車與市區公車共用；也給場地裡停著的別台大客車用）
+import { busSeatBelt } from './vehicle-model.js';
 import { THREE, scene, boxGeo, vcMat, lambert, basic, prismGeo, person, passengerGeo, seatOnly, mergeStatic, indexGeometry } from './world.js';
 import { turn, stander, limbGeo } from './passengers.js';
 
@@ -10,7 +11,7 @@ export const CITY = { zr: -3.3, zf: 8.7, wb: 6, sign: '2 市區環線', paint: 0
 export const SCHOOL_BUS = { zr: -2.9, zf: 7.3, wb: 5.0, sign: '駕訓班', paint: 0xf3b827, band: 0xf3b827, skirt: 0x137e70, roof: 0x218374, stripes: true, oneDoor: true };
 import { vehicleShade } from './scenery.js';
 export const PEDAL_REST = 0.8, PEDAL_TRAVEL = 0.35;
-import { dressBus } from './bus-detail.js';
+import { dressBus, drawLedGrid } from './bus-detail.js';
 const DARK = 0x14171c;
 const cabSkinMat = vcMat.clone();   // 骨架和靜態街景分開快取，避免每面鏡子重選著色器
 const tintedCity = new THREE.MeshPhongMaterial({side:THREE.DoubleSide,color:0x163142,specular:0x59788d,transparent:true,opacity:.51,depthWrite:false});
@@ -25,6 +26,8 @@ export function buildBus(spec, opts = {}) {
   mesh.add(ext, cabin);
   const brakeMat = new THREE.MeshBasicMaterial({color:0x741311}), reverseMat = new THREE.MeshBasicMaterial({color:0x89939e});
   const sigMat = { L: new THREE.MeshBasicMaterial({color:0x592100}), R: new THREE.MeshBasicMaterial({color:0x592100}) };
+  const headBeam = basic(0x85939d), dashHeadMat = basic(0x687077), dashDoorMat = basic(0x687077);
+  const lampMats = [sigMat.L, sigMat.R, brakeMat, reverseMat, headBeam, dashHeadMat, dashDoorMat];
   const frontWheels = [], wipers = [];
   const axles = new THREE.Group();
   axles.rotation.order = 'ZXY';
@@ -134,24 +137,34 @@ export function buildBus(spec, opts = {}) {
   // 後照鏡位置照使用者給的教練車照片（images/driving-school/bus/1）：
   const mirrors = {}, mirrorViews = {};
   const cv = document.createElement('canvas');
-  cv.width = 256; cv.height = 48;
+  cv.width = 512; cv.height = 96;
   const g = cv.getContext('2d');
-  g.fillStyle = '#111'; g.fillRect(0, 0, 256, 48);
-  g.fillStyle = '#ffb300'; g.font = 'bold 34px "Microsoft JhengHei", "Noto Sans TC", sans-serif';
-  const signTex = new THREE.CanvasTexture(cv); signTex.colorSpace = THREE.SRGBColorSpace;   // 沒設的話顏色會被當成線性、整片發白發灰（數字與文字的顏色看起來一樣就是這個）
-  const drawSign = (txt) => {   // 點矩陣 LED 字（真的路線牌是 LED 點陣）：先用小畫布寫字，再一格一格畫成圓點，沒亮的點是很暗的底色；路線號碼（琥珀黃）和目的地（橘紅）顏色不同（使用者）
-    const sm = drawSign.sm ||= document.createElement('canvas'); sm.width = 128; sm.height = 24;
-    const q = sm.getContext('2d'); q.clearRect(0, 0, 128, 24); q.textAlign = 'left'; q.textBaseline = 'middle';
-    const mt = txt.match(/^(\S+)\s+(.*)$/), num = mt ? mt[1] : '', rest = mt ? mt[2] : txt, fnt = (n) => 'bold ' + n + 'px "Microsoft JhengHei", "Noto Sans TC", sans-serif';
-    q.font = fnt(22); const wN = num ? q.measureText(num).width : 0, gap = num ? 7 : 0;
-    let f2 = 18; do { q.font = fnt(f2); f2--; } while (q.measureText(rest).width > 122 - wN - gap && f2 > 9);
-    const wR = q.measureText(rest).width, x0 = Math.max(2, (128 - wN - gap - wR) / 2);
-    q.fillStyle = '#f00'; if (num) { q.font = fnt(22); q.fillText(num, x0, 13); }   // 號碼畫紅色通道
-    q.fillStyle = '#0f0'; q.font = fnt(f2 + 1); q.fillText(rest, x0 + wN + gap, 13);   // 目的地畫綠色通道
-    const px = q.getImageData(0, 0, 128, 24).data;
-    g.fillStyle = '#0b0a08'; g.fillRect(0, 0, 256, 48);
-    for (let y = 0; y < 24; y++) for (let x = 0; x < 128; x++) { const i = (y * 128 + x) * 4, on = px[i + 3] > 90, isNum = px[i] > px[i + 1]; g.fillStyle = on ? (spec.stripe ? (isNum ? '#ff2a18' : '#ffa800') : '#ffb300') : '#1c0c06';   // 市區公車（307，照參考照片）：路線號碼是紅橘色、目的地是琥珀黃橘；教練車維持琥珀色
-      g.beginPath(); g.arc(x * 2 + 1, y * 2 + 1, on ? 0.95 : 0.6, 0, 7); g.fill(); }
+  const signTex = new THREE.CanvasTexture(cv);
+  signTex.colorSpace = THREE.SRGBColorSpace;
+  signTex.anisotropy = 4;
+  const drawSign = (txt) => {
+    // 直接在貼圖解析度排字，長站名只壓縮寬度，保留筆畫高度。
+    const [, num = '', route] = txt.match(/^(?:(\S+)\s+)?(.*)$/);
+    g.fillStyle = '#080907';
+    g.fillRect(0, 0, cv.width, cv.height);
+    g.font = 'bold 100px "Microsoft JhengHei", "Noto Sans TC", sans-serif';
+    const gap = num ? 20 : 0;
+    const numberWidth = num ? Math.min(150, g.measureText(num).width) : 0;
+    const routeWidth = Math.min(cv.width - 20 - gap - numberWidth, g.measureText(route).width * 0.84);
+    const x = (cv.width - numberWidth - gap - routeWidth) / 2;
+    function line(text, left, width, height, color) {
+      if (!text) return;
+      const m = g.measureText(text);
+      g.save();
+      g.translate(left, cv.height / 2);
+      g.scale(width / m.width, height / (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent));
+      g.fillStyle = color;
+      g.fillText(text, 0, (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
+      g.restore();
+    }
+    line(num, x, numberWidth, 80, '#ff4925');
+    line(route, x + numberWidth + gap, routeWidth, 74, '#ffbc36');
+    if (spec.stripe && txt) drawLedGrid(g, cv.width, cv.height);
     signTex.needsUpdate = true;
   };
   drawSign(spec.sign);
@@ -222,6 +235,7 @@ export function buildBus(spec, opts = {}) {
   cbox(stalkWip, 0.28, 0.035, 0.035, -0.14, 0, 0, 0x14171c, 0.015);
   cbox(stalkWip, 0.081, 0.056, 0.049, -0.29, 0, 0, 0x2a2e35, 0.02);   // 整支雨刷撥桿下扳至作動位置。
   const leverHand = pv(1.15, 1.5, zf - 0.85); cbox(leverHand, 0.04, 0.32, 0.04, 0, 0.16, 0, 0x2a2e35, 0.015); cbox(leverHand, 0.08, 0.07, 0.07, 0, 0.34, 0, 0x8a1c1c, 0.03);   // 手煞車桿（從地板立起來，在方向燈撥桿下面一點、左手邊）
+  const lightSwitch = new THREE.Group();
   const hazBtn = new THREE.Group(), doorSw = new THREE.Group(), ignKey = new THREE.Group();
   const grip = (parent, x, y, z) => { const point = new THREE.Object3D(); point.position.set(x, y, z); parent.add(point); return point; };
   const sigAngle = Math.PI / 12, wipAngle = Math.PI / 12;
@@ -236,6 +250,7 @@ export function buildBus(spec, opts = {}) {
     const part = (w, h, d, col, x, y, z, rr = 0) => { const g0 = new THREE.Group(); g0.position.set(x, y, z); g0.add(new THREE.Mesh(boxGeo([[w, h, d, 0, 0, 0, col, rr]]), vcMat)); drv.add(g0); return g0; };
     const limb = (w, col) => { const g0 = new THREE.Group(); g0.add(new THREE.Mesh(boxGeo([[w, w, 1, 0, 0, 0.5, col, w * 0.45]]), vcMat)); drv.add(g0); return g0; };   // 手腳圓角（跟行人一樣）
     const torso = part(0.44, 0.6, 0.26, 0x3b5b8c, 0.8, 2.1 + seatLift, seatZ, 0.1), head = part(0.24, 0.26, 0.24, 0xe0b48f, 0.8, 2.56 + seatLift, seatZ, 0.12);
+    torso.add(new THREE.Mesh(busSeatBelt(), vcMat));
     torso.add(new THREE.Mesh(boxGeo([[0.124,0.127,0.128,0,0.318,0,0xe0b48f,0.039],[0.178,0.049,0.17,0,0.29,0,0x30486d,0.024]]),vcMat));
     head.add(new THREE.Mesh(boxGeo([[0.27, 0.12, 0.27, 0, 0.1, -0.012, 0x2a2018, 0.06], [0.04, 0.04, 0.03, -0.06, 0.02, 0.12, 0x14100c, 0.0145], [0.04, 0.04, 0.03, 0.06, 0.02, 0.12, 0x14100c, 0.0145]]), vcMat));   // 頭髮與兩隻眼睛（跟行人一樣，使用者）；動作維持原本的
     const sleeveRadii = [0.053, 0.057, 0.049, 0.047, 0.044, 0.037, 0.032];
@@ -423,8 +438,9 @@ export function buildBus(spec, opts = {}) {
     const REACH = {
       sig: grip(stalkSig, 0.30, 0, -0.055), hand: grip(leverHand, 0, 0.34, -0.025),
       horn: hornPad, wiper: grip(stalkWip, -0.29, 0, -0.05),
+      headlights: grip(lightSwitch, 0, 0, .06),
       hazard: grip(hazBtn, 0, 0, .063),
-      door: grip(doorSw, 0, 0, .063), ign: grip(ignKey, 0, 0, .059),
+      door: grip(doorSw, 0, 0, .06), ign: grip(ignKey, 0, 0, .059),
     };
     const rch = { L: 0, R: 0 }, tg = { L: null, R: null }, lastSleeve = new Float64Array(18);
     const handGoals = [['L', hl], ['R', hr]];
@@ -451,6 +467,8 @@ export function buildBus(spec, opts = {}) {
       stalkWip.rotation.z += ((b.wiper ? wipAngle : 0) - stalkWip.rotation.z) * Math.min(1, dt * 16) * approach('wiper');
       leverHand.rotation.x += ((b.hand ? brakeBack : brakeForward) - leverHand.rotation.x) * Math.min(1, dt * 14) * approach('hand');
       doorSw.rotation.x += ((b.doors ? .19 : -.19) - doorSw.rotation.x) * Math.min(1, dt * 14) * approach('door');
+      const pressing = reaching && reach.key === 'headlights' && approach('headlights');
+      lightSwitch.position.z += ((pressing ? .036 : .044) - lightSwitch.position.z) * Math.min(1, dt * 18);
       hazBtn.position.z += ((b.hazard ? .029 : .037) - hazBtn.position.z) * Math.min(1, dt * 12) * approach('hazard');
       const turning = reaching && reach.key === 'ign' && approach('ign') ? 1 : 0;
       keyA += (turning - keyA) * Math.min(1, dt * 9);
@@ -577,8 +595,8 @@ export function buildBus(spec, opts = {}) {
   mesh.rotation.order = 'YXZ';   // 先轉朝向，再依坡度抬頭
   (opts.parent ?? scene).add(mesh);
   cabin.visible = false;
-  const rig = { mesh, ext, outerPosts, doorRoot, cabin, brakeMat, reverseMat, sigMat, frontWheels, wheels, axles, wipers,
-    doorZs, glassTop, controls: { hazard: hazBtn, door: doorSw, ign: ignKey },
+  const rig = { mesh, ext, outerPosts, doorRoot, cabin, brakeMat, reverseMat, sigMat, headBeam, dashHeadMat, dashDoorMat, lampMats, frontWheels, wheels, axles, wipers,
+    doorZs, glassTop, controls: { headlights: lightSwitch, hazard: hazBtn, door: doorSw, ign: ignKey },
     extWheel, shifter, pedals, mirrors, mirrorViews, zf, animDriver, resetDriverGrip, setSign: drawSign, signMat,
     eyeY: spec.oneDoor ? 2.66 : 1.91, cabGrp, extPivot };
   dressBus(rig, spec, opts);
@@ -613,6 +631,6 @@ export function buildBus(spec, opts = {}) {
     let shown = -1;
     setPax = (n) => { const k = Math.max(0, Math.min(n, paxOff.length - 1)); if (k === shown) return; shown = k; pm.visible = k > 0; pm.geometry.setDrawRange(0, paxOff[k]); };
   }
-  const pax = { length: paxGeos.length, seats: seatPos.length, stand: standPos.length };   // 給 CAP 對照用
+  const pax = { length: paxGeos.length, seats: seatPos.length, stand: standPos.length };   // 上車人數以實際可顯示的乘客數為限
   return Object.assign(rig, { pax, setPax });
 }

@@ -13,17 +13,17 @@ const windshieldGlass=new T.MeshPhongMaterial({color:0x6b90a3,side:T.DoubleSide,
 const unifiedGlass=new T.MeshPhongMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,transparent:true,depthWrite:false,specular:0x59788d,shininess:40});
 function makeBusLampMat(rig){
  const m=new T.MeshBasicMaterial({color:0xffffff});
- const cols=[rig.sigMat.L.color,rig.sigMat.R.color,rig.brakeMat.color,rig.reverseMat.color];
+ const cols=rig.lampMats.map(mat=>mat.color);
  m.onBeforeCompile=shader=>{
   shader.uniforms.uBusLamps={value:cols};
   shader.vertexShader=shader.vertexShader
-   .replace('#include <common>','#include <common>\nattribute float aLamp;\nuniform vec3 uBusLamps[4];\nvarying vec3 vBusLamp;')
-   .replace('#include <begin_vertex>','#include <begin_vertex>\nint li=int(aLamp+0.5);\nvBusLamp=li==0?uBusLamps[0]:li==1?uBusLamps[1]:li==2?uBusLamps[2]:uBusLamps[3];');
+   .replace('#include <common>','#include <common>\nattribute float aLamp;\nuniform vec3 uBusLamps[7];\nvarying vec3 vBusLamp;')
+   .replace('#include <begin_vertex>','#include <begin_vertex>\nint li=int(aLamp+0.5);\nvBusLamp=uBusLamps[li];');
   shader.fragmentShader=shader.fragmentShader
    .replace('#include <common>','#include <common>\nvarying vec3 vBusLamp;')
    .replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb*=vBusLamp;');
  };
- m.customProgramCacheKey=()=>'busLamps4';
+ m.customProgramCacheKey=()=>'busLamps7';
  return m;
 }
 const specBaseColor=new T.Color(0x24282a);
@@ -289,7 +289,9 @@ function fascia(parent,s,n,rig){
   for(const a of [-1,1]){
    const g=group(f,a*.862,.987,.057);g.rotation.z=a*.27;
    panel(g,0,0,.005,.538,.202,.044,.09,0xb14714);
-   for(const [i,color] of [0xe6edf0,0xe6edf0,0x622402].entries())lens(g,a*(i-1)*.167,0,.029,i===2?.057:.073,color,i===2?rig.sigMat[a>0?'L':'R']:null);
+   // 單顆遠近一體魚眼大燈（內側）＋方向燈（外側）。
+   lens(g,-a*.065,0,.029,.084,0x27313a,rig.headBeam);
+   lens(g,a*.155,0,.029,.057,0x622402,rig.sigMat[a>0?'L':'R']);
    lens(f,a*.988,.615,.096,.052,0xe0e4df);
   }
   plate(f,.643,.153,n,true);
@@ -304,9 +306,10 @@ function fascia(parent,s,n,rig){
   box(f,0,2.287,.032,.026,1.48,.032,dark);
   for(const a of [-1,1]){
    chrome(f,a*.888,.958,.053,.611,.312);
-   for(const [i,color] of [0xe9f1ef,0xe9f1ef,0x622402].entries())lens(f,a*(.69+i*.193),.953,.078,i===1?.088:.063,color,i===2?rig.sigMat[a>0?'L':'R']:null);
+   lens(f,a*.785,.953,.078,.094,0x27313a,rig.headBeam);
+   lens(f,a*1.055,.953,.078,.063,0x622402,rig.sigMat[a>0?'L':'R']);
   }
-  label(f,0,.957,.043,1.17,.285,'青 峰 高 中','#14534d','DFKai-SB');
+  label(f,0,.957,.043,1.17,.285,'青 峰 高 中',s.ink ?? '#14534d','DFKai-SB');
   paint(f,0,1.312,.035,1.11,.389,'frontV',(c,w,h)=>{
    for(const j of [0,.155])poly(c,'#c72319',0,j,.196,j,.555,j+.214,.914,j,w,j,.555,j+.34);
   });
@@ -316,8 +319,8 @@ function fascia(parent,s,n,rig){
   plate(f,.527,.163,n,false);
   panel(r,0,1.83,.022,2.275,.837,.095,.043,s.paint);
   ring(r,0,2.649,.022,2.293,.841,.093,.039,black);
-  label(r,0,1.963,.04,1.43,.311,'青 峰 高 中','#114e47','DFKai-SB');
-  label(r,0,1.668,.04,.98,.185,'教　練　車','#222b31');
+  label(r,0,1.963,.04,1.43,.311,'青 峰 高 中',s.ink ?? '#114e47','DFKai-SB');
+  label(r,0,1.668,.04,.98,.185,'教　練　車',s.ink ?? '#222b31');
   paint(r,0,1.34,.045,2.22,.276,'rearV',(c,w,h)=>{
    for(let i=-1;i<13;i++)poly(c,'#202326',i*.20,0,i*.20+.11,0,i*.2+.28,h,i*.2+.17,h);
   });
@@ -326,8 +329,8 @@ function fascia(parent,s,n,rig){
  }
  for(const a of [-1,1]){
   box(surround,a*1.121,2.114,.029,.041,1.064,.025,black);
-  panel(r,a*.989,1.13,.047,.207,.922,.094,.086,dark);
-  [0x622402,0xb81517,0xb81517,0xe8e6d9].forEach((col,i)=>lens(r,a*.989,1.45-.208*i,.061,.072,col,i===0?rig.sigMat[a>0?'R':'L']:i===3?rig.reverseMat:rig.brakeMat));
+  panel(r,a*.989,1.13,.047,.207,.72,.094,.086,dark);
+  [0x622402,0x8f1215,0xe8e6d9].forEach((col,i)=>lens(r,a*.989,1.34-.21*i,.061,.072,col,i===0?rig.sigMat[a>0?'R':'L']:i===1?rig.brakeMat:rig.reverseMat));
   for(const g of [r,f])lens(g,a*1.033,3.155,.024,.034,g===r?0xc0231d:0xff9d21);
  }
  plate(r,.647,.14,n,city);
@@ -406,10 +409,10 @@ function sides(parent,s,n,rig){
    }
    label(b,u(-1.83),1.289,.025,1.074,.176,n,'#ffffff','Arial');
   }else{
-   label(b,u(2.355),1.826,.026,3.77,.268,'青　峰　高　中','#124d49','DFKai-SB');
-   label(b,u(-1.73),1.823,.026,1.035,.193,n,'#103f39','Arial');
+   label(b,u(2.355),1.826,.026,3.77,.268,'青　峰　高　中',s.ink ?? '#124d49','DFKai-SB');
+   label(b,u(-1.73),1.823,.026,1.035,.193,n,s.ink ?? '#103f39','Arial');
    if(a>0){
-    const decal=label(b,u(6.595),1.702,.026,.745,.217,'教練車','#143e3b');
+    const decal=label(b,u(6.595),1.702,.026,.745,.217,'教練車',s.ink ?? '#143e3b');
     Object.assign(decal.material,{polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
    }
   }
@@ -441,7 +444,7 @@ function sides(parent,s,n,rig){
   }
  }
  if(city){
-  for(const z of [.39,1.385,2.38]){
+  for(const z of [.105,1.1,2.095]){
    const fan=group(parent,0,3.5,z);fan.rotation.x=-pi/2;
    disk(fan,0,0,0,.402,.025,black);
    for(let k=1;k<8;k++)hoop(fan,0,0,.019,.05*k,.006,0x667078);
@@ -633,10 +636,10 @@ function drivingDesk(p,s,rig){
   meter(x,-.044,.041,4,x<0?'FUEL':'TEMP',1,x<0?.73:.39);
  }
  if(coach){
-  for(let j=0;j<5;j++)panel(dash,0,.063-.031*j,.044,.029,.013,.009,.003,j===2?0xb43e22:0x303937);
+  for(let j=0;j<5;j++)panel(dash,0,.063-.031*j,.044,.029,.013,.009,.003,!s.parked&&j===2?0xb43e22:0x303937);
  }else{
-  panel(dash,0,.011,.044,.085,.118,.013,.009,0x173b46);
-  paint(dash,0,.011,.052,.081,.108,'bus LCD',(c,w,h)=>{
+  panel(dash,0,.011,.044,.085,.118,.013,.009,s.parked?0x11181c:0x173b46);
+  if(!s.parked)paint(dash,0,.011,.052,.081,.108,'bus LCD',(c,w,h)=>{
    text(c,'N',w*.5,h*.284,w*.273,h*.382,'#94fbb5','Arial');
    text(c,'0 km/h',w/2,h*.585,w*.73,h*.163,'#d9faff','Arial');
    text(c,'028641 km',w/2,h*.851,w*.87,h*.108,'#f4fcff','Arial');
@@ -648,22 +651,27 @@ function drivingDesk(p,s,rig){
  for(let i=0;i<columns;i++){
   const x=(i-(columns-1)/2)*.087;
   for(let j=0;j<4;j++){
-   if(coach&&i===0&&j===3)continue;   // 教練車沒有駕駛座風扇開關
+   const isDoor=i===0&&j===3;
    const y=.1-j*.063;
    panel(consoleBox,x,y,.04,.079,.057,.012,.006,black);
-   const k=group(consoleBox,x,y,.044);k.rotation.x=(i+j)%2?.125:-.125;
+   const k=i===0&&j===1?rig.controls.headlights:isDoor?rig.controls.door:new T.Group();
+   consoleBox.add(k);
+   k.position.set(x,y,.044);
+   k.rotation.x=(i+j)%2?.125:-.125;
    panel(k,0,0,.011,.067,.048,.014,.006,0x303639);
-   box(k,0,.016,.013,.023,.003,.003,(i+j)%3?0x687077:0x5dd787);
-   label(k,0,-.005,.014,.048,.022,['小燈','大燈','霧燈','風扇','閱讀','走道','室燈','除霧','報站','音量','廣播','蜂鳴','電源','空調','排氣','駐車'][4*i+j],'#ecefe4');
+   const barCol=i===0&&(j===0||j===1)?rig.dashHeadMat:isDoor?rig.dashDoorMat:s.parked?0x687077:(i+j)%3?0x687077:0x5dd787;
+   box(k,0,.016,.013,.023,.003,.003,barCol);
+   label(k,0,-.005,.014,.048,.022,['小燈','大燈','霧燈','車門','閱讀','走道','室燈','除霧','報站','音量','廣播','蜂鳴','電源','空調','排氣','駐車'][4*i+j],'#ecefe4');
+   if(isDoor)batchParts(k);
   }
  }
  // 常用控制件放在方向盤右側的延伸台，手部目標跟著開關本體移動。
  const pad=group(desk,.449,.598,.748);
- box(desk,.449,.525,.646,.266,.115,.304,grain);
+ box(desk,.449,.525,.646,.188,.115,.304,grain);
  pad.rotation.x=-1.04;
- panel(pad,0,0,.018,.263,.139,.068,.018,top);
- for(const [i,key] of ['hazard','door','ign'].entries()){
-  const x=(i-1)*.082;
+ panel(pad,0,0,.018,.186,.139,.068,.018,top);
+ for(const [i,key] of ['hazard','ign'].entries()){
+  const x=(i-.5)*.082;
   const button=rig.controls[key];
   pad.add(button);
   button.position.set(x,0,.037);
@@ -673,8 +681,8 @@ function drivingDesk(p,s,rig){
    box(button,0,0,.022,.013,.043,.026,0xaab4b9);
   }else{
    panel(pad,x,0,.026,.077,.088,.017,.008,black);
-   panel(button,0,0,.012,.067,.076,.019,.007,i?0x343b41:0xbe271f);
-   label(button,0,0,.021,.049,.029,i?'車門':'△','#fff');
+   panel(button,0,0,.012,.067,.076,.019,.007,0xbe271f);
+   label(button,0,0,.021,.049,.029,'△','#fff');
   }
   batchParts(button);
  }
@@ -892,20 +900,22 @@ function finishInterior(p,s,rig){
     slab(-1.171,1.171,j?z-.348:zr+.212,end,h,h-1.143,slate);
     box(p,0,h+.004,end-.018,.487,.01,.035,metal);
    }
-   for(const x of [-.928,-.48,.48,.928])seat(x,z,h,0,j===3);
+   // 最後一排橫跨走道，其餘三排留出中央通道。
+   for(const x of j===0?[-.92,-.46,0,.46,.92]:[-.928,-.48,.48,.928])seat(x,z,h,0,j===3);
   }
   for(const a of [-1,1]){
    const x=a*.912;
    box(p,a*.744,.846,6,.192,.585,1.496,slate);
    for(const zz of [5.346,6.654])box(p,x,.846,zz,.546,.585,.18,slate);
    box(p,x,1.16,6,.555,.081,1.532,0x9b9e98);
-   for(const z of [5.31,6.69]){
-    rod(p,[a*.666,1.171,z],[a*.666,1.625,z],.018,metal);
-    rod(p,[a*.666,1.625,z],[a*1.171,1.625,z],.018,metal);
-   }
+   // 行李台護欄與後方隔板扶手齊高（1.471），前緣立柱接側牆，走道側直連後方隔板橫桿。
+   rod(p,[a*.666,1.171,6.69],[a*.666,1.471,6.69],.018,metal);
+   rod(p,[a*.666,1.471,6.69],[a*1.171,1.471,6.69],.018,metal);
+   rod(p,[a*.666,1.471,5.254],[a*.666,1.471,6.69],.019,metal);
    for(let i=0;i<4;i++)seat(x,3.476+i*.491,.565,-a*pi/2,true);
    for(const z of [.61,3.16,5.254]){
-    box(p,x,1.008,z,.516,.884,.047,cream);
+    // 行李區後方改為中空護欄，只留立柱、上方橫桿與下車鈴。
+    if(z<5)box(p,x,1.008,z,.516,.884,.047,cream);
     rod(p,[a*.63,.556,z],[a*.63,3.055,z],.019,metal);
     rod(p,[a*.63,1.471,z],[a*1.185,1.471,z],.018,metal);
     box(p,a*.584,1.403,z,.077,.183,.089,gold);
@@ -914,13 +924,34 @@ function finishInterior(p,s,rig){
    rod(p,[a*.63,2.502,.43],[a*.63,2.502,6.725],.021,metal);
    for(const z of [1.172,2.36,4.32,6.716])rod(p,[a*.63,2.49,z],[a*.63,3.084,z],.015,metal);
    for(let j=0;j<11;j++){
-    const z=1.498+j*.506;
-    if(!(a===-1&&j===2))standing.push([a*(j>=4&&j<=7?.184:.284),z,.565,a,{a:[a*.63,2.164,z]}]);
+    // 每環一人。側向座椅旁往走道收，避開坐客的腳；後門內側讓出門扇和刷卡機。
+    const z=1.61+j*.49;
+    const aisle=j>=4&&j<=7?.175:a<0&&j<=3?.207:.284;
+    standing.push([a*aisle,z,.565,a,{a:[a*.63,2.164,z]}]);
     const x=a*.63;
     rod(p,[x,2.5,z],[x,2.286,z],.014,0x5d4446);
     for(const d of [-1,1])rod(p,[x,2.301,z],[x+d*.084,2.164,z],.014,0xa91f36);
     rod(p,[x-.084,2.164,z],[x+.084,2.164,z],.015,0xa91f36);
    }
+  }
+  // 階梯兩側的平地各一人握立柱，乘客和鞋尖都在踏階之外。
+  for(const a of [-1,1])standing.push([a*.843,.9,.565,-a,{b:[a*.63,1.84,.61]}]);
+
+  // 後門對側沿窗扶桿，兩端接隔板。門側短桿停在門框之前。
+  for(const a of [-1,1]){
+   const end=a>0?3.16:1.6;
+   rod(p,[a*1.077,1.75,.61],[a*1.077,1.75,end],.019,metal);
+   for(const z of [.61,end])rod(p,[a*1.077,1.471,z],[a*1.077,1.75,z],.018,metal);
+   const count=a>0?4:1;
+   for(let j=0;j<count;j++){
+    const z=1.39+j*.49;
+    standing.push([a*.804,z,a>0?.572:.565,a,{b:[a*1.077,1.75,z-.19]}]);
+   }
+  }
+  // 後段僅使用兩階之間的平坦走道。三人交錯握左右椅背上緣。
+  for(const [z,side,handleZ] of [[-.91,1,-1.113],[-.37,-1,-.268],[.17,1,-.268]]){
+   const hand=z>handleZ?'b':'a';
+   standing.push([0,z,1.143,side,{[hand]:[side*.35,2.282,handleZ]}]);
   }
   slab(.53,1.13,1.411,2.939,.572,.009,0xdcaa24);
   box(p,.795,1.334,6.827,.756,1.197,.076,0x414853);
@@ -1071,7 +1102,7 @@ function buildMirrors(rig,s){
    const joint=[a*1.405,2.636,left?z-.018:front+.257];
    bend([[a*1.263,2.523,z],joint,[top[0],2.627,top[2]],top],.017,steel);
    brace(root,[a*1.267,2.46,z],joint,.012,steel);
-   brace(root,top,at(0,-.208,.085),.013,steel);
+   brace(root,top,at(0,left?-.123:-.175,.085),.013,steel);
    for(const y of [-.123,.126])brace(root,at(0,y,.055),at(0,y,.106),.024,black);
   }else{
    const z=front-.112;
@@ -1079,9 +1110,8 @@ function buildMirrors(rig,s){
    bend([[a*1.231,2.827,z],[a*1.345,2.837,left?z-.045:front+.15],[top[0]-a*.044,2.776,top[2]-.03],[top[0],2.702,top[2]],top],.045,carbon);
    brace(root,at(0,.17,.05),at(0,.252,.042),.049,black);
   }
-  if(left&&!coach)continue;
-  const sub=left?mount('A',1.507,1.977,-.31,[.108,-1,-.88],76,.227,.227,true)
-   :mount('C',-1.438,coach?1.968:2.009,.494,[1,-1.46,-.155],104,.254,.254,true);
+  if(left)continue;
+  const sub=mount('C',-1.438,coach?1.968:2.009,.494,[1,-1.46,-.155],104,.254,.254,true);
   const base=at(0,-.169,.047),pin=sub(0,0,.06);
   bend([base,at(0,-.254,.088),pin],.012,steel);
   brace(root,pin,sub(0,0,.08),.018,black);
@@ -1160,8 +1190,16 @@ function finishBatches(rig,trim,body,noCabin){
  // 停放公車（總站與駕訓班教練車）不會切換視角、開門、轉輪或動雨刷，整車含車門一次合批。
  if(noCabin){
   rig.driverPosts.visible=false;
-  batchParts(rig.mesh,new Set([rig.driverPosts]));
+  batchParts(trim,new Set([rig.driverPosts]));
+  batchParts(rig.mesh,new Set([rig.driverPosts,trim]));
   bakeGlassAndLamps(rig.mesh,rig,true);
+  // 停放公車車內熄燈，壓暗內裝頂點色與車外日照拉出明暗層次，合批數不變。
+  trim.traverseVisible(m=>{
+   const c=m.isMesh&&!m.material.transparent&&m.geometry.attributes.color;
+   if(!c)return;
+   for(let i=0;i<c.array.length;i++)c.array[i]*=.65;
+   c.needsUpdate=true;
+  });
   mergeAndDispose(rig.mesh,m=>{
    for(let p=m;p&&p!==rig.mesh;p=p.parent)if(!p.visible)return false;
    return !m.isSkinnedMesh&&m.name!=='shadow'&&m.geometry.drawRange.count===Infinity;
@@ -1184,7 +1222,7 @@ function finishBatches(rig,trim,body,noCabin){
   mergeAndDispose(base,m=>eligible(m)&&matCount.get(m.material)>1);
  }
  // 同一側方向燈共用材質，煞車與倒車燈各自合併；外殼非透明非貼圖（含車角圓柱）一併合併。
- const lamps=new Set([rig.sigMat.L,rig.sigMat.R,rig.brakeMat,rig.reverseMat]);
+ const lamps=new Set(rig.lampMats);
  mergeAndDispose(body,m=>lamps.has(m.material)||(!m.material.transparent&&!m.material.map&&!m.material.isMeshPhongMaterial));
  rig.driverPosts.visible=true;
  batchParts(rig.driverPosts);
@@ -1219,6 +1257,14 @@ function finishBatches(rig,trim,body,noCabin){
  const skipPrune=new Set([rig.cabGrp,...Object.values(rig.controls)]);
  pruneEmpty(rig.mesh,keep,skipPrune);
 }
+// 車內外看板共用 18 排 LED 格線。先畫完整字形，再疊格線以保留細筆畫。
+export function drawLedGrid(ctx,w,h){
+ const pitch=h/18, gap=pitch/4;
+ ctx.fillStyle='#11171d80';
+ for(let x=0;x<w;x+=pitch)ctx.fillRect(x,0,gap,h);
+ for(let y=0;y<h;y+=pitch)ctx.fillRect(0,y,w,gap);
+}
+
 // 乘客看板與駕駛螢幕共用一張貼圖，只在站名或營運狀態變動時重畫。
 function stopPanel(rig,p,z,w,h,mini){
  if(!rig.stopAtlas){
@@ -1235,16 +1281,19 @@ function stopPanel(rig,p,z,w,h,mini){
   ctx.save();
   ctx.beginPath();ctx.rect(0,oy,cw,ch);ctx.clip();
   ctx.translate(0,oy);ctx.scale(cw/w,ch/h);
-  ctx.fillStyle=mini?'#153445':'#0c1317';ctx.fillRect(0,0,w,h);
-  if(mini){
-   text(ctx,'行車資訊',w*.5,h*.216,w*.56,h*.237,'#97d8ec');
-   text(ctx,name?'下一站　'+name:'不載客',w*.5,h*.61,w*.88,h*.29,'#ffe092');
-   ctx.fillStyle='#50b7a1';ctx.fillRect(.016,.112,.199,.004);
+  if(name===null){
+   ctx.fillStyle='#0c1317';ctx.fillRect(0,0,w,h);
   }else{
-   if(name)text(ctx,'下一站',.238,.109,.372,.126,'#77e495');
-   text(ctx,name||'不載客',name?.83:w/2,.109,name?.72:.51,.149,'#ffae2d');
-   ctx.fillStyle='#11171d80';for(let i=0;i<w;i+=.012)ctx.fillRect(i,0,.003,h);
-   for(let i=0;i<h;i+=.012)ctx.fillRect(0,i,w,.003);
+   ctx.fillStyle=mini?'#153445':'#0c1317';ctx.fillRect(0,0,w,h);
+   if(mini){
+    text(ctx,'行車資訊',w*.5,h*.216,w*.56,h*.237,'#97d8ec');
+    text(ctx,name?'下一站　'+name:'不載客',w*.5,h*.61,w*.88,h*.29,'#ffe092');
+    ctx.fillStyle='#50b7a1';ctx.fillRect(.016,.112,.199,.004);
+   }else{
+    if(name)text(ctx,'下一站',.238,.109,.372,.126,'#77e495');
+    text(ctx,name||'不載客',name?.83:w/2,.109,name?.72:.51,.149,'#ffae2d');
+    drawLedGrid(ctx,w,h);
+   }
   }
   ctx.restore();
   tex.needsUpdate=true;
@@ -1274,7 +1323,7 @@ function clipFrontGeometry(m,invExt,zCut){
 }
 
 function bakeGlassAndLamps(root,rig,staticLamps=false){
- const lampMats=[rig.sigMat.L,rig.sigMat.R,rig.brakeMat,rig.reverseMat];
+ const lampMats=rig.lampMats;
  let busLampMat=null;
  const toFinish=(m,specVal,col)=>{
   const g=m.geometry,n=g.attributes.position.count;
@@ -1301,7 +1350,7 @@ function bakeGlassAndLamps(root,rig,staticLamps=false){
    m.material=busLampMat;
    return;
   }
-  if(mat===lampWhite){toFinish(m,-2,mat.color);return;}
+  if(mat===lampWhite){toFinish(m,staticLamps?-1:-2,staticLamps?new T.Color(0x889096):mat.color);return;}
   if(mat.isMeshLambertMaterial&&mat.vertexColors&&!mat.transparent&&!mat.map){toFinish(m,-1,null);return;}
   if(mat.isMeshPhongMaterial&&mat.transparent&&!mat.map){
    const n=m.geometry.attributes.position.count,c=new Float32Array(n*4),col=mat.color,op=mat.opacity;
@@ -1452,7 +1501,7 @@ function buildViewStatics(rig,trim,body){
 }
 
 export function dressBus(rig,spec,opts){
- const s={...spec,signMat:rig.signMat};
+ const s={...spec,signMat:rig.signMat,parked:!!opts.noCabin};
  const n=s.oneDoor?(opts.noCabin?(s.paint===0xe9e9e4?'529-FS':s.paint===0x2a62c9?'526-FS':'523-FS'):'518-FS'):'KKA-8256';
  rig.panels=[];
  buildMirrors(rig,s);
@@ -1465,12 +1514,12 @@ export function dressBus(rig,spec,opts){
  if(!s.oneDoor){
   let last;
   rig.setNextStop=(name)=>{
-   const value=name||'';
+   const value=name===null?null:(name||'');
    if(value===last)return;
    last=value;
    for(const draw of rig.panels)draw(value);
   };
-  rig.setNextStop('');
+  rig.setNextStop(opts.noCabin?null:'');
  }
  finishBatches(rig,trim,body,!!opts.noCabin);
  if(opts.noCabin)return;
