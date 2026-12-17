@@ -2,7 +2,7 @@
 // 每個主影格的間隔、CPU 工作分段、各次繪製（主畫面、左右圓鏡、倒車、HUD 疊圖）的 draws／三角形／CPU 提交與 GPU 時間、鏡面更新率、資源數、模擬負載。
 // 統計與 GPU 計時在 perf-stats.js、perf-gpu.js；介面在 perf-ui.js；自動化讀 window.__perf。用法見 .agents/memory/reference-testing-tips.md「效能診斷」
 import { renderer, scene } from './world.js';
-import { app } from './state.js';
+import { app, bus } from './state.js';
 import { LEVELS } from './levels.js';
 import { Recorder, Ring, PASS_IDS, MIRROR_IDS } from './perf-stats.js';
 import { GpuTimer } from './perf-gpu.js';
@@ -24,8 +24,9 @@ class Perf {
     this.gpu = new GpuTimer(gl);
     this.glInfo = glInfo(gl);
     this.frameId = 0;
-    this.f = { now: 0, key: '', meta: null, cpu: 0, sim: 0, mirrors: 0, main: 0, draws: 0, tris: 0, simDt: 0, droppedMs: 0, backlogMs: 0, loadMs: null,
-      passes: PASS_IDS.map((id) => ({ id, cpu: 0, draws: 0, tris: 0, rendered: 0 })), active: {} };
+    this.f = { frameId: 0, now: 0, key: '', meta: null, cpu: 0, sim: 0, mirrors: 0, main: 0, draws: 0, tris: 0, simDt: 0, actualSteps: 0, droppedMs: 0, backlogMs: 0, loadMs: null,
+      passes: PASS_IDS.map((id) => ({ id, cpu: 0, draws: 0, tris: 0, rendered: 0 })), active: {},
+      onLongFrame: () => this.longFrameExtra() };
     this.slot = Object.fromEntries(this.f.passes.map((p) => [p.id, p]));
     this.metas = new Map();
     this.lastAppTime = app.time;
@@ -53,6 +54,49 @@ class Perf {
   // view.js 建好鏡頭後交給診斷：鏡面（含倒車）與疊圖場景，用來判斷鏡頭有沒有在用、估算 RT 容量
   attachView(v) { this.view = v; }
 
+  currentContext() {
+    const state = !app.running ? 'menu' : app.paused ? 'pause' : app.fsdRunning ? 'fsd' : 'drive';
+    const speed = state === 'fsd' ? (window.__sim?.ap?.timeScale ?? 1) : 1;
+    const key = `${state}|L${app.level + 1}|${speed}x`;
+    const meta = this.metas.get(key) ?? this.metas.set(key, { state, level: app.level + 1, levelName: LEVELS[app.level]?.name ?? null, speed }).get(key);
+    return { key, meta };
+  }
+  rafTick(now, skipped) {
+    const { key, meta } = this.currentContext();
+    this.rec.recordRaf(now, key, meta, skipped);
+  }
+  simSteps(count) {
+    if (count > 0) this.f.actualSteps += count;
+  }
+  fsdStep(cpuMs) {
+    const now = performance.now(), { key, meta } = this.currentContext();
+    this.rec.recordFsdStep(now, key, meta, cpuMs);
+    this.sec.fsdSteps++;
+    this.sec.fsdStepCpu += cpuMs;
+  }
+  fsdDecision(cpuMs) {
+    if (!(cpuMs > 0)) return;
+    const now = performance.now(), { key, meta } = this.currentContext();
+    this.rec.recordFsdDecision(now, key, meta, cpuMs);
+    this.sec.fsdDecisionCpu += cpuMs;
+  }
+  fsdYield(info) {
+    const now = performance.now(), { key, meta } = this.currentContext();
+    this.rec.recordFsdYield(now, key, meta, info);
+    if (info.droppedSimMs > 0) this.sec.fsdDroppedSimMs += info.droppedSimMs;
+  }
+  longFrameExtra() {
+    const mem = renderer.info.memory;
+    const lc = this.loadCounts ? this.loadCounts() : null;
+    return {
+      busPose: [+bus.x.toFixed(1), +bus.z.toFixed(1), +bus.v.toFixed(1)],
+      activeCars: lc?.activeCars ?? null,
+      walkingPeds: lc?.walkingPeds ?? null,
+      geometries: mem.geometries,
+      textures: mem.textures,
+      programs: renderer.info.programs?.length ?? null,
+    };
+  }
   // ── 每個主影格：frameBegin → passBegin/passEnd（每次 renderer.render）→ frameEnd ──
   frameBegin(now) {
     const t = performance.now();
@@ -60,12 +104,11 @@ class Perf {
     const f = this.f;
     this.measuring = this.categoriesOn;
     this.frameId++;
-    f.now = now; f.cpu = f.sim = f.mirrors = f.main = f.draws = f.tris = f.droppedMs = f.backlogMs = 0;
+    f.frameId = this.frameId;
+    f.now = now; f.cpu = f.sim = f.mirrors = f.main = f.draws = f.tris = f.actualSteps = f.droppedMs = f.backlogMs = 0;
     for (const p of f.passes) p.cpu = p.draws = p.tris = p.rendered = 0;
-    const state = !app.running ? 'menu' : app.paused ? 'pause' : app.fsdRunning ? 'fsd' : 'drive';
-    const speed = state === 'fsd' ? (window.__sim?.ap?.timeScale ?? 1) : 1;
-    f.key = `${state}|L${app.level + 1}|${speed}x`;
-    f.meta = this.metas.get(f.key) ?? this.metas.set(f.key, { state, level: app.level + 1, levelName: LEVELS[app.level]?.name ?? null, speed }).get(f.key);
+    const { key, meta } = this.currentContext();
+    f.key = key; f.meta = meta;
     f.loadMs = this.pendingLoad; this.pendingLoad = null;
     this.fg = null;
     if (this.gpu.ok && --this.gpuCountdown <= 0) {
@@ -151,7 +194,7 @@ class Perf {
   resetSecond(t) {
     const z = () => Object.fromEntries(PASS_IDS.map((id) => [id, 0]));
     this.sec = { start: t, frames: 0, work: 0, workMax: 0, sim: 0, mirrors: 0, main: 0, draws: 0, tris: 0, simDt: 0,
-      parts: {}, steps: 0, farBatches: 0,
+      parts: {}, steps: 0, farBatches: 0, fsdSteps: 0, fsdStepCpu: 0, fsdDecisionCpu: 0, fsdDroppedSimMs: 0,
       renders: z(), passCpu: z(), passDraws: z(), gpu: z(), gpuN: z(), gpuTotal: 0, gpuTotalN: 0, gpuDrops: {} };
     this.selfMs = 0;
   }
@@ -176,6 +219,12 @@ class Perf {
       renders: { ...S.renders }, hz, simRate: r2(S.simDt / sec),
       cpuPartsMsPerFrame: Object.fromEntries(Object.entries(S.parts).map(([key, value]) => [key, r2(value / n)])),
       steps: S.steps, farBatches: S.farBatches, simMsPerSecond: r2(S.sim / sec), simMsPerStep: S.steps ? r2(S.sim / S.steps) : null,
+      actualSteps: S.steps + S.fsdSteps, fsdSteps: S.fsdSteps, fsdStepsPerSec: r1(S.fsdSteps / sec),
+      fsdStepCpuMs: S.fsdSteps ? r2(S.fsdStepCpu / S.fsdSteps) : null,
+      fsdCpuMsPerSec: r2((S.fsdStepCpu + S.fsdDecisionCpu) / sec),
+      fsdCpuMsPerFrame: r2((S.fsdStepCpu + S.fsdDecisionCpu) / n),
+      fsdDroppedSimMs: r1(S.fsdDroppedSimMs),
+      trackedJsMsPerSec: r2((S.work + S.fsdStepCpu + S.fsdDecisionCpu) / sec),
       ...resNow, selfMs: r2(this.selfMs / n),
     };
     if (this.loadCounts) Object.assign(this.last, this.loadCounts());
@@ -284,7 +333,7 @@ class Perf {
   meta() {
     const v = this.view, gl = renderer.getContext();
     return {
-      format: 'bus-simulator-perf/1',
+      format: 'bus-simulator-perf/1', schemaVersion: 2,
       time: new Date().toISOString(), url: location.href,   // 版本不寫進資料：分析時看 url（線上版＝當時 main 最新 commit；本機＝當時工作目錄）與 time 對 git 紀錄
       environment: navigator.webdriver ? '自動化（桌面或模擬，非手機實機）' : '一般瀏覽器',
       userAgent: navigator.userAgent, gl: this.glInfo,
@@ -316,7 +365,8 @@ class Perf {
     for (const s of d.summary.segments) {
       const g = s.gpuTotalMs, gp = (id) => (typeof s.gpuPassMs[id] === 'object' ? s.gpuPassMs[id].mean : s.gpuPassMs[id]);
       lines.push(`【${s.key}】${s.seconds} 秒 ${s.frames} 格・${s.fps} FPS・影格 P50 ${s.frameMs.p50} P95 ${s.frameMs.p95} P99 ${s.frameMs.p99} 最大 ${s.frameMs.max} ms・>33ms ${s.long33}・>50ms ${s.long50}`);
-      lines.push(`  CPU 工作 ${s.cpuMs.mean}（P95 ${s.cpuMs.p95}、最大 ${s.cpuMs.max}）：模擬 ${s.cpuMs.sim}・鏡子 ${s.cpuMs.mirrors}・主畫面 ${s.cpuMs.main}・其他 ${s.cpuMs.other} ms`);
+      lines.push(`  CPU 工作 ${s.cpuMs.mean}（P95 ${s.cpuMs.p95}、最大 ${s.cpuMs.max}）：模擬 ${s.cpuMs.sim}・鏡子 ${s.cpuMs.mirrors}・主畫面 ${s.cpuMs.main}・其他 ${s.cpuMs.other} ms｜已量測 JS ${s.trackedJsMsPerSecond} ms/s`);
+      if (s.fsd) lines.push(`  FSD：實步 ${s.fsd.stepsPerSec}/s（實倍率 ${s.sim.actualSimRate}×/${s.sim.targetSimRate}×）・步均 ${s.fsd.stepCpuMs.mean}（P95 ${s.fsd.stepCpuMs.p95}）ms・FSD CPU ${s.fsd.cpuMsPerSecond} ms/s（約 ${s.fsd.cpuMsPerFrame} ms/格）・yield ${s.fsd.yields}（rAF ${s.fsd.wakeRaf}/timer ${s.fsd.wakeTimer}）・捨棄模擬 ${s.fsd.droppedSimMs} ms`);
       lines.push(`  GPU 整格 ${typeof g === 'object' ? `${g.mean}（P95 ${g.p95}、${g.n} 筆）` : g} ms｜每次：主 ${gp('main')}・左 ${gp('mirL')}・右 ${gp('mirR')}・圓 ${gp('mirC')}・倒車 ${gp('monitor')}・疊圖 ${gp('overlay')}`);
       lines.push(`  Draws ${s.draws.mean}/格（P95 ${s.draws.p95}）・三角形 ${s.triangles.mean}/格・鏡面 Hz 左 ${s.mirrors.mirL.hz ?? s.mirrors.mirL}・右 ${s.mirrors.mirR.hz ?? s.mirrors.mirR}・圓 ${s.mirrors.mirC.hz ?? s.mirrors.mirC}・倒車 ${s.mirrors.monitor.hz ?? s.mirrors.monitor}`);
     }

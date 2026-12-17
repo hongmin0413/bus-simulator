@@ -96,12 +96,6 @@ for (const m of MIRRORS) {
 
 perf?.attachView({ mirrors: MIRRORS, overlay });   // 效能診斷（?performance）：判斷鏡頭有沒有在用、估算 RT 容量
 
-// 公車模型外面的左右後照鏡：玩家這台貼上跟 HUD 後照鏡一樣的即時畫面（視角在外時看得到，使用者）
-for (const r of Object.values(rigs)) for (const [k, id] of [['L', 'mirL'], ['R', 'mirR']]) { const mm = MIRRORS.find((q) => q.id === id); r.mirrors[k].material = mirrorCopyMat(mm.rt.texture, THREE.DoubleSide); }
-
-for (const r of Object.values(rigs)) { const mm = MIRRORS.find((q) => q.id === 'mirC'); if (r.mirrors.C) r.mirrors.C.material = mirrorCopyMat(mm.rt.texture, THREE.DoubleSide); }   // 車頭右前的圓鏡也貼 HUD 圓鏡的即時畫面
-// 教練車的螢幕沿用右鏡，不增加額外相機。
-rigs.school.monitor.material = rigs.school.mirrors.R.material;
 overlay.matrixWorldAutoUpdate = false;
 scene.matrixWorldAutoUpdate = false;
 
@@ -116,8 +110,9 @@ function rrGeo(w, h, r) {
 }
 let viewWidth = 0, viewHeight = 0;
 export function layout() {
-  const w = innerWidth, h = innerHeight;
-  const fsd = $('viewBtns'), fsdParent = h >= 520 ? $('leftCol') : $('shiftRow');
+  const w = innerWidth, h = innerHeight, extCam = app.camMode !== 0;
+  $('hud').classList.toggle('extCam', extCam);
+  const fsd = $('viewBtns'), fsdParent = h >= 520 ? $(extCam ? 'info' : 'leftCol') : $('shiftRow');
   if (fsd.parentElement !== fsdParent) fsdParent.append(fsd);
   // 右側下排可用高度扣掉踏板間距，再依排檔與油門的固定比例換算寬度。
   const hud = $('hudIn'), right = $('right');
@@ -186,19 +181,23 @@ export function invalidateMirrors() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) invalidateMirrors(); });
 const ORDER = ['mirL', 'mirR', 'mirL', 'mirR', 'mirC'];
-// 現在該顯示哪個輔助畫面：只有打 R 檔時顯示車後
+// 現在該顯示哪個輔助畫面：只有駕駛座打 R 檔時顯示車後
 function monitorMode() {
-  return app.running && eng.gear === 'R' ? 'rear' : null;
+  return app.running && app.camMode === 0 && eng.gear === 'R' ? 'rear' : null;
 }
 // 效能診斷（?performance）與測試用：本格拍鏡子與主畫面各花多少 JS 時間（提交繪製指令，不含 GPU 實際執行）
 export const renderTime = { mirrors: 0, main: 0 };
 export function render(dt) {
-  if (app.camMode !== lastCam) invalidateMirrors();
+  const camChanged = app.camMode !== lastCam;
+  if (camChanged) {
+    layout();
+    if (app.camMode === 0) invalidateMirrors();
+  }
   let detailStart = perf?.measuring ? performance.now() : 0;
   rig.mesh.updateMatrixWorld(true);
   if (perf?.measuring) detailStart = perf.mark('worldMatrix', detailStart);
   updateCamera(dt);
-  // 每格輪流拍一面，主畫面 60 Hz 時左右各 24 Hz，圓鏡 12 Hz。
+  // 每格輪流拍一面，主畫面 60 Hz 時左右各 24 Hz，圓鏡 12 Hz。車外視角不顯示、也不繪製鏡子。
   const mode = monitorMode();
   if (mode !== mon.mode) {
     mon.mode = mode;
@@ -207,19 +206,20 @@ export function render(dt) {
     layout();   // 畫面出現或消失後，貼圖的位置要重算
   }
   if (perf?.measuring) perf.mark('cameraLayout', detailStart);
+  const drawMirrors = app.running && app.camMode === 0;
   let t0 = performance.now();
-  if (app.running) {
+  if (drawMirrors) {
     rig.ext.visible = true; rig.cabin.visible = false;
     renderer.autoClear = true;   // 上一格最後疊鏡面時關掉了；畫天空前每個目標都要清除舊深度
     const frame = frameNo++;
     if (mode && mon.quad.visible && (mon.dirty || (!app.paused && frame % 2 === 1))) {
       local(MONITOR[mode].pos, mon.cam.position);
       mon.cam.lookAt(local(MONITOR[mode].look, tmpV));
+      rig.cabGrp.visible = false; rig.wheel.visible = false;
       renderer.setRenderTarget(mon.rt);
       perf?.passBegin('monitor');
-      prepareCamera(mon.cam, 0);
-      renderer.render(scene, mon.cam);
-      perf?.passEnd();
+      try { prepareCamera(mon.cam, 0); renderer.render(scene, mon.cam); }
+      finally { rig.cabGrp.visible = true; rig.wheel.visible = true; perf?.passEnd(); }
       mon.dirty = false;
     }
     const turn = ORDER[frame % ORDER.length];
@@ -240,30 +240,31 @@ export function render(dt) {
         m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
         m.cam.lookAt(tmpV.set(m.look[0], m.look[1], bodyZ(m.look[2])).applyMatrix4(rig.ext.matrixWorld));
       }
-      // 正在寫入的貼圖不能同時被公車鏡面取樣。
-      const glass = rig.mirrors[m.keyOnBus];
-      const display = m.keyOnBus === 'R' && rig.monitor;
-      if (display) display.visible = false;
-      if (glass) glass.visible = false;
+      // 左右側鏡向後看，不涵蓋駕駛座骨架與方向盤（圓鏡看車頭死角仍保留）。
+      const hideCab = m.keyOnBus === 'L' || m.keyOnBus === 'R';
+      if (hideCab) { rig.cabGrp.visible = false; rig.wheel.visible = false; }
       renderer.setRenderTarget(m.rt);
       perf?.passBegin(m.id);
       try { prepareCamera(m.cam, 0); renderer.render(scene, m.cam); }
-      finally { if (glass) glass.visible = true; if (display) display.visible = true; perf?.passEnd(); }
+      finally { if (hideCab) { rig.cabGrp.visible = true; rig.wheel.visible = true; } perf?.passEnd(); }
       m.dirty = false;
     }
-    for (const s of shadows) s.visible = true;
     renderer.setRenderTarget(null);
   }
   const t1 = performance.now();
   renderTime.mirrors = t1 - t0;
+  // 駕駛座視角看不到車底地面假影子，僅在車外視角繪製。
+  const showShadow = app.camMode !== 0;
+  for (const s of shadows) s.visible = showShadow;
   if (app.camMode === 0) rig.setDriverView(true);
+  else { rig.ext.visible = true; rig.cabin.visible = false; }
   renderer.autoClear = true;
   perf?.passBegin('main');
   prepareCamera(camera, 1);
   renderer.render(scene, camera);
   if (app.camMode === 0) rig.setDriverView(false);
   perf?.passEnd();
-  if (app.running) {
+  if (drawMirrors) {
     renderer.autoClear = false;
     perf?.passBegin('overlay');
     renderer.clearDepth();

@@ -13,6 +13,9 @@ export const PEDAL_REST = 0.8, PEDAL_TRAVEL = 0.35;
 import { dressBus } from './bus-detail.js';
 const DARK = 0x14171c;
 const cabSkinMat = vcMat.clone();   // 骨架和靜態街景分開快取，避免每面鏡子重選著色器
+const tintedCity = new THREE.MeshPhongMaterial({side:THREE.DoubleSide,color:0x163142,specular:0x59788d,transparent:true,opacity:.51,depthWrite:false});
+const tintedCoach = new THREE.MeshPhongMaterial({side:THREE.DoubleSide,color:0x163142,specular:0x59788d,transparent:true,opacity:.61,depthWrite:false});
+const frontWindshieldMat = new THREE.MeshPhongMaterial({color:0x6b90a3,side:THREE.DoubleSide,transparent:true,opacity:.20,depthWrite:false});
 
 export function buildBus(spec, opts = {}) {
   const { zr, zf, wb } = spec, k = (zf - zr) / 12;
@@ -154,7 +157,7 @@ export function buildBus(spec, opts = {}) {
   drawSign(spec.sign);
   // 路線牌（前後黑色、有號碼與站名的那片）：四個角是圓弧（跟車頂邊一樣半徑 0.12，使用者：直角看起來怪），寬度跟原本一樣貼齊左右兩邊
   const signMat = basic(0xffffff, { map: signTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });   /* 路線牌兩端壓在車角圓柱面上 1.5 公分、只差約 4 毫米，遠看深度分不清會閃黑（2026-12-09 使用者）：深度往前偏，固定畫在車角前面 */
-  const tinted = new THREE.MeshPhongMaterial({side:THREE.DoubleSide,color:0x163142,specular:0x59788d,transparent:true,opacity:spec.oneDoor ? .61 : .51,depthWrite:false});
+  const tinted = spec.oneDoor ? tintedCoach : tintedCity;
   const WY = spec.oneDoor ? 2.55 : 2.29, WH = spec.oneDoor ? 1.05 : 1.58, E2 = [];   // 側窗的高度位置：低地板的窗從 1.5 開始往上
   // 市區公車：側窗最上面一條（2.68～3.08，跟車門上方的黑板子同高）是黑色板子，兩側都是；前門前面到車角那一小段整段是黑板子（2026-12-01 使用者圈的）
   const WT = spec.oneDoor ? WY + WH / 2 : 2.68, GH = WT - (WY - WH / 2), GY = (WT + WY - WH / 2) / 2, WTOP = WY + WH / 2;
@@ -164,7 +167,7 @@ export function buildBus(spec, opts = {}) {
     for (const [sa, sb] of dsegs) { const a0 = Math.max(sa, zrR), b0 = Math.min(sb, zfR); if (b0 - a0 < 0.1 || (!spec.oneDoor && sb >= zf - 1e-6 && sa > zf - 1.2)) continue; const g2 = new THREE.Mesh(new THREE.PlaneGeometry(b0 - a0, GH), tinted); g2.position.set(-1.265, GY, (a0 + b0) / 2); g2.rotation.y = -Math.PI / 2; g2.renderOrder = 2; ext.add(g2); }   // 右側（車門側）門口那一段不放玻璃（使用者：車門打開後不該有玻璃感）；門本身有自己的小窗
     if (!spec.stripe) { const rt = 3.05, rg = new THREE.Mesh(new THREE.PlaneGeometry(FW, rt - 2.245), tinted); rg.position.set(0, (rt + 2.245) / 2, zr - 0.01);   /* 2026-12-01 寬到車角、上緣到路線牌下緣（原本 2.3 寬、疊在路線牌前面，角上多一條亮邊，使用者） */ rg.rotation.y = Math.PI; rg.renderOrder = 2; ext.add(rg); } }
   const glassTop = spec.oneDoor ? 3.065 : SIGN_YF - SIGN_H / 2;
-  { const gb = 1.493, gt = glassTop, gl = new THREE.Mesh(new THREE.PlaneGeometry(FW, gt - gb), new THREE.MeshPhongMaterial({color:0x6b90a3, side:THREE.DoubleSide,transparent:true,opacity:.20,depthWrite:false})); gl.position.set(0, (gt + gb) / 2, zf + 0.02);   /* 2026-12-01 寬 FW（到車角圓弧）、上緣到路線牌下緣：原本 2.3 寬、疊在路線牌前面，角上多出一條亮邊（使用者：沒有完全貼齊） */   /* 擋風玻璃下緣 1.55（車頭面板上緣 1.5） */ gl.renderOrder = 2; outerPosts.add(gl); }   // 透明的擋風玻璃
+  { const gb = 1.493, gt = glassTop, gl = new THREE.Mesh(new THREE.PlaneGeometry(FW, gt - gb), frontWindshieldMat); gl.position.set(0, (gt + gb) / 2, zf + 0.02);   /* 2026-12-01 寬 FW（到車角圓弧）、上緣到路線牌下緣：原本 2.3 寬、疊在路線牌前面，角上多出一條亮邊（使用者：沒有完全貼齊） */   /* 擋風玻璃下緣 1.55（車頭面板上緣 1.5） */ gl.renderOrder = 2; outerPosts.add(gl); }   // 透明的擋風玻璃
   // 前門在前輪前方（前懸），中門在兩軸之間
   const doorRoot = new THREE.Group(); mesh.add(doorRoot);
 
@@ -423,7 +426,7 @@ export function buildBus(spec, opts = {}) {
       hazard: grip(hazBtn, 0, 0, .063),
       door: grip(doorSw, 0, 0, .063), ign: grip(ignKey, 0, 0, .059),
     };
-    const rch = { L: 0, R: 0 }, tg = { L: null, R: null };
+    const rch = { L: 0, R: 0 }, tg = { L: null, R: null }, lastSleeve = new Float64Array(18);
     const handGoals = [['L', hl], ['R', hr]];
     animDriver = (b, inp, gear, dt, kn, reach, wheelSpeed = 0) => {
       if (gear !== lastGear) { lastGear = gear; shiftT = 0.8; }
@@ -484,10 +487,28 @@ export function buildBus(spec, opts = {}) {
       if (separation <= -.12 && speed > .05) overRight = wheelSpeed > 0 ? 1 : 0;
       const crossing = THREE.MathUtils.smoothstep(separation, -0.12, 0.12)
         * (1 - leftReach) * (1 - rightReach);
-      bendArm(0, shL, fistL, 1, leftReach, leftTwist * rch.L, dt, crossing * (1 - overRight));
-      bendArm(1, shR, fistR, -1, rightReach, rightTwist * rch.R, dt, crossing * overRight);
-      sleevePos.needsUpdate = true;
-      sleeveNormal.needsUpdate = true;
+      const lt = leftTwist * rch.L, rt = rightTwist * rch.R, cl = crossing * (1 - overRight), cr = crossing * overRight;
+      const pL = fistL.position, pR = fistR.position;
+      const sleeveMoved = !handPoseReady || leftReach > 0.005 || rightReach > 0.005 ||
+        Math.abs(shL.x - lastSleeve[0]) + Math.abs(shL.y - lastSleeve[1]) + Math.abs(shL.z - lastSleeve[2]) +
+        Math.abs(pL.x - lastSleeve[3]) + Math.abs(pL.y - lastSleeve[4]) + Math.abs(pL.z - lastSleeve[5]) +
+        Math.abs(shR.x - lastSleeve[6]) + Math.abs(shR.y - lastSleeve[7]) + Math.abs(shR.z - lastSleeve[8]) +
+        Math.abs(pR.x - lastSleeve[9]) + Math.abs(pR.y - lastSleeve[10]) + Math.abs(pR.z - lastSleeve[11]) +
+        Math.abs(leftReach - lastSleeve[12]) + Math.abs(rightReach - lastSleeve[13]) +
+        Math.abs(lt - lastSleeve[14]) + Math.abs(rt - lastSleeve[15]) +
+        Math.abs(cl - lastSleeve[16]) + Math.abs(cr - lastSleeve[17]) > 1e-5;
+      if (sleeveMoved) {
+        lastSleeve[0] = shL.x; lastSleeve[1] = shL.y; lastSleeve[2] = shL.z;
+        lastSleeve[3] = pL.x; lastSleeve[4] = pL.y; lastSleeve[5] = pL.z;
+        lastSleeve[6] = shR.x; lastSleeve[7] = shR.y; lastSleeve[8] = shR.z;
+        lastSleeve[9] = pR.x; lastSleeve[10] = pR.y; lastSleeve[11] = pR.z;
+        lastSleeve[12] = leftReach; lastSleeve[13] = rightReach;
+        lastSleeve[14] = lt; lastSleeve[15] = rt; lastSleeve[16] = cl; lastSleeve[17] = cr;
+        bendArm(0, shL, fistL, 1, leftReach, lt, dt, cl);
+        bendArm(1, shR, fistR, -1, rightReach, rt, dt, cr);
+        sleevePos.needsUpdate = true;
+        sleeveNormal.needsUpdate = true;
+      }
       handPoseReady = true;
       // 腳：右腳踩油門或煞車、左腳踩離合器；沒踩的時候放在踏板旁邊
       const kf = Math.min(1, dt * 14), lp = inp.clutch > 0 ? pedals[0] : null;

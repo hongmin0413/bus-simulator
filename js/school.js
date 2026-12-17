@@ -1190,6 +1190,7 @@ export function prepareSchoolScene() {
   if (sceneError) throw sceneError;
   try {
     buildSchoolScene();
+    invalidateSegIndex(CURBSEGS);
     checkSigns();
     group.updateMatrixWorld(true);
     group.traverse((o) => {
@@ -1267,6 +1268,25 @@ const signaled = (side, since) => st.sig[side] >= since - 4;
 // 該打 need 那一側卻沒打時的扣分名稱：從 since 到現在另一側亮過就是打錯方向，跟完全沒打分開記，扣分一樣（2026-12-09 使用者：駕訓班同市區，見 rules.js missName）
 const miss = (missing, what, need, since) => st.sig[need === 'L' ? 'R' : 'L'] >= since ? `${what}方向燈打錯（亮${need === 'L' ? '右' : '左'}燈）` : missing;
 
+// 線段格網索引：4 公尺一格，每段外擴 1 公尺後寫入涵蓋格子。查詢半徑最大為 0.5 公尺（< 1 公尺），
+// 候選集合保證涵蓋所有可能命中的線段，並維持原始線段索引升序，與逐段掃描判定完全等價。
+const SEG_CELL = 4, SEG_PAD = 1, NO_SEGS = [], segIdx = new WeakMap();
+const segKey = (cx, cz) => (cx + 50000) * 100000 + cz + 50000;
+function invalidateSegIndex(segs) { segIdx.delete(segs); }
+function nearSegs(segs, x, z) {
+  let idx = segIdx.get(segs);
+  if (!idx || idx.n !== segs.length || idx.first !== segs[0] || idx.last !== segs[segs.length - 1]) {
+    idx = { n: segs.length, first: segs[0], last: segs[segs.length - 1], cells: new Map() };
+    for (let i = 0; i < segs.length; i++) {
+      const sg = segs[i];
+      const i0 = Math.floor((Math.min(sg[0], sg[2]) - SEG_PAD) / SEG_CELL), i1 = Math.floor((Math.max(sg[0], sg[2]) + SEG_PAD) / SEG_CELL);
+      const j0 = Math.floor((Math.min(sg[1], sg[3]) - SEG_PAD) / SEG_CELL), j1 = Math.floor((Math.max(sg[1], sg[3]) + SEG_PAD) / SEG_CELL);
+      for (let a = i0; a <= i1; a++) for (let b = j0; b <= j1; b++) { const k = segKey(a, b); let c = idx.cells.get(k); if (!c) idx.cells.set(k, c = []); c.push(i); }
+    }
+    segIdx.set(segs, idx);
+  }
+  return idx.cells.get(segKey(Math.floor(x / SEG_CELL), Math.floor(z / SEG_CELL))) ?? NO_SEGS;
+}
 // 車身會不會撞到圍牆（x, z, h：後軸的世界座標與朝向）
 export function schoolBlocked(wx, wz, h) {
   const CORNER = [[-1.25, dims.zr], [1.25, dims.zr], [-1.25, dims.zf], [1.25, dims.zf]];
@@ -1281,7 +1301,9 @@ export function schoolBlocked(wx, wz, h) {
   // 緣石只擋輪胎：車身離地約 30 公分，緣石高 20 公分，車身是從上面懸空過去的
   for (const [lx, lz, r] of [[-0.98, 0, 0.3], [0.98, 0, 0.3], [-1.13, dims.wb, 0.17], [1.13, dims.wb, 0.17]]) {
     const x = wx - OX + lx * fz + lz * fx, z = wz - OZ - lx * fx + lz * fz;
-    for (const sg of CURBSEGS) {
+    const near = nearSegs(CURBSEGS, x, z);
+    for (let i = 0; i < near.length; i++) {
+      const sg = CURBSEGS[near[i]];
       if (x < Math.min(sg[0], sg[2]) - 0.9 || x > Math.max(sg[0], sg[2]) + 0.9 || z < Math.min(sg[1], sg[3]) - 0.9 || z > Math.max(sg[1], sg[3]) + 0.9) continue;
       if (distSeg(x, z, sg) < r + 0.2) return true;   // 緣石半寬 0.25 減一點容許
     }
@@ -1300,13 +1322,26 @@ export function garagePathBlocked(wx, wz, h) {
     const lz = k < 2 ? 0 : dims.wb, px = x + lx * fz + lz * fx, pz = z - lx * fx + lz * fz, reach = radius + 0.08;
     return [pipes.garage, pipes.white].some(({ box, segs }) =>
       px >= box[0] - reach && px <= box[2] + reach && pz >= box[1] - reach && pz <= box[3] + reach &&
-      segs.some((seg) =>
-        px >= Math.min(seg[0], seg[2]) - reach && px <= Math.max(seg[0], seg[2]) + reach &&
-        pz >= Math.min(seg[1], seg[3]) - reach && pz <= Math.max(seg[1], seg[3]) + reach &&
-        distSeg(px, pz, seg) < reach));
+      nearSegs(segs, px, pz).some((i) => {
+        const seg = segs[i];
+        return px >= Math.min(seg[0], seg[2]) - reach && px <= Math.max(seg[0], seg[2]) + reach &&
+          pz >= Math.min(seg[1], seg[3]) - reach && pz <= Math.max(seg[1], seg[3]) + reach &&
+          distSeg(px, pz, seg) < reach;
+      }));
   });
 }
 const wheels = [[0, 0], [0, 0], [0, 0], [0, 0]];
+// 四輪附近線段編號聯集（去重、升序），保留逐段逐輪判定順序與首個命中結果。
+const pipeNear = [];
+function pipeCandidates(segs) {
+  pipeNear.length = 0;
+  for (let k = 0; k < 4; k++) { const c = nearSegs(segs, wheels[k][0], wheels[k][1]); for (let i = 0; i < c.length; i++) pipeNear.push(c[i]); }
+  pipeNear.sort((a, b) => a - b);
+  let w = 0;
+  for (let i = 0; i < pipeNear.length; i++) if (!w || pipeNear[i] !== pipeNear[w - 1]) pipeNear[w++] = pipeNear[i];
+  pipeNear.length = w;
+  return pipeNear;
+}
 function distSeg(px, pz, s) {
   const dx = s[2] - s[0], dz = s[3] - s[1], t = clamp(((px - s[0]) * dx + (pz - s[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
   return Math.hypot(px - s[0] - dx * t, pz - s[1] - dz * t);
@@ -1340,8 +1375,12 @@ export function updateSchool(dt) {
   if (!signalTurned()) { st.keepT = 0; st.keepDone = false; }
   else if (!st.keepDone && !bus.hazard && bus.v > 0.5 && Math.abs(bus.steerFrac) < 0.12) { st.keepT = (st.keepT || 0) + dt; if (st.keepT > 1.5) { st.keepDone = true; pen(32, '轉彎後方向燈沒關', 'sigkeep', 0); } }
   else st.keepT = 0;
-  WHEEL.forEach(([lx, lz], k) => { wheels[k][0] = x + lx * fz + lz * fx; wheels[k][1] = z - lx * fx + lz * fz; });
-  [[-1.25, dims.zr], [1.25, dims.zr], [-1.25, dims.zf], [1.25, dims.zf]].forEach(([lx, lz], k) => { corners[k][0] = x + lx * fz + lz * fx; corners[k][1] = z - lx * fx + lz * fz; });
+  for (let k = 0; k < 4; k++) { const lx = WHEEL[k][0], lz = WHEEL[k][1]; wheels[k][0] = x + lx * fz + lz * fx; wheels[k][1] = z - lx * fx + lz * fz; }
+  { const zr = dims.zr, zf = dims.zf;
+    corners[0][0] = x - 1.25 * fz + zr * fx; corners[0][1] = z + 1.25 * fx + zr * fz;
+    corners[1][0] = x + 1.25 * fz + zr * fx; corners[1][1] = z - 1.25 * fx + zr * fz;
+    corners[2][0] = x - 1.25 * fz + zf * fx; corners[2][1] = z + 1.25 * fx + zf * fz;
+    corners[3][0] = x + 1.25 * fz + zf * fx; corners[3][1] = z - 1.25 * fx + zf * fz; }
 
   // 起步：起駛前要先打左燈
   if (!st.started && bus.v > 0.5) { st.started = true; st.itemT = t; if (t - st.sig.L > 3) pen(32, miss('起駛前未打方向燈', '起駛前', 'L', t - 3), '起駛前未打方向燈'); }
@@ -1372,7 +1411,8 @@ export function updateSchool(dt) {
     const g = pipes[id];
     let hit = false;
     if (x > g.box[0] - 12 && x < g.box[2] + 12 && z > g.box[1] - 12 && z < g.box[3] + 12) {
-      for (const sg of g.segs) { for (let k = 0; k < 4; k++) if (distSeg(wheels[k][0], wheels[k][1], sg) < WHEEL[k][2] + 0.08) { hit = true; school.hitInfo = { id, k, w: [wheels[k][0], wheels[k][1]], sg: [...sg] }; break; } if (hit) break; }
+      const near = pipeCandidates(g.segs);
+      for (let n = 0; n < near.length; n++) { const sg = g.segs[near[n]]; for (let k = 0; k < 4; k++) if (distSeg(wheels[k][0], wheels[k][1], sg) < WHEEL[k][2] + 0.08) { hit = true; school.hitInfo = { id, k, w: [wheels[k][0], wheels[k][1]], sg: [...sg] }; break; } if (hit) break; }
     }
     if (hit) {
       if (!g.touch) {

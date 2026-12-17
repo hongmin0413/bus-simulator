@@ -2,7 +2,7 @@
 import { $, DEPOT, dims, clamp } from './config.js';
 import * as net from './roadnet.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
-import { renderer, scene, updateLights, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
+import { renderer, scene, camera, updateLights, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
 import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
@@ -151,6 +151,9 @@ async function startLevel(n) {
     perf?.loadBegin();
     if (LEVELS[n].school) prepareSchoolScene();
     loadLevel(n);
+    // 進關時預編譯場景著色器並觸發 uniform 解析，避免行駛中首次出現車種／行人／動畫件時同步編譯卡頓。
+    renderer.compile(scene, camera);
+    for (const p of renderer.info.programs) p.getUniforms();
     perf?.loadEnd(n);
     cover.hidden = true;
   } catch (error) {
@@ -376,6 +379,7 @@ function advanceFrame(elapsed) {
   const steps = Math.floor((simTime + 1e-9) / SIM_STEP);
   const advanced = simulateSteps(steps, true);
   if (perf) {
+    perf.simSteps(advanced);
     perf.sec.steps += advanced;
     if (!app.school) perf.sec.farBatches += Math.ceil(advanced / 3);
   }
@@ -422,7 +426,8 @@ function frame(now) {
   requestAnimationFrame(frame);
   // 限制每秒格數：用「下一格的預定時間」判斷，90 Hz 螢幕也能穩定 60 格（以前算距上一格的間隔，90 Hz 會變成每兩次刷新才畫一格、只剩 45 格）
   const idle = !app.running || app.paused, interval = 1000 / (idle ? IDLE_FPS : FPS);
-  if (now < due - 2) return;
+  if (now < due - 2) { perf?.rafTick(now, true); return; }
+  perf?.rafTick(now, false);
   due = Math.max(due + interval, now);
   perf?.frameBegin(now);
   const workStart = measure ? performance.now() : 0;
@@ -473,7 +478,7 @@ function frame(now) {
       if (fpsBox) {
         const avg = (v) => (v / frameCount).toFixed(1);
         fpsBox.textContent = `${fps} FPS・工作 ${avg(workSum)} ms（最長 ${workMax.toFixed(0)}）
-模擬 ${avg(part.sim)}・鏡子 ${avg(part.mirrors)}・主畫面 ${avg(part.main)}・其他 ${avg(workSum - part.sim - part.mirrors - part.main)}`;
+模擬${app.fsdRunning ? '(不含FSD)' : ''} ${avg(part.sim)}・鏡子 ${avg(part.mirrors)}・主畫面 ${avg(part.main)}・其他 ${avg(workSum - part.sim - part.mirrors - part.main)}`;
         part.sim = part.mirrors = part.main = 0;
         workSum = workMax = 0;
       }

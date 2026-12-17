@@ -52,6 +52,13 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 /* 小螢幕的 FSD 對齊排檔上緣，大螢幕放在左後照鏡下方。 */
 #viewBtns { position: absolute; left: 0; top: 0; }
 #leftCol #viewBtns { top: calc(100% + var(--topGap)); }
+/* 車外視角：隱藏左右鏡、圓鏡與視野輔助，資訊欄左移、地圖右移，左右對稱且中欄寬度與駕駛座一致 */
+#hud.extCam #top { grid-template-columns: minmax(max-content, 1fr) minmax(0, calc(100% - 2 * var(--mw) - 2 * var(--cd) - var(--controlHeight) * 2 - var(--buttonGap) - 5 * var(--topGap))) minmax(max-content, 1fr); }
+#hud.extCam #leftCol, #hud.extCam #rightCol, #hud.extCam #mirR { display: none; }
+#hud.extCam #info { grid-column: 1; justify-self: start; position: relative; }
+#hud.extCam #mid { grid-column: 2; }
+#hud.extCam #map { grid-column: 3; justify-self: end; }
+#hud.extCam #info #viewBtns { top: calc(100% + var(--topGap)); }
 #viewBtns button { pointer-events: auto; }
 #viewBtns #fsdBtn { width: var(--dashButtonWidth, 44px); height: var(--dashButtonHeight); font-size: var(--dashButtonFont); font-weight: 700; border-radius: var(--dashButtonRadius); border: 1px solid rgba(255,255,255,.3); background: rgba(14, 20, 30, .7); color: #fff; padding: 0; touch-action: none; }
 #viewBtns #fsdBtn.on { background: #1f8f4e; border-color: #2bff7a; color: #fff; }

@@ -73,6 +73,7 @@ export function setBusModel(school) {
   rig.steeringWheel.rotation.z = rig.extWheel.rotation.z = 0;
   rig.resetDriverGrip();
   rig.setDoorT(0);
+  rig.setWipersActive?.(false);
   for (const wiper of rig.wipers) {
     wiper.rotation.z = 0;
     if (wiper.parallel) wiper.parallel.rotation.z = 0;
@@ -401,10 +402,16 @@ function updateModel(dt, braking) {
   bus.doorT = clamp(doorBefore + (bus.doors ? 1 : -1) * dt * 2, 0, 1);
   if (bus.doorT !== doorBefore && (bus.doorT === 0 || bus.doorT === 1)) sfx.doorStop(bus.doors);
   rig.setDoorT(bus.doorT);
-  for (const wheel of rig.wheels) wheel.rotation.x = (wheel.rotation.x + bus.v * dt / 0.5) % (2 * Math.PI);
-  frontWheels.forEach((w) => (w.rotation.y = -Math.max(-0.55, Math.min(0.55, bus.steer))));   // 視覺上的轉角最多約 31 度（輪洞夠大，轉到底也不會卡住），輪子才不會鑽進車身
+  if (rig.wheelUniforms) {
+    rig.wheelUniforms.uRoll.value = (rig.wheelUniforms.uRoll.value + bus.v * dt / 0.5) % (2 * Math.PI);
+    rig.wheelUniforms.uSteer.value = -Math.max(-0.55, Math.min(0.55, bus.steer));
+  } else {
+    for (const wheel of rig.wheels) wheel.rotation.x = (wheel.rotation.x + bus.v * dt / 0.5) % (2 * Math.PI);
+    frontWheels.forEach((w) => (w.rotation.y = -Math.max(-0.55, Math.min(0.55, bus.steer))));   // 視覺上的轉角最多約 31 度（輪洞夠大，轉到底也不會卡住），輪子才不會鑽進車身
+  }
   // 雨刷：開著就一直來回擺；關掉後擺完這一趟回到原位才停
   const wiperActive = bus.wiper || bus.wiperT > 0;
+  rig.setWipersActive?.(wiperActive);
   if (wiperActive) {
     const before = bus.wiperT;
     bus.wiperT += dt / 1.3;
@@ -417,6 +424,12 @@ function updateModel(dt, braking) {
       if (wp.parallel) wp.parallel.rotation.z = -wp.rotation.z;
     }
   }
+  const c = rig.controls;
+  rig.setControlsActive?.(
+    Math.abs(c.hazard.position.z - 0.037) > 1e-4 ||
+    Math.abs(c.door.rotation.x + 0.19) > 1e-3 ||
+    Math.abs(c.ign.rotation.z) > 1e-3
+  );
   brakeMat.color.setHex(braking ? 0xff2020 : 0x661111);
   reverseMat.color.setHex(eng.gear === 'R' && eng.on ? 0xffffff : 0x8a8f96);
   updateSignals(dt);

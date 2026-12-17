@@ -169,6 +169,16 @@ function writeYawMat(arr, idx, wx, wz, cs, sn) {
   arr[o + 12] = wx; arr[o + 14] = wz;
   return true;
 }
+function writeShadeMat(arr, idx, wx, wz, cs, sn, sx, sz) {
+  const o = idx * 16, m0 = Math.fround(cs * sx), m8 = Math.fround(sn * sz);
+  if (arr[o] === m0 && arr[o + 8] === m8 &&
+      arr[o + 12] === Math.fround(wx) && arr[o + 14] === Math.fround(wz)) return false;
+  arr[o] = m0; arr[o + 1] = 0; arr[o + 2] = -sn * sx; arr[o + 3] = 0;
+  arr[o + 4] = 0; arr[o + 5] = 1; arr[o + 6] = 0; arr[o + 7] = 0;
+  arr[o + 8] = m8; arr[o + 9] = 0; arr[o + 10] = cs * sz; arr[o + 11] = 0;
+  arr[o + 12] = wx; arr[o + 13] = 0.055; arr[o + 14] = wz; arr[o + 15] = 1;
+  return true;
+}
 function writeLocalBoxMat(arr, idx, wx, wz, cs, sn, sx, sy, sz, lx, ly, lz) {
   const o = idx * 16;
   arr[o] = cs * sx; arr[o + 1] = 0; arr[o + 2] = -sn * sx; arr[o + 3] = 0;
@@ -202,6 +212,21 @@ function flushPool(pool, count, cBuf = null, colored = false, moved = true) {
   }
 }
 
+function pushLamps(lArr, lCol, nLamp, specs, wx, wz, cs, sn, r, g, b) {
+  for (let j = 0; j < specs.length; j++) {
+    const sp = specs[j];
+    writeLocalBoxMat(lArr, nLamp, wx, wz, cs, sn, sp[0], sp[1], sp[2], sp[3], sp[4], sp[5]);
+    if (sp.length === 8) {
+      const offset = nLamp * 16;
+      lArr[offset] += sn * sp[7];
+      lArr[offset+1] = sp[6];
+      lArr[offset+2] += cs * sp[7];
+    }
+    const c3 = nLamp * 3; lCol[c3] = r; lCol[c3 + 1] = g; lCol[c3 + 2] = b;
+    nLamp++;
+  }
+  return nLamp;
+}
 const LOD_D = 45, LOD_D2 = LOD_D * LOD_D;
 export function prepareTrafficForCamera(cam, pass, frustum) {
   const cur = trafficPasses[pass];
@@ -220,25 +245,11 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   const cx = cam.position.x, cz = cam.position.z, farLim = cam.far + 3.2, farLim2 = farLim * farLim;
   const bodies = cur.bodies;
   for (let i = 0; i < KIND_LIST.length; i++) { const bp = bodies[KIND_LIST[i]]; bp.nHi = 0; bp.nLo = 0; }
-  let sedanMoved = false, truckMoved = false;
+  let sedanMoved = false, truckMoved = false, shadeMoved = false;
   let nSedanGl = 0, nTruckGl = 0, nLamp = 0, nShade = 0;
-  const sgArr = cur.sedanGlass.instanceMatrix.array, tgArr = cur.truckGlass.instanceMatrix.array;
+  const sgArr = cur.sedanGlass.instanceMatrix.array, tgArr = cur.truckGlass.instanceMatrix.array, shArr = cur.shade.instanceMatrix.array;
   const lArr = cur.lamp.instanceMatrix.array, lCol = cur.lamp.instanceColor.array;
   const [fR, fG, fB] = flashOn ? BLINK_RGB : BLINK_OFF;
-  const pushLamps = (specs, wx, wz, cs, sn, r, g, b) => {
-    for (let j = 0; j < specs.length; j++) {
-      const sp = specs[j];
-      writeLocalBoxMat(lArr, nLamp, wx, wz, cs, sn, sp[0], sp[1], sp[2], sp[3], sp[4], sp[5]);
-      if (sp.length === 8) {
-        const offset = nLamp * 16;
-        lArr[offset] += sn * sp[7];
-        lArr[offset+1] = sp[6];
-        lArr[offset+2] += cs * sp[7];
-      }
-      const c3 = nLamp * 3; lCol[c3] = r; lCol[c3 + 1] = g; lCol[c3 + 2] = b;
-      nLamp++;
-    }
-  };
   for (let i = 0; i < act.length; i++) {
     const c = act[i];
     if (!c.instanced) continue;
@@ -254,15 +265,16 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     if (writeYawMat(slot.mesh.instanceMatrix.array, idx, wx, wz, cs, sn)) slot.moved = true;
     if (slot.codes && slot.plates[idx] !== c.plate) {
       slot.plates[idx] = c.plate;
-      slot.codes.array.set(c.plate.codes, idx * 4);
+      const ca = slot.codes.array, pc = c.plate.codes, o4 = idx * 4;
+      ca[o4] = pc[0]; ca[o4 + 1] = pc[1]; ca[o4 + 2] = pc[2]; ca[o4 + 3] = pc[3];
       slot.replate = true;
     }
-    const rc = c.rollCos ?? 1, rs = c.rollSin ?? 0;
-    if (slot.roll.getX(idx) !== rc || slot.roll.getY(idx) !== rs) {
-      slot.roll.setXY(idx, rc, rs);
+    const rc = Math.fround(c.rollCos ?? 1), rs = Math.fround(c.rollSin ?? 0), ra = slot.roll.array, r2 = idx * 2;
+    if (ra[r2] !== rc || ra[r2 + 1] !== rs) {
+      ra[r2] = rc; ra[r2 + 1] = rs;
       slot.rolled = true;
     }
-    writeLocalBoxMat(cur.shade.instanceMatrix.array, nShade++, wx, wz, cs, sn, c.w * 1.45, 1, c.len * 1.22, 0, 0.055, 0);
+    if (writeShadeMat(shArr, nShade++, wx, wz, cs, sn, c.w * 1.45, c.len * 1.22)) shadeMoved = true;
     let tint=c.tint;
     if(c.mirrorTints){
       const ud=c.mesh.userData;
@@ -271,19 +283,22 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     }
     if (slot.tints[idx] !== tint) {
       slot.tints[idx] = tint;
-      slot.cBuf.array.set(tint, idx * 9);
+      const ta = slot.cBuf.array, o9 = idx * 9;
+      ta[o9] = tint[0]; ta[o9 + 1] = tint[1]; ta[o9 + 2] = tint[2];
+      ta[o9 + 3] = tint[3]; ta[o9 + 4] = tint[4]; ta[o9 + 5] = tint[5];
+      ta[o9 + 6] = tint[6]; ta[o9 + 7] = tint[7]; ta[o9 + 8] = tint[8];
       slot.recolor = true;
     }
     if (c.kind === 'car' || c.kind === 'taxi') sedanMoved = writeYawMat(sgArr, nSedanGl++, wx, wz, cs, sn) || sedanMoved;
     else if (c.kind === 'truck') truckMoved = writeYawMat(tgArr, nTruckGl++, wx, wz, cs, sn) || truckMoved;
     const ls = LAMP_SPECS[c.kind];
-    if (c.parked) pushLamps(ls.flash, wx, wz, cs, sn, fR, fG, fB);
+    if (c.parked) nLamp = pushLamps(lArr, lCol, nLamp, ls.flash, wx, wz, cs, sn, fR, fG, fB);
     else {
       const ud = c.mesh.userData;
-      if (ud.reverse?.visible) pushLamps(ls.reverse, wx, wz, cs, sn, 1, 1, 1);
-      if (ud.brake.visible) pushLamps(ls.brake, wx, wz, cs, sn, BRAKE_RGB[0], BRAKE_RGB[1], BRAKE_RGB[2]);
-      if (ud.L.visible) pushLamps(ls.L, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
-      if (ud.R.visible) pushLamps(ls.R, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
+      if (ud.reverse?.visible) nLamp = pushLamps(lArr, lCol, nLamp, ls.reverse, wx, wz, cs, sn, 1, 1, 1);
+      if (ud.brake.visible) nLamp = pushLamps(lArr, lCol, nLamp, ls.brake, wx, wz, cs, sn, BRAKE_RGB[0], BRAKE_RGB[1], BRAKE_RGB[2]);
+      if (ud.L.visible) nLamp = pushLamps(lArr, lCol, nLamp, ls.L, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
+      if (ud.R.visible) nLamp = pushLamps(lArr, lCol, nLamp, ls.R, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
     }
   }
   for (let i = 0; i < KIND_LIST.length; i++) {
@@ -292,7 +307,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     flushBody(bp.lo, bp.nLo);
   }
   flushPool(cur.sedanGlass, nSedanGl, null, false, sedanMoved);
-  flushPool(cur.shade, nShade);
+  flushPool(cur.shade, nShade, null, false, shadeMoved);
   flushPool(cur.truckGlass, nTruckGl, null, false, truckMoved);
   flushPool(cur.lamp, nLamp, null, true);
 }
@@ -1068,7 +1083,14 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     const ud = c.mesh.userData;
     if (c.phase === 3) {
       const b = c.hf.turnBox, u = b?.u;
-      const ahead = c.slot && c.slot.row > 0 && boxSlots(b).some((o) => o.col === c.slot.col && o.row < c.slot.row && slotTaken(o) && o.occ.phase === 3);
+      let ahead = false;
+      if (c.slot && c.slot.row > 0) {
+        const slots = boxSlots(b);
+        for (let si = 0; si < slots.length; si++) {
+          const o = slots[si];
+          if (o.col === c.slot.col && o.row < c.slot.row && slotTaken(o) && o.occ.phase === 3) { ahead = true; break; }
+        }
+      }
       const group = boxGroup(c), cls = c.node.cls;
       if (!ahead && phaseState(cls, group, app.time) === 'g') {
         const p = c.next.P(Math.min(c.next.sIn + 3, c.next.len / 2), laneOff(c, c.next, exitLane(c)), tmpP2);
@@ -1090,8 +1112,14 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     const arrived = c.go && c.phase === 0 ? c.s >= c.ts0 - 2.5 : (c.phase !== 1 || c.pi >= c.path.length - 1) && (dist < (c.phase === 2 ? 0.08 : alignExit ? 0.5 : 2.5) || (dist < (c.phase === 2 ? 0.8 : 10) && dx * fx + dz * fz < 0));
 
     if (c.phase === 0 && dist < 20 && c.wantLane !== c.lane && c.kind !== 'scooter') {
-      const cur = c.hf.exits.find((x) => x.half === c.next);
-      if (!cur || !laneAllows(c.hf, c.lane, cur.turn)) { const ok = c.hf.exits.filter((x) => laneAllows(c.hf, c.lane, x.turn)); if (ok.length) setTurn(c, pick(ok)); }
+      const exits = c.hf.exits;
+      let cur = null;
+      for (let ei = 0; ei < exits.length; ei++) if (exits[ei].half === c.next) { cur = exits[ei]; break; }
+      if (!cur || !laneAllows(c.hf, c.lane, cur.turn)) {
+        okExits.length = 0;
+        for (let ei = 0; ei < exits.length; ei++) if (laneAllows(c.hf, c.lane, exits[ei].turn)) okExits.push(exits[ei]);
+        if (okExits.length) setTurn(c, pick(okExits));
+      }
       c.wantLane = c.lane;
     }
     let mustStop = false;
@@ -1405,8 +1433,10 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
   }
 }
 
+const okExits = [], unjamBad = new Set(), unjamRing = [];
 function unjam() {
-  const bad = new Set();
+  unjamBad.clear();
+  const bad = unjamBad;
   const busB = app.school ? null : busBody();
   for (let ai = 0; ai < act.length; ai++) {
     const c = act[ai];
@@ -1417,9 +1447,9 @@ function unjam() {
     if (c.backAt?.n >= 3) bad.add(c);
     if (c.blockT > 6 && c.blockBy && c.blockBy !== true && !c.blockBy.parked && c.blockBy.blockBy === c) { bad.add(c); bad.add(c.blockBy); }
     if (c.blockT > 6 && c.blockBy && c.blockBy !== true) {
-      const ring = [c]; let o = c.blockBy;
-      while (o && o !== true && !o.parked && o.blockT > 6 && !ring.includes(o) && ring.length < 8) { ring.push(o); o = o.blockBy; }
-      if (o === c && ring.length > 2) for (const x of ring) bad.add(x);
+      unjamRing.length = 0; unjamRing.push(c); let o = c.blockBy;
+      while (o && o !== true && !o.parked && o.blockT > 6 && !unjamRing.includes(o) && unjamRing.length < 8) { unjamRing.push(o); o = o.blockBy; }
+      if (o === c && unjamRing.length > 2) for (let ri = 0; ri < unjamRing.length; ri++) bad.add(unjamRing[ri]);
     }
     let hit = null;
     const A = carBody(c), near = carsNear(c.x, c.z, 11);
@@ -1452,4 +1482,6 @@ function unjam() {
     const active = act.indexOf(c);
     if (active >= 0) act.splice(active, 1);
   }
+  unjamBad.clear();
+  unjamRing.length = 0;
 }

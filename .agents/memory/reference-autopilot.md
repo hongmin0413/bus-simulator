@@ -63,6 +63,7 @@ for (const st of ['runS','runPark','runAlley','runGarage','runSouthGear','runFin
 
 ## 之後要決定的事
 - 一般關卡要不要做自動駕駛（要另外做轉彎與停站）。
+  - **架構風險（2026-12-17）**：`js/main.js` 的 `simulateSteps(count, stopAtResult)` 有遠方車流／行人最多 3 步合批（`batch = Math.min(3, count - i)`），但現行 `__sim.step(n)` 與 FSD `steps()` 都逐次呼叫 `simulateSteps(1, false)`。若未來一般關卡（約 554 車、150 行人）直接沿用 4× FSD，跨步合批效益無法發揮；若要支援一般關卡高倍速 FSD，須另設計「每步保留控制決策與近車／碰撞判定、遠車跨步合批」的介面，不可直接把 `s.step(1)` 改成 `s.step(4)`。
 - 要不要讓 FSD 真的操作踏板的物理（離合器與坡道起步也示範得到），還是維持現在直接給車速。
 
 ## 最佳紀錄

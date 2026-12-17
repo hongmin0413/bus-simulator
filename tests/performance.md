@@ -93,3 +93,8 @@
 自動化測試的影格間隔與鏡面 Hz 是模擬時鐘算的，只有 CPU、GPU、draws、三角形是真實量到的。CPU 放慢只影響 JavaScript，繪製在另一個 GPU 程序不受影響；發熱降頻也模擬不出來，所以電腦上只能比改前改後的比例。
 
 要看瀏覽器實際影格間隔，另跑 `node tests/phone-emulation.cjs frames --frames=1200`。這支工具會自行開啟 `?fps` 並計時 GPU，請使用沒有 `performance` 參數的網址，避免重複計時。
+
+### FSD 統計與長影格事件（`schemaVersion: 2`）
+- 匯出 JSON 維持 `format: "bus-simulator-perf/1"` 相容並附 `schemaVersion: 2`。
+- 保留原 `cpuMs`（主 `frame()` 回呼工作時間）語意，另新增 `trackedJsMsPerSecond`（主回呼＋FSD 同步步進＋FSD 決策 CPU 不重疊總和）、`raf`（`callbacks`／`rendered`／`capSkipped`）、`sim.actualSteps`／`actualStepsPerSec`／`targetSimRate`／`actualSimRate`，以及 FSD 段落專用的 `fsd`（`steps`、`stepCpuMs`、`decisionCpuTotalMs`、`cpuMsPerSecond`、`cpuMsPerFrame`、`yields`、`avgBatchSteps`、`wakeRaf`、`wakeTimer`、`clockResets`、`waitWallMs`、`backlogMaxWallMs`、`droppedWallMs`、`droppedSimMs`）。`?fps` 在 FSD 執行時會於模擬欄位標示 `(不含FSD)`。
+- 每個段落補齊 `frameMs.p999`、`cpuMs.p999`、`overBudgetMs`、`frameThresholds` 與 `cpuThresholds`（`>33/50/100/150/200/250 ms` 與每分鐘率）；當單格間隔或工作時間 `>= 50 ms` 時寫入有上限（200 筆、`longFramesLost` 計超量）的 `summary.longFrames` 事件列表，含 `frameId`、`atMs`、`intervalMs`、`workMs`、`simMs`、`mirrorsMs`、`mainMs`、`steps`、`droppedMs`、`passCpu`、`busPose`、`activeCars`、`walkingPeds` 與資源數。

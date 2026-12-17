@@ -1,10 +1,71 @@
 // 大客車鈑件、座艙、車門、燈具與鏡組。車頭朝 +Z，駕駛在 +X。
-import { THREE as T, mergeStatic, mirrorStatic } from './world.js';
+import { THREE as T, mergeStatic } from './world.js';
 import { busShape, capsule, rect as collisionRect } from './collide.js';
 const pi=Math.PI;
-const mirrorFace=mirrorStatic.clone();mirrorFace.side=T.DoubleSide;
-const materials=new Map(),texCache=new Map();
+const materials=new Map(),texCache=new Map(),sharedGeos=new Set();
 const dark=0x151c21,metal=0xaab4b8,black=0x101314;
+const lampWhite=new T.MeshBasicMaterial({color:0xfffae7});
+const fareboxGlass=new T.MeshPhongMaterial({color:0xb3e1e9,transparent:true,opacity:.24,shininess:86,depthWrite:false,side:T.DoubleSide});
+const doorGlass=new T.MeshPhongMaterial({color:0x224052,opacity:1-.48**2,transparent:true,depthWrite:false,side:T.DoubleSide});
+doorGlass.forceSinglePass=true;
+const dividerGlass=new T.MeshPhongMaterial({color:0x34556b,transparent:true,opacity:.48});
+const windshieldGlass=new T.MeshPhongMaterial({color:0x6b90a3,side:T.DoubleSide,transparent:true,opacity:.20,depthWrite:false});
+const unifiedGlass=new T.MeshPhongMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,transparent:true,depthWrite:false,specular:0x59788d,shininess:40});
+function makeBusLampMat(rig){
+ const m=new T.MeshBasicMaterial({color:0xffffff});
+ const cols=[rig.sigMat.L.color,rig.sigMat.R.color,rig.brakeMat.color,rig.reverseMat.color];
+ m.onBeforeCompile=shader=>{
+  shader.uniforms.uBusLamps={value:cols};
+  shader.vertexShader=shader.vertexShader
+   .replace('#include <common>','#include <common>\nattribute float aLamp;\nuniform vec3 uBusLamps[4];\nvarying vec3 vBusLamp;')
+   .replace('#include <begin_vertex>','#include <begin_vertex>\nint li=int(aLamp+0.5);\nvBusLamp=li==0?uBusLamps[0]:li==1?uBusLamps[1]:li==2?uBusLamps[2]:uBusLamps[3];');
+  shader.fragmentShader=shader.fragmentShader
+   .replace('#include <common>','#include <common>\nvarying vec3 vBusLamp;')
+   .replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb*=vBusLamp;');
+ };
+ m.customProgramCacheKey=()=>'busLamps4';
+ return m;
+}
+const specBaseColor=new T.Color(0x24282a);
+const unifiedFinish=new T.MeshPhongMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,shininess:52,specular:0xffffff});
+unifiedFinish.onBeforeCompile=shader=>{
+ shader.uniforms.uSpecBase={value:specBaseColor};
+ shader.vertexShader=shader.vertexShader
+  .replace('#include <common>','#include <common>\nattribute float aSpec;\nvarying float vSpec;')
+  .replace('#include <begin_vertex>','#include <begin_vertex>\nvSpec=aSpec;');
+ shader.fragmentShader=shader.fragmentShader
+  .replace('#include <common>','#include <common>\nuniform vec3 uSpecBase;\nvarying float vSpec;')
+  .replace('#include <lights_phong_fragment>','#include <lights_phong_fragment>\nif(vSpec<-1.5){totalEmissiveRadiance=diffuseColor.rgb;material.diffuseColor=vec3(0.0);material.specularColor=vec3(0.0);}else if(vSpec<-0.5){material.specularColor=vec3(0.0);}else{material.specularColor=mix(uSpecBase,vec3(1.0),vSpec);}');
+};
+unifiedFinish.customProgramCacheKey=()=>'busFinishSpec';
+function finishMat(){return unifiedFinish;}
+function makeBusWheelMat(baseMat,uniforms,cacheKey){
+ const m=baseMat.clone();
+ const prev=baseMat.onBeforeCompile;
+ m.onBeforeCompile=shader=>{
+  if(prev)prev(shader);
+  shader.uniforms.uWRoll=uniforms.uRoll;
+  shader.uniforms.uWSteer=uniforms.uSteer;
+  shader.vertexShader=shader.vertexShader
+   .replace('#include <common>','#include <common>\nattribute vec3 aWheel;\nuniform float uWRoll;\nuniform float uWSteer;')
+   .replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
+    {float cr=cos(uWRoll),sr=sin(uWRoll);
+     float ny=objectNormal.y*cr-objectNormal.z*sr,nz=objectNormal.y*sr+objectNormal.z*cr;
+     objectNormal.y=ny;objectNormal.z=nz;
+     if(aWheel.x>0.5){float cs=cos(uWSteer),ss=sin(uWSteer);
+      float nx=objectNormal.x*cs+objectNormal.z*ss;objectNormal.z=-objectNormal.x*ss+objectNormal.z*cs;objectNormal.x=nx;}}`)
+   .replace('#include <begin_vertex>',`#include <begin_vertex>
+    {vec3 wc=vec3(aWheel.y,0.5,aWheel.z),wp=transformed-wc;
+     float cr=cos(uWRoll),sr=sin(uWRoll);
+     float py=wp.y*cr-wp.z*sr,pz=wp.y*sr+wp.z*cr;
+     float px=wp.x;
+     if(aWheel.x>0.5){float cs=cos(uWSteer),ss=sin(uWSteer);
+      float tx=px*cs+pz*ss;pz=-px*ss+pz*cs;px=tx;}
+     transformed=vec3(px,py,pz)+wc;}`);
+ };
+ m.customProgramCacheKey=()=>cacheKey;
+ return m;
+}
 function mat(col){
  if(col.isMaterial)return col;
  if(!materials.has(col))materials.set(col,new T.MeshPhongMaterial({color:col,side:T.DoubleSide,shininess:52,specular:col===metal?0xffffff:0x24282a}));
@@ -37,14 +98,50 @@ function disk(p,x,y,z,r,d,c){
  const o=add(p,new T.CylinderGeometry(r,r,d,r>.25?40:r>.075?22:r>.025?14:8),c,x,y,z);o.rotation.x=pi/2;return o;
 }
 function hoop(p,x,y,z,r,t,c){return add(p,t<=.009?new T.RingGeometry(r-t,r+t,r>.17?44:24):new T.TorusGeometry(r,t,6,r>.2?40:22),c,x,y,z)}
-function paint(p,x,y,z,w,h,key,draw,lit=false,minWidth=256){
- if(!texCache.has(key)){
-  const a=document.createElement('canvas');a.width=Math.min(3072,Math.max(minWidth,Math.round(w*530)));a.height=Math.max(96,Math.round(a.width*h/w));
-  const c=a.getContext('2d');c.scale(a.width/w,a.height/h);draw(c,w,h);
-  const t=new T.CanvasTexture(a);t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;
-  texCache.set(key,new (lit?T.MeshBasicMaterial:T.MeshLambertMaterial)({map:t,transparent:true,depthWrite:false}));
+// 共用圖集：非自發光貼圖與銘文共批、自發光儀表與刷卡機螢幕共批。留邊避免 mipmap 串色。
+const atlasCache=new Map();
+let lambertSheet=null,litSheet=null;
+function allocSheet(lit,width,height){
+ const size=lit?1024:2048,pad=12;
+ let s=lit?litSheet:lambertSheet;
+ if(s&&s.x+width+pad>size){s.x=pad;s.y+=s.row+2*pad;s.row=0;}
+ if(!s||s.y+height+pad>size){
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
+  const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
+  const material=new (lit?T.MeshBasicMaterial:T.MeshLambertMaterial)({map,transparent:true,depthWrite:false});
+  s={ctx:canvas.getContext('2d'),material,size,x:pad,y:pad,row:0};
+  if(lit)litSheet=s;else lambertSheet=s;
  }
- const m=add(p,new T.PlaneGeometry(w,h),texCache.get(key),x,y,z);m.renderOrder=5;return m;
+ const rect={s,left:s.x,top:s.y,width,height};
+ s.x+=width+2*pad;s.row=Math.max(s.row,height);
+ return rect;
+}
+function atlasQuad(p,x,y,z,w,h,key,lit,width,height,drawFn){
+ const cacheKey=(lit?'1|':'0|')+key;
+ if(!atlasCache.has(cacheKey)){
+  const {s,left,top}=allocSheet(lit,width,height);
+  const {ctx,material,size}=s;
+  ctx.save();
+  ctx.beginPath();ctx.rect(left,top,width,height);ctx.clip();
+  ctx.translate(left,top);
+  drawFn(ctx,width,height);
+  ctx.restore();
+  material.map.needsUpdate=true;
+  const geo=new T.PlaneGeometry(w,h),uv=geo.attributes.uv;
+  for(let i=0;i<uv.count;i++)uv.setXY(i,(left+uv.getX(i)*width)/size,1-(top+(1-uv.getY(i))*height)/size);
+  sharedGeos.add(geo);
+  atlasCache.set(cacheKey,{geo,material});
+ }
+ const {geo,material}=atlasCache.get(cacheKey);
+ const m=add(p,geo,material,x,y,z);m.renderOrder=5;return m;
+}
+function paint(p,x,y,z,w,h,key,draw,lit=false,minWidth=256){
+ const size=lit?1024:2048,pad=12;
+ const width=Math.min(size-pad*2,Math.max(minWidth,Math.round(w*530)));
+ const height=Math.min(size-pad*2,Math.max(96,Math.round(width*h/w)));
+ return atlasQuad(p,x,y,z,w,h,'p|'+w+'|'+h+'|'+key,lit,width,height,(c,cw,ch)=>{
+  c.scale(cw/w,ch/h);draw(c,w,h);
+ });
 }
 function text(c,t,x,y,w,h,ink,font='Microsoft JhengHei'){
  c.save();c.translate(x,y);c.font='bold 100px "'+font+'",sans-serif';c.textAlign='center';c.textBaseline='middle';
@@ -53,69 +150,79 @@ function text(c,t,x,y,w,h,ink,font='Microsoft JhengHei'){
 function poly(c,ink,...pts){
  c.fillStyle=ink;c.beginPath();for(let i=0;i<pts.length;i+=2)c.lineTo(pts[i],pts[i+1]);c.closePath();c.fill();
 }
-// 共用字樣圖集，讓車殼銘文與儀表台按鍵各自只需一批。留邊避免 mipmap 串色。
-const labels=new Map();
-let sheet;
 function label(p,x,y,z,w,h,t,ink,font){
- const key=[w,h,t,ink,font].join('|');
- if(!labels.has(key)){
-  const size=2048,pad=12;
-  const width=Math.min(size-pad*2,Math.max(192,Math.round(w*530)));
-  const height=Math.max(80,Math.round(width*h/w));
-  if(sheet&&sheet.x+width+pad>size){
-   sheet.x=pad;sheet.y+=sheet.row+2*pad;sheet.row=0;
-  }
-  if(!sheet||sheet.y+height+pad>size){
-   const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
-   const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
-   const material=new T.MeshLambertMaterial({map,transparent:true,depthWrite:false});
-   sheet={ctx:canvas.getContext('2d'),material,x:pad,y:pad,row:0};
-  }
-  const {ctx,material,x:left,y:top}=sheet;
-  text(ctx,t,left+width/2,top+height/2,width*.94,height*.77,ink,font);
-  material.map.needsUpdate=true;
-  const geo=new T.PlaneGeometry(w,h),uv=geo.attributes.uv;
-  for(let i=0;i<uv.count;i++)uv.setXY(i,(left+uv.getX(i)*width)/size,1-(top+(1-uv.getY(i))*height)/size);
-  labels.set(key,{geo,material});
-  sheet.x+=width+2*pad;sheet.row=Math.max(sheet.row,height);
- }
- const {geo,material}=labels.get(key);
- const m=add(p,geo,material,x,y,z);m.renderOrder=5;return m;
+ const size=2048,pad=12;
+ const width=Math.min(size-pad*2,Math.max(192,Math.round(w*530)));
+ const height=Math.max(80,Math.round(width*h/w));
+ return atlasQuad(p,x,y,z,w,h,'l|'+[w,h,t,ink,font].join('|'),false,width,height,(c,cw,ch)=>{
+  text(c,t,cw/2,ch/2,cw*.94,ch*.77,ink,font);
+ });
 }
 function gradient(c,h,...colors){
  const g=c.createLinearGradient(0,0,0,h);colors.forEach((col,i)=>g.addColorStop(i/(colors.length-1),col));c.fillStyle=g;
 }
+// 車牌維持獨立貼圖，不寫死複製進共用圖集，保留未來每車不同車牌的彈性。
 function plate(p,y,z,n,city){
  panel(p,0,y,z,.422,.197,.087,.017,dark);
- paint(p,0,y,z+.012,.39,.17,n,(c,w,h)=>{
-  const ink=city?'#fafafa':'#006832';c.fillStyle=city?'#086740':'#ffffff';c.fillRect(0,0,w,h);
-  c.strokeStyle=ink;c.lineWidth=.003;c.strokeRect(.005,.005,w-.01,h-.01);
-  text(c,n,w/2,.092,.344,.115,ink,'Arial');
-  for(const x of [.092,.298]){c.fillStyle='#4e5458';c.beginPath();c.arc(x,.017,.006,0,7);c.fill()}
- },true,1024);
-}
-// 圓面細節用共用貼圖，側面輪廓由環狀剖面保留。
-function relief(p,x,y,z,r,profile,steps,key,draw){
+ const key='plate|'+city+'|'+n;
  if(!texCache.has(key)){
-  const cv=document.createElement('canvas');cv.width=cv.height=r>.3?512:192;
-  const c=cv.getContext('2d');c.translate(cv.width/2,cv.height/2);c.scale(cv.width/2,cv.height/2);
-  draw(c);
-  const map=new T.CanvasTexture(cv);map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
-  texCache.set(key,new T.MeshPhongMaterial({map,side:T.DoubleSide,shininess:50}));
+  const a=document.createElement('canvas');a.width=1024;a.height=Math.round(1024*.17/.39);
+  const c=a.getContext('2d');c.scale(a.width/.39,a.height/.17);
+  const ink=city?'#fafafa':'#006832';c.fillStyle=city?'#086740':'#ffffff';c.fillRect(0,0,.39,.17);
+  c.strokeStyle=ink;c.lineWidth=.003;c.strokeRect(.005,.005,.39-.01,.17-.01);
+  text(c,n,.39/2,.092,.344,.115,ink,'Arial');
+  for(const x of [.092,.298]){c.fillStyle='#4e5458';c.beginPath();c.arc(x,.017,.006,0,7);c.fill()}
+  const t=new T.CanvasTexture(a);t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;
+  texCache.set(key,new T.MeshBasicMaterial({map:t,transparent:true,depthWrite:false}));
  }
- const v=[0,0,profile[0][1]],uv=[.5,.5],indices=[];
+ const m=add(p,new T.PlaneGeometry(.39,.17),texCache.get(key),0,y,z+.012);m.renderOrder=5;return m;
+}
+// 圓面細節：燈罩共圖集、輪面共圖集，減少材質與繪製次數。
+const reliefSlots=new Map();
+let signalAtlas=null,wheelAtlas=null;
+function reliefAtlas(isWheel){
+ if(isWheel){
+  if(!wheelAtlas){
+   const cv=document.createElement('canvas');cv.width=1024;cv.height=512;
+   const map=new T.CanvasTexture(cv);map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
+   wheelAtlas={ctx:cv.getContext('2d'),mat:new T.MeshPhongMaterial({map,side:T.DoubleSide,shininess:50}),w:1024,h:512,cell:512,cols:2,count:0};
+  }
+  return wheelAtlas;
+ }
+ if(!signalAtlas){
+  const cv=document.createElement('canvas');cv.width=1024;cv.height=1024;
+  const map=new T.CanvasTexture(cv);map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
+  signalAtlas={ctx:cv.getContext('2d'),mat:new T.MeshPhongMaterial({map,side:T.DoubleSide,shininess:50}),w:1024,h:1024,cell:192,cols:5,count:0};
+ }
+ return signalAtlas;
+}
+function relief(p,x,y,z,r,profile,steps,key,draw){
+ if(!reliefSlots.has(key)){
+  const a=reliefAtlas(r>.3),idx=a.count++,col=idx%a.cols,row=Math.floor(idx/a.cols);
+  const pad=a.cell===512?0:6,cell=a.cell,step=cell+pad*2;
+  const ox=col*step+pad,oy=row*step+pad;
+  const c=a.ctx;
+  c.save();c.beginPath();c.rect(ox,oy,cell,cell);c.clip();
+  c.translate(ox+cell/2,oy+cell/2);c.scale(cell/2,cell/2);
+  draw(c);
+  c.restore();
+  a.mat.map.needsUpdate=true;
+  reliefSlots.set(key,{mat:a.mat,u0:ox/a.w,du:cell/a.w,v0:1-(oy+cell)/a.h,dv:cell/a.h});
+ }
+ const slot=reliefSlots.get(key);
+ const v=[0,0,profile[0][1]],uv=[slot.u0+.5*slot.du,slot.v0+.5*slot.dv],indices=[];
  for(let j=1;j<profile.length;j++){
   const [radius,depth]=profile[j];
   for(let i=0;i<steps;i++){
    const a=i*2*pi/steps,dx=Math.cos(a)*radius,dy=Math.sin(a)*radius;
-   v.push(dx,dy,depth);uv.push(.5+dx/(2*r),.5+dy/(2*r));
+   v.push(dx,dy,depth);uv.push(slot.u0+(.5+dx/(2*r))*slot.du,slot.v0+(.5+dy/(2*r))*slot.dv);
    const u=1+(j-1)*steps+i,b=1+(j-1)*steps+(i+1)%steps;
    if(j===1)indices.push(0,u,b);else indices.push(u-steps,u,b,b,b-steps,u-steps);
   }
  }
  const g=new T.BufferGeometry();
  g.setAttribute('position',new T.Float32BufferAttribute(v,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();
- add(p,g,texCache.get(key),x,y,z);
+ add(p,g,slot.mat,x,y,z);
 }
 function spot(c,r,color,x=0,y=0){c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,2*pi);c.fill()}
 function lens(p,x,y,z,r,color,lamp){
@@ -144,7 +251,7 @@ function wheelFace(p,front,city){
   const a=i*pi/5;
   disk(p,.145*Math.cos(a),.145*Math.sin(a),.047,.015,.024,0x454c52);
  }
- disk(p,0,0,.049,.105,.04,front?metal:0x6d787d);
+ disk(p,0,0,.049,.105,.04,front?0xaab4b9:0x6d787d);
  hoop(p,0,0,.07,.089,.006,0xd2d5cf);
  disk(p,0,0,.071,.056,.006,city?0x44505a:0x1c6357);
 }
@@ -396,8 +503,7 @@ function entry(p,s,rig){
  const coach=s.oneDoor,ds=rig.doorZs;
  const seal=0x1b2026,edge=0xffbe22,slate=0x454f5a;
  // 一片雙面玻璃取代透明薄盒，沿用原本兩層疊加的透光率。
- const glass=new T.MeshPhongMaterial({color:0x224052,opacity:1-.48**2,transparent:true,depthWrite:false,side:T.DoubleSide});
- glass.forceSinglePass=true;
+ const glass=doorGlass;
  const parts=[];
  for(const dz of ds){
   // 階梯和地板都停在門洞邊緣。教練車門向內對摺，最深進入門井約 32 公分。
@@ -454,7 +560,11 @@ function entry(p,s,rig){
  rig.setDoorT=t=>{
   if(t===previous)return;
   previous=t;
+  const closed=t===0&&!!rig.closedDoors;
+  if(rig.closedDoors)rig.closedDoors.visible=closed;
   for(const {g,dz,sign,w,i,lip} of parts){
+   g.visible=!closed;
+   if(closed)continue;
    const d=(coach?1.448:1.466)*t,c=Math.cos(d),b=Math.sin(d);
    if(lip){
     const length=.013-.007*Math.min(1,b*8);
@@ -558,9 +668,9 @@ function drivingDesk(p,s,rig){
   pad.add(button);
   button.position.set(x,0,.037);
   if(key==='ign'){
-   disk(pad,x,0,.029,.034,.021,metal);
+   disk(pad,x,0,.029,.034,.021,0xaab4b9);
    disk(button,0,0,.005,.025,.017,black);
-   box(button,0,0,.022,.013,.043,.026,metal);
+   box(button,0,0,.022,.013,.043,.026,0xaab4b9);
   }else{
    panel(pad,x,0,.026,.077,.088,.017,.008,black);
    panel(button,0,0,.012,.067,.076,.019,.007,i?0x343b41:0xbe271f);
@@ -572,7 +682,7 @@ function drivingDesk(p,s,rig){
  rig.displayStand=box(desk,coach?.443:.543,.719,.215,.05,.244,.048,dark);
  panel(screen,0,0,.043,coach?.189:.259,coach?.132:.162,.049,.014,dark);
  if(coach){
-  const display=add(screen,new T.PlaneGeometry(.163,.103),rig.mirrors.R.material,0,0,.05);
+  const display=add(screen,new T.PlaneGeometry(.163,.103),0x283844,0,0,.05);
   display.name='monitor';rig.monitor=display;
  }else{
   stopPanel(rig,screen,.051,.231,.132,true);
@@ -592,16 +702,17 @@ function drivingDesk(p,s,rig){
  if(coach)panel(wheel,0,-.14,.012,.064,.263,.032,.027,0x252828);
  disk(wheel,0,0,.006,.103,.07,0x1a1d20);
  panel(wheel,0,.002,.044,.186,.145,.046,.048,0x363837);
- hoop(wheel,0,.01,.054,.034,.003,metal);
+ hoop(wheel,0,.01,.054,.034,.003,0xaab4b9);
  label(wheel,0,.011,.055,.047,.033,coach?'峰':'禾','#c1c3bf');
- rod(rig.shifter,[.023,.06,.06],[0,.403,.044],.015,metal);
+ rod(rig.shifter,[.023,.06,.06],[0,.403,.044],.015,0xaab4b9);
  const knob=add(rig.shifter,new T.SphereGeometry(.048,14,9),0x161d23,0,.429,.044);knob.scale.y=1.12;
+ batchParts(rig.shifter);
  for(let j=0;j<6;j++)disk(desk,.36,.04+j*.022,1.04,.083-j*.009,.017,0x212629).rotation.x=pi/2;
 }
 function farebox(p,z){
  // 由乘客上車方向看，驗幣窗在投入口下，司機側可撥動落幣桿。
  const g=group(p,-.093,.566,z,-pi/2),yellow=0xf1b818, steel=0x9aa6ad;
- const glass=new T.MeshPhongMaterial({color:0xb3e1e9,transparent:true,opacity:.24,shininess:86,depthWrite:false,side:T.DoubleSide});
+ const glass=fareboxGlass;
  box(g,0,.024,0,.392,.049,.344,0x252d33);
  box(g,0,.066,0,.326,.061,.285,steel);
  panel(g,0,.354,.131,.306,.532,.261,.027,0x75818a);
@@ -646,7 +757,7 @@ function farebox(p,z){
 }
 function finishInterior(p,s,rig){
  const city=!s.oneDoor,{zr,zf}=s,mid=(zf+zr)/2,len=zf-zr;
- const cream=0xe5e2d8,light=new T.MeshBasicMaterial({color:0xfffae7}),slate=0x515962,gold=0xffc427;
+ const cream=0xe5e2d8,light=lampWhite,slate=0x515962,gold=0xffc427;
  const seats=[],standing=[];
  // 底板封住行李艙，車軸與擋泥皮保持在輪井後方。
  for(const z of [0,s.wb]){
@@ -663,7 +774,7 @@ function finishInterior(p,s,rig){
  const driverPosts=rig.driverPosts=group(p,0,0,zf);
  driverPosts.visible=false;
  const glassTop=rig.glassTop;
- const glass=add(driverPosts,new T.PlaneGeometry(2.466,glassTop-1.493),new T.MeshPhongMaterial({color:0x6b90a3,side:T.DoubleSide,transparent:true,opacity:.20,depthWrite:false}),0,(glassTop+1.493)/2,.02);
+ const glass=add(driverPosts,new T.PlaneGeometry(2.466,glassTop-1.493),windshieldGlass,0,(glassTop+1.493)/2,.02);
  glass.renderOrder=2;
  for(const a of [-1,1]){
   box(driverPosts,a*1.244,2.272,-.057,.043,1.58,.162,city?dark:s.paint);
@@ -813,7 +924,7 @@ function finishInterior(p,s,rig){
   }
   slab(.53,1.13,1.411,2.939,.572,.009,0xdcaa24);
   box(p,.795,1.334,6.827,.756,1.197,.076,0x414853);
-  box(p,.795,2.144,6.827,.756,.468,.048,new T.MeshPhongMaterial({color:0x34556b,transparent:true,opacity:.48}));
+  box(p,.795,2.144,6.827,.756,.468,.048,dividerGlass);
   box(p,.795,2.395,6.827,.78,.065,.08,dark);
   // 前圍內襯延伸到門檻，儀表台與投幣箱後方不露出外殼或地面。
   box(p,0,1.013,zf-.086,2.336,.973,.093,0x39434b);
@@ -910,9 +1021,13 @@ function buildMirrors(rig,s){
   g.rotation.order='YXZ';g.rotation.set(Math.asin(normal.y),Math.atan2(-normal.x,-normal.z),0);
   const r=round?w/2:Math.min(w,h)*.18;
   const geo=round?new T.CircleGeometry(r,32):new T.ShapeGeometry(rounded(w,h,r),5);
-  const {position,uv}=geo.attributes;
-  for(let j=0;j<position.count;j++)uv.setXY(j,.5+position.getX(j)/w,.5+position.getY(j)/h);
-  const m=add(g,geo,mirrorFace,0,0,0);
+  const {position}=geo.attributes,baseCol=new T.Color(0xb9d4e4),colArr=new Float32Array(position.count*3);
+  for(let j=0;j<position.count;j++){
+   const tone=position.getY(j)<0?.24:1.17;
+   colArr[j*3]=baseCol.r*tone;colArr[j*3+1]=baseCol.g*tone;colArr[j*3+2]=baseCol.b*tone;
+  }
+  geo.setAttribute('color',new T.BufferAttribute(colArr,3));
+  const m=add(g,geo,finishMat(0x24282a),0,0,0);
   rig.mirrors[key]=m;
   rig.mirrorViews[key]={pos:g.position.clone(),look:g.position.clone().addScaledVector(look,14),fov};
   if(round){
@@ -976,63 +1091,150 @@ function buildMirrors(rig,s){
   rod(root,[0,3.036,front-.26],back(0,0,.031),.014,black);
  }
 }
-const finishes=new Map();
+function mergeAndDispose(root,accept){
+ const gone=[];
+ root.traverse(o=>{
+  if(!o.isMesh||o.isInstancedMesh||o.isSkinnedMesh||o===root||Array.isArray(o.material))return;
+  if(accept&&!accept(o))return;
+  for(let p=o;p&&p!==root;p=p.parent)if(!p.visible)return;
+  if(!sharedGeos.has(o.geometry))gone.push(o.geometry);
+ });
+ mergeStatic(root,accept);
+ for(const g of gone)g.dispose();
+}
 function batchParts(root,skip=new Set()){
- const buckets=new Map();
+ const meshes=[];
  root.updateWorldMatrix(true,true);
  root.traverseVisible(m=>{
   if(!m.isMesh||m.material.transparent||m.material.map||!m.material.isMeshPhongMaterial)return;
   for(let p=m;p!==root;p=p.parent)if(skip.has(p))return;
-  const id=m.material.specular.getHex();
-  if(!buckets.has(id))buckets.set(id,[]);
-  buckets.get(id).push(m);
+  meshes.push(m);
  });
- for(const meshes of buckets.values()){
-  const batch=group(root,0,0,0);
-  for(const m of meshes){
-   const key=m.material.specular.getHex();
-   if(!finishes.has(key)){
-    const paint=m.material.clone();paint.vertexColors=true;paint.color.set(0xffffff);finishes.set(key,paint);
-   }
-   const count=m.geometry.attributes.position.count,color=new Float32Array(count*3);
+ if(!meshes.length)return;
+ const batch=group(root,0,0,0);
+ for(const m of meshes){
+  const count=m.geometry.attributes.position.count;
+  if(!m.geometry.attributes.color){
+   const color=new Float32Array(count*3);
    for(let i=0;i<count;i++)m.material.color.toArray(color,i*3);
-   m.geometry.setAttribute('color',new T.BufferAttribute(color,3));m.material=finishes.get(key);
-   batch.attach(m);
+   m.geometry.setAttribute('color',new T.BufferAttribute(color,3));
   }
-  mergeStatic(batch);
+  if(!m.geometry.attributes.aSpec){
+   const spec=new Float32Array(count);
+   if(m.material!==unifiedFinish&&m.material.specular.getHex()===0xffffff)spec.fill(1);
+   m.geometry.setAttribute('aSpec',new T.BufferAttribute(spec,1));
+  }
+  m.material=unifiedFinish;
+  batch.attach(m);
+ }
+ mergeAndDispose(batch);
+}
+function buildClosedDoors(rig){
+ const closed=group(rig.doorRoot,0,0,0);
+ rig.doorRoot.updateMatrixWorld(true);
+ for(const {g} of rig.leaves){
+  g.traverseVisible(m=>{
+   if(!m.isMesh)return;
+   const copy=new T.Mesh(m.geometry.clone(),m.material);
+   copy.renderOrder=m.renderOrder;
+   m.updateWorldMatrix(true,false);
+   copy.applyMatrix4(m.matrixWorld);
+   closed.add(copy);
+  });
+ }
+ mergeAndDispose(closed);
+ rig.closedDoors=closed;
+ closed.visible=true;
+ for(const {g} of rig.leaves)g.visible=false;
+}
+function pruneEmpty(node,keep,skip){
+ for(let i=node.children.length-1;i>=0;i--){
+  const c=node.children[i];
+  if(c.isMesh||c.isBone||c.isSkinnedMesh||(skip&&skip.has(c)))continue;
+  pruneEmpty(c,keep,skip);
+  if(!c.children.length&&!keep.has(c))node.remove(c);
  }
 }
-function finishBatches(rig,trim,body){
- const independent=new Set([rig.desk,rig.driverPosts,rig.displayStand,rig.displayScreen,rig.cluster,rig.wheel,...rig.leaves.map(l=>l.lip),...rig.wipers,...Object.values(rig.controls)]);
- for(const base of [body,trim,rig.desk,rig.cluster,rig.wheel,rig.mirrorGroup,...rig.leaves.map(l=>l.g)])batchParts(base,independent);
- // 重複使用的椅背、輪面和燈罩貼圖可共批。保留貼圖的透明度和深度順序。
- for(const base of [body,trim,rig.desk,rig.cluster]){
+function finishBatches(rig,trim,body,noCabin){
+ rig.mesh.updateMatrixWorld(true);
+ // 停放公車（總站與駕訓班教練車）不會切換視角、開門、轉輪或動雨刷，整車含車門一次合批。
+ if(noCabin){
+  rig.driverPosts.visible=false;
+  batchParts(rig.mesh,new Set([rig.driverPosts]));
+  bakeGlassAndLamps(rig.mesh,rig,true);
+  mergeAndDispose(rig.mesh,m=>{
+   for(let p=m;p&&p!==rig.mesh;p=p.parent)if(!p.visible)return false;
+   return !m.isSkinnedMesh&&m.name!=='shadow'&&m.geometry.drawRange.count===Infinity;
+  });
+  pruneEmpty(rig.mesh,new Set([rig.ext,rig.cabin,rig.doorRoot]));
+  return;
+ }
+ // 與 body 同步在駕駛座視角隱藏的外觀群組併入 body 一起合批，鏡子與車外大幅減繪製次數。
+ for(const sub of [rig.mirrorGroup,rig.outerPosts,rig.cluster,rig.displayStand,rig.displayScreen])body.attach(sub);
+ const independent=new Set([rig.desk,rig.driverPosts,rig.wheel,...rig.leaves.map(l=>l.lip),...rig.wipers,...Object.values(rig.controls)]);
+ for(const base of [body,trim,rig.desk,rig.wheel,...rig.leaves.map(l=>l.g)])batchParts(base,independent);
+ // 貼圖圖集、車內頂燈、投幣箱透明玻璃與車燈各自合批。
+ for(const base of [body,trim,rig.desk]){
   const eligible=m=>{
    for(let p=m;p!==base;p=p.parent)if(independent.has(p))return false;
-   return !!m.material.map;
+   return !!m.material.map||m.material===lampWhite||m.material===fareboxGlass;
   };
-  const mapCount=new Map();
-  base.traverseVisible(m=>{if(m.isMesh&&eligible(m))mapCount.set(m.material,(mapCount.get(m.material)||0)+1)});
-  mergeStatic(base,m=>eligible(m)&&mapCount.get(m.material)>1);
+  const matCount=new Map();
+  base.traverseVisible(m=>{if(m.isMesh&&eligible(m))matCount.set(m.material,(matCount.get(m.material)||0)+1)});
+  mergeAndDispose(base,m=>eligible(m)&&matCount.get(m.material)>1);
  }
- // 同一側方向燈共用材質，煞車與倒車燈各自合併。
+ // 同一側方向燈共用材質，煞車與倒車燈各自合併；外殼非透明非貼圖（含車角圓柱）一併合併。
  const lamps=new Set([rig.sigMat.L,rig.sigMat.R,rig.brakeMat,rig.reverseMat]);
- mergeStatic(body,m=>lamps.has(m.material));
+ mergeAndDispose(body,m=>lamps.has(m.material)||(!m.material.transparent&&!m.material.map&&!m.material.isMeshPhongMaterial));
  rig.driverPosts.visible=true;
  batchParts(rig.driverPosts);
  rig.driverPosts.visible=false;
- batchParts(rig.outerPosts);
- mergeStatic(rig.outerPosts,m=>!m.material.transparent&&!m.material.map);
+ buildClosedDoors(rig);
+ // 四輪以 GPU 頂點著色器旋轉與轉向，6 次繪製合併為 2 次（輪胎螺帽 1 次 + 輪面 1 次）。
+ if(rig.wheels.length===4){
+  const u={uRoll:{value:0},uSteer:{value:0}};
+  rig.wheelUniforms=u;
+  const wheelBodyMat=makeBusWheelMat(unifiedFinish,u,'busWheelBody');
+  const wheelFaceMat=makeBusWheelMat(wheelAtlas.mat,u,'busWheelFace');
+  const frontSet=new Set(rig.frontWheels);
+  rig.axles.updateMatrixWorld(true);
+  for(const w of rig.wheels){
+   const isFront=frontSet.has(w)?1:0,cx=w.position.x,cz=w.position.z;
+   w.traverseVisible(m=>{
+    if(!m.isMesh)return;
+    const count=m.geometry.attributes.position.count;
+    const aw=new Float32Array(count*3);
+    for(let i=0;i<count;i++){aw[i*3]=isFront;aw[i*3+1]=cx;aw[i*3+2]=cz;}
+    m.geometry.setAttribute('aWheel',new T.BufferAttribute(aw,3));
+    if(m.material.map){m.material=wheelFaceMat;return;}
+    if(!m.geometry.attributes.aSpec)m.geometry.setAttribute('aSpec',new T.BufferAttribute(new Float32Array(count),1));
+    m.material=wheelBodyMat;
+   });
+  }
+  mergeAndDispose(rig.axles);
+  rig.wheels=[];
+  rig.frontWheels=[];
+ }
+ const keep=new Set([rig.ext,rig.cabin,rig.doorRoot,rig.cabGrp,body,trim,rig.axles,rig.desk,rig.wheel,rig.driverPosts,rig.closedDoors,...rig.wipers,...rig.wipers.map(w=>w.parallel).filter(Boolean),...Object.values(rig.controls),...rig.leaves.map(l=>l.g),...rig.leaves.map(l=>l.lip).filter(Boolean)]);
+ const skipPrune=new Set([rig.cabGrp,...Object.values(rig.controls)]);
+ pruneEmpty(rig.mesh,keep,skipPrune);
 }
-// 乘客看板與駕駛螢幕只在站名或營運狀態變動時重畫。
+// 乘客看板與駕駛螢幕共用一張貼圖，只在站名或營運狀態變動時重畫。
 function stopPanel(rig,p,z,w,h,mini){
- const canvas=document.createElement('canvas');
- canvas.width=mini?384:1024;canvas.height=Math.round(canvas.width*h/w);
- const ctx=canvas.getContext('2d'),tex=new T.CanvasTexture(canvas);
- tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=8;
- ctx.scale(canvas.width/w,canvas.height/h);
- add(p,new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:tex}),0,0,z);
+ if(!rig.stopAtlas){
+  const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=512;
+  const tex=new T.CanvasTexture(canvas);tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=8;
+  rig.stopAtlas={ctx:canvas.getContext('2d'),tex,mat:new T.MeshBasicMaterial({map:tex})};
+ }
+ const {ctx,tex,mat}=rig.stopAtlas;
+ const cw=mini?384:1024,ch=Math.round(cw*h/w),oy=mini?220:0;
+ const geo=new T.PlaneGeometry(w,h),uv=geo.attributes.uv;
+ for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*cw/1024,1-(oy+(1-uv.getY(i))*ch)/512);
+ add(p,geo,mat,0,0,z);
  rig.panels.push(name=>{
+  ctx.save();
+  ctx.beginPath();ctx.rect(0,oy,cw,ch);ctx.clip();
+  ctx.translate(0,oy);ctx.scale(cw/w,ch/h);
   ctx.fillStyle=mini?'#153445':'#0c1317';ctx.fillRect(0,0,w,h);
   if(mini){
    text(ctx,'行車資訊',w*.5,h*.216,w*.56,h*.237,'#97d8ec');
@@ -1044,36 +1246,209 @@ function stopPanel(rig,p,z,w,h,mini){
    ctx.fillStyle='#11171d80';for(let i=0;i<w;i+=.012)ctx.fillRect(i,0,.003,h);
    for(let i=0;i<h;i+=.012)ctx.fillRect(0,i,w,.003);
   }
+  ctx.restore();
   tex.needsUpdate=true;
  });
 }
 
-// 第一人稱共用車身頂點，只為固定網格預建一份車頭索引。左右轉頭時仍保留前門與側窗。
-function cabinSections(rig,exterior){
- const sections=[],skip=new Set([...exterior,rig.desk,...rig.wipers]);
- const point=new T.Vector3(),matrix=new T.Matrix4();
- rig.ext.updateWorldMatrix(true,true);
- const inv=rig.ext.matrixWorld.clone().invert();
- rig.ext.traverseVisible(m=>{
-  if(!m.isMesh||m.isSkinnedMesh||m.material.transparent)return;
-  for(let p=m;p;p=p.parent)if(skip.has(p))return;
-  const src=m.geometry,pos=src.attributes.position;
-  if(!src.index||pos.count<75)return;
-  matrix.multiplyMatrices(inv,m.matrixWorld);
-  const keep=new Uint8Array(pos.count);
-  for(let i=0;i<pos.count;i++)keep[i]=point.fromBufferAttribute(pos,i).applyMatrix4(matrix).z>rig.zf-3.7;
-  const idx=src.index.array,front=[];
-  for(let i=0;i<idx.length;i+=3){
-   if(keep[idx[i]]||keep[idx[i+1]]||keep[idx[i+2]])front.push(idx[i],idx[i+1],idx[i+2]);
+// 切出車頭幾何供第一人稱合批使用，左右轉頭仍保留前門與側窗。
+function clipFrontGeometry(m,invExt,zCut){
+ const src=m.geometry,pos=src.attributes.position;
+ const matrix=new T.Matrix4().multiplyMatrices(invExt,m.matrixWorld),point=new T.Vector3();
+ const keep=new Uint8Array(pos.count);
+ let any=false;
+ for(let i=0;i<pos.count;i++){
+  if(point.fromBufferAttribute(pos,i).applyMatrix4(matrix).z>zCut){keep[i]=1;any=true;}
+ }
+ if(!any)return null;
+ if(!src.index||m.material.transparent||pos.count<75)return src.clone();
+ const idx=src.index.array,front=[];
+ for(let i=0;i<idx.length;i+=3){
+  if(keep[idx[i]]||keep[idx[i+1]]||keep[idx[i+2]])front.push(idx[i],idx[i+1],idx[i+2]);
+ }
+ if(!front.length)return null;
+ if(front.length===idx.length)return src.clone();
+ const geo=src.clone();
+ geo.setIndex(front);
+ return geo;
+}
+
+function bakeGlassAndLamps(root,rig,staticLamps=false){
+ const lampMats=[rig.sigMat.L,rig.sigMat.R,rig.brakeMat,rig.reverseMat];
+ let busLampMat=null;
+ const toFinish=(m,specVal,col)=>{
+  const g=m.geometry,n=g.attributes.position.count;
+  if(!g.attributes.normal)g.computeVertexNormals();
+  if(col){
+   const c=new Float32Array(n*3);
+   for(let i=0;i<n;i++){c[i*3]=col.r;c[i*3+1]=col.g;c[i*3+2]=col.b;}
+   g.setAttribute('color',new T.BufferAttribute(c,3));
   }
-  if(front.length===idx.length)return;
-  const geo=new T.BufferGeometry();
-  geo.attributes=src.attributes;
-  geo.setIndex(front);
-  geo.boundingSphere=src.boundingSphere;
-  sections.push({m,src,geo});
+  const a=new Float32Array(n);a.fill(specVal);
+  g.setAttribute('aSpec',new T.BufferAttribute(a,1));
+  m.material=unifiedFinish;
+ };
+ root.traverseVisible(m=>{
+  if(!m.isMesh||m.isSkinnedMesh)return;
+  const mat=m.material;
+  const li=lampMats.indexOf(mat);
+  if(li>=0){
+   if(staticLamps){toFinish(m,-2,mat.color);return;}
+   if(!busLampMat)busLampMat=makeBusLampMat(rig);
+   const n=m.geometry.attributes.position.count,a=new Float32Array(n);
+   a.fill(li);
+   m.geometry.setAttribute('aLamp',new T.BufferAttribute(a,1));
+   m.material=busLampMat;
+   return;
+  }
+  if(mat===lampWhite){toFinish(m,-2,mat.color);return;}
+  if(mat.isMeshLambertMaterial&&mat.vertexColors&&!mat.transparent&&!mat.map){toFinish(m,-1,null);return;}
+  if(mat.isMeshPhongMaterial&&mat.transparent&&!mat.map){
+   const n=m.geometry.attributes.position.count,c=new Float32Array(n*4),col=mat.color,op=mat.opacity;
+   for(let i=0;i<n;i++){const o=i*4;c[o]=col.r;c[o+1]=col.g;c[o+2]=col.b;c[o+3]=op;}
+   m.geometry.setAttribute('color',new T.BufferAttribute(c,4));
+   m.material=unifiedGlass;
+   m.renderOrder=2;
+  }
  });
- return sections;
+}
+
+function buildViewStatics(rig,trim,body){
+ rig.ext.updateMatrixWorld(true);
+ // 活動雨刷先移到 rig.ext 底下，避免隨 trim 移除。
+ for(const w of rig.wipers)rig.ext.attach(w);
+ // 活動控制件與方向盤留在 rig.desk 下，其餘靜態件併入雙視角靜態快取。
+ const ctrlList=Object.values(rig.controls);
+ const keepOnDesk=new Set([rig.wheel,...ctrlList]);
+ const inSet=(m,root,set)=>{for(let p=m;p&&p!==root;p=p.parent)if(set.has(p))return true;return false;};
+ const deskStatics=[];
+ rig.desk.traverseVisible(m=>{if(m.isMesh&&!inSet(m,rig.desk,keepOnDesk))deskStatics.push(m);});
+ const extStatics=rig.ext.children.filter(m=>m.isMesh&&!m.isSkinnedMesh&&m.name!=='shadow'&&m.geometry.drawRange.count===Infinity);
+ const invExt=rig.ext.matrixWorld.clone().invert(),rel=new T.Matrix4();
+ const cloneInto=(dst,srcMesh,geo,invBase=invExt)=>{
+  const copy=new T.Mesh(geo,srcMesh.material);
+  copy.renderOrder=srcMesh.renderOrder;
+  rel.multiplyMatrices(invBase,srcMesh.matrixWorld);
+  copy.applyMatrix4(rel);
+  dst.add(copy);
+ };
+ // 控制鈕先定位於靜止態（door=-0.19、hazard=0.037、ign=0），供靜止合批使用。
+ rig.controls.door.rotation.x=-.19;
+ rig.mesh.updateMatrixWorld(true);
+ const cloneSubtree=(dst,src,invBase=invExt)=>{
+  src.traverseVisible(m=>{if(m.isMesh)cloneInto(dst,m,m.geometry.clone(),invBase);});
+ };
+
+ // 1. 車外／鏡子用：exteriorStatic（活動件分開）與 exteriorIdle（含關門、靜止雨刷、靜止按鈕，0 額外繪製）。
+ const exteriorStatic=group(rig.ext,0,0,0);
+ rig.driverPosts.visible=false;
+ const collectExt=(dst,root,skipSet)=>{
+  root.traverseVisible(m=>{
+   if(!m.isMesh||m.isSkinnedMesh||(skipSet&&inSet(m,root,skipSet)))return;
+   cloneInto(dst,m,m.geometry.clone());
+  });
+ };
+ const populateExt=(dst)=>{
+  collectExt(dst,body);
+  collectExt(dst,trim,new Set([rig.desk,rig.driverPosts]));
+  for(const m of deskStatics)cloneInto(dst,m,m.geometry.clone());
+  for(const m of extStatics)cloneInto(dst,m,m.geometry.clone());
+ };
+ populateExt(exteriorStatic);
+ bakeGlassAndLamps(exteriorStatic,rig);
+ mergeAndDispose(exteriorStatic);
+
+ const exteriorIdle=group(rig.ext,0,0,0);
+ populateExt(exteriorIdle);
+ cloneSubtree(exteriorIdle,rig.closedDoors);
+ for(const w of rig.wipers)cloneSubtree(exteriorIdle,w);
+ for(const c of ctrlList)cloneSubtree(exteriorIdle,c);
+ bakeGlassAndLamps(exteriorIdle,rig);
+ mergeAndDispose(exteriorIdle);
+
+ // 2. 駕駛座視角用：driverStatic（活動件分開）與 driverIdle（含關門、靜止雨刷、靜止按鈕）。
+ const y=rig.desk.position.y,zCut=rig.zf-3.7;
+ rig.desk.position.y=y-.078;
+ rig.driverPosts.visible=true;
+ rig.mesh.updateMatrixWorld(true);
+ const populateDriver=(dst)=>{
+  const addFront=(m)=>{
+   const g=clipFrontGeometry(m,invExt,zCut);
+   if(g)cloneInto(dst,m,g);
+  };
+  trim.traverseVisible(m=>{
+   if(!m.isMesh||m.isSkinnedMesh||inSet(m,trim,new Set([rig.desk,rig.driverPosts])))return;
+   addFront(m);
+  });
+  for(const m of extStatics)addFront(m);
+  for(const m of deskStatics)cloneInto(dst,m,m.geometry.clone());
+  rig.driverPosts.traverseVisible(m=>{if(m.isMesh)cloneInto(dst,m,m.geometry.clone());});
+ };
+ const driverStatic=group(rig.ext,0,0,0);
+ populateDriver(driverStatic);
+ bakeGlassAndLamps(driverStatic,rig);
+ mergeAndDispose(driverStatic);
+
+ const driverIdle=group(rig.ext,0,0,0);
+ populateDriver(driverIdle);
+ cloneSubtree(driverIdle,rig.closedDoors);
+ for(const w of rig.wipers)cloneSubtree(driverIdle,w);
+ for(const c of ctrlList)cloneSubtree(driverIdle,c);
+ bakeGlassAndLamps(driverIdle,rig);
+ mergeAndDispose(driverIdle);
+
+ rig.desk.position.y=y;
+ rig.driverPosts.visible=false;
+ rig.mesh.updateMatrixWorld(true);
+
+ // 3. 個別靜止快取（當三者中僅部分活動時使用）。
+ const idleWipers=group(rig.ext,0,0,0);
+ for(const w of rig.wipers)cloneSubtree(idleWipers,w);
+ mergeAndDispose(idleWipers);
+
+ const invDesk=rig.desk.matrixWorld.clone().invert();
+ const idleControls=group(rig.desk,0,0,0);
+ for(const c of ctrlList)cloneSubtree(idleControls,c,invDesk);
+ mergeAndDispose(idleControls);
+ keepOnDesk.add(idleControls);
+
+ // 釋放已被合批取代的原始靜態網格，降低幾何數與節點數。
+ rig.ext.attach(rig.desk);
+ const disposeTree=(node)=>{
+  node.traverse(o=>{if(o.isMesh&&!sharedGeos.has(o.geometry))o.geometry.dispose();});
+  if(node.parent)node.parent.remove(node);
+ };
+ disposeTree(body);
+ disposeTree(trim);
+ for(const m of deskStatics){if(!sharedGeos.has(m.geometry))m.geometry.dispose();if(m.parent)m.parent.remove(m);}
+ for(const m of extStatics){if(!sharedGeos.has(m.geometry))m.geometry.dispose();if(m.parent)m.parent.remove(m);}
+ pruneEmpty(rig.desk,keepOnDesk,new Set(ctrlList));
+
+ let driverMode=false,doorsOpen=false,wipersActive=false,controlsActive=false;
+ const syncVis=()=>{
+  const allIdle=!doorsOpen&&!wipersActive&&!controlsActive;
+  exteriorIdle.visible=!driverMode&&allIdle;
+  exteriorStatic.visible=!driverMode&&!allIdle;
+  driverIdle.visible=driverMode&&allIdle;
+  driverStatic.visible=driverMode&&!allIdle;
+  rig.closedDoors.visible=!doorsOpen&&!allIdle;
+  for(const {g} of rig.leaves)g.visible=doorsOpen;
+  idleWipers.visible=!wipersActive&&!allIdle;
+  for(const w of rig.wipers)w.visible=wipersActive;
+  idleControls.visible=!controlsActive&&!allIdle;
+  for(const c of ctrlList)c.visible=controlsActive;
+ };
+ const origSetDoorT=rig.setDoorT;
+ rig.setDoorT=t=>{
+  origSetDoorT(t);
+  const open=t>0;
+  if(open!==doorsOpen){doorsOpen=open;syncVis();}
+  else if(!open&&!wipersActive&&!controlsActive)rig.closedDoors.visible=false;
+ };
+ rig.setWipersActive=on=>{if(on!==wipersActive){wipersActive=on;syncVis();}};
+ rig.setControlsActive=on=>{if(on!==controlsActive){controlsActive=on;syncVis();}};
+ syncVis();
+ return {setMode(active){driverMode=active;syncVis();}};
 }
 
 export function dressBus(rig,spec,opts){
@@ -1097,15 +1472,14 @@ export function dressBus(rig,spec,opts){
   };
   rig.setNextStop('');
  }
- finishBatches(rig,trim,body);
+ finishBatches(rig,trim,body,!!opts.noCabin);
  if(opts.noCabin)return;
- const exterior=[rig.cabGrp,rig.outerPosts,body,rig.axles,rig.cluster,rig.displayStand,rig.displayScreen,rig.mirrorGroup];
- const sections=cabinSections(rig,exterior);
+ const views=buildViewStatics(rig,trim,body);
  const y=rig.desk.position.y,wy=rig.wheel.position.y;
  rig.setDriverView=active=>{
-  for(const {m,src,geo} of sections)m.geometry=active?geo:src;
-  for(const obj of exterior)obj.visible=!active;
-  rig.driverPosts.visible=active;
+  views.setMode(active);
+  rig.cabGrp.visible=!active;
+  rig.axles.visible=!active;
   rig.desk.position.y=y-(active?.078:0);
   rig.wheel.position.y=wy+(active?.032:0);
   // 遊戲關閉場景矩陣自動更新，只有座艙局部位移需要補更新。

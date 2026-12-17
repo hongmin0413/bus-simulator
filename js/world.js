@@ -1709,17 +1709,28 @@ export function standingCrowd(base, capacity, category = '候車人') {
   function prepare(frustum, pass) {
     const { mesh, colors, ids } = passes[pass], matrix = mesh.instanceMatrix;
     passes[1 - pass].mesh.visible = false;
+    const total = people.length;
+    if (!total) { mesh.count = 0; mesh.visible = false; return; }
+    const pl = frustum.planes;
+    const p0x = pl[0].normal.x, p0y = pl[0].normal.y, p0z = pl[0].normal.z, p0c = pl[0].constant + 1.3;
+    const p1x = pl[1].normal.x, p1y = pl[1].normal.y, p1z = pl[1].normal.z, p1c = pl[1].constant + 1.3;
+    const p2x = pl[2].normal.x, p2y = pl[2].normal.y, p2z = pl[2].normal.z, p2c = pl[2].constant + 1.3;
+    const p3x = pl[3].normal.x, p3y = pl[3].normal.y, p3z = pl[3].normal.z, p3c = pl[3].constant + 1.3;
+    const p4x = pl[4].normal.x, p4y = pl[4].normal.y, p4z = pl[4].normal.z, p4c = pl[4].constant + 1.3;
+    const p5x = pl[5].normal.x, p5y = pl[5].normal.y, p5z = pl[5].normal.z, p5c = pl[5].constant + 1.3;
+    const a = matrix.array, cArr = colors.array;
     let n = 0, changed = false;
-    for (let i = 0; i < people.length; i++) {
-      const f = people[i];
-      sphere.center.set(f.wx, f.wy + 0.9, f.wz);
-      if (!frustum.intersectsSphere(sphere)) continue;
+    for (let i = 0; i < total; i++) {
+      const f = people[i], wx = f.wx, cy = f.wy + 0.9, wz = f.wz;
+      if (p0x * wx + p0y * cy + p0z * wz + p0c < 0 || p1x * wx + p1y * cy + p1z * wz + p1c < 0 ||
+          p2x * wx + p2y * cy + p2z * wz + p2c < 0 || p3x * wx + p3y * cy + p3z * wz + p3c < 0 ||
+          p4x * wx + p4y * cy + p4z * wz + p4c < 0 || p5x * wx + p5y * cy + p5z * wz + p5c < 0) continue;
       if (n >= mesh.count || ids[n] !== i) {
         ids[n] = i;
-        const a = matrix.array, o = n * 16;   // InstancedMesh 預填單位矩陣，只改水平旋轉和位移
+        const o = n * 16;   // InstancedMesh 預填單位矩陣，只改水平旋轉和位移
         a[o] = f.cs; a[o + 2] = -f.sn; a[o + 8] = f.sn; a[o + 10] = f.cs;
-        a[o + 12] = f.wx; a[o + 13] = f.wy; a[o + 14] = f.wz;
-        colors.array.set(f.tints, n * 12);
+        a[o + 12] = wx; a[o + 13] = f.wy; a[o + 14] = wz;
+        cArr.set(f.tints, n * 12);
         changed = true;
       }
       n++;

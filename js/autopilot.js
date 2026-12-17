@@ -4,6 +4,7 @@ import { clamp, dims, rpmPerMs } from './config.js';
 import { setGear } from './engine.js';
 import { reach, resetDrivingInput } from './input.js';
 import { toast } from './ui.js';
+import { perf } from './perf.js';
 import * as M from './school.js';
 
 // 找距離最近、行進方向相符的路段，避免接手時追到彎道另一側。
@@ -131,17 +132,52 @@ export function installAutopilot(s) {
           if (!s.app.running || s.school.done || s.school.time + 0.5 < this.lastT) throw 'fsd-stop';
           this.lastT = s.school.time; if (waited) this.clk = 0;
           if (this.fsdStop) throw 'fsd-stop'; }   // 按關閉就立刻交還（使用者：以前會先踩離合器、再往前一些才關掉）；車速保留，交還時離合器放不放由 finally 依車速決定
-        if (this.pace) { const now = performance.now(); if (!this.clk || now - this.clkLast > 500) this.clk = now; window.__apOwnT = now; }
+        let backlogMs = 0, droppedWallMs = 0, droppedSimMs = 0, clockReset = false;
+        if (this.pace) {
+          const now = performance.now();
+          if (!this.clk || now - this.clkLast > 500) { this.clk = now; clockReset = true; }
+          else {
+            const lag = now - this.clk;
+            if (lag > 0) backlogMs = lag;
+            if (lag > 80) { droppedWallMs = lag - 80; droppedSimMs = droppedWallMs * this.timeScale; this.clk = now - 80; }
+          }
+          window.__apOwnT = now;
+        }
         if (this.fsdOn && s.bus.v === 0 && s.bus.doors) {
           reach('R', 'door');
           s.toggleDoors();
         }
-        s.step(1);
+        if (perf) {
+          const tStep = performance.now();
+          s.step(1);
+          perf.fsdStep(performance.now() - tStep);
+        } else s.step(1);
         if (this.pace) {
           this.clk += 1000 / 60 / this.timeScale; const now = performance.now(); this.clkLast = now;
-          const wait = this.clk - now;
-          if (wait > 3) await new Promise((r) => setTimeout(r, wait)); else if (++this.yc % 6 === 0) await new Promise((r) => setTimeout(r, 0));
-          this.chk();
+          const wait = this.clk - now, maxBatch = Math.max(2, Math.ceil(this.timeScale));
+          if (wait > 0 || ++this.yc >= maxBatch) {
+            const batchSteps = wait > 0 ? this.yc + 1 : this.yc;
+            this.yc = 0;
+            const ms = Math.max(4, Math.min(wait > 0 ? wait : 16, 32));
+            const waitStart = perf ? performance.now() : 0;
+            let wake = 'timer';
+            await (typeof requestAnimationFrame === 'function'
+              ? new Promise((r) => {
+                  let done = false, rafId = 0, tid = 0;
+                  const go = (src) => {
+                    if (done) return;
+                    done = true; wake = src;
+                    if (src === 'raf' && tid) clearTimeout(tid);
+                    else if (src === 'timer' && rafId) cancelAnimationFrame(rafId);
+                    r();
+                  };
+                  rafId = requestAnimationFrame(() => go('raf'));
+                  tid = setTimeout(() => go('timer'), ms);
+                })
+              : new Promise((r) => setTimeout(r, ms)));
+            if (perf) perf.fsdYield({ batchSteps, waitMs: performance.now() - waitStart, wake, backlogMs, droppedWallMs, droppedSimMs, clockReset });
+            this.chk();
+          }
         }
       }
     },
@@ -204,6 +240,7 @@ export function installAutopilot(s) {
       if (this.needsDoorHold()) { await this.waitForDoors(); this.chk(); }
       if (this.fsdOn) this.hand(false);
       while (n++ < maxSteps) {
+        let decT0 = perf ? performance.now() : 0;
         this.curIdx = idx;
         const b = s.bus, fx = Math.sin(b.h), fz = Math.cos(b.h), x = b.x - s.OX + fx * off, z = b.z - s.OZ + fz * off;
         while (idx < P.length - 1 && Math.hypot(P[idx][0] - x, P[idx][1] - z) < Ld) idx++;
@@ -229,9 +266,11 @@ export function installAutopilot(s) {
             if (M.garagePathBlocked(b.x + Math.sin(yaw) * travel, b.z + Math.cos(yaw) * travel, yaw)) throw 'fsd-blocked';
           }
         }
-        if (this.needsDoorHold()) { await this.waitForDoors(); this.chk(); }
+        if (this.needsDoorHold()) { if (perf) { perf.fsdDecision(performance.now() - decT0); decT0 = 0; } await this.waitForDoors(); this.chk(); if (perf) decT0 = performance.now(); }
         { const vn = Math.abs(b.v); if (this.fsdStop) b.v = dir * Math.max(0, vn - 0.03); else if (this.shiftT <= 0) b.v = dir * (vn > speed ? Math.max(speed, vn - 0.05) : Math.min(speed, Math.max(vn, 0.5) + 0.03)); }   // 車速慢慢加、慢慢減（不是瞬間跳到目標）
-        this.hud(dir, speed, throttle); const before = s.school.log.length; await this.steps(1);
+        this.hud(dir, speed, throttle); const before = s.school.log.length;
+        if (perf && decT0) perf.fsdDecision(performance.now() - decT0);
+        await this.steps(1);
         if (this.fsdOn && b.obstructed) throw 'fsd-blocked';
         if (s.school.log.length > before) this.hits.push([s.school.log.at(-1).text, +(b.x - s.OX).toFixed(1), +(b.z - s.OZ).toFixed(1)]);
       }
