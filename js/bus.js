@@ -270,6 +270,9 @@ export function updateBus(dt) {
     target = tilt.val; rate = 1.6 + 12.4 * tilt.ease;
   } else if (input.drag !== null) { target = input.drag; rate = 4; }
   else target = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  // 大客車是液壓動力轉向，油泵靠引擎帶動：熄火後停著轉不動，車子還在滑時只能很吃力地慢慢轉。
+  // 以前只有開場轉不動（手機傾斜自動校正還沒結束），發動再熄火後就能照常轉（2026-12-18 使用者）
+  if (!eng.on) rate = Math.abs(bus.v) < 0.5 ? 0 : Math.min(rate, 0.25);
   bus.steerFrac += clamp(target - bus.steerFrac, -rate * dt, rate * dt);
   // 輪胎最大轉角約 49 度（最小迴轉半徑約 5 公尺）。中間段比較細膩、越往外打越多；車速越快轉角越小
   bus.steer = Math.sign(bus.steerFrac) * Math.abs(bus.steerFrac) ** 1.15 * MAX_STEER / (1 + Math.abs(bus.v) * 0.045);

@@ -278,7 +278,7 @@ export function installAutopilot(s) {
       this.activePath = null;
       if (!this.cont) { s.input.brake = 1; s.bus.v = 0; s.input.drag = 0; await this.steps(50); s.input.brake = 0; }
     },
-    bxA: 8, bxS: 4, bxLd: 4, parkLd: 6, alleyLd: 4, garageLd: 1.0, garDz: 0, garR: 5, garN: 0, sbR: 0.3, outR: 4.65, outN: 0.25, revDx: 0.6, alleyDx: -0.3, alleyDz: 0.8, sRd: 0, sX0: 0, sRevLz: 0.6, sRevX: 14,   // 第一關倒退出來往右靠多少、曲巷出口往右靠多少（公尺）
+    bxA: 8, bxS: 4, bxLd: 4, parkLd: 6, alleyLd: 4, garageLd: 1.0, garDz: 0, garR: 5, garN: 0, sbR: 0.3, sjN: 10, sjA: 3.5, outR: 4.65, outN: 0.25, revDx: 0.6, alleyDx: -0.3, alleyDz: 0.8, sRd: 0, sX0: 0, sRevLz: 0.6, sRevX: 14,   // 第一關倒退出來往右靠多少、曲巷出口往右靠多少（公尺）
     // 沿車道中線走的路線，離某一邊白線不到 need 公尺的地方往另一邊挪（2026-12-01 曲線進退入口下面的安全島往車道伸、教練車加長後，沿中線走車身右側會擦到）
     // 沿車道中線的路線改成走兩條白線的正中間（2026-12-01 南端內線往車道收、外線平移之後，中線不在兩條白線中間）
     mid(path, wOf = () => 1) { const C = M.CENTER, L = M.LAYOUT; const sh = path.map(([x, z]) => { const c = C.reduce((b, q) => ((q[0] - x) ** 2 + (q[1] - z) ** 2 < (b[0] - x) ** 2 + (b[1] - z) ** 2 ? q : b)), d = ((L.LW.get(c) ?? 1.75) - (L.RW.get(c) ?? 1.75)) / 2; return [Math.cos(c[2]) * d, -Math.sin(c[2]) * d]; });
@@ -398,15 +398,26 @@ export function installAutopilot(s) {
     // 南端右彎與半圓 → 直線換檔（連續換兩個檔位）→ 狹橋 → 紅綠燈
     async runSouthGear() {
       const { L } = this.P, { ZS, XA2, XB1, XB2, GEAR, BRIDGE, LIGHT_Z } = L, BX = (L.pipes.bridge.box[0] + L.pipes.bridge.box[2]) / 2, run = (zz, v = 2.5) => this.follow([[BX, s.bus.z - s.OZ], [BX, zz]], 1, v, 4, 3);   /* 2026-12-02 使用者：南端出彎後直接走狹橋中心那條線（原本先走車道中線、換完檔再往右移） */
-      const SR = this.sbR; await this.follow(this.smooth([this.here(), this.ahead(2), [XA2 + SR * 0.5, s.bus.z - s.OZ - 5], [XA2 + SR, ZS + 2]], 6), 1, 1.0, 2, 2);   // 2026-12-02 從車子現在的位置平滑接過去（車庫駛出接南端會急打）   // 南端右彎不用打方向燈（使用者）；車庫駛出的右燈回正就會自己熄   // 進彎前先順著車道把車身擺正（連續開時帶著前一個項目的轉向）
+      const SR = this.sbR;   // 2026-12-02 從車子現在的位置平滑接過去（車庫駛出接南端會急打）   // 南端右彎不用打方向燈（使用者）；車庫駛出的右燈回正就會自己熄   // 進彎前先順著車道把車身擺正（連續開時帶著前一個項目的轉向）
       { /* 2026-12-09 使用者：出庫接右彎時左前輪太靠左白線、右邊還有空間：進彎前與右彎整段往車子右邊挪 sbR（沿路線法線），右彎結束後再 3 公尺開始、8 公尺（16 點）內漸漸收回，半圓不受影響 */
         const SO = L.SOUTH, RAW = this.track(this.mid(SO.map(([x, z], i) => { const a = SO[Math.max(0, i - 1)], b = SO[Math.min(SO.length - 1, i + 1)], tx = b[0] - a[0], tz = b[1] - a[1], tl = Math.hypot(tx, tz) || 1, w = SR * Math.max(0, Math.min(1, 1 - (i - L.SB_N - 6) / 16)); return [x - tz / tl * w, z + tx / tl * w]; }), (i) => Math.max(0, Math.min(1, (i - L.SB_N) / 12))), (i) => (i < L.SB_N + 24 && i > 4 ? 6 : 1), (i) => (i < L.SB_N + 20 ? 0.4 : 1)), BW = this.bow(RAW, this.southD), n0 = L.SB_N, mb = n0 + Math.floor((RAW.length - n0) * 0.8);
         const NP = BW.map((p, k) => { const t = Math.max(0, Math.min(1, (k - (mb - 16)) / 16)); return [p[0] * (1 - t) + RAW[k][0] * t, p[1] * (1 - t) + RAW[k][1] * t]; });   // 半圓出口前 8 公尺把往內挪的路線漸漸收回車道中線，出彎就直接回正（使用者：FSD 在南端會先往右一點才回正）   // 右彎與半圓直接沿南端的車道中線走（半圓大小會跟車道間距一起變）
-        await this.follow(NP.slice(0, n0 + 1), 1, 1.2, 2.5, 0); this.sig('L');
+        /* 2026-12-18 使用者：南端左彎方向盤閃一下。原本三段各自走到終點，結尾目標點停在終點、方向盤先往回放，下一段再重抓（一格打到上限）；
+           改成每段都帶著後面的路線看前方，用 until 在分段點結束，只是換車速與補打燈 */
+        /* 2026-12-18 使用者：南端左彎出口方向盤閃一下。半圓路線結束時車頭還偏約 12 度、方向盤還打著，原本在這裡換下一段（追蹤點從後軸改到前後軸中間、前視 2.5 改 4），
+           第一格猛打到上限再快速放回。改成半圓出口直接接狹橋中心線：半圓接到狹橋中心線整條用固定寬度平滑，從半圓結束前 15 公尺起 8 公尺內漸漸改走平滑後的線（平滑寬度若逐點遞增，彎上會一階一階抖），同一個追蹤點走完，半圓結束的地方只補打燈 */
+        const ez = NP.at(-1)[1], EXT = [...NP, ...this.dens([NP.at(-1), [BX, ez + this.bxA], [BX, ez + this.bxA + 3], [BX, ez + this.bxA + 6], [BX, GEAR.z0 - dims.zf + 0.4]]).slice(1)];
+        const SM = this.track(EXT, () => this.bxS, () => 0), j0 = NP.length - 30, FP = EXT.map((p, k) => { const t = Math.max(0, Math.min(1, (k - j0) / 16)), w = t * t * (3 - 2 * t); return [p[0] + (SM[k][0] - p[0]) * w, p[1] + (SM[k][1] - p[1]) * w]; });
         const m2 = n0 + Math.floor((NP.length - n0) * 0.8);
-        await this.follow(NP.slice(n0, m2 + 1), 1, 1.5, 2.5, 0); this.sig('L');   // 半圓快出來時燈如果已經自己跳掉了就補打（左彎沒補打視為沒打）
-        await this.follow(NP.slice(m2), 1, 1.5, 2.5, 0); this.sig('L'); this.mark('south'); }
-      { const z1 = s.bus.z - s.OZ; this.gearOverride = '1'; await this.follow(this.smooth([this.here(), this.ahead(2), [BX, z1 + this.bxA], [BX, z1 + this.bxA + 3], [BX, z1 + this.bxA + 6], [BX, GEAR.z0 - dims.zf + 0.4]], this.bxS), 1, 1.6, this.bxLd, 3); }   /* 一路走到換檔起點前（原本在這裡切成兩段，接頭方向盤跳一下：approach 結束時還差幾公分，下一段重新追就修一次） */   /* 2026-12-02 使用者：南端回正後沒有一開始就到狹橋中心線、晃一下。原本平滑太寬（8 點）路線到終點前還沒收到 BX，後面一段直線追蹤時再修一次；改成 bxA 公尺內收到 BX、之後都在 BX 上 */   // 出彎後慢慢移到狹橋中心那條線
+        { /* 2026-12-18 使用者：右彎開頭也閃一下。車庫駛出這段原本走到自己的終點（方向盤先放回）、下一段又換追蹤點（前後軸中間 2 改後軸），右彎第一格猛打；改成接著南端路線一起看前方、同一個追蹤點，用 until 在原本的終點結束，只是換車速 */
+          /* 原本駛出段是「車身前 5 公尺」再到 ZS + 2，車子出庫時已在 ZS + 2 前不到 3 公尺，路線往前又折回；南端路線起點也比駛出段終點再右 0.3、頭 5 點有折角。
+             改成先順著車身 sjA 公尺，再順接到南端路線第 sjN 點（折角之後），之後照南端路線走。sjN 6、sjA 2 時一開始方向盤 0.08 秒就打到 0.33；10、3.5 一路漸增 */
+          const JS = this.sjN, AP = this.smooth([this.here(), this.ahead(this.sjA), FP[JS]], 6);
+          await this.follow([...AP, ...FP.slice(JS + 1)], 1, 1.0, 2.5, 0, 6000, FP[JS]); }
+        await this.follow(FP, 1, 1.2, 2.5, 0, 6000, NP[n0]); this.sig('L');
+        await this.follow(FP.slice(n0), 1, 1.5, 2.5, 0, 6000, NP[m2]); this.sig('L');   // 半圓快出來時燈如果已經自己跳掉了就補打（左彎沒補打視為沒打）
+        this.gearOverride = '1';
+        await this.follow(FP.slice(m2), 1, 1.5, 2.5, 0, 6000, null, [[NP.at(-1), () => { this.sig('L'); this.mark('south'); }]]); }   /* 一路走到換檔起點前（原本在這裡切成兩段，接頭方向盤跳一下：approach 結束時還差幾公分，下一段重新追就修一次） */   /* 2026-12-02 使用者：南端回正後沒有一開始就到狹橋中心線、晃一下。原本平滑太寬（8 點）路線到終點前還沒收到 BX，後面一段直線追蹤時再修一次；改成 bxA 公尺內收到 BX、之後都在 BX 上 */   // 出彎後慢慢移到狹橋中心那條線
       /* 換檔測試的車速可以低（使用者：只要轉速超過怠速，不一定是該檔位的正常車速） */ this.sigOff();   // 2026-12-02 使用者：紅綠燈那段不用打左燈（南端左彎的燈一直沒熄，直走到紅綠燈都還亮著）   // 車頭剛過白線就換 2 檔（使用者）
       this.gearOverride = '2'; await run(GEAR.z0 + 10, 2.6); this.gearOverride = '3'; this.noGas = true; await run(GEAR.z1 + 2, 3.6); this.mark('gear');
       { const bx = (L.pipes.bridge.box[0] + L.pipes.bridge.box[2]) / 2, z0 = s.bus.z - s.OZ;   // 狹橋的中心比車道中線偏 0.42（車道往外側加寬），沿橋的中心走，前面 9 公尺慢慢移過去（追後軸，後輪上橋前就對正）

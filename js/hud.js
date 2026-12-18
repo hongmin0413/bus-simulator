@@ -1,5 +1,5 @@
 // 儀表、提示文字與小地圖
-import { WORLD, LIMIT_KMH, CLUTCH_BITE, SHIFT_UP, SHIFT_DOWN, warp, clamp, $ } from './config.js';
+import { WORLD, LIMIT_KMH, CLUTCH_BITE, warp, clamp, $ } from './config.js';
 import { EDGES, RB, detour, locate, turnOf, rbExitNo, junctionPath } from './roadnet.js';
 import { stops, route as busRoute, roundRect } from './world.js';
 import { bus, bg, eng, game, zone, input, busCenter } from './state.js';
@@ -328,8 +328,6 @@ export function updateHud() {
   cls('speedNeedle', 'red', kmh > LIMIT_KMH);
   text('gearTxt', eng.gear);
   cls('gearBox', 'off', !eng.on);
-  const num = +eng.gear, coupled = eng.clutch < 0.25 && num;
-  text('shiftTip', !app.school || !coupled ? '' : eng.rpm > SHIFT_UP && num < 6 ? '▲' : eng.rpm < SHIFT_DOWN && num > 1 ? '▼' : '');
   style('tachNeedle', 'transform', `rotate(${Math.round(clamp(eng.rpm / TACH_MAX, 0, 1) * 180 - 90)}deg)`);
   cls('tachNeedle', 'red', eng.rpm > 2400);
   text('rpmTxt', Math.round(eng.rpm / 10) * 10);

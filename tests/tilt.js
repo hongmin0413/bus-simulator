@@ -9,6 +9,7 @@ export async function all(cycles = 12) {
   const sim = window.__sim, rows = [];
   await sim.startLevel(3);
   sim.LEVELS;   // 車流不影響轉向，照常
+  sim.input.clutch = 1; sim.step(20); sim.startEngine(); sim.step(70); sim.input.clutch = 0;   // 熄火時液壓轉向沒力、方向盤轉不動，先發動
   let angle = 5;
   for (let k = 0; k < 20; k++) { motion(angle); sim.step(1); }   // 進關卡自動校正
   sim.tilt.autoCal = false;

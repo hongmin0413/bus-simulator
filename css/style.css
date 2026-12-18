@@ -112,7 +112,6 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #gearRow i.on { color: #2bff7a; text-shadow: 0 0 8px #2bff7a; }
 #gearBox { width: 38px; height: 38px; border-radius: 9px; background: #0b1017; border: 2px solid #7fd4ff; display: grid; place-items: center; font-size: 25px; font-weight: 800; color: #7fd4ff; position: relative; }
 #gearBox.off { border-color: #ff6b6b; color: #ff6b6b; }
-#shiftTip { position: absolute; right: -3px; top: -5px; font-size: 12px; color: #ffd54a; }
 /* 警示燈：平常暗著，亮起時紅色（下車鈴是黃色） */
 #warn { display: flex; gap: 3px; }
 #warn i { font-style: normal; font-size: 9px; font-weight: 800; width: 15px; height: 15px; line-height: 15px; text-align: center; border-radius: 4px; color: rgba(255,255,255,.22); background: rgba(255,255,255,.07); }
