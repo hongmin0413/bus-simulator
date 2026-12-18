@@ -268,29 +268,67 @@ export const vehicleShade = new THREE.MeshBasicMaterial({
 });
 export const vehicleShadeInst = vehicleShade.clone();   // 只分開實例與一般網格的著色器快取，貼圖共用
 
-// 三組不規則闊葉樹：同一頂點的擾動相同，面與面之間才不會裂開。
-export function canopy(kind) {
-  // 不同高度的側枝葉叢與頂芽交疊。局部座標最低 -1，行道樹保留 4.6 m 淨高。
-  const geo = new THREE.BufferGeometry(), pos = [], colors = [], c = new THREE.Color();
-  const dark = new THREE.Color([0x244836,0x354f2a,0x1d473a][kind]);
-  const light = new THREE.Color([0x90b953,0xa0bd65,0x67ab71][kind]);
-  const leaf = new THREE.IcosahedronGeometry(1,0), p = leaf.attributes.position;
-  for(let k=0;k<8;k++){
-    const angle=k*2.4+kind, side=k<6, radius=side ? .56+.09*Math.sin(3*k+kind) : .19;
-    const dx=Math.cos(angle)*radius, dz=Math.sin(angle)*radius;
-    const dy=side ? -.22+.19*Math.sin(angle*3) : k===6 ? .44 : -.42;
-    for(let i=0;i<p.count;i++){
-      const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
-      const f=1+.14*Math.sin(5*x+7*z+k);
-      const h=dy+y*(side ? .48 : .56);
-      pos.push(dx+x*.65*f,h,dz+z*.63*f);
-      c.copy(dark).lerp(light,.43+.29*h+.16*y+.07*Math.sin(k*4));
-      colors.push(c.r,c.g,c.b);
+// 共用枝葉貼圖。小葉群沿枝梢散開，外緣留空隙，避免整片不透明輪廓。
+export const foliage = paint(256,256,g => {
+  const random = noise(317);
+  for (let j=0;j<48;j++) {
+    const a = j*2.4, d = Math.sqrt(random())*94;
+    const x = 128+d*Math.cos(a), y = 128+d*Math.sin(a);
+    for (let i=0;i<68;i++) {
+      const t = random()*Math.PI*2, l = Math.sqrt(random())*26;
+      const v = Math.floor(142+random()*112);
+      g.fillStyle = 'rgb('+v+','+v+','+v+')';
+      g.beginPath();
+      g.ellipse(x+l*Math.cos(t),y+l*Math.sin(t),4+random()*6,2+random()*2,t+.4,0,Math.PI*2);
+      g.fill();
     }
   }
-  leaf.dispose();
+});
+foliage.anisotropy = 4;
+
+export function canopy(kind) {
+  // 葉叢在三維空間分層，方向固定，從車外與後照鏡看都不隨鏡頭轉向。
+  const random = noise(730+kind), geo = new THREE.BufferGeometry();
+  const pos = [], uv = [], colors = [], color = new THREE.Color();
+  const low = new THREE.Color([0x173d27,0x1e4220,0x11392e][kind]);
+  const high = new THREE.Color([0x8bb452,0xa5be58,0x63a66a][kind]);
+  for (let i=0;i<48;i++) {
+    const a = i*2.4, d = Math.sqrt(random()), t = a+random()*2;
+    const x = Math.cos(a)*d, z = Math.sin(a)*d*.88;
+    const y = .47-.73*d*d+.48*(random()-.5)+.13*Math.sin(3*a);
+    const w = .45+.28*random(), h = .28+.2*random(), tilt = random()*2.8-1.4;
+    const u = new THREE.Vector3(Math.cos(t),0,Math.sin(t)).multiplyScalar(w);
+    const v = new THREE.Vector3(-Math.sin(t)*Math.sin(tilt),Math.cos(tilt),Math.cos(t)*Math.sin(tilt)).multiplyScalar(h);
+    const shade = random()*.22;
+    for (const [s,b] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]]) {
+      const py = Math.max(-1,y+b*v.y);
+      pos.push(x+s*u.x+b*v.x,py,z+s*u.z+b*v.z);
+      uv.push((1+s)/2,(1+b)/2);
+      color.copy(low).lerp(high,Math.max(0,Math.min(1,.31+.65*py+shade)));
+      colors.push(color.r,color.g,color.b);
+    }
+  }
   geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  return geo;
+}
+
+// 從主幹上緣往外分岔，分枝只伸入樹冠範圍。
+export function branches() {
+  const points = [];
+  for (let i=0;i<6;i++) {
+    const a = i*2.4, end = new THREE.Vector3(.74*Math.cos(a),.16+.15*Math.sin(3*a),.64*Math.sin(a));
+    const start = new THREE.Vector3(0,-.89+.08*i,0), dir = end.clone().sub(start);
+    const g = new THREE.CylinderGeometry(.02,.062,dir.length(),5,1,true);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),dir.normalize()));
+    const mid = start.lerp(end,.5);
+    g.translate(mid.x,mid.y,mid.z);
+    points.push(...g.toNonIndexed().attributes.position.array);
+    g.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
   geo.computeVertexNormals();
   return geo;
 }

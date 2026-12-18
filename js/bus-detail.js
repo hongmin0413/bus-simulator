@@ -940,36 +940,32 @@ function finishInterior(p,s,rig){
   slab(-1.172,1.172,.547,5.255,.565,.021,0x626872);
   slab(-.672,.672,5.255,6.746,.565,.021,0x626872);
   slab(-1.172,1.172,6.746,zf-.117,.565,.021,0x626872);
-  // 中央走道降至輪箱之間，輪箱上的座椅仍保留原高度。兩次抬升各 20 cm。
-  const aisle=.965, wheelDeck=1.143, tread=.375, rise=(aisle-.565)/2;
-  slab(-1.18,1.18,zr+.212,-.55,aisle,aisle-.537,slate);
-  slab(-.688,.688,-.55,.566,aisle,aisle-.537,slate);
-  for(const side of [-1,1]){
-   const [left,right]=side<0?[-1.194,-.28]:[.28,1.194];
-   slab(left,right,-1.196,.566,wheelDeck,wheelDeck-aisle,slate);
-   box(p,side*.797,.83,.577,.792,.602,.05,slate);
-  }
-  for(let i=0;i<2;i++){
-   const z=.566+i*tread,y=aisle-i*rise;
-   slab(-.397,.397,z,z+tread,y-.021,y-.56,0x343b42);
-   slab(-.397,.397,z,z+tread,y,.021,0x666e74);
-   box(p,0,y-.012,z+tread-.017,.794,.029,.035,gold);
-   for(const dz of [.07,.09,.11])box(p,0,y+.001,z+tread-dz,.758,.002,.009,0x292f32);
-   for(const a of [-1,1])box(p,a*.396,y-.055,z+tread/2,.018,.19,tread,metal);
-  }
-  // 雙側扶手順著踏階下降，底端收回踏板側邊。
+  // 從後門平地一路緩升到博愛座，之後每排只升一階。輪箱兩側保留座椅基座。
+  const landing=j=>.735+(3-j)*.19, topZ=.494, lowZ=1.48;
+  const slope=Math.atan2(landing(3)-.565,lowZ-topZ);
+  const length=(lowZ-topZ)/Math.cos(slope);
+  const ramp=(x,w,t,c)=>{
+   const part=box(p,x,.65-t/2/Math.cos(slope),(topZ+lowZ)/2,w,t,length,c);
+   part.rotation.x=slope;
+  };
+  ramp(0,.794,.037,0x666e74);
   for(const a of [-1,1]){
+   box(p,a*.797,.83,.577,.792,.602,.05,slate);
    const x=a*.392;
-   rod(p,[x,wheelDeck,.56],[x,1.92,.56],.021,metal);
-   rod(p,[x,1.92,.56],[x,1.56,1.316],.023,gold);
-   rod(p,[x,1.56,1.316],[x,.76,1.316],.021,metal);
+   box(p,a*.362,.652,(topZ+lowZ)/2,.03,.003,length,gold).rotation.x=slope;
+   rod(p,[x,.73,topZ],[x,1.735,topZ],.021,metal);
+   rod(p,[x,1.735,topZ],[x,1.565,lowZ],.023,gold);
+   rod(p,[x,1.565,lowZ],[x,.56,lowZ],.021,metal);
   }
   for(let j=0;j<4;j++){
-   const z=-2.538+j*.845,h=j<2 ? aisle+(2-j)*.19 : wheelDeck;
-   if(j<2){
-    const end=z+.497;
-    slab(-1.171,1.171,j?z-.348:zr+.212,end,h,h-aisle,slate);
-    box(p,0,h+.004,end-.018,.487,.01,.035,gold);
+   const z=-2.538+j*.845,y=landing(j),h=Math.max(1.143,y);
+   const start=j?z-.348:zr+.212,end=z+.497;
+   slab(-.28,.28,start,end,y,y-.537,0x666e74);
+   if(j<3)box(p,0,y+.002,end-.018,.56,.008,.035,gold);
+   for(const a of [-1,1]){
+    const [l,r]=a<0?[-1.18,-.28]:[.28,1.18];
+    slab(l,r,start,j===3?.566:end,h,h-(j>=2?.965:.537),slate);
+    if(j>=2)slab(l<0?-.688:l,r>0?.688:r,start,j===3?.566:end,.965,.428,slate);
    }
    // 最後一排橫跨走道，其餘三排留出中央通道。
    for(const x of j===0?[-.92,-.46,0,.46,.92]:[-.928,-.48,.48,.928])seat(x,z,h,0,j===3);
@@ -979,10 +975,11 @@ function finishInterior(p,s,rig){
    box(p,a*.744,.846,6,.192,.585,1.496,slate);
    for(const zz of [5.346,6.654])box(p,x,.846,zz,.546,.585,.18,slate);
    box(p,x,1.16,6,.555,.081,1.532,0x9b9e98);
-   // 行李台護欄與後方隔板扶手齊高（1.471），前緣立柱接側牆，走道側直連後方隔板橫桿。
-   rod(p,[a*.666,1.171,6.69],[a*.666,1.471,6.69],.018,metal);
-   rod(p,[a*.666,1.471,6.69],[a*1.171,1.471,6.69],.018,metal);
-   rod(p,[a*.666,1.471,5.254],[a*.666,1.471,6.69],.019,metal);
+   // 行李台面上方留 15 公分，後端接隔板立柱。
+   rod(p,[a*.666,1.171,6.69],[a*.666,1.35,6.69],.018,metal);
+   rod(p,[a*.666,1.35,6.69],[a*1.171,1.35,6.69],.018,metal);
+   rod(p,[a*.666,1.35,5.254],[a*.666,1.35,6.69],.019,metal);
+   rod(p,[a*.666,1.35,5.254],[a*.63,1.35,5.254],.018,metal);
    for(let i=0;i<4;i++)seat(x,3.476+i*.491,.565,-a*pi/2,true);
    for(const z of [.61,3.16,5.254]){
     // 行李區後方改為中空護欄，只留立柱、上方橫桿與下車鈴。
@@ -1005,7 +1002,7 @@ function finishInterior(p,s,rig){
     rod(p,[x-.084,2.164,z],[x+.084,2.164,z],.015,0xa91f36);
    }
   }
-  // 階梯兩側的平地各一人握立柱，乘客和鞋尖都在踏階之外。
+  // 斜坡兩側的平地各一人握立柱，乘客和鞋尖都在踏階之外。
   for(const a of [-1,1])standing.push([a*.843,.9,.565,-a,{b:[a*.63,1.84,.61]}]);
 
   // 後門對側沿窗扶桿，兩端接隔板。門側短桿停在門框之前。
@@ -1019,10 +1016,10 @@ function finishInterior(p,s,rig){
     standing.push([a*.804,z,a>0?.572:.565,a,{b:[a*1.077,1.75,z-.19]}]);
    }
   }
-  // 後段僅使用兩階之間的平坦走道。三人交錯握左右椅背上緣。
-  for(const [z,side,handleZ] of [[-.91,1,-1.113],[-.37,-1,-.268],[.17,1,-.268]]){
-   const hand=z>handleZ?'b':'a';
-   standing.push([0,z,aisle,side,{[hand]:[side*.35,2.282,handleZ]}]);
+  // 站客的腳落在各排平台，交錯握左右椅背。
+  for(let j=1;j<=3;j++){
+   const z=-2.538+j*.845,side=j===2?-1:1;
+   standing.push([0,z+.09,landing(j),side,{b:[side*.35,2.282,z-.265]}]);
   }
   slab(.53,1.13,1.411,2.939,.572,.009,0xdcaa24);
   box(p,.795,1.334,6.827,.756,1.197,.076,0x414853);
@@ -1256,7 +1253,7 @@ function pruneEmpty(node,keep,skip){
   if(!c.children.length&&!keep.has(c))node.remove(c);
  }
 }
-function finishBatches(rig,trim,body,noCabin){
+function finishBatches(rig,trim,body,noCabin,coach){
  rig.mesh.updateMatrixWorld(true);
  // 停放公車（總站與駕訓班教練車）不會切換視角、開門、轉輪或動雨刷，整車含車門一次合批。
  if(noCabin){
@@ -1265,10 +1262,11 @@ function finishBatches(rig,trim,body,noCabin){
   batchParts(rig.mesh,new Set([rig.driverPosts,trim]));
   bakeGlassAndLamps(rig.mesh,rig,true);
   // 停放公車車內熄燈，壓暗內裝頂點色與車外日照拉出明暗層次，合批數不變。
+  const interiorLight=coach?.085:.19;
   trim.traverseVisible(m=>{
    const c=m.isMesh&&!m.material.transparent&&m.geometry.attributes.color;
    if(!c)return;
-   for(let i=0;i<c.array.length;i++)c.array[i]*=.19;
+   for(let i=0;i<c.array.length;i++)c.array[i]*=interiorLight;
    c.needsUpdate=true;
   });
   mergeAndDispose(rig.mesh,m=>{
@@ -1597,7 +1595,7 @@ export function dressBus(rig,spec,opts){
   const inv=new T.Matrix4().copy(rig.mesh.matrixWorld).invert();
   rig.numbers=fleetNumbers(n.map(o=>({...o,m:new T.Matrix4().multiplyMatrices(inv,o.p.matrixWorld).multiply(new T.Matrix4().makeTranslation(o.x,o.y,o.z))})),s.plates);
  }
- finishBatches(rig,trim,body,!!opts.noCabin);
+ finishBatches(rig,trim,body,!!opts.noCabin,s.oneDoor);
  if(opts.noCabin)return;
  const views=buildViewStatics(rig,trim,body);
  const y=rig.desk.position.y,wy=rig.wheel.position.y;

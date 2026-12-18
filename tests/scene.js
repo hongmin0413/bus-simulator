@@ -52,6 +52,16 @@ export async function run() {
   check(before === game.stats.time, '暫停仍計時');
   const markers = OBSTACLES.filter(o => o.name === '撞到行人號誌');
   check(markers.length === HALVES.filter(h => h.to.signal).length * 2, '斑馬線兩端缺燈');
+  for (const h of HALVES.filter(h => h.to.signal)) {
+    check(markers.filter(o => o.crossing === h.id).length === 2, '同一條行穿線須有兩面燈');
+  }
+  for (const post of new Set(markers.map(o => o.post))) {
+    const pair = markers.filter(o => o.post === post);
+    check(post && pair.length === 2, '路口每根桿應掛兩面行人燈');
+    const [a,b] = pair;
+    check(a.crossing !== b.crossing && Math.cos(a.facing-b.facing) < .99, '同桿燈面應對應不同方向的行穿線');
+    check(Math.hypot(a.x-b.x,a.z-b.z) > a.r+b.r, '同桿燈箱重疊');
+  }
   const shape = busShape(dims.zr, dims.zf);
   for (const o of markers) {
     check(offRoad(o.x, o.z) > o.r, '燈罩侵入車道 ' + JSON.stringify(o));
