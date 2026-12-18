@@ -1,0 +1,76 @@
+// 獨立遊戲分頁執行 (await import('./tests/scene.js')).run()
+import { DEPOT, dims } from '../js/config.js';
+import { OBSTACLES, renderer, updateLights } from '../js/world.js';
+import { offRoad, HALVES } from '../js/roadnet.js';
+import { body, busShape, postGap } from '../js/collide.js';
+import { curbHeight } from '../js/peds.js';
+import { polesNear } from '../js/traffic.js';
+import { refreshGrid } from '../js/state.js';
+import { updateHud } from '../js/hud.js';
+import { LAYOUT, ISSUES, schoolBlocked, OX, OZ } from '../js/school.js';
+import { canopy } from '../js/scenery.js';
+
+function check(ok, msg) {
+  if (!ok) throw Error(msg);
+}
+
+export async function run() {
+  const sim = window.__sim, { bus, app, game } = sim;
+  await sim.startLevel(0);
+  check(!schoolBlocked(bus.x, bus.z, bus.h), '起步位置被擋');
+  check(!LAYOUT.checkGreen().length && !ISSUES.length, '駕訓班配置異常');
+  const [x,z] = LAYOUT.CURBSEGS[0];
+  check(schoolBlocked(OX + x + .98, OZ + z, 0), '後輪可穿過緣石');
+  check(schoolBlocked(OX - 500, OZ, 0), '場地外牆未擋車');
+  for (let i = 0; i < 3; i++) {
+    const tree = canopy(i);
+    tree.computeBoundingBox();
+    check(tree.boundingBox.min.y >= -1, '樹冠侵入車道淨空');
+    tree.dispose();
+  }
+  for (const edge of [-6, 7]) {
+    const p = { leftCurb: 6, rightCurb: 7 };
+    let prev = 0;
+    for (let j = -30; j <= 30; j++) {
+      const y = curbHeight(p, edge + Math.sign(edge) * j / 100);
+      check(y >= prev && y - prev < .006, '路緣高度跳動');
+      prev = y;
+    }
+    check(prev === .2, '未登上人行道');
+  }
+  await sim.startLevel(1);
+  sim.loadLevel(1, true);
+  const timer = () => { updateHud(); return document.getElementById('stopTimer').textContent; };
+  check(timer() === '用時 0:00', '計時未重置');
+  game.stats.time = 59.9;
+  sim.step(12);
+  check(timer() === '用時 1:00', '跨分鐘計時錯誤');
+  app.paused = true;
+  const before = game.stats.time;
+  sim.advanceFrame(.1);
+  app.paused = false;
+  check(before === game.stats.time, '暫停仍計時');
+  const markers = OBSTACLES.filter(o => o.name === '撞到行人號誌');
+  check(markers.length === HALVES.filter(h => h.to.signal).length * 2, '斑馬線兩端缺燈');
+  const shape = busShape(dims.zr, dims.zf);
+  for (const o of markers) {
+    check(offRoad(o.x, o.z) > o.r, '燈罩侵入車道 ' + JSON.stringify(o));
+    check(polesNear(o.x, o.z, 2).includes(o), '號誌未納入碰撞索引');
+    check(postGap(body(shape, o.wx, o.wz, 0), o.wx, o.wz, o.r) < 0, '車身穿過燈箱');
+  }
+  for (const offset of [0, DEPOT.gateHalf + 2]) {
+    sim.loadLevel(1, true);
+    [bus.x,bus.z] = DEPOT.w(DEPOT.xc + offset, DEPOT.wallZ + dims.zf + .7);
+    Object.assign(bus, {hand:false, v:5, lastHit:null});
+    refreshGrid();
+    sim.step(25);
+    check(offset ? bus.lastHit === '撞到圍牆' : !bus.lastHit, '總站出入口碰撞異常');
+  }
+  for (const t of [0, 4, 17, 39, 67]) { app.time = t; updateLights(); }
+  for (let i = 2; i < sim.LEVELS.length; i++) {
+    await sim.startLevel(i);
+    check(app.level === i && sim.stops.length > 0, '客運關卡載入失敗');
+  }
+  check(!renderer.info.programs.some(p => p.diagnostics?.runnable === false), '著色器編譯失敗');
+  return { signals: markers.length, levels: sim.LEVELS.length };
+}

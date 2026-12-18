@@ -4,7 +4,7 @@ import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
 import { HALVES, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft } from './roadnet.js';
 import { THREE, scene, UNIT, boxGeo, multiTintMat, mergeParts, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry, instanceGeometry } from './world.js';
 import { app, bg, bus } from './state.js';
-import { peds } from './peds.js';
+import { peds, curbHeight } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
 import { issuePlate, plateShader } from './vehicle-plates.js';
 import { vehicleModel, wheelRadius, coloredBody, scooterLamps, FRONT_RIGHT, REAR_LEFT, REAR_RIGHT } from './vehicle-model.js';
@@ -1000,7 +1000,7 @@ function gapAt(c, x, z, h, previous = null, margin = 0) {
       for (let k = 0; k < b.length; k++) {
         const p = b[k], dx = p.x - x, dz = p.z - z;
         if (dx * dx + dz * dz > pedR2) continue;
-        const B = roadBodyInto(pedBodyTmp, SHAPES.ped, p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir), Math.abs(p.s) > p.half ? 0.2 : 0);
+        const B = roadBodyInto(pedBodyTmp, SHAPES.ped, p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir), curbHeight(p, p.s));
         const d = gap(A, B, limit);
         if (d < limit && d < best && (!previous || (d < margin && d < gap(previous, B) - 1e-5))) { best = d; blocker = null; blockPed = p; }
       }

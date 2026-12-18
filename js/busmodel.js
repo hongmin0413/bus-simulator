@@ -149,8 +149,9 @@ export function buildBus(spec, opts = {}) {
     g.fillRect(0, 0, cv.width, cv.height);
     g.font = 'bold 100px "Microsoft JhengHei", "Noto Sans TC", sans-serif';
     const gap = num ? 16 : 0;
-    const numberWidth = num ? Math.min(110, g.measureText(num).width * 0.7) : 0;   // 號碼窄一點（兩位數 33 原本比站名字寬一倍多、站名被壓扁），字形寬高比跟站名接近
-    const routeWidth = Math.min(cv.width - 20 - gap - numberWidth, g.measureText(route).width * 0.84);
+    // 號碼略高，短站名保留自然比例，長站名才縮排。
+    const numberWidth = num ? Math.min(104, g.measureText(num).width * 0.81) : 0;
+    const routeWidth = Math.min(cv.width - 32 - gap - numberWidth, g.measureText(route).width * 0.59);
     const x = (cv.width - numberWidth - gap - routeWidth) / 2;
     function line(text, left, width, height, color) {
       if (!text) return;
@@ -162,8 +163,8 @@ export function buildBus(spec, opts = {}) {
       g.fillText(text, 0, (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
       g.restore();
     }
-    line(num, x, numberWidth, 76, '#ff4925');
-    line(route, x + numberWidth + gap, routeWidth, 70, '#ffbc36');
+    line(num, x, numberWidth, 60, '#ff4925');
+    line(route, x + numberWidth + gap, routeWidth, 51, '#ffbc36');
     if (spec.stripe && txt) drawLedGrid(g, cv.width, cv.height);
     signTex.needsUpdate = true;
   };
@@ -629,7 +630,12 @@ export function buildBus(spec, opts = {}) {
   const SHIRTS = [0xc45b3a, 0x4f8a5b, 0x3b5b8c, 0xb08a2e, 0x7a4f8a, 0x8a8f96], SKINS = [0xe0b48f, 0xc79a76, 0xa9764f];
   const paxParts = (n, [x, z, y0, face, tg], seated) => {
     const sh = SHIRTS[n % SHIRTS.length], sk = SKINS[n % 3];
-    if (seated) { const base = person(x, y0 ?? FL, z, sh, sk); return { parts: face ? turn(base, x, z, face) : base, limbs: [] }; }
+    if (seated) {
+      const y = y0 ?? FL, base = person(x, y, z, sh, sk);
+      const point = (dx,dy,dz) => face ? [x + face*dz, y + dy, z - face*dx] : [x + dx, y + dy, z + dz];
+      const limbs = [-1,1].map(s => [point(s*.164,.594,.045), point(s*.181,.305,.087), point(s*.166,.274,.295), sh]);
+      return { parts: face ? turn(base, x, z, face) : base, limbs };
+    }
     return stander(x, y0 ?? FL, z, sh, sk, face, tg);
   };
   // 把幾個幾何體（position、normal、color 三個屬性）接成一個
@@ -643,7 +649,7 @@ export function buildBus(spec, opts = {}) {
   // 乘客合併成一個物件、一次畫完（手機上繪圖指令的次數比三角形多寡更吃力，44 個人原本是 44 個物件）：
   // 每位乘客的形狀依出現順序接在一起，目前車上有 n 人就只畫前 n 位（setDrawRange），所以出現的順序跟以前一樣
   // 停在總站的空車不載客。玩家公車只保留合併後的網格，setPax 不抓住每位乘客的暫存陣列。
-  const paxGeos = spec.oneDoor || opts.noCabin ? [] : [...seatPos.map((p) => [p, true]), ...standPos.map((p) => [p, false])].map(([p, seated], n) => { const { parts, limbs } = paxParts(n, p, seated); const g = passengerGeo(parts); return limbs.length ? joinGeos([g, ...limbs.map(([A, B, w, c]) => limbGeo(A, B, w, c))]) : g; });
+  const paxGeos = spec.oneDoor || opts.noCabin ? [] : [...seatPos.map((p) => [p, true]), ...standPos.map((p) => [p, false])].map(([p, seated], n) => { const { parts, limbs } = paxParts(n, p, seated); const g = passengerGeo(parts); return limbs.length ? joinGeos([g, ...limbs.map(args => limbGeo(...args))]) : g; });
   const paxOff = [0];   // 前 k 位乘客共有幾個索引
   let setPax = () => {};
   if (paxGeos.length) {

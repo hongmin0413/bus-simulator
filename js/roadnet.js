@@ -50,6 +50,15 @@ export const RB_FILLET = 12;   // 圓環進出口的街角圓弧半徑
 // RB.apron：中心島外圈 1.5 公尺是可以壓上去的低矮水泥護坡（truck apron），大客車走內側車道時後輪內偏可以壓過，不算壓到路緣（2026-12-07 使用者選加寬）
 export const RB = { x: 300, z: 492, island: 34.6, apron: 1.5, lanes: [36.85, 40.35], bounds: [35.1, 38.6, 42.1], outer: 42.5 };
 
+// 中心島與護坡共用弧線取樣，繪製與壓線判定同步。
+export function ringPoints(radius) {
+  const count = Math.ceil(2 * Math.PI * radius / .55);
+  return Array.from({length: count}, (_, i) => {
+    const a = 2 * Math.PI * i / count;
+    return [RB.x + radius * Math.cos(a), RB.z + radius * Math.sin(a)];
+  });
+}
+
 // ───────── 折線 ─────────
 // 點 (x, z) 投影到線段 a → b（零配置版供熱路徑使用）
 let _psT = 0;
@@ -252,7 +261,7 @@ for (const n of NODES) {
         return { C, T, t, ga, G: { x: n.x + Math.cos(ga) * Ro, z: n.z + Math.sin(ga) * Ro } };
       };
       const arc = (C, P, Q, R) => {   // 圓心 C、半徑 R，從 P 沿短弧到 Q（不含 P）
-        const p0 = Math.atan2(P.z - C.z, P.x - C.x), sw = angDiff(Math.atan2(Q.z - C.z, Q.x - C.x), p0), k = Math.max(3, Math.ceil(Math.abs(sw) * R / 1.5));
+        const p0 = Math.atan2(P.z - C.z, P.x - C.x), sw = angDiff(Math.atan2(Q.z - C.z, Q.x - C.x), p0), k = Math.max(3, Math.ceil(Math.abs(sw) * R / 0.38));
         for (let i = 1; i <= k; i++) { const a = p0 + sw * i / k; c.pts.push([C.x + Math.cos(a) * R, C.z + Math.sin(a) * R]); }
       };
       const fits = () => wrap2(fil(B, -1).ga - fil(A, 1).ga) < gap && wrap2(fil(B, -1).ga - fil(A, 1).ga) > 0.03;
@@ -279,7 +288,7 @@ for (const n of NODES) {
       arc(FB.C, FB.T, FB.G, r);
       let a0 = FB.ga, a1 = FA.ga;
       while (a0 < a1) a0 += TAU;   // 從 B 側（角度大）往回走到 A 側
-      const steps = Math.max(2, Math.ceil(Math.abs(a1 - a0) * Ro / 2));
+      const steps = Math.max(2, Math.ceil(Math.abs(a1 - a0) * Ro / 0.55));
       for (let i = 1; i < steps; i++) { const t = a0 + (a1 - a0) * i / steps; c.pts.push([n.x + Math.cos(t) * Ro, n.z + Math.sin(t) * Ro]); }
       c.pts.push([FA.G.x, FA.G.z]);
       arc(FA.C, FA.G, FA.T, r);
@@ -292,7 +301,7 @@ for (const n of NODES) {
       const TA = { x: X.x + A.u.x * d, z: X.z + A.u.z * d }, TB = { x: X.x + B.u.x * d, z: X.z + B.u.z * d };
       let a0 = Math.atan2(TB.z - C.z, TB.x - C.x), a1 = Math.atan2(TA.z - C.z, TA.x - C.x);
       if (angDiff(a1, a0) < 0) [a0, a1] = [a0, a0 + angDiff(a1, a0)];
-      const sweep = angDiff(a1, a0), steps = Math.max(3, Math.ceil(Math.abs(sweep) * R / 1.5));
+      const sweep = angDiff(a1, a0), steps = Math.max(3, Math.ceil(Math.abs(sweep) * R / 0.38));
       // 從 B 側切點沿圓弧到 A 側切點（街廓外框依開進路口的車的右手邊走：先遇到 B 再到 A）
       const s0 = Math.atan2(TB.z - C.z, TB.x - C.x), s1 = s0 + angDiff(Math.atan2(TA.z - C.z, TA.x - C.x), s0);
       for (let s = 0; s <= steps; s++) { const t = s0 + (s1 - s0) * s / steps; c.pts.push([C.x + Math.cos(t) * R, C.z + Math.sin(t) * R]); }
@@ -890,7 +899,7 @@ export const blockAt = (x, z) => BLOCKS.find((b) => x > b.box[0] && x < b.box[2]
 // ───────── 離路面多遠 ─────────
 // 不是路面的地方：街廓、分隔島、圓環中心島、城市外面。點在裡面回傳正的深度，在路面上回傳負的（離最近路緣多遠，最多 -12）
 const SOLIDS = [...BLOCKS.map((b) => ({ pts: b.pts, box: b.box })), ...ISLANDS.map((i) => ({ pts: i.poly, island: true }))];
-{ const pts = []; for (let k = 0; k < 48; k++) { const a = k / 48 * TAU; pts.push([RB.x + Math.cos(a) * (RB.island - RB.apron), RB.z + Math.sin(a) * (RB.island - RB.apron)]); } SOLIDS.push({ pts, rb: true }); }   // 護坡不算路緣
+SOLIDS.push({ pts: ringPoints(RB.island - RB.apron), rb: true });   // 護坡不算路緣
 for (const s of SOLIDS) if (!s.box) { const xs = s.pts.map((p) => p[0]), zs = s.pts.map((p) => p[1]); s.box = [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)]; }
 // 城市安全內框：在內框裡保證位於 OUTLINE 內部，跳過 250 頂點多邊形射線法
 const SAFE_BOX = [20, 20, 580, 540];

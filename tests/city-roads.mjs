@@ -3,7 +3,7 @@
 // 3. 禁止跨越線每次只扣一次；4. 三個關卡路線的每個路口（左轉時車頭兩角不可切入左轉內側邊界超過 1.5 m，切西瓜容許值），用大客車尺寸（軸距 6、前懸 2.7、後懸 3.3、最大轉角 0.85）純追蹤開過去，車輪不可壓上路緣。
 import assert from 'node:assert/strict';
 // 關卡模組載入時會建立選單；幾何測試僅需接收選單節點。
-const element = () => ({ dataset: {}, append() {} });
+const element = () => ({ dataset: {}, append() {}, addEventListener() {} });
 globalThis.document = { getElementById: element, createElement: element };
 const { LEVELS } = await import('../js/levels.js');
 import { warp, unwarp, warpH, unwarpH } from '../js/config.js';

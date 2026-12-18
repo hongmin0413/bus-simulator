@@ -944,17 +944,29 @@ function finishInterior(p,s,rig){
   slab(-1.18,1.18,zr+.212,-.55,1.074,.537,slate);
   slab(-.688,.688,-.55,.552,1.074,.541,slate);
   for(const side of [-1,1])box(p,side*.797,.83,.577,.792,.602,.05,slate);
+  // 後軸高地板前緣即第三階。踏面與立面分色，兩側加踢腳板，止滑條內嵌。
+  const rise=(1.143-.565)/3, tread=.266;
   for(let i=0;i<3;i++){
-   const z=.535+i*.266,y=1.143-i*.193;
-   slab(-.405,.405,z,z+.266,y,y-.539,slate);
-   box(p,0,y,z+.242,.812,.012,.046,gold);
+   const z=.566+i*tread,y=1.143-i*rise;
+   slab(-.397,.397,z,z+tread,y-.021,y-.56,0x343b42);
+   slab(-.397,.397,z,z+tread,y,.021,0x666e74);
+   box(p,0,y-.012,z+tread-.017,.794,.029,.035,gold);
+   for(const dz of [.07,.09,.11])box(p,0,y+.001,z+tread-dz,.758,.002,.009,0x292f32);
+   for(const a of [-1,1])box(p,a*.396,y-.055,z+tread/2,.018,.19,tread,metal);
+  }
+  // 雙側扶手順著踏階下降，底端收回踏板側邊。
+  for(const a of [-1,1]){
+   const x=a*.392;
+   rod(p,[x,1.143,.56],[x,2.02,.56],.021,metal);
+   rod(p,[x,2.02,.56],[x,1.56,1.316],.023,gold);
+   rod(p,[x,1.56,1.316],[x,.76,1.316],.021,metal);
   }
   for(let j=0;j<4;j++){
    const z=-2.538+j*.845,h=1.143+Math.max(0,2-j)*.119;
    if(j<2){
     const end=z+.497;
     slab(-1.171,1.171,j?z-.348:zr+.212,end,h,h-1.143,slate);
-    box(p,0,h+.004,end-.018,.487,.01,.035,metal);
+    box(p,0,h+.004,end-.018,.487,.01,.035,gold);
    }
    // 最後一排橫跨走道，其餘三排留出中央通道。
    for(const x of j===0?[-.92,-.46,0,.46,.92]:[-.928,-.48,.48,.928])seat(x,z,h,0,j===3);
@@ -1253,7 +1265,7 @@ function finishBatches(rig,trim,body,noCabin){
   trim.traverseVisible(m=>{
    const c=m.isMesh&&!m.material.transparent&&m.geometry.attributes.color;
    if(!c)return;
-   for(let i=0;i<c.array.length;i++)c.array[i]*=.65;
+   for(let i=0;i<c.array.length;i++)c.array[i]*=.19;
    c.needsUpdate=true;
   });
   mergeAndDispose(rig.mesh,m=>{
@@ -1346,8 +1358,8 @@ function stopPanel(rig,p,z,w,h,mini){
     text(ctx,name?'下一站　'+name:'不載客',w*.5,h*.61,w*.88,h*.29,'#ffe092');
     ctx.fillStyle='#50b7a1';ctx.fillRect(.016,.112,.199,.004);
    }else{
-    if(name)text(ctx,'下一站',.238,.109,.372,.126,'#77e495');
-    text(ctx,name||'不載客',name?.83:w/2,.109,name?.72:.51,.149,'#ffae2d');
+    if(name)text(ctx,'下一站',.238,.109,.318,.098,'#77e495');
+    text(ctx,name||'不載客',name?.83:w/2,.109,name?.68:.41,.111,'#ffae2d');
     drawLedGrid(ctx,w,h);
    }
   }

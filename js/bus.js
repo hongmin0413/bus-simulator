@@ -9,7 +9,7 @@ import { cars, carsNear, polesNear, pedsNear, addTrafficCar } from './traffic.js
 import { addPoints } from './ui.js';
 import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
-import { peds } from './peds.js';
+import { peds, curbHeight } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, gap, postGap } from './collide.js';
 import { updateRules, updateComfort, checkDoors } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES } from './school.js';
@@ -230,7 +230,7 @@ function bodyHit(x, z, h) {
   const nearPeds = pedsNear(bg.x, bg.z, 10);
   for (let i = 0; i < nearPeds.length; i++) {
     const p = nearPeds[i], w = warp(p.x, p.z, tmpG);
-    const B = bodyInto(hitB, SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), Math.abs(p.s) > p.half ? 0.2 : 0), g = gap(N, B, 0);
+    const B = bodyInto(hitB, SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), curbHeight(p, p.s)), g = gap(N, B, 0);
     if (g < 0 && worse(g, gap(O, B)) && (!pedHit || peds.indexOf(p) < peds.indexOf(pedHit))) pedHit = p;
   }
   return pedHit ? { ped: pedHit } : null;

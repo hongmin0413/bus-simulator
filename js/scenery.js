@@ -108,6 +108,24 @@ function paving(tiles) {
 }
 export const asphalt = paving(false);
 
+// 平面草地保留原有路面高度。週期性色塊與短草葉共用一張可重複的貼圖。
+export const turf = paint(512, 512, g => {
+  const random = noise(32), pixels = g.createImageData(512,512);
+  for (let y=0,i=0;y<512;y++) for (let x=0;x<512;x++) {
+    const u=x*Math.PI/256, v=y*Math.PI/256;
+    const f=5*Math.sin(u+2*v)+5*Math.cos(4*u-v)+4*Math.sin(9*v-5*u)+48*(random()-.5);
+    pixels.data.set([111+f,144+f,73+f*.64,255],i);
+    i+=4;
+  }
+  g.putImageData(pixels,0,0);
+  for(let i=0;i<12000;i++){
+    const x=random()*512,y=random()*512;
+    g.strokeStyle=i%2?'#e5db8859':'#294b3455';
+    g.beginPath();g.moveTo(x,y);g.lineTo(x+random()*4-2,y-3);g.stroke();
+  }
+});
+turf.wrapS = turf.wrapT = THREE.RepeatWrapping;
+
 // 地面用預烘焙的基本材質。直接在原有地表計算兩道光斑，坡道與鏡面共用車頭座標。
 const beamPose = new THREE.Vector4(), beamMode = { value: 0 };
 export function setRoadBeams(bus, front) {
@@ -252,15 +270,26 @@ export const vehicleShadeInst = vehicleShade.clone();   // 只分開實例與一
 
 // 三組不規則闊葉樹：同一頂點的擾動相同，面與面之間才不會裂開。
 export function canopy(kind) {
-  const geo = new THREE.SphereGeometry(1, 7, 4).toNonIndexed(), p = geo.attributes.position;
-  const colors = [], c = new THREE.Color(), dark = new THREE.Color([0x305a42, 0x375c31, 0x24534a][kind]);
-  const light = new THREE.Color([0x89b855, 0xa0bf5e, 0x61a469][kind]);
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const r = 1 + 0.12 * Math.sin(5 * x + 4 * z + kind * 7) + 0.08 * Math.cos(8 * y + 2 * x);
-    p.setXYZ(i, x * r + 0.12 * y, y + (1 - y * y) * 0.09 * Math.cos(7 * z + kind), z * r);
-    c.copy(dark).lerp(light, (y + 1) * 0.5); colors.push(c.r, c.g, c.b);
+  // 不同高度的側枝葉叢與頂芽交疊。局部座標最低 -1，行道樹保留 4.6 m 淨高。
+  const geo = new THREE.BufferGeometry(), pos = [], colors = [], c = new THREE.Color();
+  const dark = new THREE.Color([0x244836,0x354f2a,0x1d473a][kind]);
+  const light = new THREE.Color([0x90b953,0xa0bd65,0x67ab71][kind]);
+  const leaf = new THREE.IcosahedronGeometry(1,0), p = leaf.attributes.position;
+  for(let k=0;k<8;k++){
+    const angle=k*2.4+kind, side=k<6, radius=side ? .56+.09*Math.sin(3*k+kind) : .19;
+    const dx=Math.cos(angle)*radius, dz=Math.sin(angle)*radius;
+    const dy=side ? -.22+.19*Math.sin(angle*3) : k===6 ? .44 : -.42;
+    for(let i=0;i<p.count;i++){
+      const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+      const f=1+.14*Math.sin(5*x+7*z+k);
+      const h=dy+y*(side ? .48 : .56);
+      pos.push(dx+x*.65*f,h,dz+z*.63*f);
+      c.copy(dark).lerp(light,.43+.29*h+.16*y+.07*Math.sin(k*4));
+      colors.push(c.r,c.g,c.b);
+    }
   }
+  leaf.dispose();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.computeVertexNormals();
   return geo;

@@ -1,7 +1,7 @@
 // 場景、城市（道路、標線、街廓，路網在 roadnet.js）、紅綠燈與行人號誌、路線與站牌
 import * as THREE from '../lib/three.module.min.js';   // three 0.160.0 壓縮版（2026-12-04 換掉 1.2 MB 的未壓縮版，約 0.67 MB），直接放在版本庫裡，GitHub Pages 才載得到
-import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
-import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, arrowYellow, redLeftOf, walkLeftOf, walkWaitOf } from './roadnet.js';
+import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, unwarp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
+import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, ringPoints, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, arrowYellow, redLeftOf, walkLeftOf, walkWaitOf } from './roadnet.js';
 import { app } from './state.js';
 import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from './markings.js';
 import { LEVELS } from './levels.js';
@@ -257,8 +257,6 @@ export const passengerHead = (x,y,z,skin,hair=0x2a2018) => [
 ];
 export const person = (x, y0, z, shirt, skin = 0xe0b48f) => [[0.419, 0.6, 0.26, x, y0 + 0.4, z, shirt, 0.099], ...passengerHead(x,y0+0.86,z,skin),
   ...[-1,1].flatMap(s => [
-    [0.098,0.343,0.108,x+s*0.173,y0+0.435,z+0.111,shirt,0.048],
-    [0.095,0.094,0.253,x+s*0.173,y0+0.288,z+0.163,shirt,0.045],
     [0.097,0.093,0.114,x+s*0.166,y0+0.274,z+0.295,skin,0.044],
     [0.147,0.092,0.227,x+s*0.1,y0-0.246,z+0.457,0x20252b,0.039],
   ]),
@@ -667,7 +665,7 @@ function depotNotch(pts) {
   }
   throw Error('總站缺口找不到北環大道的路緣');
 }
-// 總站出入口：中間跟停車場同高（就是底下的柏油面，不另外做），兩側斜坡 ramp 公尺內從 0 升到人行道的 20 cm，淺水泥色（比人行道地磚淺，2026-12-09），併進分隔島那批頂點色網格（不多一次繪製）。
+// 總站出入口：中間跟停車場同高（就是底下的柏油面，不另外做），兩側斜坡 ramp 公尺內從 0 升到人行道的 20 cm，淺水泥色（比人行道地磚淺，2026-12-09），套用地面顆粒與陰影。
 // 馬路邊的點照 warp、靠停車場的點照 DEPOT.w，跟 depotNotch 的缺口頂點同一套，接縫才不會露出縫
 function depotDriveway() {
   const { xc, z0, walkZ, gateHalf: gx, ramp } = DEPOT;
@@ -866,7 +864,7 @@ const groundSurfaces = [];
     const kind = crowns.length % 3;
     crowns.push({ x: w.x, y: 0.2 + 4.4 * s, z: w.z, sx: [2.5, 2, 2.8][kind] * s, sy: [2.2, 2.6, 1.9][kind] * s, sz: 2.3 * s, ry: x + z, kind });
   };
-  // 分隔島的闊葉行道樹：細樹幹、圓樹冠。樹冠底修剪到離地 4.6 m（道路淨高；2026-12-08 使用者：樹葉跟大客車融在一起——以前冠底只有 2.6 m，
+  // 分隔島的闊葉行道樹：細樹幹、分層樹冠。樹冠底修剪到離地 4.6 m（道路淨高；2026-12-08 使用者：樹葉跟大客車融在一起——以前冠底只有 2.6 m，
   // 樹冠伸出島外的部分會插進高約 3.5 m（含車頂冷氣）的公車，左轉車頭掃過島頭時也會）
   const streetTree = (x, z, s = 1 + 0.13 * Math.sin(x + z)) => {
     const w = warp(x, z);
@@ -925,11 +923,11 @@ const groundSurfaces = [];
     }
   }
   // 大道的中央分隔島（照台灣市區大道）：水泥緣石框，裡面是低 5 公分的草土植栽帶，種一團團圓形的低矮灌木（杜鵑、月橘那種，高約 0.6～0.9 公尺），
-  // 每隔 18 公尺一棵圓樹冠的闊葉行道樹；延伸車道旁縮窄的細島只有水泥。緣石、植栽帶、灌木用頂點顏色併成一個網格（一次繪製）
+  // 每隔 18 公尺一棵分層樹冠的闊葉行道樹；延伸車道旁縮窄的細島只有水泥。緣石、植栽帶、灌木用頂點顏色併成一個網格（一次繪製）
   // 2026-12-07 使用者：整條鋪草皮像草地；改成一整條平頂綠色方塊的樹籬也不像，要真實一點
   // 2026-12-07 使用者：草叢太多，部分地方要換成照片那種窄分隔島（高雄，寬約 0.8 公尺、沒有草叢）；選中山路、建國路改窄（TYPES.N），
   // 北環大道、南興大道、斜向大道維持寬島種植栽；每個鼻端都漆黃底黑斜紋、立黃黑桿加菱形反光牌
-  const medianParts = [[depotDriveway(), new THREE.Color(0xc4c3bb)], [depotRampStrips(), new THREE.Color(0x9e9d96)], [depotRampSeams(), new THREE.Color(0x5f5e59)]]   /* 斜坡是現場澆的水泥，比人行道地磚（a3a39c）淺（2026-12-09 使用者選） */, BUSH_GREENS = [0x3c6630, 0x467536, 0x335a29, 0x55803d, 0x3f6e3a].map((c) => new THREE.Color(c));
+  const medianParts = [[depotRampStrips(), new THREE.Color(0x918d80)], [depotRampSeams(), new THREE.Color(0x5f5e59)]]   /* 斜坡是現場澆的水泥，比人行道地磚（a3a39c）淺（2026-12-09 使用者選） */, BUSH_GREENS = [0x3c6630, 0x467536, 0x335a29, 0x55803d, 0x3f6e3a].map((c) => new THREE.Color(c));
   const NOSE_PAINT = 8;
   for (const isl of ISLANDS) {
     medianParts.push([slab(new THREE.Shape(warpPoly(isl.poly))), MEDIAN_CONCRETE]);
@@ -989,10 +987,9 @@ const groundSurfaces = [];
     }
   }
   for (const n of NODES) if (n.rb) {
-    const circ = (r) => { const o = []; for (let k = 0; k < 72; k++) { const a = k / 72 * Math.PI * 2; o.push([n.x + Math.cos(a) * r, n.z + Math.sin(a) * r]); } return o; };
-    parks.push(slab(new THREE.Shape(warpPoly(circ(RB.island - RB.apron)))));
+    parks.push(slab(new THREE.Shape(warpPoly(ringPoints(RB.island - RB.apron)))));
     // 中心島外圈的護坡：高 7 公分的水泥環（大車輪子可以壓上去），跟分隔島同一個材質、同一次繪製
-    const apron = new THREE.Shape(warpPoly(circ(RB.island))); apron.holes.push(new THREE.Path(warpPoly(circ(RB.island - RB.apron)).reverse()));
+    const apron = new THREE.Shape(warpPoly(ringPoints(RB.island))); apron.holes.push(new THREE.Path(warpPoly(ringPoints(RB.island - RB.apron)).reverse()));
     const ag = new THREE.ExtrudeGeometry(apron, { depth: 0.07, bevelEnabled: false, curveSegments: 1 }); ag.rotateX(Math.PI / 2); ag.translate(0, 0.07, 0); medianParts.push([ag, MEDIAN_CONCRETE]);
     for (let k = 0; k < 14; k++) { const a = k / 14 * Math.PI * 2 + rand(-0.15, 0.15), r = rand(8, RB.island - 6); tree(n.x + Math.cos(a) * r, n.z + Math.sin(a) * r); }
   }
@@ -1007,6 +1004,8 @@ const groundSurfaces = [];
     scene.add(freezeStatic(m));
     groundSurfaces.push(m);
   };
+  // 出入口採用細粒水泥面，保留原來的坡度、溝槽與伸縮縫。
+  ground([[depotDriveway(), new THREE.Color(0xd6d1c3)]], asphalt, 3);
   ground(bgParts, asphalt, 8);
   const stone = new THREE.Color(0xbebbb1);
   ground(paved.map(g => [g, stone]), sidewalk, 4);
@@ -1046,7 +1045,30 @@ const groundSurfaces = [];
     for (const s of [-1, 1]) wk(xc + s * (hw + 0.2), (sideStart + sideEnd) / 2, 0.4, sideEnd - sideStart, WH);
     const span = hw + 0.4 - DEPOT.gateHalf;
     for (const s of [-1, 1]) wk(xc + s * (DEPOT.gateHalf + span / 2), DEPOT.wallZ, span, 0.4, WH);
-    cityChunker.addInstances(UNIT, 0xb8b2a6, depotWalls, { dispose: false });
+    // 水泥基座、洗石子牆板、深綠壓頂。門柱收在既有牆線內，保留出入口淨寬。
+    const bands = [], piers = [], reflectors = [];
+    for (const wall of depotWalls) {
+      const across = wall.sx > wall.sz, length = Math.max(wall.sx, wall.sz);
+      const count = Math.ceil(length / 3.6);
+      for (const [y,sy] of [[.23,.46],[WH-.085,.17],[.61,.06]]) bands.push({
+        ...wall, y, sy, sx: wall.sx + (across ? 0 : .024), sz: wall.sz + (across ? .024 : 0)
+      });
+      for (let i=0;i<=count;i++) {
+        const t=(i/count-.5)*(length-.32);
+        piers.push({x:wall.x+t*(across?Math.cos(th):Math.sin(th)),z:wall.z+t*(across?-Math.sin(th):Math.cos(th)),
+          y:1.445,sy:1.97,sx:across ? .3 : .44, sz: across ? .44 : .3,ry:th});
+      }
+    }
+    // 出入口兩側設黃黑反光護角，貼在門柱內外側。
+    for (const sign of [-1,1]) for (const side of [-1,1]) {
+      const [x,z] = DEPOT.w(xc + sign * (DEPOT.gateHalf + .16), DEPOT.wallZ + side * .224);
+      for (let i=0;i<8;i++) reflectors.push({x,y:.56+i*.18,z,sx:.25,sy:.18,sz:.008,ry:th});
+    }
+    for (const [i,color] of [0x252d30,0xf4b526].entries())
+      cityChunker.addInstances(UNIT,color,reflectors.filter((_,k)=>k%2===i),{dispose:false});
+    cityChunker.addInstances(UNIT, 0xcac5b5, depotWalls, { dispose: false });
+    cityChunker.addInstances(UNIT, 0x385958, bands, { dispose: false });
+    cityChunker.addInstances(UNIT, 0x938e82, piers, { dispose: false });
 
     // 黃網線從路緣到路中線，涵蓋往東的三個車道。裁切斜線並沿用標線批次。
     const { left, right, north, south } = DEPOT.box;
@@ -1236,6 +1258,21 @@ function cellUv(cols, rows, cellIdx, texW, texH) {
   const px = 0.5 / texW, py = 0.5 / texH;
   return new THREE.Vector4(c / cols + px, 1 - (r + 1) / rows + py, 1 / cols - 2 * px, 1 / rows - 2 * py);
 }
+// 以燈面本身的 UV 排列 LED，圖集切換時網點不移位。投影不足兩像素時淡出，避免遠景閃爍。
+export function ledFace(mat) {
+  const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+  mat.customProgramCacheKey = () => 'led32_' + key;
+  mat.onBeforeCompile = function(shader, renderer) {
+    compile.call(this, shader, renderer);
+    shader.vertexShader = 'varying vec2 ledUV;\n' + shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nledUV = uv * 24.0;');
+    shader.fragmentShader = 'varying vec2 ledUV;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
+      float pixel = max(length(dFdx(ledUV)), length(dFdy(ledUV)));
+      float dotMask = 1.0 - smoothstep(.31, .46, length(fract(ledUV) - .5));
+      outgoingLight *= mix(1.0, .045 + 1.35 * dotMask, 1.0 - smoothstep(.23, .55, pixel));
+      #include <opaque_fragment>`);
+  };
+  return mat;
+}
 function makeSignalAtlasMesh(items, tex, transparent, uUv, uTint) {
   const N = uUv.length;
   const g = new THREE.PlaneGeometry(1, 1);
@@ -1254,6 +1291,7 @@ function makeSignalAtlasMesh(items, tex, transparent, uUv, uTint) {
       .replace('#include <common>', '#include <common>\nvarying vec3 vSlotTint;\n')
       .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= vSlotTint;\n');
   };
+  ledFace(mat);
   const m = new THREE.InstancedMesh(g, mat, items.length);
   for (let k = 0; k < items.length; k++) {
     const it = items[k];
@@ -1289,7 +1327,7 @@ const KEYS = [];   // { key, cls, g }
 const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key === key)) KEYS.push({ key, cls: h.to.cls, g: h.armIn.group }); return key; };
 {
   const arrowFaces = { L: [], S: [], R: [] };
-  const hangers = [], poles = [], arms = [], pedPoles = [], heads = [], visors = [], pedBox = [], pedHoods = [], bezels = [], lamps = {}, counts = {}, pedNums = {}, pedMen = {};
+  const hangers = [], poles = [], arms = [], brackets = [], crossings = [], heads = [], visors = [], pedBox = [], pedHoods = [], bezels = [], lamps = {}, counts = {}, pedNums = {}, pedMen = {};
   const down = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0), 0, 1);
   const hits = [];
   // 從實際鋪面往下埋 2 公分。若一律從 y = 0 起算，人行道下多出的桿腳會從路緣露出。
@@ -1391,16 +1429,36 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       }
     }
 
-    // 行人號誌：這條路臂的斑馬線兩端各一個，面向對面（站在退後的路緣內側）
-    const sq = h.sOut - (XWALK + 1.5), sR = sq + h.xs(h.type.half), sL = sq + h.xs(-h.rev.type.half), ends = [h.P(sR, curbLat(h, sR) + 0.9), h.P(sL, -(curbLat(h.rev, h.len - sL) + 0.9))];   // 斑馬線斜過去（h.xs），兩端照各自的位置
-    for (let e = 0; e < 2; e++) {
-      const Q = ends[e], O = ends[1 - e];
-      // 擋車的範圍要包到燈箱（寬 0.62、高 2.3～3.6 m，比公車車頂低）與遮陽罩，不是只有 0.08 的桿子（2026-12-08 使用者：撞到行人號誌時車外看是融在一起的）：
-      // 圓心往燈面那邊挪 0.08、半徑 0.38
-      { const dx = O.x - Q.x, dz = O.z - Q.z, d = Math.hypot(dx, dz) || 1; OBSTACLES.push({ x: Q.x + dx / d * 0.08, z: Q.z + dz / d * 0.08, r: 0.38, name: '撞到行人號誌' }); }
-      const q = warp(Q.x, Q.z), opposite = warp(O.x, O.z);
-      const a = Math.atan2(opposite.x - q.x, opposite.z - q.z), nx = Math.sin(a), nz = Math.cos(a);
-      pedPoles.push(poleAt(q, 2.6, 2.4));
+    const sL = h.sOut - (XWALK + 1.5) + h.xs(-h.rev.type.half);
+    const left = h.P(sL, -(curbLat(h.rev, h.len - sL) + .9));
+    crossings.push({key, size, p, other: warp(left.x, left.z), fx, fz});
+  }
+  // 右端共用來車號誌桿。對側優先借用附近的號誌桿，沒有才設短桿。
+  for (const {key,size,p,other,fx,fz} of crossings) {
+    const near = poles.find(m => Math.hypot(m.x-other.x,m.z-other.z)<1.4);
+    const support = near || poleAt(other,3.65,6.6);
+    if (!near) {
+      poles.push(support);
+      OBSTACLES.push({...unwarp(other.x,other.z),r:.17,name:'撞到紅綠燈'});
+    }
+    for (const [post,side] of [[p,1],[support,-1]]) {
+      // 朝行穿線伸出短臂。圓角退縮處改掛背側，整座燈箱含遮罩都要在路緣內。
+      const a = Math.atan2(side * (support.x - p.x), side * (support.z - p.z));
+      const nx = Math.sin(a), nz = Math.cos(a), r = .4 * size;
+      let mount;
+      for (const [dx,dz] of [[fx,fz],[-fx,-fz],[-nx,-nz]]) {
+        const x = dx * .66 * size, z = dz * .66 * size;
+        const q = {x: post.x + x, z: post.z + z};
+        const center = unwarp(q.x + nx * .08 * size, q.z + nz * .08 * size);
+        const clearance = offRoad(center.x, center.z) - r;
+        if (!mount || clearance > mount.clearance) mount = {x,z,q,center,clearance};
+        if (clearance > .08) break;
+      }
+      const {x,z,q,center} = mount;
+      for (const y of [2.95 - .48 * size, 2.95 + .48 * size]) brackets.push({
+        x: post.x + x / 2, y, z: post.z + z / 2, sx: Math.hypot(x,z), ry: Math.atan2(-z,x)
+      });
+      OBSTACLES.push({...center, r, name: '撞到行人號誌'});
       const pedPart = (it) => scaledPart(it, q.x, 2.95, q.z, size);
       pedBox.push(pedPart({ x: q.x, y: 2.95, z: q.z, ry: a }));
       (pedNums[key] ||= []).push(pedPart({ x: q.x + nx * 0.16, y: 3.26, z: q.z + nz * 0.16, sx: 0.54, sy: 0.54, ry: a }));
@@ -1412,7 +1470,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   const rb = (w2, h2, d2, r) => boxGeo([[w2, h2, d2, 0, 0, 0, HOUSING, r]]);
   cityChunker.addInstances(new THREE.CylinderGeometry(0.14, 0.17, 6.6, 10), 0x4a4f57, poles);
   cityChunker.addInstances(new THREE.CylinderGeometry(0.1, 0.1, 1, 8).rotateZ(Math.PI / 2), 0x4a4f57, arms);
-  cityChunker.addInstances(new THREE.CylinderGeometry(0.07, 0.08, 2.4, 8), 0x4a4f57, pedPoles);
+  cityChunker.addInstances(new THREE.CylinderGeometry(.045,.045,1,8).rotateZ(Math.PI/2), HOUSING, brackets);
   if (hangers.length) cityChunker.addInstances(new THREE.CylinderGeometry(0.05, 0.05, 1, 6), 0x4a4f57, hangers);
   cityChunker.addInstances(rb(4.05, 1.35, 0.55, 0.16), null, heads);
   // 帽簷：圓弧狀（半圓筒，罩住燈面的上半與兩側，約 220 度），往車子來的方向（-z）伸出 0.55 公尺
@@ -1427,7 +1485,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   for (const it of bezels) circleItems.push({ ...it, sx: (it.sx ?? 1) * 0.54, sy: (it.sy ?? 1) * 0.54, c: 0x050505 });
   const lampStart = circleItems.length;
   for (const id in lamps) { const [key, k] = id.split(':'); for (const it of lamps[id]) circleItems.push({ ...it, sx: (it.sx ?? 1) * 0.48, sy: (it.sy ?? 1) * 0.48, c: LAMP_OFF[+k], key, k: +k }); }
-  const lampMesh = instanced(new THREE.CircleGeometry(1, 28), basic(0xffffff), circleItems, true);
+  const lampMesh = instanced(new THREE.CircleGeometry(1, 28), ledFace(basic(0xffffff)), circleItems, true);
   for (let i = lampStart; i < circleItems.length; i++) { const it = circleItems[i], set = lampSets[it.key] ||= []; (set[it.k] ||= []).push([lampMesh, i]); }
 
   // 各組紅燈倒數和三種箭頭共用圖集，箭頭依方向與時相分配著色槽。
@@ -1484,7 +1542,8 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   for (let i = 0; i < K; i++) {
     const key = KEYS[i].key;
     pedNumSlots[key] = i;
-    sigOpqUv.push(cellUv(sigOpqCols, sigOpqRows, i, oW, oH));
+    KEYS[i].digitUv = cellUv(sigOpqCols, sigOpqRows, i, oW, oH);
+    sigOpqUv.push(KEYS[i].digitUv.clone());
     sigOpqTint.push(new THREE.Color(0xffffff));
     for (const it of (pedNums[key] || [])) opqItems.push({ ...it, slot: i });
   }
@@ -1524,7 +1583,12 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
     if (shown.walk !== walk || shown.num !== num) { shown.walk = walk; shown.num = num; drawDigitsInAtlas(sigOpqTex, sigOpqCols, pedNumSlots[key], String(num), walk ? '#ffc400' : '#ff4030'); }   // 行人綠燈時的秒數是黃色（使用者）
     const manSlot = pedManSlots[key], blinkOff = walk && walkTime < 5 && (time * 2) % 1 < 0.5;
     const wantIdx = walk ? Math.floor(time * (walkTime < 5 ? 8 : 4)) % 4 : -1;
-    if (shown.man !== wantIdx) { shown.man = wantIdx; sigOpqUv[manSlot].copy(wantIdx < 0 ? manRedUv : manGreenUv[wantIdx]); }   // 綠燈的小人會走：四格一圈，每秒 4 格，最後幾秒每秒 8 格
+    if (shown.man !== wantIdx) {
+      shown.man = wantIdx;
+      // 台灣雙格號誌上紅下綠，另一格顯示倒數。
+      sigOpqUv[pedNumSlots[key]].copy(walk ? shown.digitUv : manRedUv);
+      sigOpqUv[manSlot].copy(walk ? manGreenUv[wantIdx] : shown.digitUv);
+    }
     if (shown.blink !== blinkOff) { shown.blink = blinkOff; sigOpqTint[manSlot].setHex(blinkOff ? 0x202020 : 0xffffff); }
   }
 }
@@ -1544,8 +1608,7 @@ export function pedestrianParts(hair = 3, pants = 4) {
   });
   const leg = [[0.151,0.702,0.159,0,-0.269,0,white,0.064,'',pants],
     [0.15,0.1,0.239,0,-0.61,0.035,0x20242c,0.045]];
-  const arm = [[0.108,0.305,0.114,0,-0.119,0,white,0.052,'',1],
-    [0.096,0.252,0.103,0,-0.34,0.027,white,0.046,'',1],
+  const arm = [[0.108,0.512,0.118,0,-0.212,0.016,white,0.054,'',1],
     [0.095,0.119,0.108,0,-0.485,0.044,white,0.045,'',2]];
   return { upper, leg, arm };
 }
@@ -1557,7 +1620,6 @@ function distantFigure(upper,leg,arm) {
   upper[0][4] = 0.9675;
   upper.splice(1,1);
   arm[0] = [0.108,0.499,0.128,0,-0.216,0.012,0xffffff,0,'',1];
-  arm.splice(1,1);
   const [,head,,left,right,neck] = upper;
   const hide = (p,faces)=>{ p[8] = faces; };
   hide(head,'y+');
