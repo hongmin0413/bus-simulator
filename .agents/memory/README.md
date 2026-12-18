@@ -9,7 +9,7 @@
 | feedback-user-preferences | 使用者偏好與工作方式：溝通、GitHub Issues 網址與範圍指令、git／分支規矩、遊戲設計與操作圖示要求、功能要對應真實情況、駕訓班場地工作方式、示範停點 | [feedback-user-preferences.md](feedback-user-preferences.md) |
 | reference-driving-model | 動力、煞車、排檔、離合器、方向燈自動熄滅、平順度扣款、鍵盤轉向速度、司機換手方式與實測數據；調手感前先看 | [reference-driving-model.md](reference-driving-model.md) |
 | reference-city-roads | #11 海濱路網、圓環匯入與出口、路線對照、斜停止線、方向號誌、#22 路口淨空與待轉匯入、單左轉與出站換道、車道介面、驗收、路網重規劃決定 | [reference-city-roads.md](reference-city-roads.md) |
-| reference-world-model | 道路與座標模型：格子座標與世界座標、三種道路規格、路口尺寸、市區車內裝與站位、青禾總站、兩張場地圖、雙向行人燈步態與車輛碰撞；改道路或新增場景物件前先看 | [reference-world-model.md](reference-world-model.md) |
+| reference-world-model | 道路與座標模型：格子座標與世界座標、三種道路規格、路口尺寸、市區車內裝與站位、青禾總站與入口標誌、兩張場地圖、行人燈站姿與步態與車輛碰撞；改道路或新增場景物件前先看 | [reference-world-model.md](reference-world-model.md) |
 | reference-driving-school-map | 大新店駕訓班場地參考：路線順序、使用者描述的走法、衛星圖、兩端迴轉比對、俯視圖與照片位置（images/driving-school/，不提交）、場地形狀 | [reference-driving-school-map.md](reference-driving-school-map.md) |
 | reference-driving-test-spec | 大客車場考官方規格：S 型規格表、評分表（70 分及格）、沒查到的項目、資料來源 | [reference-driving-test-spec.md](reference-driving-test-spec.md) |
 | reference-driving-exam-steps | 大客車考照要領（使用者提供）：各步驟怎麼開、方向燈打在哪、方向盤轉幾圈 | [reference-driving-exam-steps.md](reference-driving-exam-steps.md) |

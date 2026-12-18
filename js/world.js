@@ -1111,14 +1111,17 @@ const groundSurfaces = [];
       dseg(left + k + a, z + s * a, left + k + b, z + s * b, 0.1, 0.001);
     }
 
-    // 面向道路的直式站牌及速限牌。
+    // 兩側站名靠門柱，速限牌靠外。共用貼圖，只鏡射位置，文字都朝向道路。
     const board = (offset,width,height,draw) => {
       const map = canvasTex(160,Math.round(160*height/width),draw,2);
       const m = new THREE.Mesh(new THREE.PlaneGeometry(width,height), basic(0xffffff,{map}));
-      const [x,z] = DEPOT.w(xc+offset,DEPOT.wallZ-.215);
-      m.position.set(x,1.32,z);
       m.rotation.y = th+Math.PI;
-      scene.add(freezeStatic(m));
+      for (const side of [-1,1]) {
+        const panel = m.clone();
+        const [x,z] = DEPOT.w(xc+side*(DEPOT.gateHalf+offset),DEPOT.wallZ-.215);
+        panel.position.set(x,1.32,z);
+        scene.add(freezeStatic(panel));
+      }
     };
     const sign = (x,name,bg,ink) => board(x,.51,1.91,g => {
       g.fillStyle=bg; g.fillRect(0,0,160,600);
@@ -1127,8 +1130,8 @@ const groundSurfaces = [];
       g.font='bold 112px "Noto Sans TC",sans-serif';
       [...name].forEach((ch,i)=>g.fillText(ch,80,300+128*(i-(name.length-1)/2)));
     });
-    sign(-6.62,DEPOT.name,'#17352e','#fffbea');
-    board(-7.45,.76,.76,g=>{
+    sign(.62,DEPOT.name,'#17352e','#fffbea');
+    board(1.45,.76,.76,g=>{
       g.fillStyle='#faf9ed'; g.fillRect(0,0,160,160);
       g.strokeStyle='#be2919'; g.lineWidth=14; g.beginPath(); g.arc(80,80,70,0,Math.PI*2); g.stroke();
       g.fillStyle='#222'; g.font='bold 108px Arial'; g.textAlign='center'; g.fillText('5',80,118);
@@ -1244,14 +1247,15 @@ function drawManAt(g, ox, oy, color, pose) {
     g.stroke();
   };
   g.beginPath();
-  const [hx,hy] = pose ? pose[0] : [32,10];
+  const [hx,hy] = pose ? pose[0] : [32,13];
   g.arc(hx,hy,6.1,0,2*Math.PI);
   g.fill();
   if (!pose) {
-    stroke(11,[32,21],[32,36]);
+    // 紅燈站姿比行走姿勢略矮，肩寬、手臂向外微張，雙腳靠攏。
+    stroke(13,[32,25],[32,35]);
     for (const s of [-1,1]) {
-      stroke(5,[32,19],[32+9*s,23],[32+10*s,36]);
-      stroke(5.6,[32+3.6*s,36],[32+3.6*s,56],[32+8*s,56]);
+      stroke(5,[32,21],[32+10*s,24],[32+12.5*s,36]);
+      stroke(5.6,[32+3.6*s,36],[32+3.6*s,54],[32+8*s,54]);
     }
   } else {
     const [,hip,knee,ankle,freeKnee,freeAnkle,front,back] = pose;
