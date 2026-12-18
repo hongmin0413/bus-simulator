@@ -115,3 +115,4 @@
 - 停用主迴圈時只擋名為 frame 的 rAF：`const raf = requestAnimationFrame.bind(window); window.requestAnimationFrame = (f) => f.name === 'frame' ? 0 : raf(f)`。把 rAF 全部擋掉會讓 `startLevel` 永遠等不到而卡住。tests/traffic.js 的 roundabout() 即使停用主迴圈也不是決定性的，比較要多跑幾輪取平均。
 - 車流只更新公車 220 m 內的車（`refreshActive`），範圍外的車停住不動。公車停著不動時，附近的車開出範圍就不回來，約 60 秒後圓環附近幾乎沒車。所以在定點量車流負擔時，暖機不要超過 20～30 秒；`phone-emulation.cjs frames --spot=rb` 用 `--warm=20`。tests/traffic.js 的 roundabout() 每組跑 300 秒，後段車很少，數據主要來自前段。
 - 遠景車模零件能不能拿掉：在瀏覽器 fetch `js/vehicle-model.js` 原始碼，把 three 改成絕對網址、尾端加 `export { Surface }`，用 Blob URL 載入；包住 Surface 的繪製方法，依呼叫行號略過某一件，再用 `coloredBody` 上色、MSAA 渲染目標在 LOD 切換距離（`traffic.js` 的 `LOD_D2`）多角度畫、逐像素比對。2026-12-18 結論：可省的面數不到 5%，不值得改。
+- 關卡索引（2026-12-18 #31 起）：0 駕訓班、1 自由駕駛、2 新手練習（3-1）、3 市區環線（3-2）、4 下班尖峰（3-3）。測試腳本的「第 4 關」現在是索引 4。

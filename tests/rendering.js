@@ -69,7 +69,7 @@ export function run() {
   try {
     app.running = true; app.paused = true;
     hud.hidden = false;
-    sim.loadLevel(1);
+    sim.loadLevel(2);
     layout();
     readPixels = true;
     const city = snapshot();
@@ -90,7 +90,7 @@ export function run() {
     layoutStyle.setProperty('--mw', mirrorWidth);
     layout();
 
-    sim.loadLevel(1);
+    sim.loadLevel(2);
     eng.gear = 'R';
     const reverse = snapshot();
     assert(reverse.size === 4, 'R 檔應拍倒車畫面');
@@ -109,7 +109,7 @@ export function run() {
     verifyRefresh(new Map([[rear, reverse.get(rear)]]), new Map([[rear, first]]), new Map([[rear, fresh]]), '重新入 R 檔');
 
     // 鏡子先於主畫面繪製。人數改變時，第一拍就必須用新的候車名單。
-    sim.loadLevel(3);
+    sim.loadLevel(4);
     eng.gear = 'R';
     const busy = stops[2];
     placeBusAt(busy.x, busy.z, busy.heading);

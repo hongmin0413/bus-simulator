@@ -16,7 +16,7 @@ const exitOf = (hin, turn) => hin.exits.find((x) => x.turn === turn)?.half;
 export async function yieldRun(nodeId, busIn, carIn, carTurn, { carForce = false, lowFps = false, busSignal = null, busLane = 1, busBack = 24, carBack = 18, busEdge = null } = {}) {   // busEdge：公車改從路口邊緣往回量（巷道停止線依大客車轉入範圍退縮，#11 追蹤項 11，從停止線量會跟著退）
   const sim = window.__sim, random = Math.random;
   try {
-    await sim.startLevel(3);
+    await sim.startLevel(4);
     resetPeds(0);
     let car;
     for (let seed = 1; seed < 3000; seed++) {
@@ -108,7 +108,7 @@ function ringCar(sim, n, busIn, ahead) {
 
 export async function ringRun(n, busIn, ahead, carV = 6, inner = false) {   // inner：環內車改走內圈（同一個角度、沿內圈圓弧逆時針），玩家不該被扣
   const sim = window.__sim, random = Math.random;
-  await sim.startLevel(3);
+  await sim.startLevel(4);
   resetPeds(0);
   Math.random = seeded(3);
   resetTraffic({ cars: 1, range: 1000 });

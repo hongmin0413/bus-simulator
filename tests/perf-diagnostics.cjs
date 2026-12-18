@@ -66,7 +66,7 @@ async function runCheck() {
   let indep = 0, indepTris = 0, renders = 0;
   const render = renderer.render;
   renderer.render = function (...a) { const r = render.apply(this, a); indep += renderer.info.render.calls; indepTris += renderer.info.render.triangles; renders++; return r; };
-  await T.level(3);
+  await T.level(4);
   let mismatch = 0, frames = 0;
   const perFrame = { mirrorsPerFrame: {} };   // 一格拍幾面鏡子 → 格數
   const drive = async (n, each) => T.frames(n, (i) => { each?.(i); indep = indepTris = renders = 0; }).then(() => {});
@@ -106,7 +106,7 @@ async function runCheck() {
   sim.closeMenu();
   await verify(30);
   // 4. 換關
-  await T.level(1);
+  await T.level(2);
   await verify(120, () => sim.hold(3));
   await T.wait(300);
   await drive(20);
@@ -133,7 +133,7 @@ async function runCheck() {
 
 async function offCheck() {
   await T.modules();
-  await T.level(3);
+  await T.level(4);
   await T.frames(60);
   return {
     perf: typeof window.__perf, box: !!document.getElementById('perfBox'), queryLog: { ...window.__queryLog },
@@ -182,7 +182,7 @@ async function benchScene(name, frames) {
 async function overheadRun(frames) {
   await T.modules();
   const sim = window.__sim;
-  await T.level(3);
+  await T.level(4);
   const spots = sim.cars.filter((c) => !c.parked).slice(0, 12).map((c) => ({ x: c.x, z: c.z, h: c.h }));
   const times = [];
   const yieldTask = () => new Promise((resolve) => { const c = new MessageChannel(); c.port1.onmessage = () => resolve(); c.port2.postMessage(0); });
@@ -205,7 +205,7 @@ async function cpuMeasure() {
   const sim = window.__sim;
   const { renderer } = await import('./js/world.js');
   const { placeBusAt } = await import('./js/state.js');
-  await sim.startLevel(3);
+  await sim.startLevel(4);
   // CPU 測例排除 WebGL 繪製，仍經過正式 rAF 的限幀、HUD、音效與碰撞排程。
   const render = renderer.render;
   renderer.render = () => {};
@@ -217,7 +217,7 @@ async function cpuMeasure() {
     // 建關時隔離 Three.js 建物件用的亂數；模型快取命中與否不應改變車流樣本。
     Math.random = () => new Error().stack.split('\n').slice(2, 5).some(line => line.includes('three.module'))
       ? (uuid = (Math.imul(uuid, 1664525) + 1013904223) >>> 0) / 4294967296 : random();
-    sim.loadLevel(3);
+    sim.loadLevel(4);
     Math.random = random;
     sim.app.time = 0;
     const initial = [...sim.cars.map(c => [c.kind, c.x, c.z, c.h, c.v]), ...sim.peds.map(p => [p.x, p.z, p.speed])];
@@ -404,7 +404,7 @@ async function main() {
             const { STATS, act } = await import('./js/traffic.js');
             const R = await import('./js/roadnet.js'), { placeBusAt } = await import('./js/state.js');
             const sim = window.__sim;
-            await sim.startLevel(3);
+            await sim.startLevel(4);
             // 公車停在總站時只有附近幾台車啟用；每 60 秒把公車移到下一個號誌路口旁的路外（同 tests/traffic.js junctionJams），讓各路口車流輪流啟用
             const spots = [];
             for (const n of R.NODES.filter((x) => x.signal && !x.rb)) {

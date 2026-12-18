@@ -115,7 +115,7 @@ export async function lwaitNpc(n = 6, frames = 1, hook = null) {   // hook(list)
 }
 export async function lwaitAll() {
   const sim = window.__sim;
-  await sim.startLevel(3);
+  await sim.startLevel(4);
   const rows = [];
   rows.push(await lwaitDrive('legal'));
   rows.push(await lwaitDrive('run'));
@@ -131,7 +131,7 @@ export async function boxRun(seconds = 240, seed = 11, frames = 1) {
   const sim = window.__sim, orig = Math.random;
   Math.random = seeded(seed);
   try {
-    await sim.startLevel(3);
+    await sim.startLevel(4);
     Object.assign(sim.bus, { v: 0, hand: true });
     const st0 = { ...STATS }, res = { arrivals: 0, maxHeadErr: 0, offSlot: 0, dupSlot: 0, overlap2: 0, maxInBox: 0, fullWaits: 0, released: 0, stuck: 0 };
     const seen = new Map(), waitAt = new Map();
@@ -168,7 +168,7 @@ export async function boxRun(seconds = 240, seed = 11, frames = 1) {
 // 指定路口：n 台機車排在同一進口外側車道、都要兩段式左轉，跑到全部放行完。回報每台停好時的格位（行、列）、方向誤差、有沒有在停止線前等空位、擦撞與最後狀態
 export async function boxForced(n = 6, halfId = null, frames = 1, hook = null) {   // hook(list, box)：每步呼叫，回傳 promise 就等它（截圖用）
   const sim = window.__sim;
-  await sim.startLevel(3);
+  await sim.startLevel(4);
   resetPeds(0);
   resetTraffic({ cars: 0, range: 1000 });
   const h = halfId === null ? HALVES.find((q) => q.turnBox && q.type.n >= 2 && q.exits.some((x) => x.turn === 'L') && q.to.cls === 'n0') : HALVES.find((q) => q.id === halfId);

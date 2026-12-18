@@ -377,7 +377,9 @@ export function updateBus(dt) {
   updateRules(dt);   // 闖紅燈、超速、逆向、方向燈
 
   // 停靠區判定
-  const s = stops[game.next], sx = bg.x - s.x, sz = bg.z - s.z;
+  const s = stops[game.next];
+  if (!s) { zone.along = zone.lat = 0; zone.dist = 1e9; zone.taken = zone.inZone = false; updateModel(dt, braking); return; }   // 自由駕駛沒有站
+  const sx = bg.x - s.x, sz = bg.z - s.z;
   zone.along = sx * s.d.x + sz * s.d.z;
   zone.lat = sx * s.r.x + sz * s.r.z;
   zone.dist = Math.hypot(sx, sz);

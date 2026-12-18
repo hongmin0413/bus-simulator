@@ -148,8 +148,8 @@ export function buildBus(spec, opts = {}) {
     g.fillStyle = '#080907';
     g.fillRect(0, 0, cv.width, cv.height);
     g.font = 'bold 100px "Microsoft JhengHei", "Noto Sans TC", sans-serif';
-    const gap = num ? 20 : 0;
-    const numberWidth = num ? Math.min(150, g.measureText(num).width) : 0;
+    const gap = num ? 16 : 0;
+    const numberWidth = num ? Math.min(110, g.measureText(num).width * 0.7) : 0;   // 號碼窄一點（兩位數 33 原本比站名字寬一倍多、站名被壓扁），字形寬高比跟站名接近
     const routeWidth = Math.min(cv.width - 20 - gap - numberWidth, g.measureText(route).width * 0.84);
     const x = (cv.width - numberWidth - gap - routeWidth) / 2;
     function line(text, left, width, height, color) {
@@ -162,8 +162,8 @@ export function buildBus(spec, opts = {}) {
       g.fillText(text, 0, (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
       g.restore();
     }
-    line(num, x, numberWidth, 80, '#ff4925');
-    line(route, x + numberWidth + gap, routeWidth, 74, '#ffbc36');
+    line(num, x, numberWidth, 76, '#ff4925');
+    line(route, x + numberWidth + gap, routeWidth, 70, '#ffbc36');
     if (spec.stripe && txt) drawLedGrid(g, cv.width, cv.height);
     signTex.needsUpdate = true;
   };

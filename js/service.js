@@ -10,6 +10,7 @@ import { signalAllowance } from './roadnet.js';
 
 export function setNextStop(i) {
   game.next = i;
+  if (!stops[i]) { setStopDisplay(''); return; }   // 自由駕駛沒有站
   setStopDisplay(stops[i]?.name);
   game.bell = false;
   zone.inZone = false;
@@ -38,7 +39,7 @@ export function toggleDoors() {
     if (Math.abs(bus.v) > 0.2) { toast('請先完全停車'); return; }
     bus.doors = true;
     sfx.doorStart(true);
-    if (!app.school && !game.final && !game.lapDone && zone.inZone && !game.serviced.has(game.next)) {
+    if (!app.school && !app.free && !game.final && !game.lapDone && zone.inZone && !game.serviced.has(game.next)) {
       game.serviced.add(game.next);
       checkArrive();
       const s = stops[game.next];
@@ -76,7 +77,7 @@ function finishStop() {
 }
 
 export function updateService(dt) {
-  if (app.school) return;
+  if (app.school || app.free) return;   // 自由駕駛：不載客、沒有時限與終點
   if (!game.started && eng.on && !bus.hand) game.started = true;   // 第一次發動並放開手煞車才開始計時
   if (game.started && !game.service) game.timeLeft -= dt;
   // 回總站倒車入庫：車身中心在中間那格（左右偏差 1 公尺內、前後 1.5 公尺內）、車頭朝北（偏差 10 度內）、停住，還要換 N 檔、拉手煞車、熄火，撐 1 秒才算完成一圈（使用者）

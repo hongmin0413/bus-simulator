@@ -144,6 +144,7 @@ function strokeRouteRange(g, k0, k1, color) {
   for (let k = k0 + 1; k <= k1; k++) g.lineTo(route[k][0], route[k][1]);
   g.stroke();
 }
+const ARROW = 1.45;   // 小地圖上公車箭頭的放大倍率（使用者：看不清楚；畫布固定尺寸，各螢幕一起等比放大）
 function drawMap(nav) {
   const g = mapCtx;
   g.clearRect(0, 0, S, S);
@@ -151,11 +152,11 @@ function drawMap(nav) {
   if (app.school) {
     // 公車（下一個項目的黃點不顯示，使用者說不用）
     const fx = Math.sin(bus.h), fz = Math.cos(bus.h), [x, z] = SP(bus.x - OX + fx * dims.mid, bus.z - OZ + fz * dims.mid);
-    g.fillStyle = '#ff4d5e'; g.strokeStyle = '#000'; g.lineWidth = 1.6; g.lineJoin = 'round';   // 公車箭頭：跟一般關卡一樣，縮小、紅色加黑邊
+    g.fillStyle = '#ff4d5e'; g.strokeStyle = '#000'; g.lineWidth = 1.6 * ARROW; g.lineJoin = 'round';   // 公車箭頭：跟一般關卡一樣，縮小、紅色加黑邊
     g.beginPath();
-    g.moveTo(x + fx * 6.6, z + fz * 6.6);
-    g.lineTo(x - fx * 4.8 - fz * 4.5, z - fz * 4.8 + fx * 4.5);
-    g.lineTo(x - fx * 4.8 + fz * 4.5, z - fz * 4.8 - fx * 4.5);
+    g.moveTo(x + fx * 6.6 * ARROW, z + fz * 6.6 * ARROW);
+    g.lineTo(x - (fx * 4.8 + fz * 4.5) * ARROW, z - (fz * 4.8 - fx * 4.5) * ARROW);
+    g.lineTo(x - (fx * 4.8 - fz * 4.5) * ARROW, z - (fz * 4.8 + fx * 4.5) * ARROW);
     g.closePath(); g.fill(); g.stroke();
     return;
   }
@@ -178,7 +179,7 @@ function drawMap(nav) {
     g.lineTo(...(game.final ? depotRoadPt : stopPts[game.next]));
     if (game.final) g.lineTo(...depotPt);
     g.stroke();
-  } else if (route.length > 1) {
+  } else if (route.length > 1 && !app.free) {   // 自由駕駛不畫路線與站
     const here = nearest(bg.x, bg.z, bg.fx, bg.fz), stop = stops[game.next], ns = stop ? stopIndex(stop) : here, last = route.length - 1;
     const to = ns >= here ? ns : last;   // 下一站在後面（剛跑完一圈）時，黃色畫到路線尾端
     g.lineWidth = 3.5; g.lineCap = 'round'; g.lineJoin = 'round';
@@ -189,7 +190,7 @@ function drawMap(nav) {
   // 導航提示的路口：橘色圓圈
   if (nav) { warp(nav.node.x, nav.node.z, tmp); g.strokeStyle = '#ff9a2e'; g.lineWidth = 3.5; g.beginPath(); g.arc(PAD + (tmp.x + 20) * K, PAD + (tmp.z + 20) * K, 9 + 2 * Math.sin(app.time * 6), 0, 7); g.stroke(); }
   // 站牌：下一站是黃點加白框（大小都一樣）、還沒到的站是亮綠點、已經過的站是暗灰點
-  for (let n = 0; n < stops.length; n++) {
+  for (let n = 0; n < (app.free ? 0 : stops.length); n++) {
     const on = !game.final && n === game.next, pt = stopPts[n];
     g.fillStyle = on ? '#ffd54a' : n > game.next ? '#2bff9a' : '#b4bcc8';
     g.beginPath(); g.arc(pt[0], pt[1], 6, 0, 7); g.fill();
@@ -199,11 +200,11 @@ function drawMap(nav) {
   g.fillStyle = game.final ? '#ffd54a' : '#7fd4ff'; g.strokeStyle = game.final ? '#fff' : '#10141c'; g.lineWidth = 2;
   g.beginPath(); g.rect(depotPt[0] - 5.5, depotPt[1] - 5.5, 11, 11); g.fill(); g.stroke();
   const c = busCenter(), fx = Math.sin(bus.h), fz = Math.cos(bus.h), x = PAD + (c.x + 20) * K, z = PAD + (c.z + 20) * K;
-  g.fillStyle = '#ff4d5e'; g.strokeStyle = '#000'; g.lineWidth = 1.6; g.lineJoin = 'round';   // 公車箭頭：紅色加黑邊（下一站是黃點加白框，黑邊才不會跟它混在一起）；縮小到原本的六成（使用者說太大）
+  g.fillStyle = '#ff4d5e'; g.strokeStyle = '#000'; g.lineWidth = 1.6 * ARROW; g.lineJoin = 'round';   // 公車箭頭：紅色加黑邊（下一站是黃點加白框，黑邊才不會跟它混在一起）；縮小到原本的六成（使用者說太大）
   g.beginPath();
-  g.moveTo(x + fx * 6.6, z + fz * 6.6);
-  g.lineTo(x - fx * 4.8 - fz * 4.5, z - fz * 4.8 + fx * 4.5);
-  g.lineTo(x - fx * 4.8 + fz * 4.5, z - fz * 4.8 - fx * 4.5);
+  g.moveTo(x + fx * 6.6 * ARROW, z + fz * 6.6 * ARROW);
+  g.lineTo(x - (fx * 4.8 + fz * 4.5) * ARROW, z - (fz * 4.8 - fx * 4.5) * ARROW);
+  g.lineTo(x - (fx * 4.8 - fz * 4.5) * ARROW, z - (fz * 4.8 + fx * 4.5) * ARROW);
   g.closePath(); g.fill(); g.stroke();
 }
 // 換關卡後呼叫：重畫小地圖的底圖
@@ -306,6 +307,12 @@ export function updateHud() {
     const t = Math.floor(school.time);
     text('stopTimer', '用時 ' + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
     cls('stopTimer', 'late', false);
+  } else if (app.free) {   // 自由駕駛：沒有下一站、時限與終點
+    setScore(game.score + ' 分');
+    text('stopNo', '自由駕駛');
+    text('stopName', '不載客');
+    text('stopTimer', '');
+    cls('stopTimer', 'late', false);
   } else if (game.final) {   // 最後一站下完客：回總站倒車入庫
     tx = DEPOT.cx - bg.x; tz = DEPOT.cz - bg.z;
     setScore(game.score + ' 分');
@@ -361,7 +368,7 @@ export function updateHud() {
   const navFrom = game.final ? (stops.length ? stops.at(-1).leg : 0) : game.next === 0 ? 0 : stops[game.next - 1]?.leg ?? 0, navTo = game.final ? endTarget : s;
   // 導航語音等出發才播：總站要發動、放手煞車、入檔；各站（含末站後回庫）車門一關就播，不等起步。
   const completed = game.final ? stops.length : game.next;
-  const leaving = !sc && completed > departed;
+  const leaving = !sc && !app.free && completed > departed;
   const ready = completed === 0 && !game.final ? eng.on && !bus.hand && eng.gear !== 'N' : !bus.doors;
   const setOff = leaving && ready;
   const mapTick = frameNo++ % 4 === 0 || setOff;
@@ -371,12 +378,12 @@ export function updateHud() {
   else if (depotHold && (Math.abs(bg.x - DEPOT.xc) > DEPOT.hw + 8 || bg.z < DEPOT.roadZ - 12)) depotHold = false;
   // 出庫時車頭朝北穿過門口，也先維持「出庫後右轉」，等轉正再接一般導航。
   const exiting = !sc && completed === 0 && !game.final && game.served === 0 && bg.z > DEPOT.roadZ && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2 && bg.fz < -0.3;
-  if (sc || onDepotGround || depotHold || exiting) plan = cachedNav = cachedRing = null;
+  if (sc || app.free || onDepotGround || depotHold || exiting) plan = cachedNav = cachedRing = null;
   else if (mapTick) { cachedNav = navInfo(navTo, navFrom); cachedRing = ringInfo(); }
   const nav = cachedNav, ring = cachedRing;
   // 出庫和回總站的專用提示
   let depText = '';
-  if (!sc && !game.final && game.next === 0 && game.served === 0 && hs.length) {
+  if (!sc && !app.free && !game.final && game.next === 0 && game.served === 0 && hs.length) {
     if (exiting || (bg.z > DEPOT.z0 + 1 && bg.z < DEPOT.z0 + DEPOT.D + 2 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2)) depText = '出庫後右轉';
   }
   if (!sc && game.final) {
@@ -425,6 +432,7 @@ export function updateHud() {
   else if (!eng.on) hint = !sc || eng.clutch >= CLUTCH_BITE ? '按住「發動」到引擎點著' : '踩離合器到底，按住「發動」';
   else if (bus.doors) hint = sv && !sv.done ? '乘客上下車中…' : '按「車門」關門';
   else if (sc) hint = bus.hand && (eng.gear !== 'N' || !still) ? '放開手煞車' : sc.hint;
+  else if (app.free) hint = bus.hand && (eng.gear !== 'N' || !still) ? '放開手煞車' : '';
   else if (game.final) hint = inDepot ? (bus.hazard ? '轉好車頭後，倒車入庫到中間那格' : '打雙黃燈，準備倒車入庫')
     : nearDepot() ? (signalOn('L') ? '禮讓來車，左轉進總站' : '打左燈，準備進總站') : '';
   else if (waitingDepart() && !signalOn('L')) hint = '出站先打左燈';

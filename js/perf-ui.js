@@ -31,8 +31,8 @@ export function installUi(p) {
     }),
     btn('下載 JSON', () => {
       const data = p.exportData(), blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), a = document.createElement('a');
-      // 檔名：perf-關卡-本機日期-時分（例 perf-L4-20261209-1638.json），關卡取格數最多的那一段；版本由分析時依 meta.url 與 meta.time 對 git 紀錄
-      const seg = [...data.summary.segments].sort((x, y) => y.frames - x.frames)[0], lv = seg?.key.match(/\|(L\d+)\|/)?.[1], d = new Date(), z = (n) => String(n).padStart(2, '0');
+      // 檔名：perf-關卡-本機日期-時分（例 perf-L3-3-20261209-1638.json），關卡取格數最多的那一段；版本由分析時依 meta.url 與 meta.time 對 git 紀錄
+      const seg = [...data.summary.segments].sort((x, y) => y.frames - x.frames)[0], lv = seg?.key.match(/\|(L\d+(?:-\d+)?)\|/)?.[1], d = new Date(), z = (n) => String(n).padStart(2, '0');
       a.href = URL.createObjectURL(blob); a.download = `perf-${lv ? lv + '-' : ''}${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.json`; a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     }),

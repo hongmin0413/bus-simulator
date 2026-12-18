@@ -57,8 +57,8 @@ class Perf {
   currentContext() {
     const state = !app.running ? 'menu' : app.paused ? 'pause' : app.fsdRunning ? 'fsd' : 'drive';
     const speed = state === 'fsd' ? (window.__sim?.ap?.timeScale ?? 1) : 1;
-    const key = `${state}|L${app.level + 1}|${speed}x`;
-    const meta = this.metas.get(key) ?? this.metas.set(key, { state, level: app.level + 1, levelName: LEVELS[app.level]?.name ?? null, speed }).get(key);
+    const code = LEVELS[app.level]?.code ?? `L${app.level + 1}`, key = `${state}|${code}|${speed}x`;
+    const meta = this.metas.get(key) ?? this.metas.set(key, { state, level: code, levelName: LEVELS[app.level]?.name ?? null, speed }).get(key);
     return { key, meta };
   }
   rafTick(now, skipped) {
@@ -172,7 +172,7 @@ class Perf {
     if (this.loadStart === null) return;
     const ms = performance.now() - this.loadStart; this.loadStart = null;
     this.pendingLoad = +ms.toFixed(1);
-    if (this.loads.length < 200) this.loads.push({ level: level + 1, name: LEVELS[level]?.name ?? null, ms: this.pendingLoad, at: new Date().toISOString() });
+    if (this.loads.length < 200) this.loads.push({ level: LEVELS[level]?.code ?? `L${level + 1}`, name: LEVELS[level]?.name ?? null, ms: this.pendingLoad, at: new Date().toISOString() });
   }
 
   // GPU 結果：照當初那一格的段落歸檔；同一格各段都回來（且沒有任何一段失敗）才算一筆整格 GPU 總和
@@ -339,7 +339,7 @@ class Perf {
       userAgent: navigator.userAgent, gl: this.glInfo,
       gpuTimer: { status: this.gpu.status, reason: this.gpu.reason, ...this.gpu.stats, pending: this.gpu.pending.length },
       mode: this.mode, sampling: { gpuEveryFrames: GPU_EVERY, categories: this.categoriesOn ? `約每 ${CAT_EVERY_MS} ms 一格` : '關', hudRollingFrames: ROLL },
-      level: app.level + 1, levelName: LEVELS[app.level]?.name ?? null, camMode: app.camMode, fsdSpeed: window.__sim?.ap?.timeScale ?? null,
+      level: LEVELS[app.level]?.code ?? `L${app.level + 1}`, levelName: LEVELS[app.level]?.name ?? null, camMode: app.camMode, fsdSpeed: window.__sim?.ap?.timeScale ?? null,
       seed: window.__perfSeed ?? null,
       devicePixelRatio: devicePixelRatio, pixelRatio: renderer.getPixelRatio(),
       canvas: [renderer.domElement.width, renderer.domElement.height], viewport: [innerWidth, innerHeight], antialias: gl.getContextAttributes?.()?.antialias ?? null,
@@ -372,7 +372,7 @@ class Perf {
     }
     const r = d.resources;
     if (r.current) lines.push(`資源 Geo ${r.start?.geometries}→${r.current.geometries}（最高 ${r.max.geometries}）・Tex ${r.start?.textures}→${r.current.textures}・Programs ${r.current.programs}・Heap ${r.current.heapMiB ?? 'N/A'} MiB`);
-    if (d.loads.length) lines.push('載入：' + d.loads.map((l) => `第${l.level}關 ${l.ms} ms`).join('、'));
+    if (d.loads.length) lines.push('載入：' + d.loads.map((l) => `${l.level} ${l.ms} ms`).join('、'));
     return lines.join('\n');
   }
 }

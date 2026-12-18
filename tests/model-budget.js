@@ -59,7 +59,7 @@ export async function trafficModels(){
   const {act,prepareTrafficForCamera}=await import('../js/traffic.js');
   const {THREE,scene}=await import('../js/world.js');
   const sim=window.__sim;
-  await sim.startLevel(3);
+  await sim.startLevel(4);
   sim.step(2);
   const original=act.slice();
   const camera=new THREE.PerspectiveCamera(60,1,0.1,150);

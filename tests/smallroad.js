@@ -58,7 +58,7 @@ export async function run(h, hin, carFromEdge = null) {
 }
 export async function all() {
   const sim = window.__sim;
-  await sim.startLevel(3);
+  await sim.startLevel(4);
   const rows = [];
   for (const h of HALVES) {
     if (h.type.n !== 1 || h.to.rb) continue;
@@ -114,7 +114,7 @@ export async function skilled(h, hin, trig, carFromEdge = null) {
 // 每條小路、每個右轉進來的進口：觸發點從 -8 到 +3 公尺每 0.5 公尺掃一遍，取不壓路緣、有開進車道、離停等車最遠的一次；現在與以前停止線各跑一次
 export async function skilledAll(ids = null) {   // ids：只跑這幾條小路（半邊 id），整批跑太久會超過自動化逾時
   const sim = window.__sim;
-  await sim.startLevel(3);
+  await sim.startLevel(4);
   const rows = [];
   for (const h of HALVES) {
     if (h.type.n !== 1 || h.to.rb || ids && !ids.includes(h.id)) continue;

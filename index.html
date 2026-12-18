@@ -170,7 +170,9 @@
       <p id="loading" role="status" hidden></p>
       <span id="startBtns"><button id="helpBtn">操作說明</button><button class="settingsBtn iconBtn" aria-label="設定" title="設定"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-settings"/></svg></button></span>
     </div>
-    <div id="levels" class="busy"></div>   <!-- 卡片由 js/levels.js 產生 -->
+    <div id="levels" class="busy"></div>   <!-- 卡片由 js/levels.js 產生：第一頁 #levels，點進分組後是第二頁 #levelsSub -->
+    <div id="levelsSub" class="busy" hidden></div>
+    <button id="levelsBack" hidden>← 返回</button>
     <button id="levelCancel" hidden>取消，回到暫停選單</button>
   </div>
 </div>

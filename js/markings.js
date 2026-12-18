@@ -44,14 +44,14 @@ function snapStops(level, halves) {
 export function stopLayout(levels) {
   const phys = [], lines = [];
   levels.forEach((L, i) => {
-    if (L.school || !L.via) return;
-    const ls = { L, no: String(i + 1), spots: snapStops(L, routeHalves(L.via)) };
+    if (L.school || !L.via?.length) return;   // 駕訓班、自由駕駛沒有路線
+    const ls = { L, no: L.line, spots: snapStops(L, routeHalves(L.via)) };
     ls.spots.forEach((sp, idx) => {
       let p = phys.find((q) => q.half === sp.h && Math.abs(q.s - sp.s) < 30);
       if (!p) phys.push(p = { half: sp.h, s: sp.s, name: L.names[idx], lines: [] });
       else if (p.name !== L.names[idx]) console.warn(`實體站同位置不同名：${p.name}／${L.names[idx]}`);
       p.s = Math.min(p.s, sp.s);
-      if (!p.lines.includes(ls.no)) p.lines.push(ls.no);
+      if (ls.no && !p.lines.includes(ls.no)) p.lines.push(ls.no);   // 自由駕駛沒有路線號碼，站牌不寫
       sp.phys = p;
     });
     lines.push(ls);

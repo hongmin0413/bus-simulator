@@ -10,7 +10,7 @@ export async function wheelMotion() {
   const sim = window.__sim, random = Math.random;
   const { wheelRadius } = await import('../js/vehicle-model.js');
   try {
-    await sim.startLevel(3);
+    await sim.startLevel(4);
     Math.random = seeded(77);
     resetPeds(0);
     resetTraffic({ cars: 50, scooters: 10, range: 2000 });
@@ -43,7 +43,7 @@ export async function contacts() {
       const moving = scenario === '離去';
       let reference;
       for (const pattern of patterns) {
-        await sim.startLevel(3);
+        await sim.startLevel(4);
         resetPeds(0);
         // 車要離路口夠遠（不會開沒幾公尺就停下等紅燈被公車追撞）：從種子 41 往後找第一個合適的
         for (let seed = 41; ; seed++) {
@@ -85,7 +85,7 @@ export async function benchmark(frames = 600) {
   const sim = window.__sim, random = Math.random, samples = [];
   try {
     Math.random = seeded(1614);
-    await sim.startLevel(3);
+    await sim.startLevel(4);
     sim.app.time = 0;
     for (let i = -100; i < frames; i++) {
       const start = performance.now();
@@ -107,7 +107,7 @@ export async function crossings() {
     // 最後一組模擬被後車喚醒的遠方貨車。行人在更新範圍外，仍須走完正在被讓行的斑馬線。
     for (const [lead, speed, far] of [[0.9, 0], [10, 13], [18, 13], [6, 0, true]]) {
       for (const [count] of patterns.slice(0, 4)) {
-        await sim.startLevel(3);
+        await sim.startLevel(4);
         Math.random = seeded(41);
         resetPeds(0);
         resetTraffic({ cars: 1, range: 1000 });
@@ -140,7 +140,7 @@ export async function crossings() {
 export async function respawns() {
   const sim = window.__sim, random = Math.random;
   const { carsNear } = await import('../js/traffic.js');
-  await sim.startLevel(3);
+  await sim.startLevel(4);
   try {
     resetPeds(0);
     Math.random = () => 0;
@@ -201,7 +201,7 @@ export async function hiddenRespawns() {
   const { act } = await import('../js/traffic.js');
   try {
     Math.random = seeded(1614);
-    await sim.startLevel(3);
+    await sim.startLevel(4);
     const before = new Set(sim.cars), near = act.filter(c => !c.parked)
       .sort((a, b) => Math.hypot(a.x - sim.bg.x, a.z - sim.bg.z) - Math.hypot(b.x - sim.bg.x, b.z - sim.bg.z)).slice(0, 3);
     if (near.length < 3) throw Error('附近車輛不足');
@@ -251,9 +251,9 @@ export async function frozenBlockers() {
   const sim = window.__sim, random = Math.random;
   const { act } = await import('../js/traffic.js');
   try {
-    await sim.startLevel(3);
+    await sim.startLevel(4);
     Math.random = seeded(1614);
-    sim.loadLevel(3);
+    sim.loadLevel(4);
     const waited = new Map(), removed = { stuck: 0, mutual: 0, other: 0 };
     let previous = new Map(), worst = 0;
     for (let i = 0; i < 2400; i++) {
@@ -280,7 +280,7 @@ export async function noScooterLanes(frames = 1200) {
   const sim = window.__sim, random = Math.random;
   try {
     Math.random = seeded(2718);
-    await sim.startLevel(3);
+    await sim.startLevel(4);
     sim.app.time = 0;
     let samples = 0, worst = 0;
     for (let i = 0; i < frames; i++) {
@@ -302,7 +302,7 @@ export async function roundabout(seed, seconds = 300) {
   let previous = new Set(), passed = 0, stopped = 0, approach = 0;
   try {
     Math.random = seeded(seed);
-    await sim.startLevel(3);
+    await sim.startLevel(4);
     const { x, z } = sim.net.RB;
     placeBusAt(x, z, 0);
     for (let i = 0; i < seconds; i++) {
@@ -331,9 +331,9 @@ export async function junctionJams(frames = 1600, seed = 77) {
   const sim = window.__sim, random = Math.random;
   const { act } = await import('../js/traffic.js'), R = await import('../js/roadnet.js'), P = await import('../js/peds.js');
   try {
-    await sim.startLevel(3);
+    await sim.startLevel(4);
     Math.random = seeded(seed);
-    sim.loadLevel(3);
+    sim.loadLevel(4);
     let worst = 0, worstAt = '', long = 0, cycles = 0, uturns = 0;
     const samples = [], timeouts = [], startTime = app.time;
     for (const n of R.NODES.filter((x) => x.signal && !x.rb)) {
@@ -396,7 +396,7 @@ export async function junctionJams(frames = 1600, seed = 77) {
 // 兩個直行進口：側前方機車仍在停等時不可先進路口，機車駛離後須自行起步。
 export async function scooterClearance() {
   const sim = window.__sim;
-  await sim.startLevel(3);
+  await sim.startLevel(4);
   resetPeds(0);
   const passed = [];
   for (const [id, kind, w, len, green, side] of [[144, 'car', 1.9, 4.3, 34, 1], [132, 'truck', 2, 5.2, 18, -1]]) {
@@ -434,7 +434,7 @@ export async function scooterClearance() {
 // 北環大道西行直行：綠燈尾段來不及清空、下一輪公車堵在出口，兩者都不能進路口。
 export async function clearance() {
   const sim = window.__sim;
-  await sim.startLevel(3);
+  await sim.startLevel(4);
   resetPeds(0);
   resetTraffic({ range: 1000 });
   const hf = sim.net.HALVES[85], next = hf.exits.find((e) => e.turn === 'S').half;

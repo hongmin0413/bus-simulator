@@ -14,7 +14,7 @@ import { layout, render, invalidateMirrors, renderTime } from './view.js';
 import { initAudio, updateAudio, setAudioPaused, setHorn } from './audio.js';
 import { enableTilt, updateKeys, resetDrivingInput } from './input.js';
 import { toggleHand, setSignal, toggleHazard } from './signals.js';
-import { LEVELS, levelButtons } from './levels.js';
+import { LEVELS, levelButtons, showLevelPage } from './levels.js';
 import { peds, resetPeds, updatePeds } from './peds.js';
 import { perf } from './perf.js';
 
@@ -47,10 +47,11 @@ function loadLevel(n, background = false) {
   const L = LEVELS[n], crowd = background ? { ...L, cars: 0, scooters: 0, parked: 0, peds: 0 } : L;
   app.level = n;
   app.school = !!L.school;
+  app.free = !!L.free;
   app.fsdEnabled = !!L.fsdEnabled;
   app.usedFsd = false;
   setBusModel(app.school);
-  if (!L.school) setBusSign((n + 1) + ' ' + L.names[0] + '－' + L.names.at(-1));   // 路線牌：第幾關當路線號碼（駕訓班是第 1 關，市區是 2、3、4；使用者），起訖站就是這一關第一站與最後一站
+  if (!L.school) setBusSign(L.free ? '不載客' : L.line + ' ' + L.names[0] + '－' + L.names.at(-1));   // 路線牌：路線號碼用 levels.js 的 line（3-1、3-2、3-3 是 31、32、33），起訖站就是這一關第一站與最後一站；自由駕駛不載客
   setCityVisible(!app.school);
   setSchoolVisible(app.school);
   buildRoute(L);
@@ -77,6 +78,7 @@ function loadLevel(n, background = false) {
   setupDepot(!app.school);   // 總站左右兩格的公車（resetTraffic 會清掉所有車，所以每次載入關卡後才放）
   resetPeds(crowd.peds, L.range);
   if (!app.school) setNextStop(0);
+  if (app.free) beam.visible = false;   // 自由駕駛沒有站：光柱不出現（車內顯示在 setNextStop 清掉）
   setGear('N');
   syncBusMesh();
   resetHud();
@@ -87,6 +89,7 @@ function renderRecords(box, n) {
   const button = levelButtons[n], level = LEVELS[n], id = button.dataset.level;
   box.replaceChildren();
   for (const [mode, label] of recordModes) {
+    if (level.free) break;   // 自由駕駛沒有結束，不記分
     if (mode === 'fsd' && !level.fsdEnabled) continue;
     const rec = best[id]?.[mode];
     const row = document.createElement('span');
@@ -94,7 +97,7 @@ function renderRecords(box, n) {
     const heading = document.createElement('span');
     heading.textContent = label;
     row.append(heading, `：${rec ? `最佳 ${rec.score} 分` : '尚未完成'}`);
-    if (rec && !level.school) {   // 星星另外包一層，窄螢幕可縮小，跟分數留在同一行
+    if (rec && !level.school && !level.free) {   // 星星另外包一層，窄螢幕可縮小，跟分數留在同一行
       const star = document.createElement('span');
       star.className = 'record-stars';
       star.textContent = stars(rec.stars);
@@ -193,7 +196,7 @@ function openMenu(mode, cont = false) {
   $('menuCard').classList.toggle('result', result && !app.school);
   $('menuTitle').textContent = !result ? '暫停' : !app.school ? `${LEVELS[app.level].name} · 完成一圈！` : school.score >= 70 ? '考驗及格' : '考驗不及格';
   $('mResume').hidden = result && !cont;   // 駕訓班低於 70 分先跳出的結算多一個「繼續」
-  $('mNext').hidden = !result || cont || (app.school && school.score < 70) || app.level >= LEVELS.length - 1;
+  $('mNext').hidden = !result || cont || app.school || app.level >= LEVELS.length - 1;   // 駕訓班結算不再接下一關（2026-12-18 #31）
   $('result').hidden = !result;
   syncFullscreenIcon();
   $('menu').hidden = false;
@@ -289,6 +292,7 @@ $('mLevels').addEventListener('click', () => {
   $('menu').hidden = true;
   $('hud').hidden = true;
   updateLevelRecords();
+  showLevelPage(LEVELS[app.level].group);   // 回到目前這一關所在的那一頁
   // 從結算選單來的，取消回到結算畫面（按錯時成績還看得到）
   $('levelCancel').textContent = $('result').hidden ? '取消，回到暫停選單' : '取消，回到結算畫面';
   $('levelCancel').hidden = false;
@@ -455,7 +459,7 @@ function frame(now) {
   const lightsStart = perf?.measuring ? performance.now() : 0;
   updateLights();
   if (perf?.measuring) perf.mark('lights', lightsStart);
-  if (!app.school) {
+  if (!app.school && !app.free) {
     // 用世界座標算到光柱的距離，末站回總站時也能淡出（zone.dist 仍指向末站）。
     // 固定亮度、不閃爍，一直看得到；靠近時淡到 0.15，只有公車開進光柱裡（6 m 內，鏡頭會被罩住）才藏起來。
     const dist = Math.hypot(bus.x - beam.position.x, bus.z - beam.position.z);
@@ -477,7 +481,7 @@ function frame(now) {
   }
 }
 
-loadLevel(LEVELS.findIndex((L) => !L.school), true);   // 選單後面先放一個城市的場景當背景（第 1 關是駕訓班，背景還是用城市）
+loadLevel(LEVELS.findIndex((L) => !L.school && !L.free), true);   // 選單後面先放一個城市的場景當背景（第 1 關是駕訓班，背景還是用城市）
 layout();
 updateLevelRecords();
 levelButtons.forEach((button, n) => button.addEventListener('click', () => startLevel(n)));

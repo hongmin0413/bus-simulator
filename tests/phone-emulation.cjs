@@ -29,7 +29,7 @@ function beforeLoad(isolate) {
 
 async function setup() {
   const sim = window.__sim;
-  await sim.startLevel(3);   // 第 4 關下班尖峰
+  await sim.startLevel(4);   // 下班尖峰（3-3，索引 4）
   // 以零耗時畫出起點。若用 performance.now() 接手，進關後幾十微秒的差異就會讓補步出現在不同格。
   window.testFrame(0);
   window.emu = {
