@@ -258,9 +258,9 @@ export const passengerHead = (x,y,z,skin,hair=0x2a2018) => [
 export const person = (x, y0, z, shirt, skin = 0xe0b48f) => [[0.419, 0.6, 0.26, x, y0 + 0.4, z, shirt, 0.099], ...passengerHead(x,y0+0.86,z,skin),
   ...[-1,1].flatMap(s => [
     [0.097,0.093,0.114,x+s*0.166,y0+0.274,z+0.295,skin,0.044],
-    [0.147,0.092,0.227,x+s*0.1,y0-0.246,z+0.457,0x20252b,0.039],
+    [0.147,0.092,0.227,x+s*0.1,y0-0.319,z+0.457,0x20252b,0.039],
   ]),
-  [0.15, 0.13, 0.42, x - 0.1, y0 + 0.14, z + 0.22, 0x2b3a55, 0.05], [0.15, 0.13, 0.42, x + 0.1, y0 + 0.14, z + 0.22, 0x2b3a55, 0.05], [0.14, 0.4, 0.14, x - 0.1, y0 - 0.06, z + 0.42, 0x2b3a55, 0.04], [0.14, 0.4, 0.14, x + 0.1, y0 - 0.06, z + 0.42, 0x2b3a55, 0.04]];
+  [0.15, 0.13, 0.42, x - 0.1, y0 + 0.14, z + 0.22, 0x2b3a55, 0.05], [0.15, 0.13, 0.42, x + 0.1, y0 + 0.14, z + 0.22, 0x2b3a55, 0.05], [0.14, 0.466, 0.14, x - 0.1, y0 - 0.093, z + 0.42, 0x2b3a55, 0.04], [0.14, 0.466, 0.14, x + 0.1, y0 - 0.093, z + 0.42, 0x2b3a55, 0.04]];
 export const sitter = (x, y0, z, shirt, skin = 0xe0b48f, dir = 1) => [[0.5, 0.1, 0.5, x, y0 + 0.05, z, 0x1c2128], [0.5, 0.6, 0.1, x, y0 + 0.4, z - 0.28 * dir, 0x1c2128], [0.44, 0.6, 0.26, x, y0 + 0.4, z, shirt, 0.04], [0.24, 0.26, 0.24, x, y0 + 0.88, z, skin, 0.12], [0.27, 0.1, 0.27, x, y0 + 1.02, z - 0.01 * dir, 0x2a2018, 0.05], ...eyes(x, y0 + 0.9, z, dir),
   [0.09, 0.4, 0.09, x - 0.26, y0 + 0.4, z + 0.04 * dir, shirt, 0.03], [0.09, 0.4, 0.09, x + 0.26, y0 + 0.4, z + 0.04 * dir, shirt, 0.03]];   // dir：面向 +z 是 1、面向 -z 是 -1
 const boxTpl = UNIT.toNonIndexed();
@@ -670,58 +670,61 @@ function depotNotch(pts) {
   }
   throw Error('總站缺口找不到北環大道的路緣');
 }
-// 總站出入口：中間跟停車場同高（就是底下的柏油面，不另外做），兩側斜坡 ramp 公尺內從 0 升到人行道的 20 cm，淺水泥色（比人行道地磚淺，2026-12-09），套用地面顆粒與陰影。
-// 馬路邊的點照 warp、靠停車場的點照 DEPOT.w，跟 depotNotch 的缺口頂點同一套，接縫才不會露出縫
+// 車道口連續鋪面。兩側緩坡的起訖處平順銜接，前緣保留石材收邊。
 function depotDriveway() {
-  const { xc, z0, walkZ, gateHalf: gx, ramp } = DEPOT;
-  const P = (x, y, z) => { if (z === z0) { const w = warp(xc + x, z0); return [w.x, y, w.z]; } const w = DEPOT.w(xc + x, z); return [w[0], y, w[1]]; }, pos = [];
-  const quad = (a, b, c, d) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
-  for (const [x0, x1, h0, h1] of [[-gx - ramp, -gx, 0.2, 0], [gx, gx + ramp, 0, 0.2]]) {
-    quad(P(x0, h0, z0), P(x0, h0, walkZ), P(x1, h1, walkZ), P(x1, h1, z0));   // 頂面
-    quad(P(x0, 0, z0), P(x0, h0, z0), P(x1, h1, z0), P(x1, 0, z0));            // 靠馬路的緣石面
-    quad(P(x1, 0, walkZ), P(x1, h1, walkZ), P(x0, h0, walkZ), P(x0, 0, walkZ));   // 靠停車場那面
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
-  return g;
-}
-// 斜坡面上的點：在馬路邊（warp）與停車場側（DEPOT.w）兩點之間沿 z 內插，跟斜坡那個四邊形的面一致，貼上去的溝紋、接縫才不會歪
-function rampP(x, y, z) {
-  const { xc, z0, walkZ } = DEPOT, t = (z - z0) / (walkZ - z0), A = warp(xc + x, z0), B = DEPOT.w(xc + x, walkZ);
-  return [A.x + (B[0] - A.x) * t, y, A.z + (B[1] - A.z) * t];
-}
-// 總站出入口兩側斜坡的防滑溝紋（2026-12-09 使用者）：橫過行人走的方向（沿 z、從馬路邊到停車場），每 0.2 m 一條，寬 3 cm。
-// 真實的是水泥面刻溝、只比水泥暗一點：顏色比斜坡暗一階、只高 4 mm（幾乎貼平，避免遠處深度閃爍）；
-// 跟斜坡同一套座標，併進分隔島那批頂點色網格（不多一次繪製）
-function depotRampStrips() {
-  const { xc, z0, walkZ, gateHalf: gx, ramp } = DEPOT, za = z0 + 0.12, zb = walkZ - 0.12, a = 0.015, up = 0.004;
-  const P = rampP, pos = [];
-  const quad = (p, q, r, t) => pos.push(...p, ...q, ...r, ...p, ...r, ...t);
-  for (const [x0, h0, h1] of [[-gx - ramp, 0.2, 0], [gx, 0, 0.2]]) {
-    const hAt = (x) => h0 + (h1 - h0) * (x - x0) / ramp;
-    for (let d = 0.15; d < ramp - 0.1; d += 0.2) {
-      const xa = x0 + d - a, xb = x0 + d + a, ta = hAt(xa) + up, tb = hAt(xb) + up, sa = hAt(xa) - 0.002, sb = hAt(xb) - 0.002;
-      quad(P(xa, ta, za), P(xa, ta, zb), P(xb, tb, zb), P(xb, tb, za));   // 頂面
-      quad(P(xa, sa, zb), P(xa, ta, zb), P(xa, ta, za), P(xa, sa, za));   // 朝 -x 的側面
-      quad(P(xb, sb, za), P(xb, tb, za), P(xb, tb, zb), P(xb, sb, zb));   // 朝 +x 的側面
+  const { xc, z0, walkZ, gateHalf: gate, ramp } = DEPOT;
+  const parts = new Map();
+  const point = (x,t,dy) => {
+    const a = warp(xc+x,z0), b = DEPOT.w(xc+x,walkZ);
+    const u = Math.min(1,Math.max(0,(Math.abs(x)-gate)/ramp));
+    return [a.x+(b[0]-a.x)*t, .003+.197*u*u*(3-2*u)+dy, a.z+(b[1]-a.z)*t];
+  };
+  function tile(color,x0,x1,t0,t1,dy=0) {
+    if (!parts.has(color)) parts.set(color,[]);
+    const p=parts.get(color);
+    const a=point(x0,t0,dy), b=point(x0,t1,dy), c=point(x1,t1,dy), d=point(x1,t0,dy);
+    p.push(...a,...b,...c,...a,...c,...d);
+    if (t0===0 || t1===1) {
+      const [v,w]=t0===0?[d,a]:[b,c];
+      const foot=q=>[q[0],0,q[2]];
+      p.push(...v,...w,...foot(w),...v,...foot(w),...foot(v));
     }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
-  return g;
-}
-// 斜坡頂端跟人行道地磚交接的施工縫（2026-12-09 使用者）：寬 7 cm 的深色條，貼在 20 cm 高的交界上（高 4 mm；2 → 4 → 7 cm，使用者要粗一點），從馬路邊到停車場。
-// 頂點用 rampP（跟斜坡同一個面）；以前馬路邊也用 DEPOT.w，跟斜坡差 4 cm，看起來歪一點（使用者）
-function depotRampSeams() {
-  const { z0, walkZ, gateHalf: gx, ramp } = DEPOT, y = 0.204, a = 0.035, za = z0, zb = walkZ;
-  const P = (x, z) => rampP(x, y, z), pos = [];
-  for (const x of [-gx - ramp, gx + ramp]) { const p = P(x - a, za), q = P(x - a, zb), r = P(x + a, zb), t = P(x + a, za); pos.push(...p, ...q, ...r, ...p, ...r, ...t); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
-  return g;
+  for (const side of [-1,1]) {
+    for (let i=0;i<12;i++) {
+      const x=side*(gate+i*ramp/12), y=x+side*ramp/12;
+      const a=Math.min(x,y), b=Math.max(x,y);
+      tile(0x918f86,a,b,0,.105);
+      tile(0xd4cebf,a,b,.105,1);
+      if (i%3===0) tile(0x938c80,a,a+.013,.105,1,.003);
+    }
+    // 坡頂止滑警示磚，兩列錯開車道。
+    const start=side*(gate+ramp-.33);
+    for(let j=0;j<4;j++){
+      const t=.13+j*.212;
+      tile(0xd7a342,start-.151,start+.151,t,t+.204,.004);
+      for(let k=-2;k<=2;k++)for(let n=0;n<5;n++){
+        const x=start+.057*k, z=t+.02+n*.04;
+        tile(0xfcd46b,x-.014,x+.014,z,z+.018,.008);
+      }
+    }
+  }
+  for(let i=-4;i<4;i++){
+    const x=gate*i/4;
+    tile(i%2?0xc3c0b7:0xc8c5bc,x,x+gate/4,0,.88);
+    tile(0x827e74,x,x+.014,0,.88,.003);
+    tile(0x555959,x,x+gate/4,.88,1);
+    for(let j=0;j<18;j++) {
+      const a=x+(j+.25)*gate/72;
+      tile(0x282d2d,a,a+.036,.898,.982,.003);
+    }
+  }
+  return Array.from(parts,([color,vertices])=>{
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+    g.computeVertexNormals();
+    return [g,new THREE.Color(color)];
+  });
 }
 // 兩個有朝向的長方形（中心 cx, cz、長軸方向 ux, uz、半長 hl、半寬 hw）有沒有重疊（分離軸），margin 是至少要留的間隔
 function rectsOverlap(a, b, margin) {
@@ -932,7 +935,7 @@ const groundSurfaces = [];
   // 2026-12-07 使用者：整條鋪草皮像草地；改成一整條平頂綠色方塊的樹籬也不像，要真實一點
   // 2026-12-07 使用者：草叢太多，部分地方要換成照片那種窄分隔島（高雄，寬約 0.8 公尺、沒有草叢）；選中山路、建國路改窄（TYPES.N），
   // 北環大道、南興大道、斜向大道維持寬島種植栽；每個鼻端都漆黃底黑斜紋、立黃黑桿加菱形反光牌
-  const medianParts = [[depotRampStrips(), new THREE.Color(0x918d80)], [depotRampSeams(), new THREE.Color(0x5f5e59)]]   /* 斜坡是現場澆的水泥，比人行道地磚（a3a39c）淺（2026-12-09 使用者選） */, BUSH_GREENS = [0x3c6630, 0x467536, 0x335a29, 0x55803d, 0x3f6e3a].map((c) => new THREE.Color(c));
+  const medianParts = [], BUSH_GREENS = [0x3c6630, 0x467536, 0x335a29, 0x55803d, 0x3f6e3a].map((c) => new THREE.Color(c));
   const NOSE_PAINT = 8;
   for (const isl of ISLANDS) {
     medianParts.push([slab(new THREE.Shape(warpPoly(isl.poly))), MEDIAN_CONCRETE]);
@@ -1019,8 +1022,7 @@ const groundSurfaces = [];
     scene.add(freezeStatic(m));
     groundSurfaces.push(m);
   };
-  // 出入口採用細粒水泥面，保留原來的坡度、溝槽與伸縮縫。
-  ground([[depotDriveway(), new THREE.Color(0xd6d1c3)]], asphalt, 3);
+  ground(depotDriveway(), asphalt, 3);
   ground(bgParts, asphalt, 8);
   const stone = new THREE.Color(0xbebbb1);
   ground(paved.map(g => [g, stone]), sidewalk, 4);
@@ -1103,7 +1105,7 @@ const groundSurfaces = [];
       dseg(left + k + a, z + s * a, left + k + b, z + s * b, 0.1, 0.001);
     }
 
-    // 面向道路的直式調度站牌、警告牌及速限牌。
+    // 面向道路的直式站牌及速限牌。
     const board = (offset,width,height,draw) => {
       const map = canvasTex(160,Math.round(160*height/width),draw,2);
       const m = new THREE.Mesh(new THREE.PlaneGeometry(width,height), basic(0xffffff,{map}));
@@ -1117,10 +1119,9 @@ const groundSurfaces = [];
       g.strokeStyle=ink; g.lineWidth=4; g.strokeRect(7,7,146,586);
       g.textAlign='center'; g.textBaseline='middle'; g.fillStyle=ink;
       g.font='bold 112px "Noto Sans TC",sans-serif';
-      [...name].forEach((ch,i)=>g.fillText(ch,80,77+111*i));
+      [...name].forEach((ch,i)=>g.fillText(ch,80,300+128*(i-(name.length-1)/2)));
     });
-    sign(-6.62,'青禾調度站','#17352e','#fffbea');
-    sign(6.62,'車輛進出中','#fffbea','#b6281e');
+    sign(-6.62,DEPOT.name,'#17352e','#fffbea');
     board(-7.45,.76,.76,g=>{
       g.fillStyle='#faf9ed'; g.fillRect(0,0,160,160);
       g.strokeStyle='#be2919'; g.lineWidth=14; g.beginPath(); g.arc(80,80,70,0,Math.PI*2); g.stroke();

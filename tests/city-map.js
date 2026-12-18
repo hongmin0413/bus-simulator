@@ -48,9 +48,9 @@ function panel(g, map) {
   shape(OUTLINE.pts, '#b9b8b9');
   for (const b of BLOCKS) shape(b.pts ?? b, inPoly(285, 570, b.pts ?? b) ? '#c8d6bd' : '#dad9d5');
   g.fillStyle = '#c8d6bd'; g.beginPath(); g.arc(...at(RB), RB.island * SCALE, 0, 7); g.fill();
-  const corners = [[-DEPOT.hw, 0], [DEPOT.hw, 0], [DEPOT.hw, DEPOT.D], [-DEPOT.hw, DEPOT.D]];
+  const corners = DEPOT.outline;
   g.fillStyle = '#b9b8b9'; g.beginPath();
-  for (const [dx, dz] of corners) { const [x, z] = DEPOT.w(DEPOT.xc + dx, DEPOT.z0 + dz); g.lineTo((x + 16) * SCALE, (z + 12) * SCALE); }
+  for (const [cx, cz] of corners) { const [x, z] = DEPOT.w(cx, cz); g.lineTo((x + 16) * SCALE, (z + 12) * SCALE); }
   g.fill();
 
   if (map.id === 'city') {   // #12 山坡路預留的出城位置
@@ -85,6 +85,8 @@ function panel(g, map) {
     g.fillStyle = '#fff'; g.beginPath(); g.arc(...s, 8, 0, 7); g.fill(); g.stroke();
     g.fillStyle = '#222'; g.fillText(k + 1, s[0], s[1] + 1);
   });
+  g.font = 'bold 10px '+FONT;
+  g.fillStyle = '#134d43'; g.fillText(DEPOT.name,start[0],start[1]+11);
   g.restore();
   // 站名
   g.textAlign = 'left'; g.textBaseline = 'middle';
@@ -99,6 +101,10 @@ export async function draw() {
   const image = new Image(); image.src = '/images/city.png?' + Date.now(); await image.decode();
   const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
   const g = canvas.getContext('2d'); g.drawImage(image, 0, 0);
+  // 左圖原有的站名底框，右緣避開中山路。
+  g.fillStyle = '#fff'; g.fillRect(119,257,66,31);
+  g.fillStyle = '#144d45'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold 15px '+FONT; g.fillText(DEPOT.name,152,273);
   for (const map of MAPS) panel(g, map);
   return canvas.toDataURL('image/png');
 }

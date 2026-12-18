@@ -8,10 +8,40 @@ import { polesNear } from '../js/traffic.js';
 import { refreshGrid } from '../js/state.js';
 import { updateHud } from '../js/hud.js';
 import { LAYOUT, ISSUES, schoolBlocked, OX, OZ } from '../js/school.js';
+import { rigs } from '../js/bus.js';
+import { cabin, floorAt, slopeEnd, firstStep, secondStep } from '../js/city-interior.js';
 import { canopy } from '../js/scenery.js';
 
 function check(ok, msg) {
   if (!ok) throw Error(msg);
+}
+
+function checkInterior() {
+  const { seats, standing } = rigs.city.capacity;
+  const near = (a,b) => Math.abs(a-b)<.001;
+  check(seats.length===25 && standing.length===32, '市區車容量改變');
+  const {base,start,arch} = cabin;
+  for (const [s,h] of [[0,0],[.75,.075],[1.5,.15],[2.69,.15],[2.71,.32],[2.99,.32],[3.01,.49],[3.5,.49]])
+    check(near(floorAt(0,start-s),base+h), '中央走道高度錯誤 '+s);
+  check(near(start-slopeEnd,1.5) && near(firstStep-secondStep,.3), '斜坡或踏面長度錯誤');
+  const counts=[0,0,0,0,0];
+  for(const [x,z,origin,face] of seats){
+    const level=face?0:1+cabin.rows.findIndex(r=>r.z===z);
+    counts[level]++;
+    const platform=base+[0,.20,.35,.49,.49][level];
+    check(near(floorAt(x,z),platform) && near(origin+.075,platform+.44),'坐墊或平台高度錯誤 '+z);
+    for(const dz of [.3435,.5705]){
+      const footZ=face?z:z+dz, footX=x+face*dz;
+      check(near(floorAt(footX,footZ),origin-.365),'鞋底懸空 '+z);
+      check(Math.abs(footX)<arch.inner || footZ>arch.front || footZ<arch.rear,'鞋底穿過輪拱');
+    }
+  }
+  check(counts.join() === '8,4,4,4,5', '各排座位數不符');
+  for(const [x,z,y] of standing)if(z<0){
+    for(const dz of [-.171,.171])check(near(floorAt(x,z+dz),y),'後排站客踩到階緣');
+  }
+  check(arch.top>.5+.56 && arch.top<base+.20+.44-.08,'輪拱與坐墊淨空不足');
+  check(secondStep-cabin.rows.at(-1).z-.245>.30,'末排前方踏面太短');
 }
 
 export async function run() {
@@ -39,6 +69,7 @@ export async function run() {
     check(prev === .2, '未登上人行道');
   }
   await sim.startLevel(1);
+  checkInterior();
   sim.loadLevel(1, true);
   const timer = () => { updateHud(); return document.getElementById('stopTimer').textContent; };
   check(timer() === '用時 0:00', '計時未重置');
