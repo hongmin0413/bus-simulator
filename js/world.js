@@ -1233,12 +1233,46 @@ const walkPoses = [
   [[25,9], [33,34],[39,45],[43,56],[22,42],[24,52],[20,36],[42,35]],
   [[24,10],[34,35],[42,45],[48,56],[23,44],[19,54],[15,34],[46,34]]
 ];
+// 臺北行人紅燈：9 欄、17 排，頸部兩顆燈在欄間，鞋底各四顆、兩排。
+const stopRows = [
+  '...###...',
+  '...###...',
+  '...###...',
+  '...##....', // 本排向右半格
+  '..#####..',
+  '.#######.',
+  '#########',
+  '#########',
+  '##.###.##',
+  '##.###.##',
+  '##.###.##',
+  '#.##.##.#',
+  '..##.##..',
+  '..##.##..',
+  '..##.##..',
+  '####.####',
+  '####.####'
+];
 function drawManAt(g, ox, oy, color, pose) {
   g.save();
   g.translate(ox,oy);
   g.fillStyle = '#04080a';
   g.fillRect(0,0,64,64);
   g.strokeStyle = g.fillStyle = color;
+  if (!pose) {
+    for (const [row, dots] of stopRows.entries()) {
+      for (let col=0; col<dots.length; col++) {
+        if (dots[col] !== '#') continue;
+        const x = 32 + (col - 4 + (row === 3 ? .5 : 0)) * 3.5;
+        const y = 32 + (row - 8) * 3.15;
+        g.beginPath();
+        g.arc(x,y,1.26,0,2*Math.PI);
+        g.fill();
+      }
+    }
+    g.restore();
+    return;
+  }
   g.lineCap = g.lineJoin = 'round';
   const stroke = (width,...points) => {
     g.lineWidth = width;
@@ -1247,25 +1281,16 @@ function drawManAt(g, ox, oy, color, pose) {
     g.stroke();
   };
   g.beginPath();
-  const [hx,hy] = pose ? pose[0] : [32,13];
+  const [hx,hy] = pose[0];
   g.arc(hx,hy,6.1,0,2*Math.PI);
   g.fill();
-  if (!pose) {
-    // 紅燈站姿比行走姿勢略矮，肩寬、手臂向外微張，雙腳靠攏。
-    stroke(13,[32,25],[32,35]);
-    for (const s of [-1,1]) {
-      stroke(5,[32,21],[32+10*s,24],[32+12.5*s,36]);
-      stroke(5.6,[32+3.6*s,36],[32+3.6*s,54],[32+8*s,54]);
-    }
-  } else {
-    const [,hip,knee,ankle,freeKnee,freeAnkle,front,back] = pose;
-    const shoulder = [hx+4,hy+11];
-    stroke(9,shoulder,hip);
-    stroke(4.5,shoulder,[front[0]+7,front[1]-7],front);
-    stroke(4.5,shoulder,[back[0]-6,back[1]-9],back);
-    stroke(5,hip,knee,ankle,[ankle[0]-6,57]);
-    stroke(5,hip,freeKnee,freeAnkle,[freeAnkle[0]-6,freeAnkle[1]+(freeAnkle[0]>35?3:0)]);
-  }
+  const [,hip,knee,ankle,freeKnee,freeAnkle,front,back] = pose;
+  const shoulder = [hx+4,hy+11];
+  stroke(9,shoulder,hip);
+  stroke(4.5,shoulder,[front[0]+7,front[1]-7],front);
+  stroke(4.5,shoulder,[back[0]-6,back[1]-9],back);
+  stroke(5,hip,knee,ankle,[ankle[0]-6,57]);
+  stroke(5,hip,freeKnee,freeAnkle,[freeAnkle[0]-6,freeAnkle[1]+(freeAnkle[0]>35?3:0)]);
   g.restore();
 }
 function cellUv(cols, rows, cellIdx, texW, texH) {
@@ -1297,11 +1322,17 @@ function makeSignalAtlasMesh(items, tex, transparent, uUv, uTint) {
   const mat = basic(0xffffff, { map: tex, transparent });
   mat.customProgramCacheKey = () => 'sigAtlas_' + N + '_' + (transparent ? 1 : 0);
   mat.onBeforeCompile = (shader) => {
+    // 紅燈圖格已逐點繪製，跳過一般燈面網點，避免兩層點陣重疊。
+    if (!transparent) {
+      shader.uniforms.uRedUv = { value: manRedUv };
+      shader.vertexShader = 'uniform vec4 uRedUv;\n' + shader.vertexShader;
+    }
     shader.uniforms.uUv = { value: uUv };
     shader.uniforms.uTint = { value: uTint };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nattribute float aSlot;\nuniform vec4 uUv[${N}];\nuniform vec3 uTint[${N}];\nvarying vec3 vSlotTint;\n`)
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nint _sIdx = int(aSlot + 0.5);\nvMapUv = uv * uUv[_sIdx].zw + uUv[_sIdx].xy;\nvSlotTint = uTint[_sIdx];\n');
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nint _sIdx = int(aSlot + 0.5);\nvMapUv = uv * uUv[_sIdx].zw + uUv[_sIdx].xy;\nvSlotTint = uTint[_sIdx];\n' +
+        (transparent ? '' : 'if (all(equal(uUv[_sIdx], uRedUv))) ledUV = vec2(0.5);\n'));
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSlotTint;\n')
       .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= vSlotTint;\n');
