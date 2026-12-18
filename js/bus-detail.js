@@ -99,7 +99,7 @@ function disk(p,x,y,z,r,d,c){
 }
 function hoop(p,x,y,z,r,t,c){return add(p,t<=.009?new T.RingGeometry(r-t,r+t,r>.17?44:24):new T.TorusGeometry(r,t,6,r>.2?40:22),c,x,y,z)}
 // 共用圖集：非自發光貼圖與銘文共批、自發光儀表與刷卡機螢幕共批。留邊避免 mipmap 串色。
-const atlasCache=new Map();
+const atlasCache=new Map(),atlasGeoCache=new Map();
 let lambertSheet=null,litSheet=null;
 function allocSheet(lit,width,height){
  const size=lit?1024:2048,pad=12;
@@ -108,7 +108,7 @@ function allocSheet(lit,width,height){
  if(!s||s.y+height+pad>size){
   const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
   const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
-  const material=new (lit?T.MeshBasicMaterial:T.MeshLambertMaterial)({map,transparent:true,depthWrite:false});
+  const material=new (lit?T.MeshBasicMaterial:T.MeshLambertMaterial)({map,transparent:true,depthWrite:false,vertexColors:!lit});
   s={ctx:canvas.getContext('2d'),material,size,x:pad,y:pad,row:0};
   if(lit)litSheet=s;else lambertSheet=s;
  }
@@ -116,9 +116,9 @@ function allocSheet(lit,width,height){
  s.x+=width+2*pad;s.row=Math.max(s.row,height);
  return rect;
 }
-function atlasQuad(p,x,y,z,w,h,key,lit,width,height,drawFn){
- const cacheKey=(lit?'1|':'0|')+key;
- if(!atlasCache.has(cacheKey)){
+function atlasQuad(p,x,y,z,w,h,key,lit,width,height,drawFn,tint=null){
+ const slotKey=(lit?'1|':'0|')+key;
+ if(!atlasCache.has(slotKey)){
   const {s,left,top}=allocSheet(lit,width,height);
   const {ctx,material,size}=s;
   ctx.save();
@@ -127,13 +127,22 @@ function atlasQuad(p,x,y,z,w,h,key,lit,width,height,drawFn){
   drawFn(ctx,width,height);
   ctx.restore();
   material.map.needsUpdate=true;
-  const geo=new T.PlaneGeometry(w,h),uv=geo.attributes.uv;
-  for(let i=0;i<uv.count;i++)uv.setXY(i,(left+uv.getX(i)*width)/size,1-(top+(1-uv.getY(i))*height)/size);
-  sharedGeos.add(geo);
-  atlasCache.set(cacheKey,{geo,material});
+  atlasCache.set(slotKey,{material,left,top,width,height,size});
  }
- const {geo,material}=atlasCache.get(cacheKey);
- const m=add(p,geo,material,x,y,z);m.renderOrder=5;return m;
+ const slot=atlasCache.get(slotKey);
+ const geoKey=slotKey+'|'+(tint||'');
+ if(!atlasGeoCache.has(geoKey)){
+  const geo=new T.PlaneGeometry(w,h),uv=geo.attributes.uv;
+  for(let i=0;i<uv.count;i++)uv.setXY(i,(slot.left+uv.getX(i)*slot.width)/slot.size,1-(slot.top+(1-uv.getY(i))*slot.height)/slot.size);
+  if(!lit){
+   const col=new T.Color(tint||0xffffff),arr=new Float32Array(uv.count*3);
+   for(let i=0;i<uv.count;i++)col.toArray(arr,i*3);
+   geo.setAttribute('color',new T.BufferAttribute(arr,3));
+  }
+  sharedGeos.add(geo);
+  atlasGeoCache.set(geoKey,geo);
+ }
+ const m=add(p,atlasGeoCache.get(geoKey),slot.material,x,y,z);m.renderOrder=5;return m;
 }
 function paint(p,x,y,z,w,h,key,draw,lit=false,minWidth=256){
  const size=lit?1024:2048,pad=12;
@@ -154,16 +163,16 @@ function label(p,x,y,z,w,h,t,ink,font){
  const size=2048,pad=12;
  const width=Math.min(size-pad*2,Math.max(192,Math.round(w*530)));
  const height=Math.max(80,Math.round(width*h/w));
- return atlasQuad(p,x,y,z,w,h,'l|'+[w,h,t,ink,font].join('|'),false,width,height,(c,cw,ch)=>{
-  text(c,t,cw/2,ch/2,cw*.94,ch*.77,ink,font);
- });
+ return atlasQuad(p,x,y,z,w,h,'l|'+[w,h,t,font].join('|'),false,width,height,(c,cw,ch)=>{
+  text(c,t,cw/2,ch/2,cw*.94,ch*.77,'#ffffff',font);
+ },ink);
 }
 function numberLabel(p,x,y,z,w,h,n,ink,font){
  if(Array.isArray(n))n.push({p,x,y,z,w,h,ink,font});else label(p,x,y,z,w,h,n,ink,font);
 }
 // 多台共用一台模型時的車牌與車身車號：所有位置併成一份網格，每台一列圖格，各台用實例屬性選自己那列，一次畫完。
 function fleetNumbers(spots,texts){
- const styles=[],W=512,H=128,pos=[],uv=[],nor=[],flat=[],idx=[],v=new T.Vector3();
+ const styles=[],W=256,H=64,pos=[],uv=[],nor=[],flat=[],idx=[],v=new T.Vector3();
  for(const o of spots){
   const key=[o.plate,o.w,o.h,o.ink,o.font].join('|');
   let k=styles.findIndex(s=>s.key===key);
@@ -1145,10 +1154,10 @@ function buildMirrors(rig,s){
   if(coach){
    const z=front-(left?.245:.106);
    box(root,a*1.248,2.527,z,.08,.171,.112,steel);
-   for(const y of [2.464,2.586])brace(root,[a*1.273,y,z],[a*1.301,y,z],.014,metal);
+   for(const y of [2.464,2.586])brace(root,[a*1.278,y,z],[a*1.304,y,z],.02,metal);
    const joint=[a*1.405,2.636,left?z-.018:front+.257];
-   bend([[a*1.263,2.523,z],joint,[top[0],2.627,top[2]],top],.017,steel);
-   brace(root,[a*1.267,2.46,z],joint,.012,steel);
+   bend([[a*1.295,2.586,z],joint,[top[0],2.627,top[2]],top],.017,steel);
+   brace(root,[a*1.295,2.464,z],joint,.012,steel);
    brace(root,top,at(0,left?-.123:-.175,.085),.013,steel);
    for(const y of [-.123,.126])brace(root,at(0,y,.055),at(0,y,.106),.024,black);
   }else{

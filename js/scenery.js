@@ -138,15 +138,16 @@ export function roadMaterial(material) {
           float lat = abs(vBeam.x);
           float low = (1.0 - smoothstep(0.95 + ahead*0.12, 1.85 + ahead*0.35, lat))
                     * smoothstep(0.2, 3.0, ahead) * (1.0 - smoothstep(7.0, 22.0, ahead));
-          outgoingLight += vec3(0.14,0.12,0.078) * low;
+          outgoingLight += vec3(0.032,0.028,0.018) * low;
           if (beamMode > 1.5) {
             float high = (1.0 - smoothstep(0.85 + ahead*0.09, 1.85 + ahead*0.24, lat))
                        * smoothstep(3.0, 11.0, ahead) * (1.0 - smoothstep(18.0, 50.0, ahead));
-            outgoingLight += vec3(0.15,0.165,0.185) * high;
+            outgoingLight += vec3(0.038,0.042,0.048) * high;
           }
         }
         #include <opaque_fragment>`);
   };
+  material.customProgramCacheKey = () => 'roadBeams';
   return material;
 }
 export const sidewalk = paving(true);

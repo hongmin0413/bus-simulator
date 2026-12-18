@@ -448,7 +448,8 @@ export function buildBus(spec, opts = {}) {
       door: grip(doorSw, 0, 0, .06), ign: grip(ignKey, 0, 0, .059),
     };
     // 撥桿的手在撥動方向的反側：往下撥時手在桿子上面，往上撥時在下面，開和關剛好相反
-    const placeFlick = (point, side, push) => { const c = Math.cos(STALK_TILT), s = Math.sin(STALK_TILT); point.position.set(side * (.222 * c + push * .052 * s), .222 * s - push * .052 * c, -.045); };
+    const STALK_COS = Math.cos(STALK_TILT), STALK_SIN = Math.sin(STALK_TILT);
+    const placeFlick = (point, side, push) => { point.position.set(side * (.222 * STALK_COS + push * .052 * STALK_SIN), .222 * STALK_SIN - push * .052 * STALK_COS, -.045); };
     const FLICK = { sig: [stalkSig, 1, 1], wiper: [stalkWip, -1, 1] };
     const rch = { L: 0, R: 0 }, tg = { L: null, R: null }, lastSleeve = new Float64Array(18);
     const handGoals = [['L', hl], ['R', hr]];

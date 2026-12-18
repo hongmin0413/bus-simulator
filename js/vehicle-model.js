@@ -450,7 +450,7 @@ function cabin(m, truck) {
   m.tube([0.431,y+0.33,z+0.426],[0.431,y+0.216,z+0.375],0.021,chrome);
   person(m,false,truck);
   m.seats = [];
-  for (const bit of truck ? [FRONT_RIGHT] : [FRONT_RIGHT, REAR_LEFT, REAR_RIGHT]) {
+  if (m.hi) for (const bit of truck ? [FRONT_RIGHT] : [FRONT_RIGHT, REAR_LEFT, REAR_RIGHT]) {
     const start = m.slots.length;
     person(m,false,truck,bit);
     m.seats.push({ start, end: m.slots.length, bit });

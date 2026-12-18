@@ -345,3 +345,14 @@
 - **司機轉頭看後照鏡**（`js/busmodel.js`）：原本頭跟著方向盤圈數一點一點轉。改成轉過 108 度就直接看同側後照鏡並看住，回正才看回前方。兩種大客車都用實際鏡子位置算角度，量測與特寫截圖確認過。
 - **轉向靈敏度三種操作都套用**（`js/bus.js`、`js/input.js`）：原本只影響手機傾斜。鍵盤低、中、高為 0.55、0.7、0.85，拖曳 150、110、77 px 打到底，「中」都維持原手感。操作說明與 README 已更新。
 - 司機看後照鏡的上下角度減為三分之一，市區公車左鏡抬頭約 7 度（原 22 度），左右角度不變。
+
+## 2026-12-18
+- **效能優化五項**（依 `.agents/perf-optimization-plan.md`，未自動 commit）：
+  - `js/bus-detail.js`：`lambertSheet` 啟用 `vertexColors: true`，`label()` 一律畫白字 `#ffffff` 並移除圖集快取鍵中的 `ink`，改由 `atlasQuad` 的頂點色套用 `ink`（不增材質與 Draw Calls，三台教練車共用同一份文字圖集槽，L1 貼圖數 19 → 18、省一張 2048² 圖集）；`fleetNumbers()` 單格畫布由 `512×128` 降至 `256×64`（省 75% 貼圖記憶體）。
+  - `js/collide.js`：保留新版 `SHAPES.scooter`；`sedan()` 車身 `rect` 由 7 個精簡為 4 個（含後照鏡共 6 個，計程車含車頂燈共 7 個）；`SHAPES.truck` 車身 `rect` 由 7 個精簡為 5 個（含後照鏡共 7 個）。
+  - `js/vehicle-model.js`：`cabin()` 僅在 `m.hi` 時建立車內隨機乘客與 `m.seats`，遠景模型保留駕駛員；`carFar` 4658、`taxiFar` 4754、`truckFar` 4626 面。
+  - `js/scenery.js`：`roadMaterial()` 補上 `material.customProgramCacheKey = () => 'roadBeams'`。
+  - `js/busmodel.js`：`placeFlick()` 外的 `STALK_COS`／`STALK_SIN` 預先計算，避免 `animDriver` 每格重算。
+- 驗證（無頭 Chrome CDP）：`modelBudget`、`trafficModels`（80 checks）、`rendering.run`（`glError: 0`）、`traffic.all`、駕訓班 FSD 1×／4×（皆 100 分、0 扣分）、0 console 錯誤；截圖確認黃白藍三台教練車字色、市區／駕訓班路面大燈光束、總站停放公車車牌清晰。`perf-diagnostics.cjs bench`（L1/L4 360 格）：L1 `textures` 19→18、`geometries` 77→75、`draws` 80.4→78.8、`gpuTotal` 2.44/2.56→2.02 ms；L4 `tris` 599,291→596,526。`phone-emulation.cjs frames`（360 格）：桌面 1× `mainTriangles` 359,552→358,000、`cpu` 中位數 7.1→6.9 ms、`gpu` 7.13→3.84 ms；手機模擬 2×／4× 因筆電背景核心排程雜訊（2× `benchMs` 382→734）需實機覆核，4× `cpu` P99 254.5→226.6 ms。待驗：Android 實機 `?performance` 記憶體／長幀／載入時間、觸控、聲音。
+- **教練車後照鏡支架對齊接點**（`js/bus-detail.js`）：使用者反映支架未接在底座的兩個銀色圓點上。左右兩側上主桿起點由 `y = 2.523` 移至上圓點 `2.586`、下斜撐起點對齊下圓點 `2.464`（`x = ±1.295`），銀色圓座半徑 `0.014 → 0.02` 包覆管根，左右兩側近景截圖確認正常。
+- **白天路面大燈光束壓淡**（`js/scenery.js`）：使用者反映白天大燈光束過亮。近光由 `vec3(0.14, 0.12, 0.078)` 調降至 `vec3(0.032, 0.028, 0.018)`，遠光疊加由 `vec3(0.15, 0.165, 0.185)` 調降至 `vec3(0.038, 0.042, 0.048)`（約原亮度 1/4），保留近／遠光視覺回饋並符合白天光感。
