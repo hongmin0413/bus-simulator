@@ -5,7 +5,7 @@
 - 若首頁尚未可連線且埠未被占用，背景執行 `node server.js`。用已掛載的 Playwright 列出 Chrome 分頁，再開 `http://localhost:8765/`。伺服器啟動後若首次連線失敗，等就緒再重試。測完關掉自己啟動的伺服器和自己開的分頁。統一用 localhost，避免 IPv4 暫用埠耗盡與網站儲存空間分開。
 - Playwright MCP 使用使用者層級設定。Codex 與 Claude Code 的自動命名輸出分別在 `%LOCALAPPDATA%/PlaywrightMCP/codex` 與 `%LOCALAPPDATA%/PlaywrightMCP/claude`。修改 MCP 設定後需重新啟動對應工作階段。
 - 瀏覽器分頁被 45 秒逾時卡住後狀態會怪（結果一直是舊的），開新分頁再測。
-- Playwright 回報「Browser is already in use」（Chrome 被別的工作階段占用）時，可改用 Node 22 內建的 WebSocket 走 CDP：自己以 `--headless=new --remote-debugging-port --user-data-dir=<暫存資料夾>` 開一個 Chrome，`Runtime.evaluate` 執行測試、`Page.captureScreenshot` 截圖。腳本放工作階段暫存區，不提交。
+- Playwright 回報「Browser is already in use」（Chrome 被別的工作階段占用）時，可改用 Node 內建的 WebSocket 走 CDP：自己以 `--headless=new --remote-debugging-port --user-data-dir=<暫存資料夾>` 開一個 Chrome，`Runtime.evaluate` 執行測試、`Page.captureScreenshot` 截圖。腳本放工作階段暫存區，不提交。
 - 改前改後比畫面：城市是 Math.random 隨機產生的，要先用 `Page.addScriptToEvaluateOnNewDocument` 換成固定種子的亂數，兩邊的建築才會一樣（車流仍會不同）。原版用 `git worktree add --detach <暫存路徑> HEAD`，在那裡以 `PORT=8775 HTTPS_PORT=8776 node server.js` 開，測完關掉並 `git worktree remove`。
 - 瀏覽器回歸共用 `tests/helpers.js` 的 `seeded`、`tick`。`startLevel` 不重設 `app.time`，測號誌要指定起始秒數。手工車輛設好半邊、車道、偏移和車長後呼叫 `stopTargets`，讓斜停止線的 `ts`、`ts0` 和目標座標一致。測試支道車硬闖要直接 `enterRoad`，車流已無 `yieldT` 逾時放行。
 - 開發模式：使用者的 8765 通常不是開發模式（沒有 `__DEBUG__`）。不要動它，另外用 `NODE_ENV=development PORT=8785 HTTPS_PORT=8786 node server.js` 開一個，測完關掉。`__DEBUG__.fps` 在自動化分頁永遠約 1（rAF 每秒約 1.5 格），不能當流暢度；位置與物件數可信。
@@ -51,7 +51,9 @@
 
 ## 其他
 - 測結算畫面會寫入 localStorage 的最佳紀錄；駕訓班的 `bus-best2` 不用刪（使用者說的），`bus-best`（舊）的假資料要刪。
-- 要把畫面存成圖檔：較簡單的做法是 Playwright 把視窗設成 1200×630、隱藏 `#hud` 並觸發 resize（後照鏡跟著關）、`world.js` 的 `beam.scale` 設成極小藏光柱、`app.camMode = 1` 調 `app.orbit`，標題用 DOM 疊上後直接 `page.screenshot`（2026-12-04 重拍 og-image 用這個）；2026-12-07 新路網重拍：新手練習第 1 站、orbit { yaw: -2.88, pitch: 0.34, dist: 16 }、左側深藍漸層＋白色大標＋黃色副標（startLevel 後公車在總站，要用 state.js 的 placeBusAt(warp(149, 111.17)，朝 +x) 放到中央車站站位），直接用 browser_take_screenshot 的 filename 存到 images/og-image.png。另一種：把 `app.running` 暫時設成 false 後呼叫 `view.render(0)`，同一段程式裡立刻把 WebGL 畫布畫到另一張 2D 畫布，再用 fetch 把 data URL 送到暫時開的本機 Node 接收程式存檔。
+- 要把畫面存成圖檔：較簡單的做法是 Playwright 把視窗設成 1200×630、隱藏 `#hud` 並觸發 resize（後照鏡跟著關）、`world.js` 的 `beam.scale` 設成極小藏光柱、`app.camMode = 1` 調 `app.orbit`，標題用 DOM 疊上後直接 `page.screenshot`（2026-12-04 重拍 og-image 用這個）；2026-12-07 新路網重拍：新手練習第 1 站、orbit { yaw: -2.88, pitch: 0.34, dist: 16 }、左側深藍漸層＋白色大標＋黃色副標（startLevel 後公車在總站，要用 state.js 的 placeBusAt(warp(149, 111.17)，朝 +x) 放到中央車站站位），直接用 browser_take_screenshot 的 filename 存到 images/og-image.png（2026-12-18 改用無頭 Chrome CDP：`Emulation.setDeviceMetricsOverride` 1200×630，`placeBusAt(149, 111.17, Math.PI / 2)` 不要 warp，其餘同上，`Page.captureScreenshot` png）。另一種：把 `app.running` 暫時設成 false 後呼叫 `view.render(0)`，同一段程式裡立刻把 WebGL 畫布畫到另一張 2D 畫布，再用 fetch 把 data URL 送到暫時開的本機 Node 接收程式存檔。
+
+- 單看某車種外觀（2026-12-18）：在無頭 Chrome 裡 `__sim.app.running = false`，用 `world.js` 的 `THREE` 與 `renderer` 另建場景（半球光加平行光）、加 `traffic.buildMesh(kind)`，`renderer.render(場景, 自己的鏡頭)` 後同一段程式立刻 `drawImage` 到 2D 畫布取 dataURL。把 `buildMesh` 的車加進主場景不會畫出來。
 
 ## 測不到的項目
 - 手指實際的手感、旋轉手機、聲音、手機溫度與流暢度。回報時要明講。
@@ -71,12 +73,12 @@
 - 每次讀取取得當下的快照。`player` 有公車世界座標、車頭角度（弧度）和速度（m/s）。`connection.online` 是瀏覽器的連線提示，`roomPlayers` 在目前的單機遊戲為 `null`。
 - `fps` 約每秒取樣一次，第一筆之前為 `null`。自動化分頁的更新率不代表實機。`objectCount` 統計主 Three.js 場景內未被隱藏的節點，包含群組，不含場景根節點，也不是鏡頭內的物件數。
 - 用 `__sim.step(n)` 推進模擬後重新讀取 `window.__DEBUG__`，可驗證模擬狀態。FPS 仍取自實際渲染。
-- 手機效能實測：網址加 `?fps`（例如 `https://<電腦 IP>:8766/?fps`）會在畫面上方顯示每秒格數與每格 JS 工作時間（含提交繪製指令，不含 GPU 執行）；第二行把工作時間拆成模擬、鏡子、主畫面、其他。FPS 掉到約 30 但工作時間沒變，多半是 GPU 或發熱降頻；工作時間越來越大才是程式累積。
+- 手機效能實測：網址加 `?performance`（例如 `https://<電腦 IP>:8766/?performance`；`?fps` 已於 2026-12-17 #35 移除，舊紀錄裡的 ?fps 數字只供對照）會在畫面上方顯示每秒格數與每格 JS 工作時間（含提交繪製指令，不含 GPU 執行）；第二行把工作時間拆成模擬、鏡子、主畫面、其他。FPS 掉到約 30 但工作時間沒變，多半是 GPU 或發熱降頻；工作時間越來越大才是程式累積。
 - 無頭 Chrome 沒有使用者手勢時 AudioContext 不會啟動，音訊時鐘停在 0；要模擬手機上音訊正常運作，啟動 Chrome 加 `--autoplay-policy=no-user-gesture-required`。
 
 ## 電腦模擬手機效能（只能看相對比例）
-- 正式腳本：`tests/phone-emulation.cjs`（Node 22，遊戲伺服器要先開著；CDP 埠連不上就自己開無頭 Chrome，測完用 `Browser.close` 關掉並刪掉暫存設定檔）。
-  - `node tests/phone-emulation.cjs perf [--rates=1,2,4] [--runs=2]`：每個放慢倍數的每格時間（中位數、P95、P99）、?fps 分段平均、CPU 基準。
+- 正式腳本：`tests/phone-emulation.cjs`（Node，遊戲伺服器要先開著；CDP 埠連不上就自己開無頭 Chrome，測完用 `Browser.close` 關掉並刪掉暫存設定檔）。
+  - `node tests/phone-emulation.cjs perf [--rates=1,2,4] [--runs=2]`：每個放慢倍數的每格時間（中位數、P95、P99）、鏡子與主畫面分段平均、CPU 基準。
   - `node tests/phone-emulation.cjs calibrate <手機基準 ms>`：手機先開 `https://<電腦 IP>:8766/tests/cpu-bench.html` 按「開始」得到基準 ms（`tests/cpu-bench.js`，3 千萬次 `Math.sqrt` 累加、取最快一次）；腳本在電腦跑同一段，二分找出讓電腦基準接近手機（±10%）的放慢倍數，再用該倍數跑一次第 4 關。
   - `node tests/phone-emulation.cjs draws`：主畫面與鏡子每次的繪製次數與來源。`draws`、`perf` 和 `frames` 建立場景時把 Three.js 建物件用的亂數（generateUUID）跟遊戲亂數分開。後兩者在正式計時前切回同一個遊戲亂數產生器，避免取呼叫堆疊干擾計時。
   - `node tests/phone-emulation.cjs frames --frames=1200`：先以 `testFrame(0)` 畫出起點，避免進關到開始計時的差異改變補步格號。每次 rAF 推進固定 16.7 ms，暖機 120 格，每 100 格換位置。加 `--rate=4` 可放慢 CPU 並記錄 `benchMs`。同一支腳本、相同格數先核對 `hash`（建築、車流、行人初態）及 `endHash`（車流、行人、公車位置和得分終態）；若修改了行為，須追查差異首次出現的位置。`interval` 是 rAF 間隔，`cpu` 含提交指令，`gpu` 為 WebGL 2 非同步計時，三者不能相加。檢查 `glError`、`over50`、逐鏡 `mirrorGapFrames`、`gpu.n`；計時擴充不可用或 `disjoint` 時 GPU 資料為空。實際螢幕呈現時間與手機發熱需另外實測。
@@ -89,7 +91,7 @@
 - 不能用「模擬」分段校準：每格的模擬只有 1～2 ms，比暫停的週期短，放慢後幾乎量不出變化。
 - 限制：
   - 繪圖指令在另一個 GPU 程序執行，不受放慢影響，所以「鏡子」「主畫面」分段不會照倍數放大，只能比較改前改後的比例。無頭 Chrome 用的是電腦的實體顯示卡（2026-12-07 用 `WEBGL_debug_renderer_info` 確認，不是軟體繪圖）；換電腦時顯示卡不同，數字不能跨電腦比較。
-  - 手機發熱降頻、手機瀏覽器與顯示卡驅動的差異都模擬不出來；實際 FPS 與分段仍要用手機開 `?fps` 實測。
+  - 手機發熱降頻、手機瀏覽器與顯示卡驅動的差異都模擬不出來；實際 FPS 與分段仍要用手機開 `?performance` 實測。
 - 腳本的固定條件：畫面 844×390、像素比 2（遊戲上限 1.5）、手機模式橫向；載入前把 `Math.random` 換成種子 1614 的 LCG，攔下名為 `frame` 的 requestAnimationFrame 回呼由腳本推進（每格 16.7 ms）；網址加 `?fps`，第 4 關；開局記下前 12 台行駛中車輛，每 150 格把公車放到其中一台後方 20 m、放開手煞車、10 m/s，每格 `__sim.hold(3)`，每個倍數 900 格；第 120 格後每 60 格讀一次 `#fpsBox` 第二行取平均。
 - `perf` 預設每輪重開頁、跑兩輪取平均。美術比較優先使用相同種子、固定公車位置和輸入，確認初態一致；只要比對靜態場景時才隱藏車流與行人。
 - 改前改後比較：同一台電腦、同一次開機狀態，用 `git stash` 切換版本（伺服器回應 no-store，重新開頁就是新版本），測完記得 `git stash pop`。
@@ -97,7 +99,7 @@
   1. 繪製次數：改前改後各跑一次 `node tests/phone-emulation.cjs draws`（用 `git stash push <檔案>` 只切換要比的那個檔，量完 `git stash pop`）。要量某一類物件（例如總站公車）時，包裝 `renderer.renderBufferDirect`，往上找父物件是否屬於該類來計數，主畫面（`scene`＋`camera`）與鏡子分開算，再除以 render 次數。
   2. 畫面比對：用 CDP 開 844×390、像素比 2 的手機模式，種子 1614 並隔離 three.js 亂數（同 draws），攔下 `frame` 由腳本推進；第 4 關把公車放到要看的物件旁（違停車後方 14 m、第 3 台行駛中車輛後方 16 m、總站則用開場位置），隱藏行人 InstancedMesh；拍駕駛座 5 張（每張間隔 300 格，含 HUD 後照鏡）、車外視角（`app.camMode = 1`）、倒車（R 擋）共 7 張。只看違停車時把行駛中車輛的網格從場景拿掉。改前、改後各拍一組，再把改後重拍一組（after2）量雜訊；逐像素取 RGB 最大差，大於 8 才算不同，列出個數、最大差與範圍。改前改後的差異要跟 after2 的雜訊同等級（2026-12-07：雜訊為最下排 4 個像素），或只是邊緣零星像素。
   3. 回歸（都用 CDP 在第一頁執行）：`(await import(./tests/traffic.js)).all()`（含 bodyReach 碰撞粗篩範圍、frozenBlockers 等）；駕訓班 FSD 1／2／4 倍速各跑一次（假的 performance.now 與 setTimeout，三次都要 100 分、done、stalls 0）；第 1、0、3、2 關切換時載入中遮罩有出現、有畫出、之後有藏起來。
-  4. 手機實測：使用者用手機開 `https://<電腦 IP>:8766/?fps`，第 4 關開場與開一段路後看第二行分段（模擬、鏡子、主畫面、其他）的範圍，跟上一版比。FPS 只看感覺會不準，要看分段。
+  4. 手機實測：使用者用手機開 `https://<電腦 IP>:8766/?performance`，第 4 關開場與開一段路後看第二行分段（模擬、鏡子、主畫面、其他）的範圍，跟上一版比。FPS 只看感覺會不準，要看分段。
   - 繪製次數與手機的對應（2026-12-07）：A＋B 少約 50 次時手機主畫面約省 2 ms、鏡子約 3 ms；之後主畫面 142、鏡子 112 次再少 30～45 次，手機分段量不出差異。
 - 2026-12-07 量測用的電腦（換電腦時對照用；換算倍數仍以 calibrate 為準）：
   - Acer Swift SFG14-73 筆電，Intel Core Ultra 5 125H（14 核 18 執行緒，效能核加節能核混合，執行緒被排到哪一種核會讓基準忽快忽慢），記憶體 16 GB，內顯 Intel Arc Graphics（驅動 31.0.101.5328），Windows 11，Chrome 159，Node 22.18，插電、Acer 預設電源配置。
@@ -112,3 +114,4 @@
 - 2026-12-07 手機參考（改號誌燈與公車合併之前，第 4 關）：FPS 20～30、工作 29～40 ms、模擬 1～5、鏡子 13～18（倒車 24）、主畫面 15～20、其他 0.4 ms。手機的 CPU 基準還沒量。
 - 停用主迴圈時只擋名為 frame 的 rAF：`const raf = requestAnimationFrame.bind(window); window.requestAnimationFrame = (f) => f.name === 'frame' ? 0 : raf(f)`。把 rAF 全部擋掉會讓 `startLevel` 永遠等不到而卡住。tests/traffic.js 的 roundabout() 即使停用主迴圈也不是決定性的，比較要多跑幾輪取平均。
 - 車流只更新公車 220 m 內的車（`refreshActive`），範圍外的車停住不動。公車停著不動時，附近的車開出範圍就不回來，約 60 秒後圓環附近幾乎沒車。所以在定點量車流負擔時，暖機不要超過 20～30 秒；`phone-emulation.cjs frames --spot=rb` 用 `--warm=20`。tests/traffic.js 的 roundabout() 每組跑 300 秒，後段車很少，數據主要來自前段。
+- 遠景車模零件能不能拿掉：在瀏覽器 fetch `js/vehicle-model.js` 原始碼，把 three 改成絕對網址、尾端加 `export { Surface }`，用 Blob URL 載入；包住 Surface 的繪製方法，依呼叫行號略過某一件，再用 `coloredBody` 上色、MSAA 渲染目標在 LOD 切換距離（`traffic.js` 的 `LOD_D2`）多角度畫、逐像素比對。2026-12-18 結論：可省的面數不到 5%，不值得改。

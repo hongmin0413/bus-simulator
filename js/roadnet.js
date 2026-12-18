@@ -376,7 +376,7 @@ for (const n of NODES) if (n.signal && !n.rb) {
 // 行人在另一組綠燈時過這條路臂的斑馬線（以前保護左轉路口最後 26 秒全紅給行人，紅燈太久）。2026-12-07 使用者：主要是遊玩不是等紅燈，紅燈縮短、左轉箭頭放在綠燈後
 // 同類型路口共用時相（只分奇偶錯開半個週期），燈號材質才不用每個路口一份
 const CYCLE = 36, GREEN = 15, YELLOW = 3, T_GREEN = 12, T_CYCLE = 45, P_GREEN = 18, P_ARROW = 21, P_ARROW_END = 31;
-const P_THROUGH = P_ARROW + 1, P_LEFT = P_ARROW_END + 1;
+const P_THROUGH = P_ARROW + 1, P_LEFT = P_ARROW_END + YELLOW;   // 左轉箭頭熄滅後先亮黃燈 3 秒清尾，再轉紅換另一組（#35）
 const PROTECTED_PHASES = { p: [P_LEFT, P_LEFT], p0: [P_LEFT, P_THROUGH], p1: [P_THROUGH, P_LEFT] };
 for (const n of NODES) {
   if (!n.signal) continue;
@@ -405,7 +405,7 @@ const tOf = (cls, g, time) => {
 // 某類路口第 g 組的燈：'g'／'y'／'r'；left = 保護左轉時段的左轉箭頭
 export function phaseState(cls, g, time, left = false) {
   const t = tOf(cls, g, time);
-  if (PROTECTED_PHASES[cls]) return left ? (arrowOn(cls, g, time) ? 'g' : 'r') : t < P_GREEN ? 'g' : t < P_GREEN + YELLOW ? 'y' : 'r';
+  if (PROTECTED_PHASES[cls]) return left ? (arrowOn(cls, g, time) ? 'g' : arrowYellow(cls, g, time) ? 'y' : 'r') : t < P_GREEN ? 'g' : t < P_GREEN + YELLOW ? 'y' : 'r';
   if (cls === 't') return t < T_GREEN ? 'g' : t < T_GREEN + YELLOW ? 'y' : 'r';
   return t < GREEN ? 'g' : t < GREEN + YELLOW ? 'y' : 'r';
 }
@@ -414,10 +414,16 @@ export function arrowOn(cls, g, time) {
   const t = tOf(cls, g, time);
   return t >= P_ARROW && t < P_ARROW_END;
 }
-// 目前通行時窗到下一個衝突時相的秒數。直行可用黃燈清尾，箭頭可用末段全紅清尾；不變更顯示燈色。
+// 左轉箭頭熄滅後的黃燈。直行這時仍是紅燈，只有燈面上的紅燈暫時不亮
+export function arrowYellow(cls, g, time) {
+  if (PROTECTED_PHASES[cls]?.[g] !== P_LEFT) return false;
+  const t = tOf(cls, g, time);
+  return t >= P_ARROW_END && t < P_LEFT;
+}
+// 目前通行時窗到下一個衝突時相的秒數。直行與箭頭都可用黃燈清尾；不變更顯示燈色。
 export function clearanceWindow(cls, group, time, arrow = false) {
   const t = tOf(cls, group, time), phases = PROTECTED_PHASES[cls];
-  if (arrow) return phases?.[group] === P_LEFT && t >= P_ARROW && t < P_ARROW_END ? P_LEFT - t : 0;
+  if (arrow) return phases?.[group] === P_LEFT && t >= P_ARROW && t < P_LEFT ? P_LEFT - t : 0;
   const end = phases ? (phases[group] === P_LEFT ? P_ARROW : P_THROUGH) : cls === 't' ? T_GREEN + YELLOW : GREEN + YELLOW;
   return Math.max(0, end - t);
 }
@@ -991,30 +997,42 @@ export function nodeNear(x, z, extra = 0) {
 export const nodeAtXZ = (x, z) => NODES.reduce((b, n) => (hyp(n.x - x, n.z - z) < hyp(b.x - x, b.z - z) ? n : b));
 
 // ───────── 路線 ─────────
+function shortestPath(starts, accept) {
+  // Dijkstra（狀態 = 半邊）
+  const dist = new Map(), back = new Map(), q = [];
+  for (const h of starts) {
+    dist.set(h, h.len); q.push(h);
+  }
+  let goal = null;
+  while (q.length) {
+    q.sort((p, r) => dist.get(p) - dist.get(r));
+    const h = q.shift();
+    if (accept(h)) { goal = h; break; }
+    for (const { half } of h.exits) {
+      const d = dist.get(h) + half.len;
+      if (d < (dist.get(half) ?? Infinity)) { dist.set(half, d); back.set(half, h); q.push(half); }
+    }
+  }
+  if (!goal) return null;
+  const seg = [];
+  for (let h = goal; h; h = back.get(h)) seg.unshift(h);
+  return seg;
+}
+
+// 從合法出口起算，錯過站牌時即使在同一條路也要繞回正確方向。
+export function detour(start, goal) {
+  const path = shortestPath(start.exits.map((x) => x.half), (h) => h === goal);
+  return path && [start, ...path];
+}
+
 // via：依序經過的路口（座標，取最近的路口）。兩個路口之間走最短的合法路徑。回傳依序的半邊
 export function routeHalves(via) {
   const nodes = via.map(([x, z]) => nodeAtXZ(x, z)), out = [];
   for (let k = 0; k + 1 < nodes.length; k++) {
     const from = nodes[k], to = nodes[k + 1], prev = out.at(-1) ?? null;
-    // Dijkstra（狀態 = 半邊）
-    const dist = new Map(), back = new Map(), q = [];
-    for (const a of from.arms) {
-      const h = a.out;
-      if (prev && !prev.exits.some((x) => x.half === h)) continue;
-      dist.set(h, h.len); q.push(h);
-    }
-    let goal = null;
-    while (q.length) {
-      q.sort((p, r) => dist.get(p) - dist.get(r));
-      const h = q.shift();
-      if (h.to === to) { goal = h; break; }
-      for (const { half } of h.exits) {
-        const d = dist.get(h) + half.len;
-        if (d < (dist.get(half) ?? Infinity)) { dist.set(half, d); back.set(half, h); q.push(half); }
-      }
-    }
-    if (!goal) throw Error(`路線找不到路：${from.x},${from.z} → ${to.x},${to.z}`);
-    const seg = []; for (let h = goal; h; h = back.get(h)) seg.unshift(h);
+    const starts = from.arms.map((a) => a.out).filter((h) => !prev || prev.exits.some((x) => x.half === h));
+    const seg = shortestPath(starts, (h) => h.to === to);
+    if (!seg) throw Error(`路線找不到路：${from.x},${from.z} → ${to.x},${to.z}`);
     out.push(...seg);
   }
   return out;
@@ -1026,7 +1044,7 @@ export function rbExitNo(hin, hout) {
   return 0;
 }
 // 穿過路口的行車軌跡（道路平面座標點列）：從進口車道 offIn 的 sFrom，到出口車道 offOut 的 sTo
-export function junctionPath(hin, offIn, sFrom, hout, offOut, sTo, step = 2.5) {
+export function junctionPath(hin, offIn, sFrom, hout, offOut, sTo, step = 2.5, ringBend = 0.3) {
   let A = hin.P(sFrom, offIn), B = hout.P(sTo, offOut);
   const pts = [], n = hin.to;
   if (n.rb) {
@@ -1039,7 +1057,7 @@ export function junctionPath(hin, offIn, sFrom, hout, offOut, sTo, step = 2.5) {
     const exitNo = rbExitNo(hin, hout), r0 = exitNo <= 1 ? RB.lanes[1] : RB.lanes[0];
     // 先算實際逆時針弧長，再分配進出彎。相鄰出口不足兩個 0.3 rad 時也不會多繞一圈。
     const start = Math.atan2(A.z - n.z, A.x - n.x), end = Math.atan2(B.z - n.z, B.x - n.x);
-    const sweep = (start - end + TAU) % TAU, bend = Math.min(0.3, sweep * 0.45);
+    const sweep = (start - end + TAU) % TAU, bend = Math.min(ringBend, sweep * 0.45);
     const aIn = start - bend, aOut = start - sweep + bend;
     const quad = (P, Q, R) => { for (let t = 0.1; t < 1; t += 0.1) pts.push([(1 - t) ** 2 * P[0] + 2 * (1 - t) * t * Q[0] + t * t * R[0], (1 - t) ** 2 * P[1] + 2 * (1 - t) * t * Q[1] + t * t * R[1]]); };
     const ring = (a, r) => [n.x + Math.cos(a) * r, n.z + Math.sin(a) * r];

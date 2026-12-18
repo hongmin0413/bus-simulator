@@ -51,10 +51,13 @@ export function installUi(p) {
       const recText = r.state === 'recording' ? (r.firstNow === null ? '暖機中' : `記錄 ${mmss(r.measuredMs / 1000)}`) : r.state === 'stopped' ? '已停止' : '';
       if (!L) { box.textContent = '效能診斷：量測中…'; return; }
       const gpuOk = p.gpu.ok, gp = (id) => (gpuOk ? fmt(L.gpuPass[id], 2) : 'N/A');
+      const isFsd = L.key.startsWith('fsd|');
       const lines = [
         `${L.fps} FPS｜影格 P95 ${fmt(L.frameP95)}・P99 ${fmt(L.frameP99)} ms`,
         `CPU 工作 ${fmt(L.work)} ms（最長 ${fmt(L.workMax, 0)}）｜GPU ${gpuOk ? fmt(L.gpu, 2) + ' ms' : 'N/A'}`,
-        `模擬 ${fmt(L.sim)}・鏡子 ${fmt(L.mirrors)}・主畫面 ${fmt(L.main)}・其他 ${fmt(L.other)}`,
+        isFsd
+          ? `FSD ${fmt(L.fsdCpuMsPerFrame)} ms/格（${fmt(L.fsdStepsPerSec, 0)}步/s・${fmt(L.simRate, 2)}×）・鏡 ${fmt(L.mirrors)}・主 ${fmt(L.main)}`
+          : `模擬 ${fmt(L.sim)}・鏡子 ${fmt(L.mirrors)}・主畫面 ${fmt(L.main)}・其他 ${fmt(L.other)}`,
       ];
       if (!small) lines.push(
         `Draws ${L.draws}/格｜三角形 ${big(L.tris)}/格`,
@@ -78,8 +81,8 @@ function detailText(p) {
   out.push('GPU 是遊戲 WebGL 繪製在顯示卡上的經過時間，不是整機 GPU 使用率、瓦數或溫度；CPU 與 GPU 時間不能相加當影格時間');
   if (seg) {
     out.push('');
-    out.push(`影格（${seg.frames} 格）：${seg.fps} FPS・平均 ${fmt(seg.frameMs.mean, 2)}・P50 ${fmt(seg.frameMs.p50, 2)}・P95 ${fmt(seg.frameMs.p95, 2)}・P99 ${fmt(seg.frameMs.p99, 2)}・最大 ${fmt(seg.frameMs.max, 1)} ms・>33.3 ms ${seg.long33}・>50 ms ${seg.long50}（主影格提交間隔，非螢幕實際顯示）`);
-    out.push(`CPU 工作：平均 ${seg.cpuMs.mean}・P95 ${seg.cpuMs.p95}・最大 ${seg.cpuMs.max}｜模擬 ${seg.cpuMs.sim}・鏡子 ${seg.cpuMs.mirrors}・主畫面 ${seg.cpuMs.main}・其他 ${seg.cpuMs.other} ms`);
+    out.push(`影格（${seg.frames} 格）：${seg.fps} FPS・平均 ${fmt(seg.frameMs.mean, 2)}・P50 ${fmt(seg.frameMs.p50, 2)}・P95 ${fmt(seg.frameMs.p95, 2)}・P99 ${fmt(seg.frameMs.p99, 2)}・P99.9 ${fmt(seg.frameMs.p999, 2)}・最大 ${fmt(seg.frameMs.max, 1)} ms・>33/50/100/150/200/250 ms：${seg.frameThresholds.over33}/${seg.frameThresholds.over50}/${seg.frameThresholds.over100}/${seg.frameThresholds.over150}/${seg.frameThresholds.over200}/${seg.frameThresholds.over250}（主影格提交間隔，非螢幕實際顯示）`);
+    out.push(`CPU 工作：平均 ${seg.cpuMs.mean}・P95 ${seg.cpuMs.p95}・P99 ${seg.cpuMs.p99}・P99.9 ${seg.cpuMs.p999}・最大 ${seg.cpuMs.max}｜>50/100/150/200/250 ms：${seg.cpuThresholds.over50}/${seg.cpuThresholds.over100}/${seg.cpuThresholds.over150}/${seg.cpuThresholds.over200}/${seg.cpuThresholds.over250}｜模擬 ${seg.cpuMs.sim}・鏡子 ${seg.cpuMs.mirrors}・主畫面 ${seg.cpuMs.main}・其他 ${seg.cpuMs.other} ms`);
     const gt = seg.gpuTotalMs;
     out.push(`GPU 整格：${typeof gt === 'object' ? `平均 ${gt.mean}・P95 ${gt.p95}・最大 ${gt.max} ms（${gt.n} 筆、不完整 ${gt.incompleteFrames}）` : gt}`);
     out.push(`Draws/格 平均 ${seg.draws.mean}・P95 ${seg.draws.p95}・每秒 ${seg.draws.perSecond}｜三角形/格 平均 ${big(seg.triangles.mean)}・P95 ${big(seg.triangles.p95)}・每秒 ${big(seg.triangles.perSecond)}`);
@@ -93,7 +96,9 @@ function detailText(p) {
     }
     out.push('');
     out.push('鏡面更新：' + ['mirL', 'mirR', 'mirC', 'monitor'].map((id) => { const m = seg.mirrors[id]; return m === 'inactive' ? `${id} inactive` : `${id} ${m.hz} Hz（間隔 平均 ${m.interval.mean}・P95 ${m.interval.p95}・最大 ${m.interval.max} ms）`; }).join('\n          '));
-    out.push(`模擬：${seg.sim.stepsPerSec} 步/秒・模擬秒/牆鐘秒 ${seg.sim.simSecPerWallSec}・丟棄 ${seg.sim.droppedMs} ms・積壓最大 ${seg.sim.backlogMaxMs} ms`);
+    out.push(`模擬：實步 ${seg.sim.actualStepsPerSec} 步/秒（換算 ${seg.sim.stepsPerSec}）・實倍率 ${seg.sim.actualSimRate}×（目標 ${seg.sim.targetSimRate}×）・丟棄 ${seg.sim.droppedMs} ms・積壓最大 ${seg.sim.backlogMaxMs} ms`);
+    if (seg.fsd) out.push(`FSD：實步 ${seg.fsd.steps}（${seg.fsd.stepsPerSec}/s）・單步 ${fmt(seg.fsd.stepCpuMs.mean, 3)}（P95 ${fmt(seg.fsd.stepCpuMs.p95, 3)}・最大 ${fmt(seg.fsd.stepCpuMs.max, 2)}）ms・決策總計 ${seg.fsd.decisionCpuTotalMs} ms・FSD CPU ${seg.fsd.cpuMsPerSecond} ms/s（約 ${seg.fsd.cpuMsPerFrame} ms/格）・已量測 JS ${seg.trackedJsMsPerSecond} ms/s・yield ${seg.fsd.yields}（均批 ${seg.fsd.avgBatchSteps}・rAF ${seg.fsd.wakeRaf}/timer ${seg.fsd.wakeTimer}・reset ${seg.fsd.clockResets}）・等待 ${seg.fsd.waitWallMs} ms・最大落後 ${seg.fsd.backlogMaxWallMs} ms・捨棄模擬 ${seg.fsd.droppedSimMs} ms`);
+    out.push(`rAF：回呼 ${seg.raf.callbacks}・實際渲染 ${seg.raf.rendered}・上限跳過 ${seg.raf.capSkipped}`);
   }
   out.push(`負載：車 ${L.cars ?? 'N/A'}（啟用 ${L.activeCars ?? 'N/A'}）・行人 ${L.peds ?? 'N/A'}（過馬路 ${L.walkingPeds ?? 'N/A'}）・診斷自身約 ${L.selfMs} ms/格`);
   const r = p.res;

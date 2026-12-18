@@ -7,14 +7,19 @@
 - 使用者想要的跟照片不一致時：照片先對，對不到再看 YouTube，還不確定就問；不要連續往上加東西。
 - 使用者不開 IDE，也沒有裝 Android Studio、Unity 等工具；要執行的東西都要能在根目錄點兩下啟動。
 - 回報時要明講哪些沒測到（觸控手感、旋轉手機、聲音只能由使用者在手機實測）。
+- 外觀預覽只給網址，不在對話貼圖（2026-12-14）。比較頁屬本機工具，不提交；用完可刪（2026-12-15 使用者刪除 coach-*、vehicle-study 等頁）。
+- 車流、人物與大客車的外觀：要達到台灣街景的半寫實品質，看車體比例、曲面、燈殼、材質與騎姿；窗框、機車曲面不可有明顯分段接縫（從側上方近看）。外觀經使用者確認後才做功能與效能測試（2026-12-14）。
 
 ## GitHub Issues
 
 - 本專案的工單在 [bus-simulator Issues](https://github.com/hongmin0413/bus-simulator/issues/)。
+- 讀 Issue 直接用公開 API，不必開瀏覽器：`curl -s https://api.github.com/repos/hongmin0413/bus-simulator/issues/<編號>`（留言在 `/comments`）。2026-12-17 使用者指出。
 - 使用者說「處理 #X~#Y」時，從這個專案讀取並處理該範圍內的所有 Issue，含首尾兩張。
 
 ## git 與分支（2026-11-29 使用者交代）
 - **commit 一定要等使用者說「commit」才做**（之前特殊情況下改完直接 commit，之後不要了）。
+- commit 訊息不加 AI 署名（Co-Authored-By 等），2026-12-17 使用者要求。
+- 文件與註解不要寫死 Node.js 主版號（例如「Node.js 22」），只寫需要的功能，之後會更新（2026-12-17 使用者）。量測紀錄裡的當時版本照實保留。
 - **不要 push**，push 要使用者開口（推到 `main` 會更新線上版）。
 - **任何 commit（一般 commit、squash merge 到 main 都一樣）之前，先把工作日誌與需要的記憶（如 project-status.md）改好，寫成已提交、有要 push 就直接寫已 push（squash 另寫合併、刪分支），跟程式一起放進同一個 commit**，不要 commit／push 完才補寫、留下沒 commit 的檔案（2026-12-03 squash 時、2026-12-04 一般 commit 後都被使用者指出）。記憶裡不要寫該 commit 自己的 hash（commit 前還不知道）。
 - **squash merge 到 main 之後、同一批工作的後續小修改（改 commit 訊息、補 README、圖示版本參數等），一律 amend 進那個 squash commit 再 force-with-lease 重推 main，不要另開 commit**（2026-12-05 使用者：全部合在那個 squash commit，不要分開 commit）。

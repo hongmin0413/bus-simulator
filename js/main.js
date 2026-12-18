@@ -2,13 +2,13 @@
 import { $, DEPOT, dims, clamp } from './config.js';
 import * as net from './roadnet.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
-import { renderer, scene, updateLights, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
+import { renderer, scene, camera, updateLights, updateFigs, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
 import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
 import { cars, resetTraffic, updateCars } from './traffic.js';
 import { setNextStop, updateService, toggleDoors } from './service.js';
-import { updateHud, resetHud } from './hud.js';
+import { updateHud, resetHud, stopVoice } from './hud.js';
 import { resetRules } from './rules.js';
 import { layout, render, invalidateMirrors, renderTime } from './view.js';
 import { initAudio, updateAudio, setAudioPaused, setHorn } from './audio.js';
@@ -31,8 +31,8 @@ try {
   localStorage.removeItem('bus-best2');
 } catch { /* 瀏覽器可能禁止存取 */ }
 const recordModes = [['manual', '個人'], ['fsd', 'FSD']];
-const SENS_NAME = ['低', '中', '高'];
 app.sens = [0, 1, 2].includes(store.get('bus-sens', 1)) ? store.get('bus-sens', 1) : 1;
+app.quality = [0, 1, 2].includes(store.get('bus-quality', 2)) ? store.get('bus-quality', 2) : 2;
 // 每秒最多 60 格、解析度上限 1.5 倍：很多手機螢幕是 90／120 Hz，不限制的話顯示晶片會一直全速運轉、發燙
 // 2026-12-04 效能：暫停、選單畫面每秒只畫 10 格（解析度曾試降到 1.25，使用者要求維持 1.5）
 const FPS = 60, IDLE_FPS = 10;
@@ -55,8 +55,8 @@ function loadLevel(n, background = false) {
   setSchoolVisible(app.school);
   buildRoute(L);
   Object.assign(game, { score: 0, serviced: new Set(), served: 0, onboard: [], service: null, timeMul: L.timeMul, lapDone: false, failPop: false, started: false, final: false, finalT: 0, stats: emptyStats(stops.length) });
-  Object.assign(bus, { doors: false, doorT: 0, jolt: 0, drivePitch: 0, roll: 0, brakeP: 0, wiper: false, wiperT: 0, steerFrac: 0, hand: true, signal: null, hazard: false, blink: false });
-  Object.assign(eng, { clutch: 0, rpm: 0, on: false, thr: 0, crank: 0, lug: 0, tq: 0, stalls: 0 });   // 開場引擎是熄火的，要踩離合器按「發動」
+  Object.assign(bus, { doors: false, doorT: 0, jolt: 0, harsh: 0, drivePitch: 0, roll: 0, brakeP: 0, headlights: 0, wiper: false, wiperT: 0, steerFrac: 0, hand: true, signal: null, hazard: false, blink: false });
+  Object.assign(eng, { clutch: 0, rpm: 0, on: false, thr: 0, crank: 0, lug: 0, buck: 0, buckV: 0, buckDv: 0, push: 0, lead: 0, wheelDa: 0, grip: 0, tq: 0, stalls: 0 });   // 開場引擎是熄火的，要踩離合器按「發動」
   resetDrivingInput();
   // 起點：路線第一個路口往東 24 公尺、貼著路緣
   if (app.school) {
@@ -151,6 +151,9 @@ async function startLevel(n) {
     perf?.loadBegin();
     if (LEVELS[n].school) prepareSchoolScene();
     loadLevel(n);
+    // 進關時預編譯場景著色器並觸發 uniform 解析，避免行駛中首次出現車種／行人／動畫件時同步編譯卡頓。
+    renderer.compile(scene, camera);
+    for (const p of renderer.info.programs) p.getUniforms();
     perf?.loadEnd(n);
     cover.hidden = true;
   } catch (error) {
@@ -182,6 +185,7 @@ async function startLevel(n) {
 function openMenu(mode, cont = false) {
   if (!app.running) return;
   app.paused = true;
+  stopVoice();
   setHorn(false);
   setAudioPaused(true);
   resetDrivingInput(app.fsdRunning);
@@ -189,12 +193,9 @@ function openMenu(mode, cont = false) {
   $('menuCard').classList.toggle('result', result && !app.school);
   $('menuTitle').textContent = !result ? '暫停' : !app.school ? `${LEVELS[app.level].name} · 完成一圈！` : school.score >= 70 ? '考驗及格' : '考驗不及格';
   $('mResume').hidden = result && !cont;   // 駕訓班低於 70 分先跳出的結算多一個「繼續」
-  $('mSens').hidden = $('mSound').hidden = result;
   $('mNext').hidden = !result || cont || (app.school && school.score < 70) || app.level >= LEVELS.length - 1;
   $('result').hidden = !result;
-  $('mSens').textContent = '轉向靈敏度：' + SENS_NAME[app.sens];
-  $('mSound').textContent = '聲音：' + (app.muted ? '關' : '開');
-  syncFullscreenLabel();
+  syncFullscreenIcon();
   $('menu').hidden = false;
 }
 function closeMenu() {
@@ -300,32 +301,41 @@ $('levelCancel').addEventListener('click', () => {
   $('menu').hidden = false;
   layout();
 });
-function syncFullscreenLabel() {
-  $('fsMenu').textContent = document.fullscreenElement ? '退出全螢幕' : '全螢幕';
+const settings = {
+  quality: { get: () => app.quality, set(v) { app.quality = v; store.set('bus-quality', v); updateFigs(); layout(); } },
+  sens: { get: () => app.sens, set(v) { app.sens = v; store.set('bus-sens', v); } },
+  sound: { get: () => app.muted ? 0 : 1, set(v) { app.muted = !v; store.set('bus-muted', app.muted); } },
+};
+const settingTabs = (name) => document.querySelectorAll(`[data-set="${name}"] button`);
+function showSetting(name) {
+  const value = settings[name].get();
+  for (const b of settingTabs(name)) b.setAttribute('aria-checked', +b.dataset.v === value);
+}
+for (const name in settings) for (const b of settingTabs(name)) b.addEventListener('click', () => { settings[name].set(+b.dataset.v); showSetting(name); });
+function syncFullscreenIcon() {
+  const on = !!document.fullscreenElement, text = on ? '退出全螢幕' : '進入全螢幕';
+  for (const b of document.querySelectorAll('.fsToggle')) {
+    b.title = text; b.setAttribute('aria-label', text);
+    b.querySelector('use').setAttribute('href', on ? '#icon-exit-fullscreen' : '#icon-fullscreen');
+  }
 }
 function toggleFull() {
   if (document.fullscreenElement) { wantFull = false; document.exitFullscreen().catch(() => {}); }
   else { wantFull = true; goFull(); }
 }
 document.querySelectorAll('.fsToggle').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); toggleFull(); }));
-$('mSound').addEventListener('click', () => {
-  app.muted = !app.muted;
-  store.set('bus-muted', app.muted);
-  $('mSound').textContent = '聲音：' + (app.muted ? '關' : '開');
-});
-$('mSens').addEventListener('click', () => {
-  app.sens = (app.sens + 1) % 3;
-  store.set('bus-sens', app.sens);
-  $('mSens').textContent = '轉向靈敏度：' + SENS_NAME[app.sens];
-});
+document.querySelectorAll('.settingsBtn').forEach((button) => button.addEventListener('click', () => {
+  for (const name in settings) showSetting(name);
+  $('settings').showModal();
+}));
 addEventListener('keydown', (e) => {
-  if (e.code !== 'KeyP' || e.repeat || !app.running || !$('start').classList.contains('hide') || !$('result').hidden) return;
+  if ($('settings').open || e.code !== 'KeyP' || e.repeat || !app.running || !$('start').classList.contains('hide') || !$('result').hidden) return;
   if (app.paused) closeMenu(); else openMenu('pause');
 });
 // 退出全螢幕或切到別的 App 時自動暫停；按「繼續」會再進全螢幕
 document.addEventListener('fullscreenchange', () => {
   const on = !!document.fullscreenElement;
-  syncFullscreenLabel();
+  syncFullscreenIcon();
   layout();
   if (on) wasFull = true;
   else if (wasFull && wantFull && app.running && !app.paused) openMenu('pause');   // 不是自己按鈕退出的（例如按返回鍵）才暫停
@@ -373,6 +383,7 @@ function advanceFrame(elapsed) {
   const steps = Math.floor((simTime + 1e-9) / SIM_STEP);
   const advanced = simulateSteps(steps, true);
   if (perf) {
+    perf.simSteps(advanced);
     perf.sec.steps += advanced;
     if (!app.school) perf.sec.farBatches += Math.ceil(advanced / 3);
   }
@@ -384,11 +395,6 @@ const development = !!document.querySelector('meta[name="bus-simulator-env"][con
 let fps = null;   // 開發模式 __DEBUG__ 用的每秒格數
 let frameCount = 0;
 let sampleStart = null;
-// ?fps 保留手機精簡讀值；?performance 另記錄逐鏡提交與 GPU 時間（js/perf-core.js）。
-const fpsBox = new URLSearchParams(location.search).has('fps') ? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'fpsBox' })) : null;
-const measure = perf || fpsBox;
-let workSum = 0, workMax = 0;
-const part = { sim: 0, mirrors: 0, main: 0 };
 
 if (development) {
   // 每次讀取都回傳當下的純資料，方便主控台與 Playwright 驗證。
@@ -419,10 +425,11 @@ function frame(now) {
   requestAnimationFrame(frame);
   // 限制每秒格數：用「下一格的預定時間」判斷，90 Hz 螢幕也能穩定 60 格（以前算距上一格的間隔，90 Hz 會變成每兩次刷新才畫一格、只剩 45 格）
   const idle = !app.running || app.paused, interval = 1000 / (idle ? IDLE_FPS : FPS);
-  if (now < due - 2) return;
+  if (now < due - 2) { perf?.rafTick(now, true); return; }
+  perf?.rafTick(now, false);
   due = Math.max(due + interval, now);
   perf?.frameBegin(now);
-  const workStart = measure ? performance.now() : 0;
+  const workStart = perf ? performance.now() : 0;
   let simMs = 0;
   const elapsed = Math.max(0, (now - last) / 1000);
   const dt = Math.min(0.05, elapsed);
@@ -432,9 +439,9 @@ function frame(now) {
     if (app.fsdRunning || now - (window.__apOwnT || -Infinity) < 300) {
       simTime = 0;
     } else {
-      const t = measure ? performance.now() : 0;
+      const t = perf ? performance.now() : 0;
       advanceFrame(elapsed);
-      if (measure) simMs = performance.now() - t;
+      if (perf) simMs = performance.now() - t;
     }
     let t = perf?.measuring ? performance.now() : 0;
     updateHud();
@@ -456,24 +463,13 @@ function frame(now) {
     beam.material.opacity = 0.15 + 0.23 * clamp((dist - 10) / 30, 0, 1);
   }
   render(dt);
-  const work = measure ? performance.now() - workStart : 0;
+  const work = perf ? performance.now() - workStart : 0;
   perf?.frameEnd(work, simMs, renderTime.mirrors, renderTime.main);
-  if (fpsBox) {
-    workSum += work; workMax = Math.max(workMax, work);
-    part.sim += simMs; part.mirrors += renderTime.mirrors; part.main += renderTime.main;
-  }
-  if (development || fpsBox) {
+  if (development) {
     sampleStart ??= now;
     const elapsed = now - sampleStart;
     if (elapsed >= 1000) {
       fps = Math.round(frameCount * 1000 / elapsed);
-      if (fpsBox) {
-        const avg = (v) => (v / frameCount).toFixed(1);
-        fpsBox.textContent = `${fps} FPS・工作 ${avg(workSum)} ms（最長 ${workMax.toFixed(0)}）
-模擬 ${avg(part.sim)}・鏡子 ${avg(part.mirrors)}・主畫面 ${avg(part.main)}・其他 ${avg(workSum - part.sim - part.mirrors - part.main)}`;
-        part.sim = part.mirrors = part.main = 0;
-        workSum = workMax = 0;
-      }
       frameCount = 0;
       sampleStart = now;
     }

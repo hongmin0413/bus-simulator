@@ -26,10 +26,10 @@ let departT = null;     // 在站牌乘客上下車完的時間；之後起步�
 // ── 行車平順度：車上有站著的乘客，頓一下就會站不穩 ──
 // 數值是參考一般說法估的：公車平常的加減速約 1～1.5 m/s²，超過 2.5～3 站著的人就抓不住
 let hardT = 0, comfortCool = 0, prevV = 0, prevA = 0;
-// hit：這一格有沒有發生碰撞（碰撞另外扣分，不算在這裡）。判斷用的是 bus.jolt：平滑過（約 0.1 秒）的加減速度
+// hit：這一格有沒有發生碰撞（碰撞另外扣分，不算在這裡）。判斷用的是 bus.harsh：輪子端、平滑過（約 0.1 秒）的加減速度
 export function updateComfort(dt, hit) {
   comfortCool -= dt;
-  const a = bus.jolt, v = bus.v;
+  const a = bus.harsh, v = bus.v;
   let why = '';
   if (hit) hardT = 0;
   else if (Math.abs(prevV) > 0.02 && v === 0 && prevA < -STOP_JOLT) why = '煞停太頓';   // 車停住前的那一刻還踩得很重，乘客會往前撲

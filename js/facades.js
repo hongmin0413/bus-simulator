@@ -14,7 +14,7 @@ const market = /市場|夜市/;
 const terminal = /車站|捷運|轉運/;
 const office = /園區|百貨|大學城/;
 const landmarkColor = name => market.test(name) ? '#ab3529' : terminal.test(name) ? '#14598a'
-  : office.test(name) ? '#205869' : name === '醫院' ? '#137974' : '#555155';
+  : office.test(name) ? '#205869' : /醫院/.test(name) ? '#137974' : '#555155';
 
 // 老公寓、磁磚透天、現代住宅、玻璃辦公樓、石材公共建築、金屬百葉。
 function upperFloors(g, kind, variations) {
@@ -70,7 +70,9 @@ function entrance(g, i, name, color) {
   g.save(); g.translate(FLAG_X + x * 24, y * SHOP_H);
   rect('#ffefc9', 0, 0, 24, 96); rect(color, 1, 2, 22, 92);
   g.font = 'bold 18px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fffdf2';
-  [...name].forEach((ch, j) => g.fillText(ch, 12, 49 + (j - (name.length - 1) / 2) * 21, 19));
+  const pitch = Math.min(21, 86 / name.length);   // 五個字的站名縮小字距，才不會超出招牌
+  if (pitch < 19) g.font = 'bold ' + Math.floor(pitch) + 'px ' + FONT;
+  [...name].forEach((ch, j) => g.fillText(ch, 12, 49 + (j - (name.length - 1) / 2) * pitch, 19));
   g.restore();
   g.save(); g.translate(x * SHOP_W, UPPER + y * SHOP_H);
   rect('#bdbdb7', 0, 0, SHOP_W, SHOP_H);

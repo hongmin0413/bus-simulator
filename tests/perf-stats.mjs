@@ -1,4 +1,4 @@
-// Node 22：node tests/perf-stats.mjs
+// Node：node tests/perf-stats.mjs
 // 效能診斷的單元測試：已知樣本的分位數、分段與切換、晚回傳的 GPU 結果、GPU 計時器（假的 WebGL：不支援、正常、disjoint、逾時、佇列滿、context lost/restored、query 不洩漏）
 globalThis.WebGL2RenderingContext ??= class {};
 const { Hist, Ring, exactQuantile, Recorder } = await import('../js/perf-stats.js');
@@ -80,6 +80,67 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
   const rec3 = new Recorder();
   for (let i = 0; i < 80; i++) rec3.frame({ now: i, key: 'k' + i, meta: {}, cpu: 1, sim: 0, mirrors: 0, main: 0, draws: 0, tris: 0, simDt: 0, droppedMs: 0, backlogMs: 0, passes: [], active: {} });
   check('段落數有上限', rec3.segments.size <= 33 && rec3.skipped.segmentOverflow > 0);
+}
+
+// ── FSD 模擬、決策、排程與 rAF 計數 ──
+{
+  const rec = new Recorder();
+  const meta = { state: 'fsd', level: 1, speed: 4 };
+  let t = 0;
+  for (let i = 0; i < 60; i++) {
+    t += 16;
+    rec.recordRaf(t, 'fsd|L1|4x', meta, false);
+    rec.recordRaf(t + 1, 'fsd|L1|4x', meta, true);
+    for (let s = 0; s < 4; s++) {
+      rec.recordFsdDecision(t, 'fsd|L1|4x', meta, 0.05);
+      rec.recordFsdStep(t, 'fsd|L1|4x', meta, 0.25);
+    }
+    rec.recordFsdYield(t, 'fsd|L1|4x', meta, { batchSteps: 4, waitMs: 12, wake: i % 2 ? 'raf' : 'timer', backlogMs: i === 10 ? 95 : 10, droppedWallMs: i === 10 ? 15 : 0, droppedSimMs: i === 10 ? 60 : 0, clockReset: i === 0 });
+    rec.frame({ now: t, key: 'fsd|L1|4x', meta, cpu: 4, sim: 0, mirrors: 2, main: 1.5, draws: 70, tris: 200000, simDt: 4 / 60, actualSteps: 0, droppedMs: 0, backlogMs: 0, passes: [], active: {} });
+  }
+  const s = rec.summary().segments[0];
+  check('FSD 實步數與換算一致', s.sim.actualSteps === 240 && s.fsd.steps === 240);
+  check('FSD CPU 不覆蓋主回呼 cpuMs', near(s.cpuMs.mean, 4, 0.1) && near(s.fsd.stepCpuTotalMs, 60, 0.01) && near(s.fsd.decisionCpuTotalMs, 12, 0.01));
+  check('trackedJsMsPerSecond 合併主回呼與 FSD 同步 CPU', near(s.trackedJsMsPerSecond, (60 * 4 + 60 + 12) / (59 * 16 / 1000), 0.1), `${s.trackedJsMsPerSecond}`);
+  check('FSD 排程 yield/wake/backlog/dropped 正確', s.fsd.yields === 60 && s.fsd.wakeRaf === 30 && s.fsd.wakeTimer === 30 && s.fsd.clockResets === 1 && s.fsd.backlogMaxWallMs === 95 && s.fsd.droppedWallMs === 15 && s.fsd.droppedSimMs === 60);
+  check('rAF 回呼與 cap 跳過計數正確', s.raf.callbacks === 120 && s.raf.rendered === 60 && s.raf.capSkipped === 60);
+  // 停止後舊 FSD 回呼不得污染
+  rec.stop();
+  rec.recordFsdStep(t + 20, 'fsd|L1|4x', meta, 5);
+  rec.recordFsdDecision(t + 20, 'fsd|L1|4x', meta, 5);
+  rec.recordFsdYield(t + 20, 'fsd|L1|4x', meta, { batchSteps: 1, waitMs: 5, wake: 'raf', backlogMs: 500, droppedWallMs: 100, droppedSimMs: 400, clockReset: true });
+  const sAfter = rec.summary().segments[0];
+  check('停止後 FSD 回呼不污染統計', sAfter.fsd.steps === 240 && sAfter.fsd.yields === 60 && sAfter.fsd.droppedSimMs === 60);
+  // 無渲染步進（同步步進）不產生負值或 NaN
+  const recSync = new Recorder();
+  recSync.recordFsdStep(10, 'fsd|L1|1x', { state: 'fsd', level: 1, speed: 1 }, 0.3);
+  const sSync = recSync.summary().segments[0];
+  check('無渲染 FSD 步進可正確累積', sSync.fsd.steps === 1 && sSync.fsd.cpuMsPerFrame === null && sSync.fsd.stepCpuMs.mean === 0.3);
+}
+
+// ── 長影格事件紀錄與高門檻閾值 ──
+{
+  const rec = new Recorder();
+  let t = 0;
+  for (let i = 0; i < 250; i++) {
+    const dt = i === 10 ? 120 : i === 20 ? 260 : 16;
+    const cpu = i === 10 ? 110 : i === 20 ? 255 : 6;
+    t += dt;
+    rec.frame({ frameId: i + 1, now: t, key: 'drive|L4|1x', meta: { state: 'drive', level: 4, speed: 1 }, cpu, sim: 2, mirrors: 2, main: 1.5, draws: 80, tris: 500000, simDt: 1 / 60, actualSteps: 1, droppedMs: i === 20 ? 160 : 0, backlogMs: 0, passes: [{ id: 'main', cpu: 1.5, draws: 40, tris: 250000, rendered: 1 }], active: {} });
+  }
+  const sum = rec.summary(), seg = sum.segments[0];
+  check('長影格事件僅記 >=50ms 並保留分項', sum.longFrames.length === 2 && sum.longFrames[0].intervalMs === 120 && sum.longFrames[1].workMs === 255 && sum.longFrames[1].droppedMs === 160);
+  check('frameThresholds / cpuThresholds 計數正確', seg.frameThresholds.over100 === 2 && seg.frameThresholds.over250 === 1 && seg.cpuThresholds.over100 === 2 && seg.cpuThresholds.over250 === 1);
+  check('P99.9 與 overBudgetMs 存在且非負', seg.frameMs.p999 >= 200 && seg.overBudgetMs > 300);
+  // 超過 200 筆上限計入 longFramesLost
+  const recCap = new Recorder();
+  let t2 = 0;
+  for (let i = 0; i < 210; i++) {
+    t2 += 60;
+    recCap.frame({ frameId: i + 1, now: t2, key: 'drive|L4|1x', meta: {}, cpu: 55, sim: 10, mirrors: 20, main: 20, draws: 50, tris: 1000, simDt: 1 / 60, actualSteps: 1, droppedMs: 0, backlogMs: 0, passes: [], active: {} });
+  }
+  const sumCap = recCap.summary();
+  check('長影格事件受上限保護並記超量', sumCap.longFrames.length === 200 && sumCap.longFramesLost === 10);
 }
 
 // ── GpuTimer：假的 WebGL2 ──

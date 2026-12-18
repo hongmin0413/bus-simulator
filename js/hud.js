@@ -1,6 +1,6 @@
 // 儀表、提示文字與小地圖
-import { WORLD, LIMIT_KMH, CLUTCH_BITE, SHIFT_UP, SHIFT_DOWN, warp, clamp, $ } from './config.js';
-import { EDGES, RB, locate, turnOf, rbExitNo, junctionPath } from './roadnet.js';
+import { WORLD, LIMIT_KMH, CLUTCH_BITE, warp, clamp, $ } from './config.js';
+import { EDGES, RB, detour, locate, turnOf, rbExitNo, junctionPath } from './roadnet.js';
 import { stops, route as busRoute, roundRect } from './world.js';
 import { bus, bg, eng, game, zone, input, busCenter } from './state.js';
 import { dims, DEPOT, angDiff } from './config.js';
@@ -160,15 +160,23 @@ function drawMap(nav) {
     return;
   }
   // 路線顏色跟站牌一樣：已走過的是灰色、到下一站的是黃色、之後的是亮綠色
-  if (game.final && stops.length) {
-    const lastStop = stopPts[stops.length - 1];
-    g.strokeStyle = '#ffd54a'; g.lineWidth = 3.5; g.lineJoin = 'round'; g.lineCap = 'round';
-    g.beginPath();
-    const endLeg = busRoute.halves.length - 1, endS = busRoute.halves[endLeg].len - DEPOT.xc;
-    g.moveTo(lastStop[0], lastStop[1]);
-    for (let k = lastStopIdx; k < routeGrid.length; k++) { const p = routeGrid[k]; if (p.leg === endLeg && p.s > endS) break; g.lineTo(route[k][0], route[k][1]); }
-    g.lineTo(depotRoadPt[0], depotRoadPt[1]);
-    g.lineTo(depotPt[0], depotPt[1]);
+  if (plan) {
+    g.lineWidth = 3.5; g.lineJoin = 'round'; g.lineCap = 'round';
+    const next = game.final ? lastStopIdx : stopIndex(stops[game.next]);
+    const prev = game.final ? lastStopIdx : game.next ? stopIndex(stops[game.next - 1]) : 0;
+    strokeRouteRange(g, 0, plan.leg < 0 ? prev : Math.max(prev, stopIndex({ leg: plan.leg, s: plan.s })), '#b4bcc8');
+    if (!game.final) strokeRouteRange(g, next, route.length - 1, '#2bff9a');
+    g.strokeStyle = '#ffd54a'; g.beginPath(); g.moveTo(...P(bg.x, bg.z));
+    // 在路口內只畫剩下的弧線，避免把車頭連回圓環入口。
+    let from = 0, nearestD = Infinity;
+    for (let k = 0; k < plan.firstEnd; k++) {
+      const p = plan.points[k];
+      const d = (p.x - bg.x) ** 2 + (p.z - bg.z) ** 2;
+      if (d < nearestD) { nearestD = d; from = k + 1; }
+    }
+    for (let k = from; k < plan.points.length; k++) g.lineTo(...plan.points[k].xy);
+    g.lineTo(...(game.final ? depotRoadPt : stopPts[game.next]));
+    if (game.final) g.lineTo(...depotPt);
     g.stroke();
   } else if (route.length > 1) {
     const here = nearest(bg.x, bg.z, bg.fx, bg.fz), stop = stops[game.next], ns = stop ? stopIndex(stop) : here, last = route.length - 1;
@@ -178,7 +186,7 @@ function drawMap(nav) {
     strokeRouteRange(g, here, to, '#ffd54a');
     strokeRouteRange(g, to, last, '#2bff9a');
   }
-  // 下一個要轉彎的路口：橘色圓圈
+  // 導航提示的路口：橘色圓圈
   if (nav) { warp(nav.node.x, nav.node.z, tmp); g.strokeStyle = '#ff9a2e'; g.lineWidth = 3.5; g.beginPath(); g.arc(PAD + (tmp.x + 20) * K, PAD + (tmp.z + 20) * K, 9 + 2 * Math.sin(app.time * 6), 0, 7); g.stroke(); }
   // 站牌：下一站是黃點加白框（大小都一樣）、還沒到的站是亮綠點、已經過的站是暗灰點
   for (let n = 0; n < stops.length; n++) {
@@ -200,43 +208,80 @@ function drawMap(nav) {
 }
 // 換關卡後呼叫：重畫小地圖的底圖
 let frameNo = 0, cachedNav = null, cachedRing = null;
-export function resetHud() { frameNo = 0; cachedNav = cachedRing = null; drawBase(); }
+let plan = null, spoken = '', voice = null, nearSpoken = false;
+let departed = -1, straightUntil = 0, depotHold = false;   // departed：已經出發離開的站數，-1 是還沒從總站出發
+export function stopVoice() {
+  if (voice) { window.speechSynthesis.cancel(); voice = null; }
+}
+function announce(key, message, near = false) {
+  if (app.muted || app.paused || (spoken === key && (!near || nearSpoken)) || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+  spoken = key; nearSpoken = near;
+  try {
+    stopVoice();
+    const utterance = new SpeechSynthesisUtterance(message);
+    utterance.lang = 'zh-TW';
+    utterance.onend = utterance.onerror = () => { if (voice === utterance) voice = null; };
+    voice = utterance;
+    window.speechSynthesis.speak(utterance);
+  } catch { voice = null; }   // 瀏覽器不支援時仍顯示文字
+}
+export function resetHud() {
+  stopVoice(); spoken = ''; nearSpoken = false; plan = null;
+  departed = -1; straightUntil = 0; depotHold = false;
+  frameNo = 0; cachedNav = cachedRing = null; drawBase();
+}
 
-// 轉彎提示：公車在路線的哪個半邊（從上一站所在的半邊找到下一站或目標所在的半邊），往前找第一個要轉彎的路口（最多 300 公尺）。
-// 下一站就在轉彎前的話，先到站，不提示轉彎。回傳 { side: 'L' | 'R', dist, node, exitNo（圓環第幾出口） } 或 null
+// 原線與繞道共用同一組有方向的道路。只在換路、換站或錯過站牌時重新取樣。
 const at = {};
 function navInfo(target, fromLeg) {
   const hs = busRoute.halves;
-  if (!hs.length || !target) return null;
-  if (!locate(bg.x, bg.z, Math.atan2(bg.fx, bg.fz), at)) return null;
-  let k = -1;
-  for (let j = Math.max(0, fromLeg); j <= target.leg; j++) if (hs[j] === at.half) { k = j; break; }
-  if (k < 0) return null;
-  let dist = hs[k].sOut - at.s;
-  for (let j = k; j < target.leg && dist < 300; j++) {
-    const turn = turnOf(hs[j], hs[j + 1]), n = hs[j].to;
-    if (n.rb) return { side: 'R', dist: Math.max(0, dist), node: n, exitNo: rbExitNo(hs[j], hs[j + 1]) };
-    if (turn !== 'S') return { side: turn, dist: Math.max(0, dist), node: n };
-    dist += hs[j + 1].len;
+  if (!target || !hs.length) { plan = null; return null; }
+  if (!locate(bg.x, bg.z, Math.atan2(bg.fx, bg.fz), at)) {
+    if (plan && (plan.target !== target.leg || plan.end !== target.s)) plan = null;
+    return null;
   }
-  return null;
+  const h = at.half, goal = hs[target.leg], missed = h === goal && at.s > target.s + 12;
+  // 路口內定位可能跳到橫向道路，等車進入出口再換路。
+  if (plan && plan.target === target.leg && plan.end === target.s &&
+      (at.s < h.sIn || at.s > h.sOut) && h !== plan.hs[0]) return null;
+  if (!plan || plan.hs[0] !== h || plan.target !== target.leg || plan.end !== target.s || plan.missed !== missed) {
+    const leg = hs.findIndex((q, i) => i >= fromLeg && i <= target.leg && q === h && !(i === target.leg && missed));
+    const path = leg < 0 ? detour(h, goal) : hs.slice(leg, target.leg + 1);
+    if (!path) { plan = null; return null; }
+    const points = [];
+    let firstEnd = 0;
+    path.forEach((road, i) => {
+      const next = path[i + 1], lat = road.type.half / 2;
+      const end = next ? road.sOut : target.s;
+      for (let s = road.sIn; s < end; s += 6) {
+        const p = road.P(s, lat);
+        points.push({ x: p.x, z: p.z, xy: P(p.x, p.z) });
+      }
+      if (next) for (const [x, z] of junctionPath(road, lat, end, next, next.type.half / 2, next.sIn)) points.push({ x, z, xy: P(x, z) });
+      if (!i) firstEnd = points.length;
+    });
+    plan = { hs: path, target: target.leg, end: target.s, missed, points, firstEnd, leg };
+  }
+  plan.s = at.s;
+  const next = plan.hs[1];
+  if (!next) return null;
+  return { side: turnOf(h, next), node: h.to, dist: h.sOut - at.s, exitNo: h.to.rb ? rbExitNo(h, next) : 0 };
 }
 
-// 在圓環裡：路線在這個圓環要走第幾個出口、下一個經過的是第幾個（2026-12-08 使用者：圓環裡也要寫第幾個出口，前一個出口與要出去的出口用括號提醒，
-// 因為要從內圈切到外圈）。出口依逆時針（路臂 th 由大到小）從進口數起；公車繞到哪用它對圓心的角度算。回傳 { exitNo, next } 或 null
-function ringInfo(target, fromLeg) {
-  const hs = busRoute.halves;
-  if (!hs.length || !target) return null;
-  for (let j = Math.max(0, fromLeg); j < target.leg; j++) {
+// 沿用進環前選定的入口與出口，避免環道中定位到別的路臂。
+function ringInfo() {
+  const hs = plan?.hs;
+  if (!hs) return null;
+  for (let j = 0; j < hs.length - 1; j++) {
     const n = hs[j].to;
-    if (!n.rb || Math.hypot(bg.x - n.x, bg.z - n.z) > RB.outer + 1) continue;
+    if (!n.rb || Math.hypot(bg.x - n.x, bg.z - n.z) > RB.outer + (j === 0 ? 20 : 1)) continue;   // 正要進這個圓環時範圍放寬：「10公尺後」消失到車身進環之間也接著顯示出口編號（2026-12-18 使用者）
     const exitNo = rbExitNo(hs[j], hs[j + 1]);
     if (!exitNo) return null;
     const m = n.arms.length, k0 = hs[j].armIn.k, th0 = hs[j].armIn.th, TAU = Math.PI * 2;
     const prog = (th) => ((th0 - th) % TAU + TAU) % TAU;   // 從進口往行進方向轉了多少
-    const p = prog(Math.atan2(bg.z - n.z, bg.x - n.x));
+    const nose = dims.zf - dims.mid, p0 = prog(Math.atan2(bg.z + bg.fz * nose - n.z, bg.x + bg.fx * nose - n.x)), p = p0 > TAU - 0.3 ? 0 : p0;   // 用車頭的位置算；車頭還沒過進口中心線時角度會繞到將近一圈，當成 0
     let next = exitNo;
-    for (let e = 1; e <= exitNo; e++) if (prog(n.arms[(k0 - e + m) % m].th) > p + 0.12) { next = e; break; }   // 還沒經過的第一個出口（過了出口中心線約 0.12 rad 才算經過）
+    for (let e = 1; e <= exitNo; e++) if (prog(n.arms[(k0 - e + m) % m].th) > p) { next = e; break; }   // 還沒經過的第一個出口：車頭過了出口中心線才算經過（2026-12-18 使用者；原本離中心線還有約 4.5 公尺就算經過）
     return { exitNo, next };
   }
   return null;
@@ -283,8 +328,6 @@ export function updateHud() {
   cls('speedNeedle', 'red', kmh > LIMIT_KMH);
   text('gearTxt', eng.gear);
   cls('gearBox', 'off', !eng.on);
-  const num = +eng.gear, coupled = eng.clutch < 0.25 && num;
-  text('shiftTip', !app.school || !coupled ? '' : eng.rpm > SHIFT_UP && num < 6 ? '▲' : eng.rpm < SHIFT_DOWN && num > 1 ? '▼' : '');
   style('tachNeedle', 'transform', `rotate(${Math.round(clamp(eng.rpm / TACH_MAX, 0, 1) * 180 - 90)}deg)`);
   cls('tachNeedle', 'red', eng.rpm > 2400);
   text('rpmTxt', Math.round(eng.rpm / 10) * 10);
@@ -306,6 +349,9 @@ export function updateHud() {
   cls('wPark', 'on', bus.hand);
   cls('wDoor', 'on', bus.doors);
   cls('doorBtn', 'on', bus.doors);
+  text('headBtn', bus.headlights === 2 ? '遠光' : bus.headlights === 1 ? '近光' : '大燈');
+  cls('headBtn', 'low', bus.headlights === 1);
+  cls('headBtn', 'high', bus.headlights === 2);
   cls('wiperBtn', 'on', bus.wiper);
   cls('wStop', 'on', game.bell);
 
@@ -313,28 +359,64 @@ export function updateHud() {
 
   const hs = busRoute.halves, endTarget = hs.length ? { leg: hs.length - 1, s: hs.at(-1).len - DEPOT.xc } : null;
   const navFrom = game.final ? (stops.length ? stops.at(-1).leg : 0) : game.next === 0 ? 0 : stops[game.next - 1]?.leg ?? 0, navTo = game.final ? endTarget : s;
-  const mapTick = frameNo++ % 4 === 0;
-  if (sc || onDepotGround) cachedNav = cachedRing = null;
-  else if (mapTick) { cachedNav = navInfo(navTo, navFrom); cachedRing = ringInfo(navTo, navFrom); }
+  // 導航語音等出發才播：總站要發動、放手煞車、入檔；各站（含末站後回庫）車門一關就播，不等起步。
+  const completed = game.final ? stops.length : game.next;
+  const leaving = !sc && completed > departed;
+  const ready = completed === 0 && !game.final ? eng.on && !bus.hand && eng.gear !== 'N' : !bus.doors;
+  const setOff = leaving && ready;
+  const mapTick = frameNo++ % 4 === 0 || setOff;
+  // 末站後一轉進總站門口就不再重算導航，直到開離總站一帶；不然轉彎中定位到對向車道會跳出別的轉彎提示。
+  if (sc || !game.final) depotHold = false;
+  else if (onDepotGround || (bg.z > DEPOT.roadZ && Math.abs(bg.x - DEPOT.xc) < DEPOT.gateHalf + 4 && bg.fz > 0.3)) depotHold = true;
+  else if (depotHold && (Math.abs(bg.x - DEPOT.xc) > DEPOT.hw + 8 || bg.z < DEPOT.roadZ - 12)) depotHold = false;
+  // 出庫時車頭朝北穿過門口，也先維持「出庫後右轉」，等轉正再接一般導航。
+  const exiting = !sc && completed === 0 && !game.final && game.served === 0 && bg.z > DEPOT.roadZ && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2 && bg.fz < -0.3;
+  if (sc || onDepotGround || depotHold || exiting) plan = cachedNav = cachedRing = null;
+  else if (mapTick) { cachedNav = navInfo(navTo, navFrom); cachedRing = ringInfo(); }
   const nav = cachedNav, ring = cachedRing;
-  // 從總站出發到第一站之前的提示：還在總站裡要「出庫後右轉」，上了路就「直行過路口」（第一站在路口 (1,1) 之後；之後的轉彎照原本的提示）
+  // 出庫和回總站的專用提示
   let depText = '';
   if (!sc && !game.final && game.next === 0 && game.served === 0 && hs.length) {
-    const toNode = hs[0].to.x - bg.x;
-    if (bg.z > DEPOT.z0 + 1 && bg.z < DEPOT.z0 + DEPOT.D + 2 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2) depText = '出庫後右轉';
-    else if (!nav && toNode > 12 && Math.abs(bg.z - DEPOT.roadZ) < 30) depText = '直行' + Math.round(toNode / 10) * 10 + '公尺過路口';   // 直行的距離是要開的長度，維持「直行X公尺」（使用者）；轉彎才是「X公尺後左轉」
+    if (exiting || (bg.z > DEPOT.z0 + 1 && bg.z < DEPOT.z0 + DEPOT.D + 2 && Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 2)) depText = '出庫後右轉';
   }
   if (!sc && game.final) {
     const r10 = (v) => Math.max(10, Math.round(v / 10) * 10);
-    if (!inDepot && Math.abs(bg.z - DEPOT.roadZ) < 24 && bg.x > DEPOT.xc - 10 && bg.x < hs.at(-1).from.x + 20 && bg.fx < -0.5) {
+    if (!inDepot && !plan?.missed && Math.abs(bg.z - DEPOT.roadZ) < 24 && bg.x > DEPOT.xc - 10 && bg.x < hs.at(-1).from.x + 20 && bg.fx < -0.5) {
       const d = bg.x - DEPOT.xc;
       depText = d > 14 ? r10(d) + '公尺後總站在左邊' : '從黃網線左轉進總站';
     }
   }
-  if (ring && (!nav || nav.dist < 10)) depText = `第 ${ring.exitNo} 個出口出去` + (ring.next === ring.exitNo ? '（下個出口）' : ring.next === ring.exitNo - 1 ? '（下下個出口）' : '');
-  const showTurn = !!depText || (!!nav && nav.dist < 100 && Math.round(nav.dist / 10) > 0);   // 剩 100 公尺才提示轉彎
+  const inRing = ring && (!nav || nav.dist < 5);   // 「10公尺後進圓環」顯示完（四捨五入到 0 公尺）才換成「第 N 個出口出去」；這段不播語音（只播剩兩個、一個出口）
+  if (inRing) depText = `第 ${ring.exitNo} 個出口出去` + (ring.next === ring.exitNo ? '（下個出口）' : ring.next === ring.exitNo - 1 ? '（下下個出口）' : '');
+  const metres = nav ? Math.round(nav.dist / 10) * 10 : 0;
+  const upcoming = nav && nav.dist <= 100 && metres > 0;
+  const straight = nav?.side === 'S' && !nav.exitNo;
+  if (setOff) {
+    departed = completed;
+    // 同一路段就能到下一站、下一個路口直行或距轉彎還遠，都先報直行。
+    straightUntil = !depText && plan && (!nav || straight || nav.dist > 100) ? app.time + 3 : 0;
+  }
+  const showStraight = !depText && (upcoming ? straight : app.time < straightUntil);
+  const showTurn = !!(depText || upcoming || showStraight);
   if (el('turn').hidden === showTurn) el('turn').hidden = !showTurn;
-  if (showTurn) text('turn', depText || Math.round(nav.dist / 10) * 10 + '公尺後' + (nav.exitNo ? `進圓環，第 ${nav.exitNo} 個出口出去` : nav.side === 'L' ? '左轉' : '右轉'));
+  if (showTurn) {
+    // 以畫面顯示的十公尺刻度判定，首次就顯示 30 公尺時只播近距離提示。
+    let message = depText, direction = '', action = depText.replace(/^\d+公尺後/, ''), near = false;
+    if (!depText) {
+      action = showStraight && !straight ? '出站直行' : plan.hs[0].id + '/' + plan.hs[1].id;
+      if (showStraight) message = '繼續直行';
+      else {
+        near = metres <= 30;
+        direction = nav.exitNo ? `進圓環，第 ${nav.exitNo} 個出口出去` : nav.side === 'L' ? '左轉' : '右轉';
+        message = metres + '公尺後' + direction;
+      }
+    }
+    text('turn', message);
+    // 進環後保留出口編號，只在剩兩個或一個出口時播報。
+    if ((!leaving || setOff) && (!inRing || ring.next >= ring.exitNo - 1)) {
+      announce(completed + '/' + action, near ? '前方' + direction : message, near);
+    }
+  }
   let hint = '';
   const sv = game.service, still = Math.abs(bus.v) < 0.2;
   const parkedFinal = !sc && game.final && (() => { const c = busCenter(), p = DEPOT.pose(c.x, c.z, bus.h); return Math.abs(bus.v) < 0.15 && Math.abs(p.dx) < 1.0 && Math.abs(p.dz) < 1.5 && Math.abs(p.dh) < 0.18; })();   // 回總站停好了：接著要換 N 檔、拉手煞車、熄火才算結束

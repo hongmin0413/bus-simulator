@@ -1,10 +1,40 @@
 // 在獨立遊戲分頁執行 (await import('./tests/traffic.js')).all() 跑全部回歸，或單獨呼叫 contacts()、benchmark() 等。
 import { resetTraffic, resetPedIndex, updateCars, addTrafficCar, stopTargets, buildMesh, STATS } from '../js/traffic.js';
 import { resetPeds } from '../js/peds.js';
-import { placeBusAt } from '../js/state.js';
+import { app, placeBusAt } from '../js/state.js';
 import { seeded } from './helpers.js';
 
 const patterns = [[4], [3], [2], [1], [1, 3, 2]];
+
+export async function wheelMotion() {
+  const sim = window.__sim, random = Math.random;
+  const { wheelRadius } = await import('../js/vehicle-model.js');
+  try {
+    await sim.startLevel(3);
+    Math.random = seeded(77);
+    resetPeds(0);
+    resetTraffic({ cars: 50, scooters: 10, range: 2000 });
+    const checked = [];
+    for (const kind of Object.keys(wheelRadius)) {
+      const c = sim.cars.find(o => o.kind === kind && o.ts - o.s > 35);
+      if (!c) throw Error('缺少測試車 ' + kind);
+      for (const v of [4, 0, -1]) {
+        const { wx, wz, roll = 0 } = c;
+        c.v = v;
+        c.parked = !v;
+        c.backT = v < 0 ? 1 : 0;
+        sim.step(1);
+        const distance = Math.hypot(c.wx - wx, c.wz - wz);
+        const angle = roll + Math.sign(v) * distance / wheelRadius[kind];
+        if (!!distance !== !!v || Math.abs(c.rollCos - Math.cos(angle)) > 1e-6 ||
+            Math.abs(c.rollSin - Math.sin(angle)) > 1e-6 || !Number.isFinite(c.rollCos + c.rollSin))
+          throw Error('車輪轉動錯誤 ' + kind + ' ' + v);
+      }
+      checked.push(kind);
+    }
+    return checked;
+  } finally { Math.random = random; }
+}
 
 export async function contacts() {
   const sim = window.__sim, random = Math.random, rows = [];
@@ -305,7 +335,7 @@ export async function junctionJams(frames = 1600, seed = 77) {
     Math.random = seeded(seed);
     sim.loadLevel(3);
     let worst = 0, worstAt = '', long = 0, cycles = 0, uturns = 0;
-    const samples = [];
+    const samples = [], timeouts = [], startTime = app.time;
     for (const n of R.NODES.filter((x) => x.signal && !x.rb)) {
       // 公車停在路外：沿各路臂往外找，整台車（前後 7 公尺、左右 2 公尺）離路面都至少 2 公尺的位置
       let spot = null;
@@ -326,6 +356,25 @@ export async function junctionJams(frames = 1600, seed = 77) {
             throw Error(`進口 ${c.hf.id} 的左轉車 ${c.id} 計畫在車道 ${c.wantLane} 等燈，應進內側專用道`);
           const t = c.phase === 1 && c.v < 0.1 ? (still.get(c) || 0) + 0.5 : 0;
           still.set(c, t);
+          // 20 秒樣本可能被其他車用完。超過門檻時獨立留下當下狀態，座標不一定是路口中心。
+          if (t === 40.5) {
+            const chain = [];
+            let o = c;
+            while (o && o !== true && chain.length < 8) {
+              chain.push({ id: o.id, kind: o.kind, phase: o.phase, active: o.active, waiting: o.waiting,
+                pos: [o.x, o.z], speed: o.v, blockedBy: o.blockBy?.id ?? o.blockBy, blockT: o.blockT,
+                turn: o.turn, twoStage: !!o.twoStage, leftWait: !!o.lwHold,
+                signal: o.phase === 0 && o.hf?.signal ? R.phaseState(o.hf.to.cls, o.hf.armIn.group, app.time,
+                  o.turn === 'L' && !o.twoStage && R.protectedLeft(o.hf)) : null,
+                hold: o.hold, exitHold: o.sigHold, windowHold: o.windowHold, react: o.react });
+              o = o.blockBy;
+              if (chain.some(v => v.id === o?.id)) break;
+            }
+            const nearby = P.peds.filter(p => Math.hypot(p.x - c.x, p.z - c.z) < 10)
+              .map(p => ({ pos: [p.x, p.z], walking: p.walking, waitingFor: p.waitingFor?.id, yieldedTo: p.yieldedTo }));
+            timeouts.push({ startTime, time: app.time, observed: n.id, node: c.node?.id, from: c.hin?.id,
+              to: c.hf.id, turn: c.turn, pathIndex: c.pi, target: c.path?.[c.pi], chain, nearby });
+          }
           if (t > worst) { worst = t; worstAt = `(${c.x.toFixed(0)},${c.z.toFixed(0)}) ${c.kind}`; }
           if (t === 20) { long++; if (samples.length < 8) samples.push(`${c.id} ${c.kind} (${c.x.toFixed(0)},${c.z.toFixed(0)}) turn=${c.turn} wait=${c.waiting} by=${c.blockBy?.id ?? c.blockBy} peds=${P.peds.filter((p) => Math.hypot(p.x - c.x, p.z - c.z) < 8).map((p) => `${p.walking ? '走' : '站'}${p.waitingFor ? '等' + (p.waitingFor.id ?? '公車') : ''}`).join('/')}`); }
           if (c.phase === 0 && !turned.has(c)) {   // 路段上車頭跟路的方向差超過 100 度：在掉頭繞圈
@@ -339,9 +388,47 @@ export async function junctionJams(frames = 1600, seed = 77) {
       }
     }
     // 門檻：路口裡停住最久 40 秒內（等行人、等前車；以前卡死 80 秒以上）、沒有掉頭繞圈。繞圈互擋會被 unjam 在 6 秒後清掉，只記數
-    if (worst > 40 || uturns > 0) throw Error(JSON.stringify({ worst, worstAt, long, cycles, uturns, samples }));
+    if (worst > 40 || uturns > 0) throw Error(JSON.stringify({ worst, worstAt, long, cycles, uturns, samples, timeouts }));
     return { worst, worstAt, long, cycles, uturns, samples };
   } finally { Math.random = random; }
+}
+
+// 兩個直行進口：側前方機車仍在停等時不可先進路口，機車駛離後須自行起步。
+export async function scooterClearance() {
+  const sim = window.__sim;
+  await sim.startLevel(3);
+  resetPeds(0);
+  const passed = [];
+  for (const [id, kind, w, len, green, side] of [[144, 'car', 1.9, 4.3, 34, 1], [132, 'truck', 2, 5.2, 18, -1]]) {
+    const hf = sim.net.HALVES[id], lane = hf.type.n - 1, off = hf.type.lanes[lane];
+    for (const close of [true, false]) {
+      resetTraffic({ range: 1000 });
+      app.time = green;
+      const make = (type, width, length, lat, turn, delay) => {
+        const bike = type === 'scooter', s = hf.stopS(bike, lane) - 0.6 - length / 2 - (bike ? 3 : 0.5);
+        const p = hf.P(s, lat), next = hf.exits.find(e => e.turn === turn).half;
+        const c = { id: bike ? 95002 : 95001, kind: type, w: width, len: length, acc: bike ? 3 : 2,
+          v: 0, vmax: 10, still: 0, react: delay, x: p.x, z: p.z, h: Math.atan2(p.tx, p.tz),
+          hf, s, lat, off: lat, lane, wantLane: lane, phase: 0, next, turn: bike ? turn : null,
+          twoStage: bike && !!hf.turnBox, pref: 'split', mesh: buildMesh(type) };
+        stopTargets(c);
+        addTrafficCar(c);
+        return c;
+      };
+      const c = make(kind, w, len, off, 'S', 0);
+      const bike = make('scooter', 0.7, 1.9, close ? off + side * 1.65 : off - 3.5, 'L', 2);
+      placeBusAt(c.x - c.fx * 35, c.z - c.fz * 35, c.h);
+      sim.step(30);
+      if (close && (c.phase !== 0 || !c.sigHold || c.blockBy || bike.v !== 0)) throw Error('未在停止線前讓機車 ' + id);
+      if (!close && c.phase !== 1) throw Error('誤擋相鄰車道 ' + id);
+      if (close) {
+        sim.step(330);
+        if (c.phase !== 1 || c.v <= 0 || c.blockBy || STATS.removed) throw Error('機車駛離後未順利通過 ' + id);
+      }
+      passed.push([id, close]);
+    }
+  }
+  return passed;
 }
 
 // 北環大道西行直行：綠燈尾段來不及清空、下一輪公車堵在出口，兩者都不能進路口。
@@ -361,7 +448,7 @@ export async function clearance() {
   if (c.phase !== 0 || !c.windowHold || STATS.windowHolds !== 1) throw Error('綠燈末段未停等或重複計數');
   const exit = next.P(next.sIn + 5, next.type.lanes[lane]);
   placeBusAt(exit.x, exit.z, Math.atan2(exit.tx, exit.tz));
-  sim.app.time = 64;
+  sim.app.time = 68;   // 保護左轉路口一輪 68 秒
   sim.step(30);
   if (c.phase !== 0 || c.windowHold || !c.sigHold) throw Error('出口被公車擋住仍進路口');
   placeBusAt(p.x - 30 * p.tx, p.z - 30 * p.tz, c.h);
@@ -371,6 +458,6 @@ export async function clearance() {
 }
 
 export async function all() {
-  return { contacts: (await contacts()).length, crossings: (await crossings()).length,
-    respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers(), noScooterLanes: await noScooterLanes(), junctionJams: await junctionJams(), clearance: await clearance() };
+  return { wheels: await wheelMotion(), contacts: (await contacts()).length, crossings: (await crossings()).length,
+    respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers(), noScooterLanes: await noScooterLanes(), junctionJams: await junctionJams(), clearance: await clearance(), scooterClearance: await scooterClearance() };
 }

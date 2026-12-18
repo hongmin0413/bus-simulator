@@ -13,12 +13,14 @@ import { peds } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, gap, postGap } from './collide.js';
 import { updateRules, updateComfort, checkDoors } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES } from './school.js';
-import { buildBus, CITY, SCHOOL_BUS, WIPER_REST, WIPER_SWEEP, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
+import { setRoadBeams } from './scenery.js';
+import { buildBus, CITY, SCHOOL_BUS, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
 export const rigs = { city: buildBus(CITY), school: buildBus(SCHOOL_BUS) };
 rigs.school.mesh.visible = false;
 // 總站左右兩格停著的別台公車：跟市區公車一樣，但路線牌是空的（沒有號碼、站名），沒有司機。只有一般關卡才放（setupDepot）
 const DEPOT_SLOTS = [-2, -1, 1, 2];   // 中間那格（0）是玩家的，其他四格各停一台
-const depotBase = buildBus({ ...CITY, sign: '' }, { driver: false, noCabin: true });
+const DEPOT_PLATES = ['KKA-6102', 'KKA-7351', 'KKA-8093', 'KKB-1275'];   // 玩家那台是 KKA-8256
+const depotBase = buildBus({ ...CITY, sign: '', plates: DEPOT_PLATES }, { driver: false, noCabin: true });
 depotBase.cabin.parent.remove(depotBase.cabin); mergeStatic(depotBase.mesh);   // 2026-12-02 渲染優化：停著的公車不會動，一台一百多個網格依材質併成幾個（下面四台共用這一台的形狀）
 /* 2026-12-07 效能：四台一樣的公車原本各自複製一份（每台約 16 個網格，每格畫 4×16 次）。改成每個網格一個 InstancedMesh、四個實例：
    每格只畫約 16 次，形狀與材質共用、不另外複製。四台擺在相鄰車格，啟用範圍幾乎同時進出，共用一個群組切換顯示 */
@@ -37,6 +39,8 @@ depotGroup.visible = false;
     depotParts.push([im, new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)]);
     depotGroup.add(im);
   });
+  depotParts.push([depotBase.numbers, new THREE.Matrix4()]);   // 車號各台不同，另外一個網格
+  depotGroup.add(depotBase.numbers);
   freezeStatic(depotGroup);
 }
 // 每台各給一個不畫的定位物件當 mesh：碰撞與粗篩讀它的 position、rotation；車流依距離切換它的 visible 時，四台有任一台啟用就顯示整個群組
@@ -67,10 +71,17 @@ export let rig = rigs.city;   // 目前使用中的那一台
 // 換關卡時呼叫：切換車身模型與尺寸（尺寸在 config.js 的 dims，物理、鏡頭、判定都讀它）
 // 市區公車前後的路線牌：路線號碼加起訖站（使用者：哪到哪要寫對）
 export function setBusSign(txt) { rigs.city.setSign(txt); }
+export function setStopDisplay(name) { rigs.city.setNextStop(name); }
 export function setBusModel(school) {
   rig = school ? rigs.school : rigs.city;
   rig.steeringWheel.rotation.z = rig.extWheel.rotation.z = 0;
   rig.resetDriverGrip();
+  rig.setDoorT(0);
+  rig.setWipersActive?.(false);
+  for (const wiper of rig.wipers) {
+    wiper.rotation.z = 0;
+    if (wiper.parallel) wiper.parallel.rotation.z = 0;
+  }
   rigs.city.mesh.visible = !school;
   rigs.school.mesh.visible = school;
   Object.assign(dims, school ? { wb: SCHOOL_BUS.wb, zr: SCHOOL_BUS.zr, zf: SCHOOL_BUS.zf } : { wb: CITY.wb, zr: CITY.zr, zf: CITY.zf });
@@ -225,8 +236,8 @@ function bodyHit(x, z, h) {
   return pedHit ? { ped: pedHit } : null;
 }
 
-// 轉向靈敏度（低、中、高）：手機轉幾弧度打到底，約 32、23、16 度
-export const SENS = [0.55, 0.4, 0.28];
+// 轉向靈敏度（低、中、高）：手機轉幾弧度打到底，約 32、23、16 度；鍵盤每秒轉多少，打到底約 1.8、1.4、1.2 秒。拖曳的在 input.js
+export const SENS = [0.55, 0.4, 0.28], KEY_RATE = [0.55, 0.7, 0.85];
 const MAX_STEER = 0.85;
 let pedCool = 0, hitCooldown = 0, peakP = 0, prevBrk = 0;
 function crash(text) {
@@ -242,7 +253,7 @@ export function updateBus(dt) {
   hitCooldown -= dt;
 
   // 方向盤：手機傾斜 > 畫面拖曳 > 鍵盤
-  let target, rate = 1.6;
+  let target, rate = KEY_RATE[app.sens];   // 鍵盤。再快司機的手部動作會跟不上
   // FSD 開著時轉向完全交給 FSD（input.drag，還沒設的時候就是 0），手機的傾斜、畫面拖曳、鍵盤一律不管。
   // 以前手機一收到第一筆傾斜資料，轉向就只看手機的傾斜、忽略 FSD 的指令（使用者：手機版 FSD 有時失敗、點校正也沒用）；
   // 第一次修只擋「FSD 正在設 drag 的時候」，FSD 剛開始、還沒設 drag 的那幾秒仍會被傾斜帶著轉，所以改成整段 FSD 都不看傾斜
@@ -259,6 +270,9 @@ export function updateBus(dt) {
     target = tilt.val; rate = 1.6 + 12.4 * tilt.ease;
   } else if (input.drag !== null) { target = input.drag; rate = 4; }
   else target = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  // 大客車是液壓動力轉向，油泵靠引擎帶動：熄火後停著轉不動，車子還在滑時只能很吃力地慢慢轉。
+  // 以前只有開場轉不動（手機傾斜自動校正還沒結束），發動再熄火後就能照常轉（2026-12-18 使用者）
+  if (!eng.on) rate = Math.abs(bus.v) < 0.5 ? 0 : Math.min(rate, 0.25);
   bus.steerFrac += clamp(target - bus.steerFrac, -rate * dt, rate * dt);
   // 輪胎最大轉角約 49 度（最小迴轉半徑約 5 公尺）。中間段比較細膩、越往外打越多；車速越快轉角越小
   bus.steer = Math.sign(bus.steerFrac) * Math.abs(bus.steerFrac) ** 1.15 * MAX_STEER / (1 + Math.abs(bus.v) * 0.045);
@@ -290,6 +304,7 @@ export function updateBus(dt) {
   if (v0 === 0 && Math.abs(drive) < 0.09) bus.v = 0;
   bus.v = clamp(bus.v, -6, 30);
   // 加減速造成的點頭感（離合器放太快時特別明顯）
+  bus.harsh += (clamp((bus.v - v0) / dt + (bus.v === 0 ? 0 : eng.wheelDa), -8, 8) - bus.harsh) * Math.min(1, dt * 9);
   bus.jolt += (clamp((bus.v - v0) / dt, -8, 8) - bus.jolt) * Math.min(1, dt * 9);
   // 車身與駕駛座使用同一份俯仰。輕踩時反應小，重煞仍能感受到點頭。
   const drivePitch = clamp(bus.jolt * (0.0035 + 0.00065 * Math.min(4, Math.abs(bus.jolt))), -0.031, 0.031);
@@ -386,18 +401,25 @@ function updateModel(dt, braking) {
   const { frontWheels, steeringWheel, wipers, brakeMat, reverseMat, sigMat } = rig;
   rig.setPax(game.onboard.length);   // 乘客是一個合併的物件，只畫前 n 位
   const wheelAngle = bus.steerFrac * Math.PI * 6;   // 方向盤左右各三圈
-  const wheelSpeed = (wheelAngle - rig.extWheel.rotation.z) / dt;
-  steeringWheel.rotation.z = rig.extWheel.rotation.z = wheelAngle;
-  rig.animDriver(bus, input, eng.gear, dt, app.knob, app.reach, wheelSpeed);
+  const wheelSpeed = dt > 0 ? (wheelAngle - rig.extWheel.rotation.z) / dt : 0;
+  rig.extWheel.rotation.z = wheelAngle;
+  steeringWheel.rotation.z = -wheelAngle;   // 儀表台局部座標朝向駕駛，與手部骨架的 Z 軸相反。
   rig.pedals[0].rotation.x = PEDAL_REST + input.clutch * PEDAL_TRAVEL; rig.pedals[1].rotation.x = PEDAL_REST + input.brake * PEDAL_TRAVEL; rig.pedals[2].rotation.x = PEDAL_REST + input.gas * PEDAL_TRAVEL;   /* 落地式踏板：踩下去往前倒 */
+  rig.animDriver(bus, input, eng.gear, dt, app.knob, app.reach, wheelSpeed);
   const doorBefore = bus.doorT;
   bus.doorT = clamp(doorBefore + (bus.doors ? 1 : -1) * dt * 2, 0, 1);
   if (bus.doorT !== doorBefore && (bus.doorT === 0 || bus.doorT === 1)) sfx.doorStop(bus.doors);
   rig.setDoorT(bus.doorT);
-  frontWheels.forEach((w) => (w.rotation.y = -Math.max(-0.55, Math.min(0.55, bus.steer))));   // 視覺上的轉角最多約 31 度（輪洞夠大，轉到底也不會卡住），輪子才不會鑽進車身
+  if (rig.wheelUniforms) {
+    rig.wheelUniforms.uRoll.value = (rig.wheelUniforms.uRoll.value + bus.v * dt / 0.5) % (2 * Math.PI);
+    rig.wheelUniforms.uSteer.value = -Math.max(-0.55, Math.min(0.55, bus.steer));
+  } else {
+    for (const wheel of rig.wheels) wheel.rotation.x = (wheel.rotation.x + bus.v * dt / 0.5) % (2 * Math.PI);
+    frontWheels.forEach((w) => (w.rotation.y = -Math.max(-0.55, Math.min(0.55, bus.steer))));   // 視覺上的轉角最多約 31 度（輪洞夠大，轉到底也不會卡住），輪子才不會鑽進車身
+  }
   // 雨刷：開著就一直來回擺；關掉後擺完這一趟回到原位才停
   const wiperActive = bus.wiper || bus.wiperT > 0;
-  rig.setWiperActive(wiperActive);
+  rig.setWipersActive?.(wiperActive);
   if (wiperActive) {
     const before = bus.wiperT;
     bus.wiperT += dt / 1.3;
@@ -406,18 +428,34 @@ function updateModel(dt, braking) {
     const s = (1 - Math.cos(bus.wiperT * 2 * Math.PI)) / 2;   // 0 = 站著（停放），1 = 擺到最外側
     for (const wp of wipers) {
       const u = wp.userData;
-      if (u.blade) { wp.rotation.z = u.rest * (1 - s); u.blade.rotation.z = u.fold * (1 - Math.min(1, s * 1.6)); }   // 折疊式：臂往上擺的同時折角打開，擺到上面伸直
-      else wp.rotation.z = u.rest + u.dir * s * (u.sweep ?? WIPER_SWEEP);
+      wp.rotation.z = u.dir * s * u.sweep;
+      if (wp.parallel) wp.parallel.rotation.z = -wp.rotation.z;
     }
-    if (!bus.wiper && bus.wiperT === 0) rig.setWiperActive(false);
   }
-  brakeMat.color.setHex(braking ? 0xff2020 : 0x661111);
+  const c = rig.controls;
+  rig.setControlsActive?.(
+    Math.abs(c.headlights.position.z - 0.044) > 1e-4 ||
+    Math.abs(c.hazard.position.z - 0.037) > 1e-4 ||
+    Math.abs(c.door.rotation.x + 0.19) > 1e-3 ||
+    Math.abs(c.ign.rotation.z) > 1e-3
+  );
+  brakeMat.color.setHex(braking ? 0xff2020 : bus.headlights ? 0xb81a1e : 0x551012);
   reverseMat.color.setHex(eng.gear === 'R' && eng.on ? 0xffffff : 0x8a8f96);
   updateSignals(dt);
-  for (const side of ['L', 'R']) sigMat[side].color.setHex(lampOn(side) ? 0xffb000 : 0x6a4a00);
+  for (const side of ['L', 'R']) sigMat[side].color.setHex(lampOn(side) ? 0xff6800 : 0x592100);
   syncBusMesh();
 }
 export function syncBusMesh() {
+  if (rig.lightMode !== bus.headlights) {
+    rig.lightMode = bus.headlights;
+    rig.headBeam.color.setHex(bus.headlights === 2 ? 0xffffff : bus.headlights ? 0xfff0c4 : 0x85939d);
+    rig.dashHeadMat.color.setHex(bus.headlights ? 0x5dd787 : 0x687077);
+  }
+  if (rig.doorLamp !== bus.doors) {
+    rig.doorLamp = bus.doors;
+    rig.dashDoorMat.color.setHex(bus.doors ? 0x5dd787 : 0x687077);
+  }
+  setRoadBeams(bus, rig.zf);
   const { mesh: busMesh, ext, cabin, doorRoot, axles } = rig;
   // 坡道：前後軸所在的地面高度決定車身的高度與仰角
   if (app.school) {

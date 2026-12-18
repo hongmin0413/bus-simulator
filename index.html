@@ -49,6 +49,8 @@
   <symbol id="icon-camera" viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="icon-calibration" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.2"/><path d="M3.2 10.5h5.6M15.2 10.5h5.6M12 14.2V21"/></symbol>
   <symbol id="icon-fullscreen" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="icon-exit-fullscreen" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></symbol>
+  <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M10.17 4.83L10.37 1.93L13.63 1.93L13.83 4.83L15.78 5.64L17.97 3.73L20.27 6.03L18.36 8.22L19.17 10.17L22.07 10.37L22.07 13.63L19.17 13.83L18.36 15.78L20.27 17.97L17.97 20.27L15.78 18.36L13.83 19.17L13.63 22.07L10.37 22.07L10.17 19.17L8.22 18.36L6.03 20.27L3.73 17.97L5.64 15.78L4.83 13.83L1.93 13.63L1.93 10.37L4.83 10.17L5.64 8.22L3.73 6.03L6.03 3.73L8.22 5.64Z"/><circle cx="12" cy="12" r="3.2"/></symbol>
 </svg>
 <canvas id="c"></canvas>
 
@@ -65,7 +67,7 @@
       <!-- 系統按鈕：暫停、全螢幕 -->
       <div id="sysBtns">
         <button id="pauseBtn" aria-label="暫停" title="暫停">II</button>
-        <button class="fsToggle" aria-label="切換全螢幕" title="切換全螢幕"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-fullscreen"/></svg></button>
+        <button class="fsToggle" aria-label="進入全螢幕" title="進入全螢幕"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-fullscreen"/></svg></button>
       </div>
       <!-- 視角、校正：暫停鈕下面一排，都是圖示 -->
       <div id="viewRow">
@@ -97,16 +99,17 @@
     <div class="mirror" id="mirR"></div>
   </div>
 
-  <!-- 中下：上排是喇叭、雙黃燈、雨刷、車門（都是儀表台上的開關）；下排是手煞車、儀表（時速表、方向燈指示與檔位與警示燈、轉速表）、發動鈕 -->
+  <!-- 中下：上排是大燈、喇叭、雙黃燈、雨刷、車門（都是儀表台上的開關）；下排是手煞車、儀表（時速表、方向燈指示與檔位與警示燈、轉速表）、發動鈕 -->
   <div id="center">
     <!-- 轉頭鈕：一個在手煞車上面、一個在發動鈕上面，點一下自動轉頭看左、右再轉回 -->
     <button id="lookL" class="look" aria-label="向左看" title="向左看"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="8" r="4"/><path d="M5 21v-3a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v3"/><path d="M5 5H1m0 0 3-3M1 5l3 3"/></svg></button>
     <button id="lookR" class="look" aria-label="向右看" title="向右看"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="8" r="4"/><path d="M5 21v-3a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v3"/><path d="M19 5h4m0 0-3-3m3 3-3 3"/></svg></button>
     <div id="lamps">
-      <!-- 轉彎提示（含直行、圓環）：雙黃燈上方，左方向燈與向左看之間（使用者：放上方會擋到紅綠燈） -->
+      <!-- 轉彎提示（含直行、圓環）：左緣對齊大燈，右緣對齊車門（使用者：放上方會擋到紅綠燈） -->
       <div class="panel" id="turn" hidden></div>
-      <!-- 方向燈：喇叭左邊，上面是左、下面是右 -->
+      <!-- 方向燈：手煞車上方，上面是左、下面是右 -->
       <div id="signals"><button id="sigL" data-sig="L" aria-label="左方向燈" title="左方向燈">◀</button><button id="sigR" data-sig="R" aria-label="右方向燈" title="右方向燈">▶</button></div>
+      <button id="headBtn" title="近光、遠光、關閉">大燈</button>
       <button id="horn">喇叭</button>
       <button id="hazard" title="雙黃燈（警示燈）" aria-label="雙黃燈">▲</button>
       <button id="wiperBtn">雨刷</button>
@@ -120,7 +123,7 @@
           <div class="gval"><b id="kmh">0</b> km/h</div>
         </div>
         <div id="dashMid">
-          <div id="gearRow"><i id="indL">◀</i><div id="gearBox"><span id="gearTxt">N</span><span id="shiftTip"></span></div><i id="indR">▶</i></div>
+          <div id="gearRow"><i id="indL">◀</i><div id="gearBox"><span id="gearTxt">N</span></div><i id="indR">▶</i></div>
           <!-- 警示燈：手煞車、車門未關、下車鈴 -->
           <div id="warn"><i id="wPark">P</i><i id="wDoor">門</i><i id="wStop">停</i></div>
         </div>
@@ -165,12 +168,19 @@
     <div id="startHead">
       <h1>大客車模擬器</h1>
       <p id="loading" role="status" hidden></p>
-      <button id="helpBtn">操作說明</button>
+      <span id="startBtns"><button id="helpBtn">操作說明</button><button class="settingsBtn iconBtn" aria-label="設定" title="設定"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-settings"/></svg></button></span>
     </div>
     <div id="levels" class="busy"></div>   <!-- 卡片由 js/levels.js 產生 -->
     <button id="levelCancel" hidden>取消，回到暫停選單</button>
   </div>
 </div>
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <form method="dialog"><h1 id="settingsTitle">設定</h1><button id="settingsClose">關閉</button></form>
+  <div class="setRow" data-set="quality" role="radiogroup" aria-labelledby="setQuality"><span id="setQuality" class="setName">畫質</span><span class="setTabs"><button role="radio" data-v="0">低</button><button role="radio" data-v="1">中</button><button role="radio" data-v="2">高</button></span></div>
+  <div class="setRow" data-set="sens" role="radiogroup" aria-labelledby="setSens"><span id="setSens" class="setName">轉向靈敏度</span><span class="setTabs"><button role="radio" data-v="0">低</button><button role="radio" data-v="1">中</button><button role="radio" data-v="2">高</button></span></div>
+  <div class="setRow" data-set="sound" role="radiogroup" aria-labelledby="setSound"><span id="setSound" class="setName">聲音</span><span class="setTabs"><button role="radio" data-v="0">關</button><button role="radio" data-v="1">開</button></span></div>
+</dialog>
+
 <!-- 操作說明：在開始畫面按「操作說明」才跳出來 -->
 <div id="help" hidden>
   <div class="card">
@@ -178,21 +188,23 @@
     <ul>
       <li><b>方向盤</b>：手機橫拿，像方向盤一樣左右轉。方向盤偏了就扶正手機，點左上 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="校正方向盤"><use href="#icon-calibration"/></svg>。未啟用傾斜感應時，可左右拖曳畫面轉向。</li>
       <li><b>發動</b>：左手離合器踩到底，按住「發動」約一秒，引擎點著再放手。車停住時再按一次是熄火。</li>
-      <li><b>起步</b>：踩離合器，拖排檔桿進 1 或 2 檔，按「P」放開手煞車，離合器慢慢放，同時補油門。停車前要先踩離合器，不然會熄火。</li>
-      <li><b>換檔</b>：離合器踩到底才推得進檔。拖到中間是空檔；R 檔要在空檔往左多推一點才進得去。</li>
+      <li><b>起步</b>：踩離合器，拖排檔桿進 1 或 2 檔，按「P」放開手煞車，離合器慢慢放，同時補油門。放太快車身會前後頓，甚至熄火。停車前要先踩離合器，不然也會熄火。</li>
+      <li><b>換檔</b>：離合器踩到底才推得進檔。拖到中間是空檔；R 檔要停車後從空檔往左多推一點才進得去。高檔低速硬拖，車身會一直抖，要退檔。</li>
       <li><b>方向燈</b>：轉彎與變換車道前按 ◀ 或 ▶。進站打右燈，出站起步打左燈。</li>
+      <li><b>大燈</b>：按「大燈」依序切換近光、遠光、關閉。</li>
       <li><b>到站</b>：停進白線標示的公車停靠區，按「車門」讓乘客上下車。等上下車完，再按一次關門。</li>
       <li><b>回總站</b>：末站下客後，在前方路口左轉，再從黃網線左轉進總站。打雙黃燈，倒進中間車位，換 N 檔、拉手煞車、熄火後結算。</li>
-      <li><b>交通規則</b>：紅燈時車頭要停在停止線前，駛入機車停等區會扣分。綠燈和黃燈時駛入停等區不扣這項。左轉讓對向直行車，出總站和通過無號誌路口時先禮讓來車。闖紅燈、超速、逆向、未禮讓行人及碰撞都會扣分。</li>
+      <li><b>交通規則</b>：紅燈時車頭要停在停止線前，駛入機車停等區會扣分。綠燈和黃燈時駛入停等區不扣這項。有左轉箭頭的路口要等箭頭亮才左轉，箭頭熄滅後亮 3 秒黃燈再轉紅。沒有箭頭的路口左轉要讓對向直行車，出總站和通過無號誌路口時先禮讓來車。闖紅燈、超速、逆向、未禮讓行人及碰撞都會扣分。</li>
       <li><b>駕訓班</b>：依序過 11 個項目，100 分起算、70 分及格。壓黃色壓管、壓白線、熄火、沒打方向燈會扣分。</li>
-      <li><b>其他</b>：點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="切換視角"><use href="#icon-camera"/></svg> 切換駕駛座與車外。車外可拖曳轉動、用兩指捏合縮放。倒車時自動顯示車後畫面。手煞車、發動鈕上面的轉頭鈕點一下，會自動轉頭看左邊、右邊再轉回來（鍵盤 Z、C），車子照常開。左上「II」暫停，點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="切換全螢幕"><use href="#icon-fullscreen"/></svg> 切換全螢幕。駕訓班有「FSD」鈕：從目前的項目開始自動駕駛，再按一次關掉、換你開。</li>
+      <li><b>其他</b>：點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="切換視角"><use href="#icon-camera"/></svg> 切換駕駛座與車外。車外可拖曳轉動、用兩指捏合縮放。倒車時自動顯示車後畫面。點手煞車、發動鈕上面的轉頭鈕，會自動轉頭看左邊、右邊再轉回來（鍵盤 Z、C），車子照常開。左上「II」暫停，點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="切換全螢幕"><use href="#icon-fullscreen"/></svg> 切換全螢幕。駕訓班有「FSD」鈕：從目前的項目開始自動駕駛，再按一次關掉、換你開。</li>
+      <li><b>設定</b>：在關卡選單或暫停選單點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="設定"><use href="#icon-settings"/></svg>，可調畫質、轉向靈敏度（傾斜、拖曳和鍵盤都適用）和聲音，點了立即生效。畫面不順時把畫質調低。</li>
     </ul>
-    <p class="kb">鍵盤：W 油門・S 煞車・Shift 離合器・A D 方向・按住 Shift 再按住 Enter 發動・1–6 / R / N 檔位・空白鍵 手煞車・Q E 方向燈・H 雙黃燈・G 喇叭・F 車門・X 雨刷・Z 向左看・C 向右看・V 切換視角・M 靜音・P 暫停</p>
+    <p class="kb">鍵盤：W 油門・S 煞車・Shift 離合器・A D 方向・按住 Shift 再按住 Enter 發動・1–6 / R / N 檔位・空白鍵 手煞車・Q E 方向燈・H 雙黃燈・L 大燈（近光、遠光、關閉）・G 喇叭・F 車門・X 雨刷・Z 向左看・C 向右看・V 切換視角・M 靜音・P 暫停。放開 Shift 時，1、2、R 檔起步和行進間換檔會自動慢放離合器。</p>
   </div>
 </div>
 <div id="menu" hidden>
   <div class="card small" id="menuCard">
-    <div id="menuHead"><h1 id="menuTitle">暫停</h1><span id="menuHeadBtns"><button id="mHelp">操作說明</button> <button class="fsToggle" id="fsMenu" data-label>全螢幕</button></span></div>
+    <div id="menuHead"><h1 id="menuTitle">暫停</h1><span id="menuHeadBtns"><button id="mHelp">操作說明</button><button class="settingsBtn iconBtn" aria-label="設定" title="設定"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-settings"/></svg></button><button class="fsToggle iconBtn" aria-label="進入全螢幕" title="進入全螢幕"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-fullscreen"/></svg></button></span></div>
     <div id="result" hidden>
       <div id="resTop">
         <div id="resStars"></div>
@@ -217,8 +229,6 @@
       <button id="mNext" class="main" hidden>下一關</button>
       <button id="mRestart">重新開始</button>
       <button id="mLevels">選擇關卡</button>
-      <button id="mSens">轉向靈敏度：中</button>
-      <button id="mSound">聲音：開</button>
     </div>
   </div>
 </div>

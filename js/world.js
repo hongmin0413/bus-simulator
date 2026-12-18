@@ -1,11 +1,11 @@
 // 場景、城市（道路、標線、街廓，路網在 roadnet.js）、紅綠燈與行人號誌、路線與站牌
 import * as THREE from '../lib/three.module.min.js';   // three 0.160.0 壓縮版（2026-12-04 換掉 1.2 MB 的未壓縮版，約 0.67 MB），直接放在版本庫裡，GitHub Pages 才載得到
 import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
-import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, redLeftOf, walkLeftOf, walkWaitOf } from './roadnet.js';
+import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, arrowYellow, redLeftOf, walkLeftOf, walkWaitOf } from './roadnet.js';
 import { app } from './state.js';
 import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from './markings.js';
 import { LEVELS } from './levels.js';
-import { paint, skyDome, asphalt, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy } from './scenery.js';
+import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy } from './scenery.js';
 import { cityFacades } from './facades.js';
 
 export { THREE };
@@ -249,14 +249,82 @@ export const wheelBoxes = (x, y, z, s = 1, dir = 1) => [[0.34 * s, 0.03, 0.03, x
 const EYE = 0x14100c;
 export const eyes = (x, y, z, dir = 1) => [[0.04, 0.04, 0.03, x - 0.06, y, z + 0.12 * dir, EYE, 0.0145], [0.04, 0.04, 0.03, x + 0.06, y, z + 0.12 * dir, EYE, 0.0145]];   // 眼睛：臉前面兩個圓圓的小黑點
 // 坐著的人（乘客）：身體、頭、頭髮、眼睛、手臂放腿上、大腿往前、小腿垂下（使用者：人要有手腳眼睛，不用太精緻）
-export const person = (x, y0, z, shirt, skin = 0xe0b48f) => [[0.4, 0.55, 0.24, x, y0 + 0.4, z, shirt, 0.04], [0.24, 0.26, 0.24, x, y0 + 0.86, z, skin, 0.12], [0.26, 0.1, 0.26, x, y0 + 1.0, z, 0x2a2018, 0.05], ...eyes(x, y0 + 0.88, z),
-  [0.09, 0.4, 0.09, x - 0.25, y0 + 0.4, z + 0.04, shirt, 0.03], [0.09, 0.4, 0.09, x + 0.25, y0 + 0.4, z + 0.04, shirt, 0.03],
+export const passengerHead = (x,y,z,skin,hair=0x2a2018) => [
+  [0.24,0.26,0.24,x,y,z,skin,0.117],
+  [0.27,0.12,0.27,x,y+0.1,z-0.012,hair,0.06],
+  ...eyes(x,y+0.02,z),
+  [0.115,0.116,0.11,x,y-0.135,z,skin,0.034],
+];
+export const person = (x, y0, z, shirt, skin = 0xe0b48f) => [[0.419, 0.6, 0.26, x, y0 + 0.4, z, shirt, 0.099], ...passengerHead(x,y0+0.86,z,skin),
+  ...[-1,1].flatMap(s => [
+    [0.098,0.343,0.108,x+s*0.173,y0+0.435,z+0.111,shirt,0.048],
+    [0.095,0.094,0.253,x+s*0.173,y0+0.288,z+0.163,shirt,0.045],
+    [0.097,0.093,0.114,x+s*0.166,y0+0.274,z+0.295,skin,0.044],
+    [0.147,0.092,0.227,x+s*0.1,y0-0.246,z+0.457,0x20252b,0.039],
+  ]),
   [0.15, 0.13, 0.42, x - 0.1, y0 + 0.14, z + 0.22, 0x2b3a55, 0.05], [0.15, 0.13, 0.42, x + 0.1, y0 + 0.14, z + 0.22, 0x2b3a55, 0.05], [0.14, 0.4, 0.14, x - 0.1, y0 - 0.06, z + 0.42, 0x2b3a55, 0.04], [0.14, 0.4, 0.14, x + 0.1, y0 - 0.06, z + 0.42, 0x2b3a55, 0.04]];
 export const sitter = (x, y0, z, shirt, skin = 0xe0b48f, dir = 1) => [[0.5, 0.1, 0.5, x, y0 + 0.05, z, 0x1c2128], [0.5, 0.6, 0.1, x, y0 + 0.4, z - 0.28 * dir, 0x1c2128], [0.44, 0.6, 0.26, x, y0 + 0.4, z, shirt, 0.04], [0.24, 0.26, 0.24, x, y0 + 0.88, z, skin, 0.12], [0.27, 0.1, 0.27, x, y0 + 1.02, z - 0.01 * dir, 0x2a2018, 0.05], ...eyes(x, y0 + 0.9, z, dir),
   [0.09, 0.4, 0.09, x - 0.26, y0 + 0.4, z + 0.04 * dir, shirt, 0.03], [0.09, 0.4, 0.09, x + 0.26, y0 + 0.4, z + 0.04 * dir, shirt, 0.03]];   // dir：面向 +z 是 1、面向 -z 是 -1
 const boxTpl = UNIT.toNonIndexed();
 // 圓角方塊：零件第 8 個欄位給圓角半徑 r（公尺）。把方塊表面的點夾進「縮小 r 的內盒」再沿外推 r，邊與角就是圓的（半徑 = 半邊長時是球／膠囊）
 const rbCache = new Map();
+// 人物圓角直接分成平面、圓柱邊與球面八分體。相鄰區塊共用法線，
+// 半徑接近半寬時把極窄的平面收進圓弧，保留零件外徑，避免重疊面。
+function figurePart([w,h,d,,,,,radius], walking) {
+  if (!radius) return null;
+  const small = radius < 0.04 || (radius < 0.05 && h > 0.12);
+  const steps = radius > 0.11 ? (walking ? 3 : 5) : walking ? (small ? 1 : 2) : 3;
+  const key = 'fig:'+ [w,h,d,radius,steps];
+  if (rbCache.has(key)) return rbCache.get(key);
+  const half = [w/2,h/2,d/2], r = Math.min(radius,...half);
+  const core = half.map(v => r < 0.02 || v-r <= Math.min(0.012,r*0.26) ? 0 : v-r);
+  const pos = [], nor = [];
+  function vertex(sign, weights) {
+    const len = Math.hypot(...weights);
+    const normal = weights.map((v,i)=>v*sign[i]/len);
+    return [normal.map((v,i)=>sign[i]*core[i]+v*(half[i]-core[i])),normal];
+  }
+  function tri(a,b,c) {
+    const ab = b[0].map((v,i)=>v-a[0][i]), ac = c[0].map((v,i)=>v-a[0][i]);
+    const dot = a[1].reduce((sum,v,i)=>sum+v*(ab[(i+1)%3]*ac[(i+2)%3]-ab[(i+2)%3]*ac[(i+1)%3]),0);
+    for (const [p,n] of dot>0 ? [a,b,c] : [a,c,b]) { pos.push(...p); nor.push(...n); }
+  }
+  const quad = (a,b,c,d) => { tri(a,b,c); tri(a,c,d); };
+  for (const x of [-1,1]) for (const y of [-1,1]) for (const z of [-1,1]) {
+    const sign = [x,y,z];
+    const point = (i,j)=>vertex(sign,[i,j,steps-i-j]);
+    for (let i=0;i<steps;i++) for (let j=0;j<steps-i;j++) {
+      const a=point(i,j), b=point(i+1,j), c=point(i,j+1);
+      if (steps===1) {
+        const mid = vertex(sign,[1,1,1]);
+        tri(a,b,mid); tri(b,c,mid); tri(c,a,mid);
+      } else tri(a,b,c);
+      if (i+j+1<steps) tri(b,c,point(i+1,j+1));
+    }
+    for (let axis=0;axis<3;axis++) {
+      const u=(axis+1)%3, v=(axis+2)%3;
+      if (sign[axis]>0 && core[axis]) {
+        const edge = (s,t)=>{
+          const side=sign.slice(), n=[0,0,0];
+          side[axis]=s; n[u]=t; n[v]=steps-t;
+          return vertex(side,n);
+        };
+        for (let k=0;k<steps;k++) quad(edge(-1,k),edge(1,k),edge(1,k+1),edge(-1,k+1));
+      }
+      if (sign[u]>0 && sign[v]>0 && core[u] && core[v]) {
+        const face = (i,j)=>{
+          const side=sign.slice(), n=[0,0,0];
+          side[u]=i; side[v]=j; n[axis]=1;
+          return vertex(side,n);
+        };
+        quad(face(-1,-1),face(1,-1),face(1,1),face(-1,1));
+      }
+    }
+  }
+  const out = {pos:Float32Array.from(pos),nor:Float32Array.from(nor)};
+  rbCache.set(key,out);
+  return out;
+}
 function roundedPart(sx, sy, sz, r, sq = '', detail = 2) {   // sq：要保持方形的那幾面（例如 'z-,y+' = 後端與上面不倒圓角），跟別的零件接在一起的面倒圓角會在接縫留下凹槽，車身看起來斷掉
   const key = sx + ',' + sy + ',' + sz + ',' + r + ',' + sq + ',' + detail;
   let out = rbCache.get(key); if (out) return out;
@@ -283,7 +351,7 @@ function roundedPart(sx, sy, sz, r, sq = '', detail = 2) {   // sq：要保持�
 // detail：2 = 完整圓角（每個圓角方塊約 300 個三角形）；1 = 圓角只切一刀（約 108 個，小東西、遠處用）；0 = 不倒圓角（12 個，遠處的車用）。2026-12-04 效能：車流與候車人遠處換成低細節
 export function boxGeo(parts, detail = 2) {
   const P = boxTpl.attributes.position.array, Nm = boxTpl.attributes.normal.array, n = P.length;
-  const rp = parts.map((p) => (p[7] > 0 && detail > 0 ? roundedPart(p[0], p[1], p[2], p[7], p[8] || '', detail) : null));
+  const rp = typeof detail === 'function' ? parts.map(p=>detail(p)) : parts.map((p) => (p[7] > 0 && detail > 0 ? roundedPart(p[0], p[1], p[2], p[7], p[8] || '', detail) : null));
   const total = parts.reduce((t, p, k) => t + (rp[k] ? rp[k].pos.length : n), 0);
   const pos = new Float32Array(total), nor = new Float32Array(total), col = new Float32Array(total);
   let o = 0;
@@ -309,7 +377,7 @@ export function boxGeo(parts, detail = 2) {
 // 支援每個零件指定第 10 欄（索引 9）的染色槽位 aTint（0=原色，1=aC0，2=aC1，3=aC2）
 export function boxGeoTint(parts, detail = 2) {
   const P = boxTpl.attributes.position.array, Nm = boxTpl.attributes.normal.array, n = P.length;
-  const rp = parts.map((p) => (p[7] > 0 && detail > 0 ? roundedPart(p[0], p[1], p[2], p[7], p[8] || '', detail) : null));
+  const rp = typeof detail === 'function' ? parts.map(p=>detail(p)) : parts.map((p) => (p[7] > 0 && detail > 0 ? roundedPart(p[0], p[1], p[2], p[7], p[8] || '', detail) : null));
   const total = parts.reduce((t, p, k) => t + (rp[k] ? rp[k].pos.length : n), 0);
   const pos = new Float32Array(total), nor = new Float32Array(total), col = new Float32Array(total), tint = new Float32Array(total / 3);
   let o = 0;
@@ -932,6 +1000,7 @@ const groundSurfaces = [];
   for (const g of parks) bgParts.push([g, new THREE.Color(0x80af62)]);
   const ground = (parts, map, size) => {
     const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true });
+    if (map === asphalt) roadMaterial(material);
     const geo = bakeDaylight(mergeColored(parts), hemi, sun);
     const m = new THREE.Mesh(indexGeometry(groundUV(geo, size, true)), material);
     m.renderOrder = 2;   // 先畫建物，省去被遮住的地表取樣
@@ -1436,7 +1505,8 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
   const time = app.time;
   for (let i = 0; i < KEYS.length; i++) {
     const shown = KEYS[i], { key, cls, g } = shown;
-    const st = phaseState(cls, g, time), on = 'ryg'.indexOf(st), left = redLeftOf(cls, g, time), arrow = arrowOn(cls, g, time);
+    const st = phaseState(cls, g, time), left = redLeftOf(cls, g, time), arrow = arrowOn(cls, g, time);
+    const arrowY = arrowYellow(cls, g, time), on = arrowY ? 1 : 'ryg'.indexOf(st);   // 左轉箭頭熄滅後只亮黃燈，紅燈等黃燈結束才亮
     if (shown.lamp !== on) { shown.lamp = on; for (let k = 0; k < 3; k++) { tmpColor.set(k === on ? LAMP_ON[k] : LAMP_OFF[k]); for (const [m, n] of (lampSets[key][k] ?? [])) { m.setColorAt(n, tmpColor); m.instanceColor.needsUpdate = true; } } }
     const slots = arrowSlots[key], arrowState = (arrow ? 2 : 0) | (st === 'g' ? 1 : 0);
     if (slots && shown.arrow !== arrowState) {
@@ -1446,7 +1516,7 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
       }
     }
     // 車用號誌：紅燈倒數（左轉箭頭亮的時候不顯示）
-    const cv = st === 'r' && !(arrow && slots?.[1].L !== undefined) ? Math.ceil(left) : '';
+    const cv = st === 'r' && !arrowY && !(arrow && slots?.[1].L !== undefined) ? Math.ceil(left) : '';
     if (shown.seconds !== cv) { shown.seconds = cv; drawDigitsInAtlas(sigTransTex, sigTransCols, countSlots[key], String(cv), '#ff4030', true); }
     // 行人號誌：橫越這條路的行人，在車子紅燈時是綠燈（最後 5 秒閃爍），其餘時間紅燈並倒數還要等多久
     const walkTime = walkLeftOf(cls, g, time), walk = walkTime > 0;
@@ -1463,36 +1533,66 @@ export const stops = [];   // 這一關的服務站（依站序），元素就�
 export const PHYS = [];    // 所有一般關卡共用的實體站牌與停靠區（2026-12-08 #11 追蹤項 03）：setRouteLines 建一次，換關卡不重建；非本趟的站一樣看得到，但不在 stops 裡，不會觸發停靠、扣分或站序
 const FIG_COLORS = [0xe57373, 0x64b5f6, 0xffd54f, 0x81c784, 0xba68c8, 0xff8a65, 0x4dd0e1, 0xf06292];
 const SKINS_W = [0xf1c9a5, 0xe0b48f, 0xc98f6a, 0x9d6b47], PANTS_W = [0x2b3a55, 0x3a3a3f, 0x4a4338, 0x23282f], HAIRS_W = [0x1b1612, 0x2a2018, 0x4a3524, 0x8a8a8a, 0x111111];
-function buildStandingFigGeo(detail) {
-  // 單一多色候車人幾何（slot 1=上衣、2=膚色、3=褲子、4=頭髮、0=眼睛），全城所有站共用 2 個 InstancedMesh（近／遠 LOD）並做視錐裁切
-  const parts = [
-    [[0.17, 0.66, 0.17, -0.1, 0.33, 0, 0xffffff, 0.05], 3], [[0.17, 0.66, 0.17, 0.1, 0.33, 0, 0xffffff, 0.05], 3],
-    [[0.44, 0.6, 0.25, 0, 0.97, 0, 0xffffff, 0.07], 1],
-    [[0.11, 0.55, 0.11, -0.28, 0.93, 0, 0xffffff, 0.05], 1], [[0.11, 0.55, 0.11, 0.28, 0.93, 0, 0xffffff, 0.05], 1],
-    [[0.1, 0.1, 0.1, -0.28, 0.62, 0, 0xffffff, 0.05], 2], [[0.1, 0.1, 0.1, 0.28, 0.62, 0, 0xffffff, 0.05], 2],
-    [[0.26, 0.28, 0.26, 0, 1.43, 0.01, 0xffffff, 0.13], 2], [[0.285, 0.13, 0.285, 0, 1.54, 0, 0xffffff, 0.06], 4],
-    [[0.04, 0.04, 0.03, -0.06, 1.45, 0.135, 0x14100c, 0.0145], 0], [[0.04, 0.04, 0.03, 0.06, 1.45, 0.135, 0x14100c, 0.0145], 0],
-  ];
-  const geos = parts.map(([p, slot]) => ({ g: boxGeo([p], detail), slot }));
-  const total = geos.reduce((s, o) => s + o.g.attributes.position.count, 0);
-  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3), tint = new Float32Array(total);
-  let vo = 0;
-  for (const { g, slot } of geos) {
-    const n = g.attributes.position.count, o3 = vo * 3;
-    pos.set(g.attributes.position.array, o3);
-    nor.set(g.attributes.normal.array, o3);
-    col.set(g.attributes.color.array, o3);
-    tint.fill(slot, vo, vo + n);
-    vo += n;
-    g.dispose();
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  out.setAttribute('aTint', new THREE.BufferAttribute(tint, 1));
-  return indexGeometry(out);
+// 站牌和過街行人沿用司機的臉與衣服比例。步行時四肢以髖部及肩膀為軸。
+export function pedestrianParts(hair = 3, pants = 4) {
+  const white = 0xffffff;
+  const upper = [[0.44,0.6,0.26,0,0.992,0,white,0.1,'',1]];
+  upper.push([0.35,0.122,0.211,0,0.704,0,white,0.049,'',1]);
+  passengerHead(0,1.452,0,white,white).forEach((part,i) => {
+    part[9] = [2,hair,0,0,2][i];
+    upper.push(part);
+  });
+  const leg = [[0.151,0.702,0.159,0,-0.269,0,white,0.064,'',pants],
+    [0.15,0.1,0.239,0,-0.61,0.035,0x20242c,0.045]];
+  const arm = [[0.108,0.305,0.114,0,-0.119,0,white,0.052,'',1],
+    [0.096,0.252,0.103,0,-0.34,0.027,white,0.046,'',1],
+    [0.095,0.119,0.108,0,-0.485,0.044,white,0.045,'',2]];
+  return { upper, leg, arm };
 }
+export const passengerGeo = parts => boxGeo(parts,figurePart);
+export const walkingGeo = parts => boxGeoTint(parts,p=>figurePart(p,true));
+// 遠處候車人不擺動四肢，腰身與衣袖可各合成一件。只留眼睛正面，省掉埋在關節裡的端面。
+function distantFigure(upper,leg,arm) {
+  upper[0][1] = 0.649;
+  upper[0][4] = 0.9675;
+  upper.splice(1,1);
+  arm[0] = [0.108,0.499,0.128,0,-0.216,0.012,0xffffff,0,'',1];
+  arm.splice(1,1);
+  const [,head,,left,right,neck] = upper;
+  const hide = (p,faces)=>{ p[8] = faces; };
+  hide(head,'y+');
+  hide(neck,'y+y-');
+  hide(leg[0],'y+y-');
+  hide(arm[1],'y+');
+  for (const eye of [left,right]) hide(eye,'x+x-y+y-z-');
+}
+function distantPart(part) {
+  const omit = part[8];
+  if (!omit) return null;
+  const {position,normal} = boxTpl.attributes, pos=[],nor=[];
+  for (let i=0;i<position.count;i++) {
+    const n = [normal.getX(i),normal.getY(i),normal.getZ(i)];
+    const axis = n.findIndex(v=>v!==0);
+    if (omit.includes('xyz'[axis]+(n[axis]>0 ? '+' : '-'))) continue;
+    pos.push(position.getX(i)*part[0],position.getY(i)*part[1],position.getZ(i)*part[2]);
+    nor.push(...n);
+  }
+  return {pos,nor};
+}
+export function standingFigure(detail, atStop = false) {
+  // 站牌的 3 是褲子、4 是頭髮；過街行人的順序相反。
+  const { upper, leg, arm } = atStop ? pedestrianParts(4,3) : pedestrianParts();
+  if (!detail) distantFigure(upper,leg,arm);
+  for (const s of [-1,1]) for (const [list,x,y] of [[leg,0.104,0.66],[arm,0.252,1.233]]) {
+    for (const part of list) {
+      const p = part.slice();
+      p[3] += s*x; p[4] += y;
+      upper.push(p);
+    }
+  }
+  return indexGeometry(detail===1 ? walkingGeo(upper) : boxGeoTint(upper,detail ? figurePart : distantPart));
+}
+const buildStandingFigGeo = detail => standingFigure(detail,true);
 const FIGS = 12;          // 每一站最多畫幾個候車的人
 const SHELTER_X = -4.3;   // 候車亭中心在停靠區中心的右邊（區域 -x）多遠
 // 站牌桿只到站牌下緣（2026-12-07 使用者：桿子從牌子上面凸出來）
@@ -1573,7 +1673,7 @@ function drawStopBoardAt(g, ox, oy, name, idx, lines) {
   g.restore();
 }
 
-const FIG_LOD_D = 40;
+const FIG_LOD_D = [18, 28, 40];   // 依畫質（低、中、高）：候車的人在這個距離內用細緻模型；高是原本的畫質
 let stopsDirty = true, lastStopLodX = -1e9, lastStopLodZ = -1e9;
 export function lodStops(x, z) {
   if (!stopsDirty && (x - lastStopLodX) * (x - lastStopLodX) + (z - lastStopLodZ) * (z - lastStopLodZ) < 36) return;
@@ -1611,17 +1711,28 @@ export function standingCrowd(base, capacity, category = '候車人') {
   function prepare(frustum, pass) {
     const { mesh, colors, ids } = passes[pass], matrix = mesh.instanceMatrix;
     passes[1 - pass].mesh.visible = false;
+    const total = people.length;
+    if (!total) { mesh.count = 0; mesh.visible = false; return; }
+    const pl = frustum.planes;
+    const p0x = pl[0].normal.x, p0y = pl[0].normal.y, p0z = pl[0].normal.z, p0c = pl[0].constant + 1.3;
+    const p1x = pl[1].normal.x, p1y = pl[1].normal.y, p1z = pl[1].normal.z, p1c = pl[1].constant + 1.3;
+    const p2x = pl[2].normal.x, p2y = pl[2].normal.y, p2z = pl[2].normal.z, p2c = pl[2].constant + 1.3;
+    const p3x = pl[3].normal.x, p3y = pl[3].normal.y, p3z = pl[3].normal.z, p3c = pl[3].constant + 1.3;
+    const p4x = pl[4].normal.x, p4y = pl[4].normal.y, p4z = pl[4].normal.z, p4c = pl[4].constant + 1.3;
+    const p5x = pl[5].normal.x, p5y = pl[5].normal.y, p5z = pl[5].normal.z, p5c = pl[5].constant + 1.3;
+    const a = matrix.array, cArr = colors.array;
     let n = 0, changed = false;
-    for (let i = 0; i < people.length; i++) {
-      const f = people[i];
-      sphere.center.set(f.wx, f.wy + 0.9, f.wz);
-      if (!frustum.intersectsSphere(sphere)) continue;
+    for (let i = 0; i < total; i++) {
+      const f = people[i], wx = f.wx, cy = f.wy + 0.9, wz = f.wz;
+      if (p0x * wx + p0y * cy + p0z * wz + p0c < 0 || p1x * wx + p1y * cy + p1z * wz + p1c < 0 ||
+          p2x * wx + p2y * cy + p2z * wz + p2c < 0 || p3x * wx + p3y * cy + p3z * wz + p3c < 0 ||
+          p4x * wx + p4y * cy + p4z * wz + p4c < 0 || p5x * wx + p5y * cy + p5z * wz + p5c < 0) continue;
       if (n >= mesh.count || ids[n] !== i) {
         ids[n] = i;
-        const a = matrix.array, o = n * 16;   // InstancedMesh 預填單位矩陣，只改水平旋轉和位移
+        const o = n * 16;   // InstancedMesh 預填單位矩陣，只改水平旋轉和位移
         a[o] = f.cs; a[o + 2] = -f.sn; a[o + 8] = f.sn; a[o + 10] = f.cs;
-        a[o + 12] = f.wx; a[o + 13] = f.wy; a[o + 14] = f.wz;
-        colors.array.set(f.tints, n * 12);
+        a[o + 12] = wx; a[o + 13] = f.wy; a[o + 14] = wz;
+        cArr.set(f.tints, n * 12);
         changed = true;
       }
       n++;
@@ -1640,7 +1751,7 @@ function rebuildStopFigs(cx, cz) {
   stopsDirty = false;
   stopFigHi.clear(); stopFigLo.clear();
   if (app.school || !PHYS.length) return;
-  const lodD2 = (FIG_LOD_D + 5) * (FIG_LOD_D + 5);
+  const lodD2 = (FIG_LOD_D[app.quality] + 5) ** 2;
   for (let i = 0; i < PHYS.length; i++) {
     const s = PHYS[i], cnt = s.waiting < FIGS ? s.waiting : FIGS;
     if (cnt <= 0) continue;

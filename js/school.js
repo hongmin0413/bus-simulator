@@ -9,7 +9,7 @@
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
 import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, drawLed, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
-import { asphalt, groundUV, vehicleShade } from './scenery.js';
+import { asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { MARK_LAYER, markOffset } from './markings.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
@@ -582,13 +582,16 @@ const lightCv = document.createElement('canvas'), lightTex = new THREE.CanvasTex
 const lampMats = LAMP_OFF.map((c) => basic(c));
 function buildSchoolScene() {
   // 地面：場地內是柏油，外面是草地
-  const ground = (x0, z0, x1, z1, color, y) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-PI / 2), lambert(color));
+  // 草地與柏油只差 1 毫米，兩片又是幾百公尺的大三角形，手機的深度精度分不出上下，倒車畫面會整片閃綠色（#35）。
+  // 草地先畫、不寫深度，之後畫的柏油一定蓋得住。深度由底下 20 公分的外圍地面寫（不然最後畫的天空會蓋掉草地）
+  const ground = (x0, z0, x1, z1, color, y, order, depthWrite = true) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-PI / 2), lambert(color, { depthWrite }));
+    m.renderOrder = order;
     m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
     group.add(m);
   };
-  ground(-450, -400, 510, 600, 0x8a857a, -0.06);   // 場地外面是偏灰的泥土／碎石色（使用者）
-  ground(BOUND.x0, BOUND.z0, BOUND.x1, BOUND.z1, 0x6f9d5b, 0);   // 路面（車道、各項目）與下面兩塊例外之外，安全島跟白線以外都是草地（使用者）
+  ground(-450, -400, 510, 600, 0x8a857a, -0.2, -3);   // 場地外面是偏灰的泥土／碎石色（使用者）
+  ground(BOUND.x0, BOUND.z0, BOUND.x1, BOUND.z1, 0x6f9d5b, 0, -2, false);   // 路面（車道、各項目）與下面兩塊例外之外，安全島跟白線以外都是草地（使用者）
 
   // 起點線（終點線）
   line(acrossA1(FINISH), 0.5);
@@ -911,7 +914,7 @@ function buildSchoolScene() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
     geo.computeVertexNormals();
-    group.add(new THREE.Mesh(groundUV(geo), basic(0x43474e, { side: THREE.DoubleSide, map: asphalt })));
+    group.add(new THREE.Mesh(groundUV(geo), roadMaterial(basic(0x43474e, { side: THREE.DoubleSide, map: asphalt }))));
     const gs = new THREE.BufferGeometry();
     gs.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PS), 3));
     gs.computeVertexNormals();
@@ -997,7 +1000,8 @@ function buildSchoolScene() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(list), 3));
     if (map) groundUV(geo);
-    group.add(new THREE.Mesh(geo, basic(color, { map, side: THREE.DoubleSide, ...(layer == null ? {} : markOffset(layer)) })));
+    const mat = basic(color, { map, side: THREE.DoubleSide, ...(layer == null ? {} : markOffset(layer)) });
+    group.add(new THREE.Mesh(geo, map === asphalt ? roadMaterial(mat) : mat));
   };
   // 柏油路面：車道（跟邊線同一份座標）、曲線進退、曲巷、路口圓角、停車格、車庫、兩車道間的槽化線區
   {
@@ -1095,9 +1099,22 @@ function buildSchoolScene() {
   B.push([3.6, 0.3, 30, XB2 + 5.6, 4.6, RAMP.up0 + 15, 0x9aa3ad]);   // 車棚：夾在坡道旁黃黑塊（外緣 XB2+3.55）與大客車（西緣 XA1−5.95）中間   // 坡道旁的車棚（位置跟著坡道車道 XB2 走；車道間距改過之後不能再壓到車道）                                                            // 坡道旁的車棚
   for (const px of [XB2 + 4.2, XB2 + 7.0]) for (const pz of [RAMP.up0 + 1, RAMP.up0 + 29]) B.push([0.3, 4.5, 0.3, px, 2.25, pz, POST]);   /* 車棚頂 z 從坡道起點起算 30 公尺，後面的柱子要在頂下面（原本在 dn1 - 1 = 起點 + 31，跑到外面去；使用者） */
   // 開的那台（南上）的左邊（中間空地、東邊車道西側）停一排三台大客車（使用者：停在開的那台的左側；照片能停兩輛以上）；停著的別台大客車：跟玩家開的那台教練車用同一個模型（長一模一樣、有透明車窗、座位、方向盤、踏板、後照鏡、門），只有顏色不同、沒有司機（使用者）
-  for (const [px, pz, c] of [[XA1 - 3.9, Z0 + 10, SCHOOL_BUS.paint], [XA1 - 3.9, Z0 + 22.5, 0xe9e9e4], [XA1 - 3.9, Z0 + 35, 0x2a62c9]]   /* 2026-12-09 使用者：別台教練車只留三台（起點旁那排），黃（跟開的那台一樣、綠車頂）、白、藍；白、藍的車頂先維持車身色 */   /* 2026-12-01 使用者：旁邊的車黏在一起、裡面的車再往裡面。教練車加長到 10.2 後：路邊那排前後間距 12.5、離白線約 1 公尺；裡面那排 XB2 + 11.3 → + 10，兩排之間空 2 公尺多 */) {
-    if (!COACH_PROTO.has(c)) { const r0 = buildBus({ ...SCHOOL_BUS, paint: c, band: c, roof: c === SCHOOL_BUS.paint ? SCHOOL_BUS.roof : c }, { parent: new THREE.Group(), driver: false, noCabin: true }); r0.mesh.parent.remove(r0.mesh); r0.cabin.parent.remove(r0.cabin); mergeStatic(r0.mesh); COACH_PROTO.set(c, r0.mesh); }   /* 停著的車不會動：一台八十幾個網格併成十個以內 */
-    const r = { mesh: COACH_PROTO.get(c).clone(true) }; group.add(r.mesh);
+  // 起點旁三台車身中心相隔 12.5 公尺，車頂與裙邊同色。
+  for (const [offset, paint, trim, ink] of [
+    [10, SCHOOL_BUS.paint],
+    [22.5, 0xe9e9e4, 0xb03950, '#74182f'],
+    [35, 0x2a62c9, 0xb9c5d2, '#ffffff'],
+  ]) {
+    const px = XA1 - 3.9, pz = Z0 + offset;
+    if (!COACH_PROTO.has(paint)) {
+      const spec = trim ? { ...SCHOOL_BUS, paint, band: paint, roof: trim, skirt: trim, ink } : SCHOOL_BUS;
+      const r0 = buildBus(spec, { parent: new THREE.Group(), driver: false, noCabin: true });
+      r0.mesh.parent.remove(r0.mesh);
+      r0.cabin.parent.remove(r0.cabin);
+      mergeStatic(r0.mesh);
+      COACH_PROTO.set(paint, r0.mesh);
+    }
+    const r = { mesh: COACH_PROTO.get(paint).clone(true) }; group.add(r.mesh);
     r.mesh.position.set(px, 0, pz + (SCHOOL_BUS.zr + SCHOOL_BUS.zf) / 2); r.mesh.rotation.y = PI;   // 車頭朝 -z；模型原點在後軸，pz 是車身中心
     coachRigs.push(r); COACHES.push({ x: OX + px, z: OZ + pz, h: PI });   // 碰撞用（世界座標的車身中心；bus.js 換成格子座標）
   }
@@ -1190,6 +1207,7 @@ export function prepareSchoolScene() {
   if (sceneError) throw sceneError;
   try {
     buildSchoolScene();
+    invalidateSegIndex(CURBSEGS);
     checkSigns();
     group.updateMatrixWorld(true);
     group.traverse((o) => {
@@ -1267,6 +1285,25 @@ const signaled = (side, since) => st.sig[side] >= since - 4;
 // 該打 need 那一側卻沒打時的扣分名稱：從 since 到現在另一側亮過就是打錯方向，跟完全沒打分開記，扣分一樣（2026-12-09 使用者：駕訓班同市區，見 rules.js missName）
 const miss = (missing, what, need, since) => st.sig[need === 'L' ? 'R' : 'L'] >= since ? `${what}方向燈打錯（亮${need === 'L' ? '右' : '左'}燈）` : missing;
 
+// 線段格網索引：4 公尺一格，每段外擴 1 公尺後寫入涵蓋格子。查詢半徑最大為 0.5 公尺（< 1 公尺），
+// 候選集合保證涵蓋所有可能命中的線段，並維持原始線段索引升序，與逐段掃描判定完全等價。
+const SEG_CELL = 4, SEG_PAD = 1, NO_SEGS = [], segIdx = new WeakMap();
+const segKey = (cx, cz) => (cx + 50000) * 100000 + cz + 50000;
+function invalidateSegIndex(segs) { segIdx.delete(segs); }
+function nearSegs(segs, x, z) {
+  let idx = segIdx.get(segs);
+  if (!idx || idx.n !== segs.length || idx.first !== segs[0] || idx.last !== segs[segs.length - 1]) {
+    idx = { n: segs.length, first: segs[0], last: segs[segs.length - 1], cells: new Map() };
+    for (let i = 0; i < segs.length; i++) {
+      const sg = segs[i];
+      const i0 = Math.floor((Math.min(sg[0], sg[2]) - SEG_PAD) / SEG_CELL), i1 = Math.floor((Math.max(sg[0], sg[2]) + SEG_PAD) / SEG_CELL);
+      const j0 = Math.floor((Math.min(sg[1], sg[3]) - SEG_PAD) / SEG_CELL), j1 = Math.floor((Math.max(sg[1], sg[3]) + SEG_PAD) / SEG_CELL);
+      for (let a = i0; a <= i1; a++) for (let b = j0; b <= j1; b++) { const k = segKey(a, b); let c = idx.cells.get(k); if (!c) idx.cells.set(k, c = []); c.push(i); }
+    }
+    segIdx.set(segs, idx);
+  }
+  return idx.cells.get(segKey(Math.floor(x / SEG_CELL), Math.floor(z / SEG_CELL))) ?? NO_SEGS;
+}
 // 車身會不會撞到圍牆（x, z, h：後軸的世界座標與朝向）
 export function schoolBlocked(wx, wz, h) {
   const CORNER = [[-1.25, dims.zr], [1.25, dims.zr], [-1.25, dims.zf], [1.25, dims.zf]];
@@ -1281,7 +1318,9 @@ export function schoolBlocked(wx, wz, h) {
   // 緣石只擋輪胎：車身離地約 30 公分，緣石高 20 公分，車身是從上面懸空過去的
   for (const [lx, lz, r] of [[-0.98, 0, 0.3], [0.98, 0, 0.3], [-1.13, dims.wb, 0.17], [1.13, dims.wb, 0.17]]) {
     const x = wx - OX + lx * fz + lz * fx, z = wz - OZ - lx * fx + lz * fz;
-    for (const sg of CURBSEGS) {
+    const near = nearSegs(CURBSEGS, x, z);
+    for (let i = 0; i < near.length; i++) {
+      const sg = CURBSEGS[near[i]];
       if (x < Math.min(sg[0], sg[2]) - 0.9 || x > Math.max(sg[0], sg[2]) + 0.9 || z < Math.min(sg[1], sg[3]) - 0.9 || z > Math.max(sg[1], sg[3]) + 0.9) continue;
       if (distSeg(x, z, sg) < r + 0.2) return true;   // 緣石半寬 0.25 減一點容許
     }
@@ -1300,13 +1339,26 @@ export function garagePathBlocked(wx, wz, h) {
     const lz = k < 2 ? 0 : dims.wb, px = x + lx * fz + lz * fx, pz = z - lx * fx + lz * fz, reach = radius + 0.08;
     return [pipes.garage, pipes.white].some(({ box, segs }) =>
       px >= box[0] - reach && px <= box[2] + reach && pz >= box[1] - reach && pz <= box[3] + reach &&
-      segs.some((seg) =>
-        px >= Math.min(seg[0], seg[2]) - reach && px <= Math.max(seg[0], seg[2]) + reach &&
-        pz >= Math.min(seg[1], seg[3]) - reach && pz <= Math.max(seg[1], seg[3]) + reach &&
-        distSeg(px, pz, seg) < reach));
+      nearSegs(segs, px, pz).some((i) => {
+        const seg = segs[i];
+        return px >= Math.min(seg[0], seg[2]) - reach && px <= Math.max(seg[0], seg[2]) + reach &&
+          pz >= Math.min(seg[1], seg[3]) - reach && pz <= Math.max(seg[1], seg[3]) + reach &&
+          distSeg(px, pz, seg) < reach;
+      }));
   });
 }
 const wheels = [[0, 0], [0, 0], [0, 0], [0, 0]];
+// 四輪附近線段編號聯集（去重、升序），保留逐段逐輪判定順序與首個命中結果。
+const pipeNear = [];
+function pipeCandidates(segs) {
+  pipeNear.length = 0;
+  for (let k = 0; k < 4; k++) { const c = nearSegs(segs, wheels[k][0], wheels[k][1]); for (let i = 0; i < c.length; i++) pipeNear.push(c[i]); }
+  pipeNear.sort((a, b) => a - b);
+  let w = 0;
+  for (let i = 0; i < pipeNear.length; i++) if (!w || pipeNear[i] !== pipeNear[w - 1]) pipeNear[w++] = pipeNear[i];
+  pipeNear.length = w;
+  return pipeNear;
+}
 function distSeg(px, pz, s) {
   const dx = s[2] - s[0], dz = s[3] - s[1], t = clamp(((px - s[0]) * dx + (pz - s[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
   return Math.hypot(px - s[0] - dx * t, pz - s[1] - dz * t);
@@ -1340,8 +1392,12 @@ export function updateSchool(dt) {
   if (!signalTurned()) { st.keepT = 0; st.keepDone = false; }
   else if (!st.keepDone && !bus.hazard && bus.v > 0.5 && Math.abs(bus.steerFrac) < 0.12) { st.keepT = (st.keepT || 0) + dt; if (st.keepT > 1.5) { st.keepDone = true; pen(32, '轉彎後方向燈沒關', 'sigkeep', 0); } }
   else st.keepT = 0;
-  WHEEL.forEach(([lx, lz], k) => { wheels[k][0] = x + lx * fz + lz * fx; wheels[k][1] = z - lx * fx + lz * fz; });
-  [[-1.25, dims.zr], [1.25, dims.zr], [-1.25, dims.zf], [1.25, dims.zf]].forEach(([lx, lz], k) => { corners[k][0] = x + lx * fz + lz * fx; corners[k][1] = z - lx * fx + lz * fz; });
+  for (let k = 0; k < 4; k++) { const lx = WHEEL[k][0], lz = WHEEL[k][1]; wheels[k][0] = x + lx * fz + lz * fx; wheels[k][1] = z - lx * fx + lz * fz; }
+  { const zr = dims.zr, zf = dims.zf;
+    corners[0][0] = x - 1.25 * fz + zr * fx; corners[0][1] = z + 1.25 * fx + zr * fz;
+    corners[1][0] = x + 1.25 * fz + zr * fx; corners[1][1] = z - 1.25 * fx + zr * fz;
+    corners[2][0] = x - 1.25 * fz + zf * fx; corners[2][1] = z + 1.25 * fx + zf * fz;
+    corners[3][0] = x + 1.25 * fz + zf * fx; corners[3][1] = z - 1.25 * fx + zf * fz; }
 
   // 起步：起駛前要先打左燈
   if (!st.started && bus.v > 0.5) { st.started = true; st.itemT = t; if (t - st.sig.L > 3) pen(32, miss('起駛前未打方向燈', '起駛前', 'L', t - 3), '起駛前未打方向燈'); }
@@ -1372,7 +1428,8 @@ export function updateSchool(dt) {
     const g = pipes[id];
     let hit = false;
     if (x > g.box[0] - 12 && x < g.box[2] + 12 && z > g.box[1] - 12 && z < g.box[3] + 12) {
-      for (const sg of g.segs) { for (let k = 0; k < 4; k++) if (distSeg(wheels[k][0], wheels[k][1], sg) < WHEEL[k][2] + 0.08) { hit = true; school.hitInfo = { id, k, w: [wheels[k][0], wheels[k][1]], sg: [...sg] }; break; } if (hit) break; }
+      const near = pipeCandidates(g.segs);
+      for (let n = 0; n < near.length; n++) { const sg = g.segs[near[n]]; for (let k = 0; k < 4; k++) if (distSeg(wheels[k][0], wheels[k][1], sg) < WHEEL[k][2] + 0.08) { hit = true; school.hitInfo = { id, k, w: [wheels[k][0], wheels[k][1]], sg: [...sg] }; break; } if (hit) break; }
     }
     if (hit) {
       if (!g.touch) {

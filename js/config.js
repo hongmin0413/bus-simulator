@@ -1,7 +1,6 @@
 // 常數與小工具：道路規格、彎曲座標轉換、總站、動力系統數值
 export const WORLD = 600;      // 城市平面 600 × 600 公尺（路網在 js/roadnet.js）
-// CAP：載客上限 = 車上畫得出來的位置：25 個座位（後方 16、車尾長椅 4、前面博愛座 5）加 20 個站位（走道、行李區、輪椅區、車門旁）；真實 12 公尺低地板公車約 60 人，但車廂模型放不下那麼多人
-export const WHEELBASE = 6, CAP = 45, LIMIT_KMH = 50;
+export const WHEELBASE = 6, LIMIT_KMH = 50;
 // 公車：長 12 公尺、軸距 6、前懸 2.7、後懸 3.3。BODY_MID 是車身中心在後軸前方多遠；
 // BODY_Z 是車身模型（照 z = -3 ~ 9 寫的）要往後移多少，後懸才會是 3.3
 export const BODY_MID = 2.7, BODY_Z = -0.3;
@@ -116,7 +115,6 @@ export const IDLE = 600, REDLINE = 2400;
 // 齒比參考一般 6 速手排大客車（最高檔直接傳動、後軸比約 4.9、22.5 吋輪胎）
 export const GEAR_TOP = { 1: 14, 2: 24, 3: 36, 4: 52, 5: 74, 6: 98, R: 12 };          // 2400 rpm 時的時速
 export const GEAR_ACC = { 1: 3.2, 2: 2.6, 3: 2.0, 4: 1.6, 5: 1.2, 6: 0.85, R: 2.6 }; // 引擎滿扭力時的加速度
-export const SHIFT_UP = 1750, SHIFT_DOWN = 800;   // 儀表提示升檔、降檔的轉速
 export const rpmPerMs = (g) => REDLINE / (GEAR_TOP[g] / 3.6);
 export const CLUTCH_BITE = 0.75;   // 踏板深度低於此值開始接合
 export const CLUTCH_RANGE = 0.5;   // 從開始接合到完全接合的踏板行程

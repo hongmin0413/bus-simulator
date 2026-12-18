@@ -1,11 +1,11 @@
-// Node 22：效能診斷（?performance）的整合測試、基準、電腦模擬手機與診斷自身開銷。遊戲伺服器要先開著；CDP 埠連不上就自己開無頭 Chrome，測完關掉。
+// Node（需內建 WebSocket）：效能診斷（?performance）的整合測試、基準、電腦模擬手機與診斷自身開銷。遊戲伺服器要先開著；CDP 埠連不上就自己開無頭 Chrome，測完關掉。
 // 所有模式都用手機橫放 844×390、像素比 2（遊戲上限 1.5）、種子 1614 的亂數，攔下 rAF 由腳本推進。使用說明見 tests/performance.md。
 //   node tests/perf-diagnostics.cjs check                         真實遊戲迴圈整合測試：每格 draws 與 renderer.info 獨立計數一致、倒車／暫停補拍／換關／記錄匯出、GPU query 不重疊不洩漏、未開診斷時不載入不建 query
 //   node tests/perf-diagnostics.cjs bench [--runs=2] [--mode=compact|detail] [--scenes=L4,L4ext,L4rev,L2,L3,L1] [--frames=360] [--out=檔案.json]
 //                                                                  基準：各場景的 CPU 工作分段、GPU 整格與各鏡頭、draws／三角形、鏡面更新次數、資源數（--mode=detail 另含分類）
 //     --cpu=1,4：每個場景在各 CPU 放慢倍數下各跑一次（Chrome 的 CPU 節流，模擬手機算得慢），結果標 cpuRate 與該倍數下的 CPU 基準 cpuBenchMs
 //     --isolate：three.js 建物件用的亂數（generateUUID）另用一組，改模型多建或少建幾何體時車流照樣相同，比改前改後的 draws 用（每次取亂數要看呼叫堆疊，會拖慢 CPU 計時）
-//     --ab=fps：同一輪同一場景交錯跑「原網址」與「加 ?fps」（逗號分隔多個變體，+ 合併多個網址參數），結果標 variant
+//     --ab=參數：同一輪同一場景交錯跑「原網址」與「加其他網址參數」（逗號分隔多個變體，+ 合併多個網址參數），結果標 variant
 //   node tests/perf-diagnostics.cjs calibrate <手機的基準 ms>     手機先開 tests/cpu-bench.html 按開始得到基準 ms；二分找出讓這台電腦接近手機的 CPU 放慢倍數，再用 1 倍與該倍數各跑一次 L4
 //   node tests/perf-diagnostics.cjs overhead [--runs=3]            診斷自身開銷：同一場景交錯跑「未開／精簡／詳細」，比每格 CPU 時間
 //   node tests/perf-diagnostics.cjs cpu                           CPU-only（原 tests/frame-benchmark.cjs）：正式 rAF 迴圈但跳過 WebGL 繪製，第 4 關靜止與移動各 1000 格的每格 CPU、
@@ -359,14 +359,6 @@ async function main() {
       game = await openGame({});
       try { r = await call(game, offCheck); } finally { await game.close(); }
       expect('未開診斷：沒有 __perf、沒有 HUD、不載入診斷模組、不建 GPU query', r.perf === 'undefined' && !r.box && r.perfModules.length === 0 && r.queryLog.created === 0, r);
-      game = await openGame({ fps: '' });
-      try {
-        r = await game.evaluate(`(async () => {
-          await T.level(3); await T.frames(65);
-          return { fps: document.getElementById('fpsBox')?.textContent, perf: !!window.__perf, queries: window.__queryLog.created };
-        })()`);
-      } finally { await game.close(); }
-      expect('?fps 保留分段讀值，不開進階診斷', r.fps?.includes('FPS') && r.fps.includes('主畫面') && !r.perf && !r.queries, r);
       console.log(fails.length ? `失敗 ${fails.length} 項` : '全部通過');
       if (fails.length) process.exitCode = 1;
     } else if (mode === 'cpu') {

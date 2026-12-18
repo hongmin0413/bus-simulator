@@ -35,7 +35,7 @@ export class Hist {
   }
   summary(digits = 2) {
     const r = (v) => (v === null || !isFinite(v) ? null : +v.toFixed(digits));
-    return { n: this.n, mean: r(this.mean()), p50: r(this.quantile(0.5)), p95: r(this.quantile(0.95)), p99: r(this.quantile(0.99)), max: r(this.n ? this.hi : null), resolution: this.bin, approxTail: this.overLost > 0 };
+    return { n: this.n, mean: r(this.mean()), p50: r(this.quantile(0.5)), p95: r(this.quantile(0.95)), p99: r(this.quantile(0.99)), p999: r(this.quantile(0.999)), max: r(this.n ? this.hi : null), resolution: this.bin, approxTail: this.overLost > 0 };
   }
 }
 
@@ -58,7 +58,18 @@ export const exactQuantile = (values, p) => { const s = [...values].sort((a, b) 
 
 export const PASS_IDS = ['main', 'mirL', 'mirR', 'mirC', 'monitor', 'overlay'];
 export const MIRROR_IDS = ['mirL', 'mirR', 'mirC', 'monitor'];
-const MAX_SEGMENTS = 32, MAX_TRANSITIONS = 500, MAX_SECONDS = 7200;
+const MAX_SEGMENTS = 32, MAX_TRANSITIONS = 500, MAX_SECONDS = 7200, MAX_LONG_FRAMES = 200;
+const LONG_FRAME_MS = 50;
+
+function newThresholds() { return { over33: 0, over50: 0, over100: 0, over150: 0, over200: 0, over250: 0 }; }
+function countThresholds(t, v) {
+  if (v > 1000 / 30) t.over33++;
+  if (v > 50) t.over50++;
+  if (v > 100) t.over100++;
+  if (v > 150) t.over150++;
+  if (v > 200) t.over200++;
+  if (v > 250) t.over250++;
+}
 
 function newSegment(key, meta) {
   const passes = {}, gpuPass = {}, mirrors = {};
@@ -66,11 +77,18 @@ function newSegment(key, meta) {
   for (const id of MIRROR_IDS) mirrors[id] = { updates: 0, interval: new Hist(1, 1000) };
   return {
     key, ...meta, frames: 0, wallMs: 0, long33: 0, long50: 0,
+    frameThresholds: newThresholds(), cpuThresholds: newThresholds(), overBudgetMs: 0,
     interval: new Hist(0.25, 300), cpu: new Hist(0.1, 200), cpuMax: 0,
     part: { sim: 0, mirrors: 0, main: 0, other: 0 },
     draws: new Hist(1, 4000), tris: new Hist(2000, 1e7), drawsSum: 0, trisSum: 0,
     gpuTotal: new Hist(0.05, 100), gpuFramesIncomplete: 0, gpuPass, passes, mirrors,
-    sim: { simSec: 0, droppedMs: 0, backlogMax: 0 },
+    sim: { simSec: 0, actualSteps: 0, droppedMs: 0, backlogMax: 0 },
+    raf: { callbacks: 0, capSkipped: 0 },
+    fsd: {
+      steps: 0, stepCpu: new Hist(0.05, 50), stepCpuSum: 0, decisionCpuSum: 0,
+      yields: 0, batchStepsSum: 0, wakeRaf: 0, wakeTimer: 0, clockResets: 0,
+      waitWallMs: 0, backlogMaxWallMs: 0, droppedWallMs: 0, droppedSimMs: 0,
+    },
   };
 }
 
@@ -83,6 +101,7 @@ export class Recorder {
     this.state = 'live';          // live（開頁或重置後一直累積）／recording（有暖機與時長）／stopped（凍結）
     this.startedAt = null; this.warmupUntil = 0; this.stopAt = Infinity; this.label = '';
     this.segments = new Map(); this.transitions = []; this.transitionsLost = 0; this.seconds = []; this.secondsLost = 0;
+    this.longFrames = []; this.longFramesLost = 0;
     this.lastKey = null; this.lastNow = null; this.lastUpdate = {}; this.pendingGap = null;
     this.firstNow = null; this.measuredMs = 0;
     this.skipped = { warmup: 0, stopped: 0, segmentOverflow: 0 };
@@ -116,21 +135,51 @@ export class Recorder {
     if (this.firstNow === null) { this.firstNow = f.now; this.startedAt = f.now; }
     const seg = this.segment(f.key, f.meta);
     const interval = prevNow === null ? null : f.now - prevNow;
+    let inSegInterval = null;
     if (interval !== null && (prevKey !== f.key || this.pendingGap)) {
       if (this.transitions.length < MAX_TRANSITIONS) this.transitions.push({ at: +(f.now - this.firstNow).toFixed(0), from: prevKey, to: f.key, ms: +interval.toFixed(1), reason: this.pendingGap ?? 'segment', loadMs: f.loadMs ?? null });
       else this.transitionsLost++;
       this.lastUpdate = {};
     } else if (interval !== null) {
+      inSegInterval = interval;
       seg.interval.add(interval); seg.wallMs += interval; this.measuredMs += interval;
       if (interval > 1000 / 30) seg.long33++;
       if (interval > 50) seg.long50++;
+      countThresholds(seg.frameThresholds, interval);
+      if (interval > 1000 / 60) seg.overBudgetMs += interval - 1000 / 60;
     }
     this.pendingGap = null;
     seg.frames++;
     seg.cpu.add(f.cpu); if (f.cpu > seg.cpuMax) seg.cpuMax = f.cpu;
+    countThresholds(seg.cpuThresholds, f.cpu);
+    if ((inSegInterval !== null && inSegInterval >= LONG_FRAME_MS) || f.cpu >= LONG_FRAME_MS) {
+      if (this.longFrames.length < MAX_LONG_FRAMES) {
+        const extra = f.onLongFrame ? f.onLongFrame() : null;
+        const passCpu = {};
+        for (const p of f.passes) if (p.rendered) passCpu[p.id] = +p.cpu.toFixed(2);
+        this.longFrames.push({
+          frameId: f.frameId ?? null,
+          atMs: +(f.now - this.firstNow).toFixed(0),
+          key: f.key,
+          intervalMs: inSegInterval !== null ? +inSegInterval.toFixed(1) : null,
+          workMs: +f.cpu.toFixed(2),
+          simMs: +f.sim.toFixed(2),
+          mirrorsMs: +f.mirrors.toFixed(2),
+          mainMs: +f.main.toFixed(2),
+          otherMs: +Math.max(0, f.cpu - f.sim - f.mirrors - f.main).toFixed(2),
+          steps: f.actualSteps ?? 0,
+          droppedMs: +f.droppedMs.toFixed(1),
+          backlogMs: +f.backlogMs.toFixed(1),
+          draws: f.draws,
+          tris: f.tris,
+          passCpu,
+          ...(extra || {}),
+        });
+      } else this.longFramesLost++;
+    }
     seg.part.sim += f.sim; seg.part.mirrors += f.mirrors; seg.part.main += f.main; seg.part.other += Math.max(0, f.cpu - f.sim - f.mirrors - f.main);
     seg.draws.add(f.draws); seg.tris.add(f.tris); seg.drawsSum += f.draws; seg.trisSum += f.tris;
-    seg.sim.simSec += f.simDt; seg.sim.droppedMs += f.droppedMs; if (f.backlogMs > seg.sim.backlogMax) seg.sim.backlogMax = f.backlogMs;
+    seg.sim.simSec += f.simDt; seg.sim.actualSteps += f.actualSteps ?? 0; seg.sim.droppedMs += f.droppedMs; if (f.backlogMs > seg.sim.backlogMax) seg.sim.backlogMax = f.backlogMs;
     for (const p of f.passes) {
       if (!p.rendered) continue;
       const a = seg.passes[p.id]; a.renders += p.rendered; a.draws += p.draws; a.tris += p.tris; a.cpu += p.cpu;
@@ -139,6 +188,45 @@ export class Recorder {
     }
     for (const id of MIRROR_IDS) if (f.active && !f.active[id]) delete this.lastUpdate[id];   // 沒在用的鏡頭（倒車未掛 R、暫停）重新起算間隔
     return seg;
+  }
+  activeSegment(now, key, meta) {
+    if (this.state === 'stopped') return null;
+    if (this.state === 'recording' && now >= this.stopAt) { this.stop(); return null; }
+    if (now < this.warmupUntil) return null;
+    return this.segment(key, meta);
+  }
+  recordRaf(now, key, meta, skipped) {
+    const seg = this.activeSegment(now, key, meta);
+    if (!seg) return;
+    seg.raf.callbacks++;
+    if (skipped) seg.raf.capSkipped++;
+  }
+  recordFsdStep(now, key, meta, cpuMs) {
+    const seg = this.activeSegment(now, key, meta);
+    if (!seg || !(cpuMs >= 0)) return;
+    seg.sim.actualSteps++;
+    seg.fsd.steps++;
+    seg.fsd.stepCpu.add(cpuMs);
+    seg.fsd.stepCpuSum += cpuMs;
+  }
+  recordFsdDecision(now, key, meta, cpuMs) {
+    const seg = this.activeSegment(now, key, meta);
+    if (!seg || !(cpuMs >= 0)) return;
+    seg.fsd.decisionCpuSum += cpuMs;
+  }
+  recordFsdYield(now, key, meta, info) {
+    const seg = this.activeSegment(now, key, meta);
+    if (!seg || !info) return;
+    const f = seg.fsd;
+    f.yields++;
+    f.batchStepsSum += info.batchSteps ?? 0;
+    if (info.wake === 'raf') f.wakeRaf++;
+    else if (info.wake === 'timer') f.wakeTimer++;
+    if (info.clockReset) f.clockResets++;
+    if (info.waitMs > 0) f.waitWallMs += info.waitMs;
+    if (info.backlogMs > f.backlogMaxWallMs) f.backlogMaxWallMs = info.backlogMs;
+    if (info.droppedWallMs > 0) f.droppedWallMs += info.droppedWallMs;
+    if (info.droppedSimMs > 0) f.droppedSimMs += info.droppedSimMs;
   }
   // GPU 計時結果（可能晚好幾格才回來）：帶著當初的記錄視窗與段落，換關、重置後才回來的不會算到新的段落
   gpuPass(win, seg, pass, ms) {
@@ -165,19 +253,56 @@ export class Recorder {
         const m = s.mirrors[id];
         mirrors[id] = m.updates ? { hz: sec ? +(m.updates / sec).toFixed(1) : null, updates: m.updates, interval: m.interval.summary(1) } : 'inactive';
       }
+      const fsdTotalCpu = s.fsd.stepCpuSum + s.fsd.decisionCpuSum;
+      const hasFsd = s.state === 'fsd' || s.fsd.steps > 0 || s.fsd.yields > 0;
+      const fsdSummary = hasFsd ? {
+        steps: s.fsd.steps,
+        stepsPerSec: sec ? +(s.fsd.steps / sec).toFixed(1) : null,
+        stepCpuMs: s.fsd.stepCpu.summary(3),
+        stepCpuTotalMs: +s.fsd.stepCpuSum.toFixed(2),
+        decisionCpuTotalMs: +s.fsd.decisionCpuSum.toFixed(2),
+        cpuMsPerSecond: sec ? +(fsdTotalCpu / sec).toFixed(2) : null,
+        cpuMsPerFrame: s.frames ? +(fsdTotalCpu / s.frames).toFixed(2) : null,
+        yields: s.fsd.yields,
+        avgBatchSteps: s.fsd.yields ? +(s.fsd.batchStepsSum / s.fsd.yields).toFixed(2) : null,
+        wakeRaf: s.fsd.wakeRaf,
+        wakeTimer: s.fsd.wakeTimer,
+        clockResets: s.fsd.clockResets,
+        waitWallMs: +s.fsd.waitWallMs.toFixed(1),
+        backlogMaxWallMs: +s.fsd.backlogMaxWallMs.toFixed(1),
+        droppedWallMs: +s.fsd.droppedWallMs.toFixed(1),
+        droppedSimMs: +s.fsd.droppedSimMs.toFixed(1),
+      } : null;
+      const min = sec > 0 ? sec / 60 : 0;
+      const perMin = (v) => (min > 0 ? +(v / min).toFixed(2) : null);
       segs.push({
         key: s.key, state: s.state, level: s.level, speed: s.speed, frames: s.frames, seconds: +sec.toFixed(2),
         fps: sec ? +(s.interval.n / sec).toFixed(1) : null,
         frameMs: s.interval.summary(2), long33: s.long33, long50: s.long50,
+        frameThresholds: { ...s.frameThresholds, over50PerMin: perMin(s.frameThresholds.over50), over100PerMin: perMin(s.frameThresholds.over100) },
+        cpuThresholds: { ...s.cpuThresholds, over50PerMin: perMin(s.cpuThresholds.over50), over100PerMin: perMin(s.cpuThresholds.over100) },
+        overBudgetMs: +s.overBudgetMs.toFixed(1),
         cpuMs: { ...s.cpu.summary(2), max: +s.cpuMax.toFixed(2), sim: perFrame(s.part.sim), mirrors: perFrame(s.part.mirrors), main: perFrame(s.part.main), other: perFrame(s.part.other) },
+        trackedJsMsPerSecond: sec ? +((s.cpu.sum + fsdTotalCpu) / sec).toFixed(2) : null,
+        raf: { callbacks: s.raf.callbacks, rendered: s.frames, capSkipped: s.raf.capSkipped },
         gpuTotalMs: s.gpuTotal.n ? { ...s.gpuTotal.summary(3), incompleteFrames: s.gpuFramesIncomplete } : 'N/A',
         gpuPassMs: gpuPass,
         draws: { ...s.draws.summary(1), perSecond: sec ? Math.round(s.drawsSum / sec) : null },
         triangles: { ...s.tris.summary(0), perSecond: sec ? Math.round(s.trisSum / sec) : null },
         passes, mirrors,
-        sim: { simSecPerWallSec: sec ? +(s.sim.simSec / sec).toFixed(3) : null, stepsPerSec: sec ? +(s.sim.simSec * 60 / sec).toFixed(1) : null, droppedMs: +s.sim.droppedMs.toFixed(1), backlogMaxMs: +s.sim.backlogMax.toFixed(1) },
+        sim: {
+          simSecPerWallSec: sec ? +(s.sim.simSec / sec).toFixed(3) : null,
+          targetSimRate: s.state === 'fsd' ? s.speed : (s.state === 'drive' ? 1 : 0),
+          actualSimRate: sec ? +(s.sim.simSec / sec).toFixed(3) : null,
+          actualSteps: s.sim.actualSteps,
+          actualStepsPerSec: sec ? +(s.sim.actualSteps / sec).toFixed(1) : null,
+          stepsPerSec: sec ? +(s.sim.simSec * 60 / sec).toFixed(1) : null,
+          droppedMs: +s.sim.droppedMs.toFixed(1),
+          backlogMaxMs: +s.sim.backlogMax.toFixed(1),
+        },
+        fsd: fsdSummary,
       });
     }
-    return { window: this.winId, state: this.state, label: this.label, measuredSec: +(this.measuredMs / 1000).toFixed(2), skipped: this.skipped, gpu: this.gpu, transitions: this.transitions, transitionsLost: this.transitionsLost, segments: segs, secondsLost: this.secondsLost };
+    return { window: this.winId, state: this.state, label: this.label, measuredSec: +(this.measuredMs / 1000).toFixed(2), skipped: this.skipped, gpu: this.gpu, transitions: this.transitions, transitionsLost: this.transitionsLost, longFrames: this.longFrames, longFramesLost: this.longFramesLost, segments: segs, secondsLost: this.secondsLost };
   }
 }
