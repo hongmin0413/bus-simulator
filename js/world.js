@@ -670,13 +670,18 @@ function depotNotch(pts) {
   }
   throw Error('總站缺口找不到北環大道的路緣');
 }
-// 車道口連續鋪面。兩側緩坡的起訖處平順銜接，前緣保留石材收邊。
+// 車道口連續鋪面。兩側緩坡的起訖處平順銜接，前緣延續坡面顏色。
 function depotDriveway() {
   const { xc, z0, walkZ, gateHalf: gate, ramp } = DEPOT;
   const parts = new Map();
   const point = (x,t,dy) => {
-    const a = warp(xc+x,z0), b = DEPOT.w(xc+x,walkZ);
     const u = Math.min(1,Math.max(0,(Math.abs(x)-gate)/ramp));
+    // 排水溝跨過門柱中心線，內緣與站內地坪採用同一座標。
+    if(t>=1){
+      const [wx,wz]=DEPOT.w(xc+x,walkZ+(t-1)*(walkZ-z0));
+      return [wx,.003+.197*u*u*(3-2*u)+dy,wz];
+    }
+    const a = warp(xc+x,z0), b = DEPOT.w(xc+x,walkZ);
     return [a.x+(b[0]-a.x)*t, .003+.197*u*u*(3-2*u)+dy, a.z+(b[1]-a.z)*t];
   };
   function tile(color,x0,x1,t0,t1,dy=0) {
@@ -695,9 +700,8 @@ function depotDriveway() {
     for (let i=0;i<12;i++) {
       const x=side*(gate+i*ramp/12), y=x+side*ramp/12;
       const a=Math.min(x,y), b=Math.max(x,y);
-      tile(0x918f86,a,b,0,.105);
-      tile(0xd4cebf,a,b,.105,1);
-      if (i%3===0) tile(0x938c80,a,a+.013,.105,1,.003);
+      tile(0xd4cebf,a,b,0,1);
+      if (i%3===0) tile(0x938c80,a,a+.013,.02,.98,.003);
     }
     // 坡頂止滑警示磚，兩列錯開車道。
     const start=side*(gate+ramp-.33);
@@ -710,14 +714,15 @@ function depotDriveway() {
       }
     }
   }
+  const drain=(DEPOT.wallZ-z0)/(walkZ-z0), half=.09/(walkZ-z0);
   for(let i=-4;i<4;i++){
     const x=gate*i/4;
-    tile(i%2?0xc3c0b7:0xc8c5bc,x,x+gate/4,0,.88);
-    tile(0x827e74,x,x+.014,0,.88,.003);
-    tile(0x555959,x,x+gate/4,.88,1);
+    tile(i%2?0xc3c0b7:0xc8c5bc,x,x+gate/4,0,drain-half);
+    tile(0x827e74,x,x+.014,0,drain-half,.003);
+    tile(0x555959,x,x+gate/4,drain-half,drain+half);
     for(let j=0;j<18;j++) {
       const a=x+(j+.25)*gate/72;
-      tile(0x282d2d,a,a+.036,.898,.982,.003);
+      tile(0x282d2d,a,a+.036,drain-half*.75,drain+half*.75,.003);
     }
   }
   return Array.from(parts,([color,vertices])=>{
@@ -1246,7 +1251,7 @@ function drawManAt(g, ox, oy, color, pose) {
     stroke(11,[32,21],[32,36]);
     for (const s of [-1,1]) {
       stroke(5,[32,19],[32+9*s,23],[32+10*s,36]);
-      stroke(5.6,[32+4*s,36],[32+5*s,56],[32+12*s,56]);
+      stroke(5.6,[32+3.6*s,36],[32+3.6*s,56],[32+8*s,56]);
     }
   } else {
     const [,hip,knee,ankle,freeKnee,freeAnkle,front,back] = pose;
@@ -1602,8 +1607,12 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
       drawDigitsInAtlas(sigOpqTex, sigOpqCols, top, walk ? String(num) : '', '#ffc400');
       sigOpqUv[top].copy(walk ? shown.digitUv : manRedUv);
     }
-    const blinkOff = walk && walkTime < 5 && (time * 2) % 1 < 0.5;
-    const wantIdx = walk ? Math.floor(time * (walkTime < 5 ? 12 : 8)) % walkPoses.length : -1;
+    // 以剩餘時間銜接快慢步。最後五秒加倍，亮燈段夠長可看見連續五格步態。
+    const hurry = walk && walkTime <= 5;
+    const blinkOff = hurry && ((5-walkTime)*2)%1 >= .66;
+    const frame = Math.floor((5-walkTime)*(hurry?16:8));
+    const count = walkPoses.length;
+    const wantIdx = walk ? (frame%count+count)%count : -1;
     if (shown.man !== wantIdx) {
       shown.man = wantIdx;
       sigOpqUv[bottom].copy(walk ? manGreenUv[wantIdx] : shown.digitUv);

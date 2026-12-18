@@ -85,21 +85,53 @@ function rounded(w,h,r){
  s.lineTo(a,b-r);s.quadraticCurveTo(a,b,a-r,b);s.lineTo(-a+r,b);s.quadraticCurveTo(-a,b,-a,b-r);
  s.lineTo(-a,-b+r);s.quadraticCurveTo(-a,-b,-a+r,-b);return s;
 }
-// 以外緣尺寸指定圓角墊。倒角包含在厚度內，重用三種軟墊幾何。
+// 每圈定義高度、半寬、前後偏移、半厚度。腰靠向前鼓，肩部收窄，再向頭枕展開。
+const backProfile=[
+ [.016,.176,.005,.015],[.028,.199,.005,.035],[.06,.210,.008,.049],
+ [.15,.212,.017,.051],[.235,.206,.021,.052],[.315,.193,.013,.048],
+ [.39,.171,-.001,.044],[.445,.161,-.009,.043],[.50,.164,-.009,.043],
+ [.57,.183,.002,.048],[.635,.194,.013,.054],[.672,.187,.014,.046],
+ [.691,.171,.014,.032],[.701,.133,.014,.015],[.704,.085,.014,.006]
+];
+const padProfile=[
+ [-.204,.18,0,.009],[-.197,.20,0,.026],[-.18,.21,0,.037],
+ [-.15,.212,0,.04],[-.105,.212,0,.04],[-.09,.212,0,.04],
+ [-.078,.212,0,.04],[-.06,.212,0,.04],[.14,.212,0,.04],
+ [.18,.209,0,.037],[.198,.198,0,.026],[.204,.18,0,.012]
+];
+// 合批會把顏色寫入幾何，紅藍座椅各自共用一套。坐墊轉向後 +Z 朝上。
 const cushions=new Map();
-// batchParts 會把材質色寫入幾何，紅藍墊不能共用同一份頂點色。
-function cushion(w,h,d,color){
- const key=[w,h,d,color].join('/');
- if(!cushions.has(key)){
-  const b=Math.min(.023,d*.4), depth=d-2*b;
-  const geo=new T.ExtrudeGeometry(rounded(w-2*b,h-2*b,.026),{
-   depth,bevelEnabled:true,bevelThickness:b,bevelSize:b,bevelSegments:2,curveSegments:2
-  }).translate(0,0,-depth/2);
-  geo.computeBoundingBox();
-  sharedGeos.add(geo);
-  cushions.set(key,geo);
+function cushion(back,color){
+ const key=back+':'+color;
+ if(cushions.has(key))return cushions.get(key);
+ const profile=back?backProfile:padProfile, steps=24;
+ const xyz=[],colors=[],indices=[],fabric=new T.Color(color);
+ const curve=v=>Math.sign(v)*Math.abs(v)**.43;
+ for(const [i,[y,width,offset,depth]] of profile.entries()){
+  for(let k=0;k<steps;k++){
+   const angle=2*pi*k/steps,u=curve(Math.cos(angle)),v=curve(Math.sin(angle));
+   const seam=Math.abs(v)<.01;
+   const crease=!back&&i===5&&v>0;
+   const center=back?.011*u*u:0;
+   const z=offset+v*depth+center-(crease?.004:0);
+   xyz.push(width*u*(seam?.985:1),y,z);
+   const light=seam?.58:crease?.81:1;
+   colors.push(fabric.r*light,fabric.g*light,fabric.b*light);
+   const a=i*steps+k,b=i*steps+(k+1)%steps;
+   if(i)indices.push(a-steps,a,b,b,b-steps,a-steps);
+  }
  }
- return cushions.get(key);
+ const end=(profile.length-1)*steps;
+ for(let i=1;i<steps-1;i++)indices.push(0,i,i+1,end,end+i+1,end+i);
+ const geo=new T.BufferGeometry();
+ geo.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+ geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+ geo.setIndex(indices);
+ geo.computeVertexNormals();
+ geo.computeBoundingBox();
+ sharedGeos.add(geo);
+ cushions.set(key,geo);
+ return geo;
 }
 function panel(p,x,y,z,w,h,d,r,c){
  const b=Math.min(.009,d*.32,r*.35);
@@ -899,7 +931,7 @@ function finishInterior(p,s,rig){
  box(p,0,city?2.225:1.865,zr+.065,2.286,city?1.464:.78,.092,city?0x404650:0xb49972);
  if(city)box(p,0,2.872,zf-.073,2.297,.399,.13,black);
  function seat(x,z,floor,yaw,priority=false){
-  const g=group(p,x,floor,z,yaw),fabric=priority?0xba2636:city?0x204785:0x295276;
+  const g=group(p,x,floor,z,yaw),fabric=priority?0xe22e40:city?0x2558a4:0x295276;
   // 市區車的坐墊及靠背共用包邊軟墊，原點保留在腳踏面。
   if(city){
    const base=cabin.seatTop-cabin.pad;
@@ -910,19 +942,13 @@ function finishInterior(p,s,rig){
     box(g,0,base/2,-.044,.16,base,.18,0x46515b);
     box(g,0,.018,-.044,.23,.036,.23,0x343f47);
    }
-   const rim=priority?0x872036:0x193557;
    box(g,0,base-.019,.017,.393,.038,.365,0x434d55);
-   const pad=add(g,cushion(.424,.408,cabin.pad,fabric),fabric,0,base+cabin.pad/2,.041);
+   const pad=add(g,cushion(false,fabric),fabric,0,base+cabin.pad/2,.041);
    pad.rotation.x=-pi/2;
    // 轉向後局部 +Z 就是墊面法線；坐姿大腿下緣距人物原點 7.5 cm。
    seats.push([x,z,floor+pad.position.y+pad.geometry.boundingBox.max.z-.075,Math.sign(yaw)]);
-   const back=group(g,0,.368,-.178);
-   back.rotation.x=-.105;
-   // 包布椅背從前面連到背面，背側收一道同色系滾邊。
-   add(back,cushion(.424,.665,.104,fabric),fabric,0,.339,.013);
-   add(back,cushion(.378,.548,.045,rim),rim,0,.335,-.024);
-   add(back,cushion(.359,.523,.048,fabric),fabric,0,.335,-.03);
-   add(back,cushion(.355,.118,.046,rim),rim,0,.58,.064);
+   const back=add(g,cushion(true,fabric),fabric,0,.368,-.178);
+   back.rotation.x=-.085;
    return;
   }
   seats.push([x,z,floor+.39,Math.sign(yaw)]);
@@ -1019,21 +1045,21 @@ function finishInterior(p,s,rig){
   slab(-.672,.672,5.255,6.746,base,.021,deck);
   slab(-1.172,1.172,6.746,zf-.117,base,.021,deck);
   for(const a of [-1,1]){
-   const x=a*.912;
+   const x=a*.912,railY=1.35;
    box(p,a*.744,.846,6,.192,.585,1.496,slate);
    for(const zz of [5.346,6.654])box(p,x,.846,zz,.546,.585,.18,slate);
    box(p,x,1.16,6,.555,.081,1.532,0x9b9e98);
    // 行李台面上方留 15 公分，後端接隔板立柱。
-   rod(p,[a*.666,1.171,6.69],[a*.666,1.35,6.69],.018,metal);
-   rod(p,[a*.666,1.35,6.69],[a*1.171,1.35,6.69],.018,metal);
-   rod(p,[a*.666,1.35,5.254],[a*.666,1.35,6.69],.019,metal);
-   rod(p,[a*.666,1.35,5.254],[a*.63,1.35,5.254],.018,metal);
+   rod(p,[a*.666,1.171,6.69],[a*.666,railY,6.69],.018,metal);
+   rod(p,[a*.666,railY,6.69],[a*1.171,railY,6.69],.018,metal);
+   rod(p,[a*.666,railY,5.254],[a*.666,railY,6.69],.018,metal);
    for(let i=0;i<4;i++)seat(x,3.476+i*.491,base,-a*pi/2,true);
    for(const z of [rows[0].front,3.16,5.254]){
     // 行李區後方改為中空護欄，只留立柱、上方橫桿與下車鈴。
     if(z<5)box(p,x,1.008,z,.516,.884,.047,cream);
     rod(p,[a*.63,.556,z],[a*.63,3.055,z],.019,metal);
-    rod(p,[a*.63,1.471,z],[a*1.185,1.471,z],.018,metal);
+    const height=z<5?1.471:railY;
+    rod(p,[a*.63,height,z],[a*1.185,height,z],.018,metal);
     box(p,a*.584,1.403,z,.077,.183,.089,gold);
     disk(p,a*.584,1.411,z+.052,.025,.016,0xc32226);
    }

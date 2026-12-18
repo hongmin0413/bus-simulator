@@ -1,5 +1,5 @@
 // 瀏覽器：重畫 images/city.png 右側三張路線小圖與站名。線、站位、箭頭都由遊戲的路網與關卡資料算出，改路線或站位後重跑即可。
-// 用法：遊戲頁面執行 (await import('/tests/city-map.js')).draw()，回傳新圖的 data URL，存回 images/city.png。左側大圖沿用原圖。
+// 用法：遊戲頁面執行 (await import('/tests/city-map.js')).draw()，回傳新圖的 data URL，存回 images/city.png。左側大圖只重畫總站。
 import { DEPOT, warp } from '../js/config.js';
 import { OUTLINE, BLOCKS, RB, routeHalves, junctionPath, inPoly } from '../js/roadnet.js';
 import { stopLayout } from '../js/markings.js';
@@ -101,10 +101,29 @@ export async function draw() {
   const image = new Image(); image.src = '/images/city.png?' + Date.now(); await image.decode();
   const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
   const g = canvas.getContext('2d'); g.drawImage(image, 0, 0);
-  // 左圖原有的站名底框，右緣避開中山路。
-  g.fillStyle = '#fff'; g.fillRect(119,257,66,31);
+  // 左側底圖每公尺 1.25 px。重畫街廓內的場坪，讓人行道跨過車道口。
+  const point=(x,z)=>{
+    const [u,v]=DEPOT.w(x,z);
+    return [60+1.25*u,100+1.25*v];
+  };
+  g.save();
+  g.fillStyle='#9e998e';
+  g.fillRect(75,245,73,74);
+  g.fillRect(90,244,52,1);
+  g.fillRect(105,242,36,2);
+  // 站名放在場坪下方，保留車道與圍牆間的鋪面色。
+  g.beginPath();
+  for(const [x,z] of DEPOT.outline)g.lineTo(...point(x,z));
+  g.fillStyle='#46484d'; g.fill();
+  g.lineJoin='round'; g.lineWidth=1.3; g.strokeStyle='#335a4a'; g.stroke();
+  const { xc, gateHalf, wallZ } = DEPOT;
+  g.beginPath();
+  g.moveTo(...point(xc-gateHalf,wallZ)); g.lineTo(...point(xc+gateHalf,wallZ));
+  g.strokeStyle='#243f3b'; g.lineWidth=.9; g.stroke();
+  g.fillStyle = '#fff'; g.beginPath(); g.roundRect(77,292,69,24,3); g.fill();
   g.fillStyle = '#144d45'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = 'bold 15px '+FONT; g.fillText(DEPOT.name,152,273);
+  g.font = 'bold 15px '+FONT; g.fillText(DEPOT.name,111.5,304);
+  g.restore();
   for (const map of MAPS) panel(g, map);
   return canvas.toDataURL('image/png');
 }
