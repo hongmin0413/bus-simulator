@@ -66,6 +66,34 @@ export async function run() {
     sim.step(25);
     check(offset ? bus.lastHit === '撞到圍牆' : !bus.lastHit, '總站出入口碰撞異常');
   }
+  // 由兩側弧牆的內法線接近，預留 0.7 m 後直行，應在牆面停住。
+  for (const side of [-1,1]) {
+    const w = DEPOT.walls.find(w => side*w.nx > .6 && w.nz > .6);
+    sim.loadLevel(1, true);
+    const d = dims.zf + .9;
+    [bus.x,bus.z] = DEPOT.w(w.x + w.nx*d, w.z + w.nz*d);
+    Object.assign(bus,{h:DEPOT.th()+Math.atan2(-w.nx,-w.nz), hand:false,v:5,lastHit:null});
+    refreshGrid();
+    sim.step(25);
+    check(bus.lastHit === '撞到圍牆', '車身穿過入口弧牆');
+  }
+  // 由迴轉區倒車進入中央車格，確認不撞雨棚支柱、鄰車，並能完成回站。
+  sim.loadLevel(2, true);
+  [bus.x,bus.z] = DEPOT.w(DEPOT.xc, DEPOT.cz + dims.mid - 9);
+  Object.assign(bus, {hand:false, v:-3, lastHit:null});
+  refreshGrid();
+  const target = DEPOT.cz + dims.mid;
+  for (let i=0;i<300 && DEPOT.local(bus.x,bus.z)[1]<target;i++) {
+    bus.v = -3;
+    sim.step(1);
+    check(!bus.lastHit, '總站中央車格倒車受阻');
+  }
+  check(Math.abs(DEPOT.local(bus.x,bus.z)[1]-target)<.1, '未倒到定位');
+  Object.assign(bus,{v:0,hand:true});
+  Object.assign(sim.eng,{on:false,gear:'N'});
+  game.final = true;
+  sim.step(65);
+  check(game.lapDone, '回站未完成');
   for (const t of [0, 4, 17, 39, 67]) { app.time = t; updateLights(); }
   for (let i = 2; i < sim.LEVELS.length; i++) {
     await sim.startLevel(i);

@@ -57,7 +57,7 @@ export function setupDepot(on) {
   scene.add(depotGroup);   // resetTraffic 清車輛時會把它從場景拿掉，要放回去
   const mid = (CITY.zr + CITY.zf) / 2;
   DEPOT_SLOTS.forEach((slot, k) => {
-    const x = DEPOT.xc + slot * DEPOT.bw, z = DEPOT.cz, w = DEPOT.w(x, z), hh = DEPOT.th() + DEPOT.h;   // 總站是固定的長方形（不跟著城市彎），用 DEPOT.w 轉成世界座標
+    const x = DEPOT.xc + slot * DEPOT.bw, z = DEPOT.cz, w = DEPOT.w(x, z), hh = DEPOT.th() + DEPOT.h;   // 總站車位不跟著城市彎，用 DEPOT.w 轉成世界座標
     slotM.compose(slotP.set(w[0] - Math.sin(hh) * mid, 0, w[1] - Math.cos(hh) * mid), slotQ.setFromAxisAngle(UP, hh), slotS);   // 模型原點在後軸，車身中心在它前方 mid
     for (const [im, rel] of depotParts) im.setMatrixAt(k, partM.multiplyMatrices(slotM, rel));
     const proxy = depotProxies[k];
@@ -100,24 +100,14 @@ function curbPen(x, z, h) {
   let pen = 0;
   for (const [lx, lz] of SAMPLE) {
     const wx = x + lx * fz + lz * fx, wz = z - lx * fx + lz * fz;
-    if (DEPOT.contains(wx, wz, 0.5)) continue;   // 總站前牆靠馬路的區域（長方形，用世界座標判斷）
+    if (DEPOT.contains(wx, wz, 0.5)) continue;   // 總站範圍（世界座標）
     unwarp(wx, wz, tmp);   // 市區外圍：最外側那條路的路緣再出去 3.5 公尺就不能開（城市的邊、海岸）。人行道、樓前空地可以壓上去，撞到樓、樹、柱子由 bodyHit 擋（2026-12-03 使用者：開上人行道一點就卡住）
     pen += Math.max(0, outsideCity(tmp.x, tmp.z) - 3.5);
   }
   return pen;
 }
-const depotWalls = (() => {
-  const { xc, z0, D, hw, gateHalf, wallZ } = DEPOT;
-  const make = (x, z, xSize, zSize) => body({ hw: xSize / 2, hl: zSize / 2, r: 0, y0: 0, y1: 2.6, parts: [] }, x, z, 0);
-  const sideStart = wallZ + 0.2, sideEnd = z0 + D + 0.4, span = hw + 0.4 - gateHalf;
-  return [
-    make(xc, z0 + D + 0.2, 2 * hw + 0.8, 0.4),
-    ...[-1, 1].flatMap((sign) => [
-      make(xc + sign * (hw + 0.2), (sideStart + sideEnd) / 2, 0.4, sideEnd - sideStart),
-      make(xc + sign * (gateHalf + span / 2), wallZ, span, 0.4),
-    ]),
-  ];
-})();
+const depotWalls = DEPOT.walls.map(({x,z,len,angle}) =>
+  body({hw:len/2+.03, hl:.2, r:0, y0:0, y1:2.6}, x,z,angle));
 const depotNext = {}, depotPrev = {};
 function depotWallHit(x, z, h) {
   const at = (out, px, pz, ph) => {
@@ -150,7 +140,7 @@ function checkCurb(dt) {
     const L = DEPOT.localInto(wx, wz, curbL);
     let on = false;
     if (DEPOT.onWalk(L.x, L.z)) on = true;   // 總站前牆前面的人行道
-    else if (!(L.z > DEPOT.wallZ + 0.2 && L.z < DEPOT.z0 + DEPOT.D + 1.5 && Math.abs(L.x - DEPOT.xc) < DEPOT.hw + 1.5) && !DEPOT.contains(wx, wz, 0.5)) { unwarp(wx, wz, tmp); on = isSolid(tmp.x, tmp.z); if (on) kind ??= solidKind(tmp.x, tmp.z); }
+    else if (!DEPOT.contains(wx, wz, 0.5)) { unwarp(wx, wz, tmp); on = isSolid(tmp.x, tmp.z); if (on) kind ??= solidKind(tmp.x, tmp.z); }
     if (on !== onCurb[k] && absV > 0.3) { sfx.thump(on ? 0.22 : 0.15); if (on) bus.v *= 0.93; bus.impact = Math.max(bus.impact, on ? 1.6 : 1.15); }   // 爬上、掉下路緣：咚一聲，爬上去時被擋掉一點車速（車身抬高與傾斜見 syncBusMesh）
     onCurb[k] = on; any = any || on;
     wheelY[k] += clamp((on ? 0.2 : 0) - wheelY[k], -dt * (0.45 + absV * 0.5), dt * (0.45 + absV * 0.5));

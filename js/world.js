@@ -1,7 +1,7 @@
 // 場景、城市（道路、標線、街廓，路網在 roadnet.js）、紅綠燈與行人號誌、路線與站牌
 import * as THREE from '../lib/three.module.min.js';   // three 0.160.0 壓縮版（2026-12-04 換掉 1.2 MB 的未壓縮版，約 0.67 MB），直接放在版本庫裡，GitHub Pages 才載得到
 import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, unwarp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
-import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, ringPoints, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, arrowYellow, redLeftOf, walkLeftOf, walkWaitOf } from './roadnet.js';
+import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, ringPoints, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, arrowYellow, redLeftOf, walkLeftOf } from './roadnet.js';
 import { app } from './state.js';
 import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from './markings.js';
 import { LEVELS } from './levels.js';
@@ -652,14 +652,19 @@ function slab(shape) {
   return g;
 }
 // 總站所在街廓：沿北環大道的路緣挖一個缺口。前牆前面留人行道（到牆面 walkZ），只在出入口（含兩側斜坡）挖到馬路邊，那裡由 depotDriveway 補上；
-// 馬路邊的兩點照 warp（前面那段路緣要跟著路彎），其他照總站自己的長方形座標（跟牆、斜坡同一套；兩套在馬路邊只差 4 cm）
+// 馬路邊的兩點照 warp（前面那段路緣要跟著路彎），其他照總站自己的局部座標（跟牆、斜坡同一套；兩套在馬路邊只差 4 cm）
 function depotNotch(pts) {
-  const { xc, hw, z0, D, walkZ } = DEPOT, xa = xc - hw, xb = xc + hw, g = DEPOT.gateHalf + DEPOT.ramp;
+  const { xc, hw, z0, walkZ } = DEPOT, xa = xc - hw, xb = xc + hw, g = DEPOT.gateHalf + DEPOT.ramp;
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i], q = pts[(i + 1) % pts.length];
     if (Math.abs(p[1] - z0) < 0.05 && Math.abs(q[1] - z0) < 0.05 && p[0] < xa && q[0] > xb) {
       // 讓地磚側面埋在牆體內，避免跟圍牆內側共面。
-      const notch = [[xc - g, z0], [xc - g, walkZ], [xa - 0.2, walkZ], [xa - 0.2, z0 + D + 0.2], [xb + 0.2, z0 + D + 0.2], [xb + 0.2, walkZ], [xc + g, walkZ], [xc + g, z0]].map(([x, z], k) => { if (k === 0 || k === 7) return [x, z]; const w = DEPOT.w(x, z), a = [w[0], w[1]]; a.world = true; return a; });
+      const inner = [[xc-g,walkZ], ...DEPOT.outline.slice(1,-1), [xc+g,walkZ]];
+      const notch = [[xc-g,z0], ...inner.map(([x,z]) => {
+        const point = DEPOT.w(x,z);
+        point.world = true;
+        return point;
+      }), [xc+g,z0]];
       return [...pts.slice(0, i + 1), ...notch, ...pts.slice(i + 1)];
     }
   }
@@ -993,6 +998,11 @@ const groundSurfaces = [];
     const ag = new THREE.ExtrudeGeometry(apron, { depth: 0.07, bevelEnabled: false, curveSegments: 1 }); ag.rotateX(Math.PI / 2); ag.translate(0, 0.07, 0); medianParts.push([ag, MEDIAN_CONCRETE]);
     for (let k = 0; k < 14; k++) { const a = k / 14 * Math.PI * 2 + rand(-0.15, 0.15), r = rand(8, RB.island - 6); tree(n.x + Math.cos(a) * r, n.z + Math.sin(a) * r); }
   }
+  // 入口的弧形退縮處種樹，樹幹在欄杆外，納入既有碰撞與投影。
+  for (const [dx,dz] of [[-15.2,3.05],[14.1,3.1],[15.6,5.5]]) {
+    const p = unwarp(...DEPOT.w(DEPOT.xc+dx,DEPOT.z0+dz));
+    tree(p.x,p.z,dx<0 ? .88 : 1);
+  }
   const aoMap = groundShade(buildings, crowns, STOP_LAYOUT.phys, sun.position, renderer.capabilities.isWebGL2);
   for (const g of parks) bgParts.push([g, new THREE.Color(0x80af62)]);
   const ground = (parts, map, size) => {
@@ -1034,41 +1044,59 @@ const groundSurfaces = [];
   }
   const markMat = (color, layer, extra) => basic(color, { ...markOffset(layer), ...extra });   // 深度分層見 markings.js MARK_LAYER
   {   // 總站車位維持七格，前牆中央留出共用出入口。
-    const { xc, z0, A, D, bw, n, hw } = DEPOT, th = DEPOT.th();
+    const { xc, z0, A, D, bw, n } = DEPOT, th = DEPOT.th();
     const rseg = (list, ax, az, bx, bz, wid, y) => { const p = DEPOT.w(ax, az), q = DEPOT.w(bx, bz); list.push({ x: (p[0] + q[0]) / 2, y, z: (p[1] + q[1]) / 2, sx: wid, sz: Math.hypot(q[0] - p[0], q[1] - p[1]), ry: Math.atan2(q[0] - p[0], q[1] - p[1]) }); };
     for (let k = 0; k <= n; k++) { const x = xc + (k - n / 2) * bw; rseg(k === (n - 1) / 2 || k === (n + 1) / 2 ? yellow : white, x, z0 + A, x, z0 + D - 0.3, 0.16, 0.001); }
     rseg(white, xc - n * bw / 2, z0 + D - 0.35, xc + n * bw / 2, z0 + D - 0.35, 0.16, 0.001);
-    const depotWalls = [], wk = (x, z, sx, sz, h) => { const p = DEPOT.w(x, z); depotWalls.push({ x: p[0], y: h / 2, z: p[1], sx, sy: h, sz, ry: th }); };
-    const WH = 2.6;   // 三面圍牆一樣高、四個角接在一起（使用者：高低不一的牆看起來像斷掉）
-    wk(xc, z0 + D + 0.2, 2 * hw + 0.8, 0.4, WH);   // 後牆（寬度包到兩側圍牆的外緣）
-    const sideStart = DEPOT.wallZ + 0.2, sideEnd = z0 + D;
-    for (const s of [-1, 1]) wk(xc + s * (hw + 0.2), (sideStart + sideEnd) / 2, 0.4, sideEnd - sideStart, WH);
-    const span = hw + 0.4 - DEPOT.gateHalf;
-    for (const s of [-1, 1]) wk(xc + s * (DEPOT.gateHalf + span / 2), DEPOT.wallZ, span, 0.4, WH);
-    // 水泥基座、洗石子牆板、深綠壓頂。門柱收在既有牆線內，保留出入口淨寬。
-    const bands = [], piers = [], reflectors = [];
-    for (const wall of depotWalls) {
-      const across = wall.sx > wall.sz, length = Math.max(wall.sx, wall.sz);
-      const count = Math.ceil(length / 3.6);
-      for (const [y,sy] of [[.23,.46],[WH-.085,.17],[.61,.06]]) bands.push({
-        ...wall, y, sy, sx: wall.sx + (across ? 0 : .024), sz: wall.sz + (across ? .024 : 0)
-      });
-      for (let i=0;i<=count;i++) {
-        const t=(i/count-.5)*(length-.32);
-        piers.push({x:wall.x+t*(across?Math.cos(th):Math.sin(th)),z:wall.z+t*(across?-Math.sin(th):Math.cos(th)),
-          y:1.445,sy:1.97,sx:across ? .3 : .44, sz: across ? .44 : .3,ry:th});
+    // 低矮混凝土基座與透空欄杆沿著兩側圓弧延伸，左側保留站名牆。
+    const pieces = new Map(), teal = 0x205859, ivory = 0xe3dbc7, gold = 0xf6aa30;
+    const piece = (color,x,y,z,sx,sy,sz,angle=0) => {
+      const [wx,wz] = DEPOT.w(x,z);
+      if (!pieces.has(color)) pieces.set(color,[]);
+      pieces.get(color).push({x:wx,y,z:wz,sx,sy,sz,ry:th+angle});
+    };
+    for (const wall of DEPOT.walls) {
+      const {x,z,len,angle,nx,nz} = wall;
+      const rail = (color,y,height,width) => piece(color,x,y,z,len+.06,height,width,angle);
+      rail(0xaca99e,.28,.56,.4);
+      if (wall === DEPOT.walls[0]) {
+        rail(teal,1.56,2,.4);
+        rail(gold,2.57,.11,.44);
+        continue;
+      }
+      for (const y of [.75,1.23,1.7]) rail(teal,y,.075,.095);
+      const count = Math.ceil(len/1.8);
+      for (let i=0;i<count;i++) {
+        const t = (i/count-.5)*len;
+        piece(teal,x-t*nz,1.14,z+t*nx,.11,1.2,.11,angle);
       }
     }
-    // 出入口兩側設黃黑反光護角，貼在門柱內外側。
-    for (const sign of [-1,1]) for (const side of [-1,1]) {
-      const [x,z] = DEPOT.w(xc + sign * (DEPOT.gateHalf + .16), DEPOT.wallZ + side * .224);
-      for (let i=0;i<8;i++) reflectors.push({x,y:.56+i*.18,z,sx:.25,sy:.18,sz:.008,ry:th});
+    for (const sign of [-1,1]) {
+      const x = xc + sign*(DEPOT.gateHalf+.2);
+      piece(teal,x,1.29,DEPOT.wallZ,.4,2.58,.4);
+      for (let i=0;i<8;i++) piece(i%2 ? gold : 0x202c30,x,.48+i*.18,DEPOT.wallZ,.404,.18,.41);
     }
-    for (const [i,color] of [0x252d30,0xf4b526].entries())
-      cityChunker.addInstances(UNIT,color,reflectors.filter((_,k)=>k%2===i),{dispose:false});
-    cityChunker.addInstances(UNIT, 0xcac5b5, depotWalls, { dispose: false });
-    cityChunker.addInstances(UNIT, 0x385958, bands, { dispose: false });
-    cityChunker.addInstances(UNIT, 0x938e82, piers, { dispose: false });
+    // 七個車位共用波浪形雨棚，後牆承重，不在迴轉空間與車格之間立柱。
+    for (let k=0;k<=n;k++) {
+      const x = xc + (k-n/2)*bw;
+      piece(teal,x,2.32,z0+D+.2,.24,4.64,.32);
+      piece(teal,x,4.46,z0+D-6.6,.16,.22,13.8);
+      if (k===n) break;
+      const roof = new THREE.Shape();
+      roof.moveTo(0,4.57);
+      roof.quadraticCurveTo(bw/2,5.85,bw,4.57);
+      roof.lineTo(bw,4.72);
+      roof.quadraticCurveTo(bw/2,6,0,4.72);
+      roof.closePath();
+      const [wx,wz] = DEPOT.w(x,z0+A);
+      const mat = new THREE.Matrix4().makeRotationY(th).setPosition(wx,0,wz);
+      for (const [depth,color] of [[D-A+.4,ivory],[.13,k===3 ? gold : teal]]) {
+        const panel = new THREE.ExtrudeGeometry(roof,{depth,curveSegments:10,bevelEnabled:false});
+        if (depth < 1) panel.translate(0,0,-depth);
+        cityChunker.addGeo(panel,color,{mat});
+      }
+    }
+    for (const [color,items] of pieces) cityChunker.addInstances(UNIT,color,items,{dispose:false});
 
     // 黃網線從路緣到路中線，涵蓋往東的三個車道。裁切斜線並沿用標線批次。
     const { left, right, north, south } = DEPOT.box;
@@ -1085,7 +1113,7 @@ const groundSurfaces = [];
 
     // 字面沿微弧排列，字形邊緣擠出側面併進城市靜態網格；兩字正面合為單張貼圖與單一網格。
     const titleM = new THREE.Matrix4(), letterM = new THREE.Matrix4(), frontM = new THREE.Matrix4(), worldM = new THREE.Matrix4();
-    const sign = DEPOT.w(xc - DEPOT.gateHalf - span / 2, DEPOT.wallZ - 0.2);
+    const sign = DEPOT.w(DEPOT.walls[0].x, DEPOT.wallZ - 0.2);
     titleM.compose(new THREE.Vector3(sign[0], 1.62, sign[1]), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, th + Math.PI, 0)), new THREE.Vector3(1, 1, 1));
     const size = 96, scale = 1.3 / size, depth = 0.14;
     const titleTex = canvasTex(size * 2, size, (g) => {
@@ -1543,14 +1571,14 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     const key = KEYS[i].key;
     pedNumSlots[key] = i;
     KEYS[i].digitUv = cellUv(sigOpqCols, sigOpqRows, i, oW, oH);
-    sigOpqUv.push(KEYS[i].digitUv.clone());
+    sigOpqUv.push(manRedUv.clone());
     sigOpqTint.push(new THREE.Color(0xffffff));
     for (const it of (pedNums[key] || [])) opqItems.push({ ...it, slot: i });
   }
   for (let i = 0; i < K; i++) {
     const key = KEYS[i].key, slot = sigOpqUv.length;
     pedManSlots[key] = slot;
-    sigOpqUv.push(manRedUv.clone());
+    sigOpqUv.push(KEYS[i].digitUv.clone());
     sigOpqTint.push(new THREE.Color(0xffffff));
     for (const it of (pedMen[key] || [])) opqItems.push({ ...it, slot });
   }
@@ -1577,19 +1605,23 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
     // 車用號誌：紅燈倒數（左轉箭頭亮的時候不顯示）
     const cv = st === 'r' && !arrowY && !(arrow && slots?.[1].L !== undefined) ? Math.ceil(left) : '';
     if (shown.seconds !== cv) { shown.seconds = cv; drawDigitsInAtlas(sigTransTex, sigTransCols, countSlots[key], String(cv), '#ff4030', true); }
-    // 行人號誌：橫越這條路的行人，在車子紅燈時是綠燈（最後 5 秒閃爍），其餘時間紅燈並倒數還要等多久
+    // 上格為紅色站立小人或黃字倒數，下格只在通行時顯示綠色行走小人。
     const walkTime = walkLeftOf(cls, g, time), walk = walkTime > 0;
-    const num = Math.ceil(walk ? walkTime : walkWaitOf(cls, g, time));
-    if (shown.walk !== walk || shown.num !== num) { shown.walk = walk; shown.num = num; drawDigitsInAtlas(sigOpqTex, sigOpqCols, pedNumSlots[key], String(num), walk ? '#ffc400' : '#ff4030'); }   // 行人綠燈時的秒數是黃色（使用者）
-    const manSlot = pedManSlots[key], blinkOff = walk && walkTime < 5 && (time * 2) % 1 < 0.5;
+    const num = walk ? Math.ceil(walkTime) : 0;
+    const top = pedNumSlots[key], bottom = pedManSlots[key];
+    if (shown.num !== num) {
+      shown.num = num;
+      // 紅燈時清空該組數字圖格，作下方熄滅的燈面。
+      drawDigitsInAtlas(sigOpqTex, sigOpqCols, top, walk ? String(num) : '', '#ffc400');
+      sigOpqUv[top].copy(walk ? shown.digitUv : manRedUv);
+    }
+    const blinkOff = walk && walkTime < 5 && (time * 2) % 1 < 0.5;
     const wantIdx = walk ? Math.floor(time * (walkTime < 5 ? 8 : 4)) % 4 : -1;
     if (shown.man !== wantIdx) {
       shown.man = wantIdx;
-      // 台灣雙格號誌上紅下綠，另一格顯示倒數。
-      sigOpqUv[pedNumSlots[key]].copy(walk ? shown.digitUv : manRedUv);
-      sigOpqUv[manSlot].copy(walk ? manGreenUv[wantIdx] : shown.digitUv);
+      sigOpqUv[bottom].copy(walk ? manGreenUv[wantIdx] : shown.digitUv);
     }
-    if (shown.blink !== blinkOff) { shown.blink = blinkOff; sigOpqTint[manSlot].setHex(blinkOff ? 0x202020 : 0xffffff); }
+    if (shown.blink !== blinkOff) { shown.blink = blinkOff; sigOpqTint[bottom].setHex(blinkOff ? 0x202020 : 0xffffff); }
   }
 }
 // ───────── 路線與站牌（依關卡重建）─────────

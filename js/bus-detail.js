@@ -940,14 +940,17 @@ function finishInterior(p,s,rig){
   slab(-1.172,1.172,.547,5.255,.565,.021,0x626872);
   slab(-.672,.672,5.255,6.746,.565,.021,0x626872);
   slab(-1.172,1.172,6.746,zf-.117,.565,.021,0x626872);
-  slab(-1.194,1.194,zr+.212,.566,1.143,.073,slate);
-  slab(-1.18,1.18,zr+.212,-.55,1.074,.537,slate);
-  slab(-.688,.688,-.55,.552,1.074,.541,slate);
-  for(const side of [-1,1])box(p,side*.797,.83,.577,.792,.602,.05,slate);
-  // 後軸高地板前緣即第三階。踏面與立面分色，兩側加踢腳板，止滑條內嵌。
-  const rise=(1.143-.565)/3, tread=.266;
-  for(let i=0;i<3;i++){
-   const z=.566+i*tread,y=1.143-i*rise;
+  // 中央走道降至輪箱之間，輪箱上的座椅仍保留原高度。兩次抬升各 20 cm。
+  const aisle=.965, wheelDeck=1.143, tread=.375, rise=(aisle-.565)/2;
+  slab(-1.18,1.18,zr+.212,-.55,aisle,aisle-.537,slate);
+  slab(-.688,.688,-.55,.566,aisle,aisle-.537,slate);
+  for(const side of [-1,1]){
+   const [left,right]=side<0?[-1.194,-.28]:[.28,1.194];
+   slab(left,right,-1.196,.566,wheelDeck,wheelDeck-aisle,slate);
+   box(p,side*.797,.83,.577,.792,.602,.05,slate);
+  }
+  for(let i=0;i<2;i++){
+   const z=.566+i*tread,y=aisle-i*rise;
    slab(-.397,.397,z,z+tread,y-.021,y-.56,0x343b42);
    slab(-.397,.397,z,z+tread,y,.021,0x666e74);
    box(p,0,y-.012,z+tread-.017,.794,.029,.035,gold);
@@ -957,15 +960,15 @@ function finishInterior(p,s,rig){
   // 雙側扶手順著踏階下降，底端收回踏板側邊。
   for(const a of [-1,1]){
    const x=a*.392;
-   rod(p,[x,1.143,.56],[x,2.02,.56],.021,metal);
-   rod(p,[x,2.02,.56],[x,1.56,1.316],.023,gold);
+   rod(p,[x,wheelDeck,.56],[x,1.92,.56],.021,metal);
+   rod(p,[x,1.92,.56],[x,1.56,1.316],.023,gold);
    rod(p,[x,1.56,1.316],[x,.76,1.316],.021,metal);
   }
   for(let j=0;j<4;j++){
-   const z=-2.538+j*.845,h=1.143+Math.max(0,2-j)*.119;
+   const z=-2.538+j*.845,h=j<2 ? aisle+(2-j)*.19 : wheelDeck;
    if(j<2){
     const end=z+.497;
-    slab(-1.171,1.171,j?z-.348:zr+.212,end,h,h-1.143,slate);
+    slab(-1.171,1.171,j?z-.348:zr+.212,end,h,h-aisle,slate);
     box(p,0,h+.004,end-.018,.487,.01,.035,gold);
    }
    // 最後一排橫跨走道，其餘三排留出中央通道。
@@ -1019,7 +1022,7 @@ function finishInterior(p,s,rig){
   // 後段僅使用兩階之間的平坦走道。三人交錯握左右椅背上緣。
   for(const [z,side,handleZ] of [[-.91,1,-1.113],[-.37,-1,-.268],[.17,1,-.268]]){
    const hand=z>handleZ?'b':'a';
-   standing.push([0,z,1.143,side,{[hand]:[side*.35,2.282,handleZ]}]);
+   standing.push([0,z,aisle,side,{[hand]:[side*.35,2.282,handleZ]}]);
   }
   slab(.53,1.13,1.411,2.939,.572,.009,0xdcaa24);
   box(p,.795,1.334,6.827,.756,1.197,.076,0x414853);
