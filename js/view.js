@@ -18,7 +18,7 @@ function updateCamera(dt) {
   lastCam = app.camMode;
   if (app.camMode === 0) {
     // 以車體為基準，轉頭時視點沿頸部的旋轉半徑移動。
-    const cab = rig.ext, ang = app.lookV * 0.8;
+    const cab = rig.ext, ang = app.lookV * 1.13;   // 轉頭鈕轉約 65 度（2026-12-18 使用者：原本 46 度幅度太小）
     const x = .735 + .12 * Math.sin(ang), z = dims.zf - 1.14 + .12 * (Math.cos(ang) - 1);
     camPos.set(x, rig.eyeY, z).applyMatrix4(cab.matrixWorld);
     camLook.set(x + 30 * Math.sin(ang), rig.eyeY - 4.7, z + 30 * Math.cos(ang)).applyMatrix4(cab.matrixWorld);

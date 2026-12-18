@@ -51,7 +51,9 @@
 
 ## 其他
 - 測結算畫面會寫入 localStorage 的最佳紀錄；駕訓班的 `bus-best2` 不用刪（使用者說的），`bus-best`（舊）的假資料要刪。
-- 要把畫面存成圖檔：較簡單的做法是 Playwright 把視窗設成 1200×630、隱藏 `#hud` 並觸發 resize（後照鏡跟著關）、`world.js` 的 `beam.scale` 設成極小藏光柱、`app.camMode = 1` 調 `app.orbit`，標題用 DOM 疊上後直接 `page.screenshot`（2026-12-04 重拍 og-image 用這個）；2026-12-07 新路網重拍：新手練習第 1 站、orbit { yaw: -2.88, pitch: 0.34, dist: 16 }、左側深藍漸層＋白色大標＋黃色副標（startLevel 後公車在總站，要用 state.js 的 placeBusAt(warp(149, 111.17)，朝 +x) 放到中央車站站位），直接用 browser_take_screenshot 的 filename 存到 images/og-image.png。另一種：把 `app.running` 暫時設成 false 後呼叫 `view.render(0)`，同一段程式裡立刻把 WebGL 畫布畫到另一張 2D 畫布，再用 fetch 把 data URL 送到暫時開的本機 Node 接收程式存檔。
+- 要把畫面存成圖檔：較簡單的做法是 Playwright 把視窗設成 1200×630、隱藏 `#hud` 並觸發 resize（後照鏡跟著關）、`world.js` 的 `beam.scale` 設成極小藏光柱、`app.camMode = 1` 調 `app.orbit`，標題用 DOM 疊上後直接 `page.screenshot`（2026-12-04 重拍 og-image 用這個）；2026-12-07 新路網重拍：新手練習第 1 站、orbit { yaw: -2.88, pitch: 0.34, dist: 16 }、左側深藍漸層＋白色大標＋黃色副標（startLevel 後公車在總站，要用 state.js 的 placeBusAt(warp(149, 111.17)，朝 +x) 放到中央車站站位），直接用 browser_take_screenshot 的 filename 存到 images/og-image.png（2026-12-18 改用無頭 Chrome CDP：`Emulation.setDeviceMetricsOverride` 1200×630，`placeBusAt(149, 111.17, Math.PI / 2)` 不要 warp，其餘同上，`Page.captureScreenshot` png）。另一種：把 `app.running` 暫時設成 false 後呼叫 `view.render(0)`，同一段程式裡立刻把 WebGL 畫布畫到另一張 2D 畫布，再用 fetch 把 data URL 送到暫時開的本機 Node 接收程式存檔。
+
+- 單看某車種外觀（2026-12-18）：在無頭 Chrome 裡 `__sim.app.running = false`，用 `world.js` 的 `THREE` 與 `renderer` 另建場景（半球光加平行光）、加 `traffic.buildMesh(kind)`，`renderer.render(場景, 自己的鏡頭)` 後同一段程式立刻 `drawImage` 到 2D 畫布取 dataURL。把 `buildMesh` 的車加進主場景不會畫出來。
 
 ## 測不到的項目
 - 手指實際的手感、旋轉手機、聲音、手機溫度與流暢度。回報時要明講。
@@ -112,3 +114,4 @@
 - 2026-12-07 手機參考（改號誌燈與公車合併之前，第 4 關）：FPS 20～30、工作 29～40 ms、模擬 1～5、鏡子 13～18（倒車 24）、主畫面 15～20、其他 0.4 ms。手機的 CPU 基準還沒量。
 - 停用主迴圈時只擋名為 frame 的 rAF：`const raf = requestAnimationFrame.bind(window); window.requestAnimationFrame = (f) => f.name === 'frame' ? 0 : raf(f)`。把 rAF 全部擋掉會讓 `startLevel` 永遠等不到而卡住。tests/traffic.js 的 roundabout() 即使停用主迴圈也不是決定性的，比較要多跑幾輪取平均。
 - 車流只更新公車 220 m 內的車（`refreshActive`），範圍外的車停住不動。公車停著不動時，附近的車開出範圍就不回來，約 60 秒後圓環附近幾乎沒車。所以在定點量車流負擔時，暖機不要超過 20～30 秒；`phone-emulation.cjs frames --spot=rb` 用 `--warm=20`。tests/traffic.js 的 roundabout() 每組跑 300 秒，後段車很少，數據主要來自前段。
+- 遠景車模零件能不能拿掉：在瀏覽器 fetch `js/vehicle-model.js` 原始碼，把 three 改成絕對網址、尾端加 `export { Surface }`，用 Blob URL 載入；包住 Surface 的繪製方法，依呼叫行號略過某一件，再用 `coloredBody` 上色、MSAA 渲染目標在 LOD 切換距離（`traffic.js` 的 `LOD_D2`）多角度畫、逐像素比對。2026-12-18 結論：可省的面數不到 5%，不值得改。

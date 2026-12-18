@@ -274,14 +274,14 @@ function ringInfo() {
   if (!hs) return null;
   for (let j = 0; j < hs.length - 1; j++) {
     const n = hs[j].to;
-    if (!n.rb || Math.hypot(bg.x - n.x, bg.z - n.z) > RB.outer + 1) continue;
+    if (!n.rb || Math.hypot(bg.x - n.x, bg.z - n.z) > RB.outer + (j === 0 ? 20 : 1)) continue;   // 正要進這個圓環時範圍放寬：「10公尺後」消失到車身進環之間也接著顯示出口編號（2026-12-18 使用者）
     const exitNo = rbExitNo(hs[j], hs[j + 1]);
     if (!exitNo) return null;
     const m = n.arms.length, k0 = hs[j].armIn.k, th0 = hs[j].armIn.th, TAU = Math.PI * 2;
     const prog = (th) => ((th0 - th) % TAU + TAU) % TAU;   // 從進口往行進方向轉了多少
-    const p = prog(Math.atan2(bg.z - n.z, bg.x - n.x));
+    const nose = dims.zf - dims.mid, p0 = prog(Math.atan2(bg.z + bg.fz * nose - n.z, bg.x + bg.fx * nose - n.x)), p = p0 > TAU - 0.3 ? 0 : p0;   // 用車頭的位置算；車頭還沒過進口中心線時角度會繞到將近一圈，當成 0
     let next = exitNo;
-    for (let e = 1; e <= exitNo; e++) if (prog(n.arms[(k0 - e + m) % m].th) > p + 0.12) { next = e; break; }   // 還沒經過的第一個出口（過了出口中心線約 0.12 rad 才算經過）
+    for (let e = 1; e <= exitNo; e++) if (prog(n.arms[(k0 - e + m) % m].th) > p) { next = e; break; }   // 還沒經過的第一個出口：車頭過了出口中心線才算經過（2026-12-18 使用者；原本離中心線還有約 4.5 公尺就算經過）
     return { exitNo, next };
   }
   return null;
@@ -386,7 +386,7 @@ export function updateHud() {
       depText = d > 14 ? r10(d) + '公尺後總站在左邊' : '從黃網線左轉進總站';
     }
   }
-  const inRing = ring && (!nav || nav.dist < 10);
+  const inRing = ring && (!nav || nav.dist < 5);   // 「10公尺後進圓環」顯示完（四捨五入到 0 公尺）才換成「第 N 個出口出去」；這段不播語音（只播剩兩個、一個出口）
   if (inRing) depText = `第 ${ring.exitNo} 個出口出去` + (ring.next === ring.exitNo ? '（下個出口）' : ring.next === ring.exitNo - 1 ? '（下下個出口）' : '');
   const metres = nav ? Math.round(nav.dist / 10) * 10 : 0;
   const upcoming = nav && nav.dist <= 100 && metres > 0;
