@@ -685,7 +685,8 @@ function depotDriveway() {
     const a=point(x0,t0,dy), b=point(x0,t1,dy), c=point(x1,t1,dy), d=point(x1,t0,dy);
     p.push(...a,...b,...c,...a,...c,...d);
     if (t0===0 || t1===1) {
-      const [v,w]=t0===0?[d,a]:[b,c];
+      // 路緣立面法線朝馬路，後緣朝站內。反向繞序會讓斜坡看似退縮。
+      const [v,w]=t0===0?[a,d]:[c,b];
       const foot=q=>[q[0],0,q[2]];
       p.push(...v,...w,...foot(w),...v,...foot(w),...foot(v));
     }
@@ -1213,7 +1214,18 @@ function drawDigitsInAtlas(tex, cols, cellIdx, text, color, round = false) {
   tex.needsUpdate = true;
 }
 // 正面站姿、外撇鞋尖。綠燈面向左，前傾跨步、手肘與膝蓋交替彎曲。
-function drawManAt(g, ox, oy, color, phase) {
+// 台灣小綠人側視步態。每格依序為頭、髖、支撐腳膝踝、擺動腳膝踝、前後手。
+// 支撐腳由左往右踏過，另一腳先屈膝離地再往左跨，換腳後重複。
+const walkPoses = [
+  [[23,11],[34,35],[26,45],[18,56],[44,45],[51,55],[14,34],[48,34]],
+  [[24,12],[34,36],[27,46],[22,56],[42,46],[51,52],[16,35],[46,34]],
+  [[26,10],[34,35],[30,45],[27,56],[36,46],[46,51],[20,36],[42,36]],
+  [[28,8], [33,33],[33,45],[33,56],[30,44],[41,50],[26,36],[37,36]],
+  [[27,8], [33,33],[36,45],[38,56],[24,42],[32,51],[26,37],[36,36]],
+  [[25,9], [33,34],[39,45],[43,56],[22,42],[24,52],[20,36],[42,35]],
+  [[24,10],[34,35],[42,45],[48,56],[23,44],[19,54],[15,34],[46,34]]
+];
+function drawManAt(g, ox, oy, color, pose) {
   g.save();
   g.translate(ox,oy);
   g.fillStyle = '#04080a';
@@ -1227,25 +1239,23 @@ function drawManAt(g, ox, oy, color, phase) {
     g.stroke();
   };
   g.beginPath();
-  g.arc(phase === null ? 32 : 23,10,6.1,0,2*Math.PI);
+  const [hx,hy] = pose ? pose[0] : [32,10];
+  g.arc(hx,hy,6.1,0,2*Math.PI);
   g.fill();
-  if (phase === null) {
+  if (!pose) {
     stroke(11,[32,21],[32,36]);
     for (const s of [-1,1]) {
       stroke(5,[32,19],[32+9*s,23],[32+10*s,36]);
       stroke(5.6,[32+4*s,36],[32+5*s,56],[32+12*s,56]);
     }
   } else {
-    const swing = Math.cos(phase), lift = Math.sin(phase);
-    stroke(3,[15,10],[23,10]);
-    stroke(10,[27,20],[35,36]);
-    stroke(5,[23,15],[28,21]);
-    for (const s of [-1,1]) {
-      const stride = s*swing, bend = Math.max(0,s*lift);
-      const x = 34+16*stride+5*bend, y = 55-9*bend;
-      stroke(4.8,[34,35],[32+9*stride-3*bend,44-4*bend],[x,y],[x-6,y+2*stride]);
-      stroke(4.3,[28,22],[31-10*stride,25+3*stride],[31-18*stride,34+stride]);
-    }
+    const [,hip,knee,ankle,freeKnee,freeAnkle,front,back] = pose;
+    const shoulder = [hx+4,hy+11];
+    stroke(9,shoulder,hip);
+    stroke(4.5,shoulder,[front[0]+7,front[1]-7],front);
+    stroke(4.5,shoulder,[back[0]-6,back[1]-9],back);
+    stroke(5,hip,knee,ankle,[ankle[0]-6,57]);
+    stroke(5,hip,freeKnee,freeAnkle,[freeAnkle[0]-6,freeAnkle[1]+(freeAnkle[0]>35?3:0)]);
   }
   g.restore();
 }
@@ -1531,17 +1541,17 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   });
   if (transItems.length) makeSignalAtlasMesh(transItems, sigTransTex, true, sigTransUv, sigTransTint);
 
-  // 不透明行人號誌（各組行人倒數 + 9 張小人靜態圖格）合為單一圖集與單次繪製（~14 → 1 次繪製；小人走路與閃爍僅改 uniform，零貼圖上傳）
+  // 不透明行人號誌（各組行人倒數 + 紅人及綠人步態圖格）合為單一圖集與單次繪製（~14 → 1 次繪製；小人走路與閃爍僅改 uniform，零貼圖上傳）
   sigOpqCols = 4;
-  const sigOpqRows = Math.ceil((K + 9) / sigOpqCols);
+  const sigOpqRows = Math.ceil((K + 1 + walkPoses.length) / sigOpqCols);
   sigOpqTex = canvasTex(sigOpqCols * 64, sigOpqRows * 64, (g) => {
-    const putMan = (cellIdx, color, phase) => drawManAt(g, (cellIdx % sigOpqCols) * 64, Math.floor(cellIdx / sigOpqCols) * 64, color, phase);
+    const putMan = (cellIdx, color, pose) => drawManAt(g, (cellIdx % sigOpqCols) * 64, Math.floor(cellIdx / sigOpqCols) * 64, color, pose);
     putMan(K, '#ff2a2a', null);
-    for (let i = 0; i < 8; i++) putMan(K + 1 + i, '#00efbe', i * Math.PI / 4);
+    walkPoses.forEach((pose,i) => putMan(K + 1 + i, '#00efbe', pose));
   }, 2);
   const oW = sigOpqCols * SIG_CELL, oH = sigOpqRows * SIG_CELL;
   manRedUv = cellUv(sigOpqCols, sigOpqRows, K, oW, oH);
-  manGreenUv = Array.from({length:8}, (_,i) => cellUv(sigOpqCols, sigOpqRows, K + 1 + i, oW, oH));
+  manGreenUv = walkPoses.map((_,i) => cellUv(sigOpqCols, sigOpqRows, K + 1 + i, oW, oH));
   sigOpqUv = []; sigOpqTint = [];
   const opqItems = [];
   for (let i = 0; i < K; i++) {
@@ -1593,7 +1603,7 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
       sigOpqUv[top].copy(walk ? shown.digitUv : manRedUv);
     }
     const blinkOff = walk && walkTime < 5 && (time * 2) % 1 < 0.5;
-    const wantIdx = walk ? Math.floor(time * (walkTime < 5 ? 16 : 8)) % 8 : -1;
+    const wantIdx = walk ? Math.floor(time * (walkTime < 5 ? 12 : 8)) % walkPoses.length : -1;
     if (shown.man !== wantIdx) {
       shown.man = wantIdx;
       sigOpqUv[bottom].copy(walk ? manGreenUv[wantIdx] : shown.digitUv);

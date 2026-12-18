@@ -38,7 +38,7 @@ export function modelBudget() {
   const bus = buildBus(CITY);
   bus.setPax(1);
   const people = bus.ext.children.find(m=>m.visible && Number.isFinite(m.geometry?.drawRange.count));
-  if (!people || bus.pax.seats !== 25 || bus.pax.stand !== 32 || bus.pax.length !== 57) throw Error('市區公車應合併 25 個座位和 32 個站位');
+  if (!people || bus.pax.seats !== 25 || bus.pax.stand !== 25 || bus.pax.length !== 50) throw Error('市區公車應合併 25 個座位和 25 個站位');
   let previous = 0;
   for (let i=1;i<=bus.pax.length;i++) {
     bus.setPax(i);

@@ -918,11 +918,11 @@ function finishInterior(p,s,rig){
    seats.push([x,z,floor+pad.position.y+pad.geometry.boundingBox.max.z-.075,Math.sign(yaw)]);
    const back=group(g,0,.368,-.178);
    back.rotation.x=-.105;
-   panel(back,0,.33,-.003,.412,.666,.032,.046,0x5d6972);
-   add(back,cushion(.424,.638,.076,fabric),fabric,0,.345,.027);
+   // 包布椅背從前面連到背面，背側收一道同色系滾邊。
+   add(back,cushion(.424,.665,.104,fabric),fabric,0,.339,.013);
+   add(back,cushion(.378,.548,.045,rim),rim,0,.335,-.024);
+   add(back,cushion(.359,.523,.048,fabric),fabric,0,.335,-.03);
    add(back,cushion(.355,.118,.046,rim),rim,0,.58,.064);
-   for(const side of [-1,1])rod(back,[side*.145,.64,0],[side*.145,.735,0],.015,metal);
-   rod(back,[-.145,.735,0],[.145,.735,0],.017,metal);
    return;
   }
   seats.push([x,z,floor+.39,Math.sign(yaw)]);
@@ -993,10 +993,6 @@ function finishInterior(p,s,rig){
   for(const a of [-1,1]){
    const strip=box(p,a*(half-.024),(low+base)/2+.002,(start+slopeEnd)/2,.022,.003,Math.hypot(cabin.slope,cabin.rise),gold);
    strip.rotation.x=Math.atan2(cabin.rise,cabin.slope);
-   const x=a*.294;
-   rod(p,[x,base,start],[x,base+1,start],.018,metal);
-   rod(p,[x,base+1,start],[x,low+1,slopeEnd],.018,gold);
-   rod(p,[x,low+1,slopeEnd],[x,base,slopeEnd],.018,metal);
    const [l,r]=a<0?[-1.164,-half]:[half,1.164];
    slab(l,r,rows[0].front,start,base,.021,deck);
    // 輪拱上方接窗台，封板不伸進輪井。
@@ -1014,11 +1010,6 @@ function finishInterior(p,s,rig){
    profile(a<0?l:arch.inner,a<0?-arch.inner:r,[[rear,.537],[-.56,.5],...curve.slice(1,-1),[.56,.5],
      [rows[0].front,.537],[rows[0].front,y1],[arch.front,y1],[arch.front,arch.top],
      [arch.rear,arch.top],[arch.rear,y2],[rows[2].front,y2],[rows[2].front,y3],[rear,y3]],slate);
-   // 階梯旁的短扶手緊貼平台邊，保留 55 公分淨走道。
-   const hand=a*.295;
-   for(const z of [firstStep+.11,secondStep-.13])
-    rod(p,[hand,floorAt(hand,z),z],[hand,floorAt(0,z)+.92,z],.017,metal);
-   rod(p,[hand,low+.92,firstStep+.11],[hand,high+.92,secondStep-.13],.019,gold);
   }
   for(const row of rows.slice().reverse()){
    const positions=row===rows.at(-1)?[-.92,-.46,0,.46,.92]:[-.946,-.516,.516,.946];
@@ -1050,7 +1041,7 @@ function finishInterior(p,s,rig){
    for(const z of [1.172,2.36,4.32,6.716])rod(p,[a*.63,2.49,z],[a*.63,3.084,z],.015,metal);
    for(let j=0;j<11;j++){
     // 每環一人。側向座椅旁往走道收，避開坐客的腳；後門內側讓出門扇和刷卡機。
-    const z=1.61+j*.49;
+    const z=1.67+j*.484;
     const aisle=j>=4&&j<=7?.175:a<0&&j<=3?.207:.284;
     standing.push([a*aisle,z,base,a,{a:[a*.63,2.164,z]}]);
     const x=a*.63;
@@ -1059,25 +1050,11 @@ function finishInterior(p,s,rig){
     rod(p,[x-.084,2.164,z],[x+.084,2.164,z],.015,0xa91f36);
    }
   }
-  // 斜坡兩側的平地各一人握立柱，乘客和鞋尖都在踏階之外。
-  for(const a of [-1,1])standing.push([a*.843,1.075,base,-a,{b:[a*.63,1.84,rows[0].front]}]);
-
-  // 後門對側沿窗扶桿，兩端接隔板。門側短桿停在門框之前。
-  for(const a of [-1,1]){
-   const end=a>0?3.16:1.6;
-   rod(p,[a*1.077,1.75,rows[0].front],[a*1.077,1.75,end],.019,metal);
-   for(const z of [rows[0].front,end])rod(p,[a*1.077,1.471,z],[a*1.077,1.75,z],.018,metal);
-   const count=a>0?4:1;
-   for(let j=0;j<count;j++){
-    const z=1.54+j*.49;
-    standing.push([a*.804,z,a>0?.572:.565,a,{b:[a*1.077,1.75,z-.19]}]);
-   }
-  }
-  // 避開斜坡與踏鼻，站位落在輪間走道或末排平台。
-  for(const [z,side,i] of [[-.27,1,0],[-.97,-1,1],[-1.88,1,2]]){
-   const row=rows[i],handleZ=row.z-.255;
-   standing.push([0,z,floorAt(0,z),side,{[z>handleZ?'b':'a']:[side*.371,base+row.height+1.10,handleZ]}]);
-  }
+  // 斜坡、後排及門側留空，只在中門對面平地保留三個沿窗站位。
+  rod(p,[1.077,1.75,1.66],[1.077,1.75,3.16],.019,metal);
+  for(const z of [1.66,3.16])rod(p,[1.077,1.471,z],[1.077,1.75,z],.018,metal);
+  rod(p,[1.077,1.471,1.66],[1.175,1.471,1.66],.018,metal);
+  for(const z of [1.93,2.40,2.87])standing.push([.804,z,.572,1,{b:[1.077,1.75,z-.19]}]);
   slab(.53,1.13,1.411,2.939,.572,.009,0xdcaa24);
   box(p,.795,1.334,6.827,.756,1.197,.076,0x414853);
   box(p,.795,2.144,6.827,.756,.468,.048,dividerGlass);

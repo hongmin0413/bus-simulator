@@ -19,7 +19,7 @@ function check(ok, msg) {
 function checkInterior() {
   const { seats, standing } = rigs.city.capacity;
   const near = (a,b) => Math.abs(a-b)<.001;
-  check(seats.length===25 && standing.length===32, '市區車容量改變');
+  check(seats.length===25 && standing.length===25, '市區車容量改變');
   const {base,start,arch} = cabin;
   for (const [s,h] of [[0,0],[.75,.075],[1.5,.15],[2.69,.15],[2.71,.32],[2.99,.32],[3.01,.49],[3.5,.49]])
     check(near(floorAt(0,start-s),base+h), '中央走道高度錯誤 '+s);
@@ -37,9 +37,7 @@ function checkInterior() {
     }
   }
   check(counts.join() === '8,4,4,4,5', '各排座位數不符');
-  for(const [x,z,y] of standing)if(z<0){
-    for(const dz of [-.171,.171])check(near(floorAt(x,z+dz),y),'後排站客踩到階緣');
-  }
+  for(const [,z] of standing)check(z-.171>=start,'站客鞋底侵入斜坡或後排');
   check(arch.top>.5+.56 && arch.top<base+.20+.44-.08,'輪拱與坐墊淨空不足');
   check(secondStep-cabin.rows.at(-1).z-.245>.30,'末排前方踏面太短');
 }
