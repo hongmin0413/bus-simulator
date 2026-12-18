@@ -8,7 +8,7 @@
 // 場地用自己的一套座標（公尺；x 往東、z 往北；朝向 h = 0 朝北、π 朝南、π/2 朝東），整塊擺在離城市很遠的地方：
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
-import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, ledFace, drawLed, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
+import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, ledFace, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
 import { turf, asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { MARK_LAYER, markOffset } from './markings.js';
@@ -1147,7 +1147,7 @@ function buildSchoolScene() {
       { const b = new THREE.Mesh(bezel, bezelMat), [bx2, bz2] = LPs(-0.5 - k * 1.2, LA - 0.28); b.position.set(bx2, LY, bz2); b.rotation.y = HA + PI; group.add(b); }
       const v = new THREE.Mesh(hood, hoodMat), [vx, vz] = LPs(-0.5 - k * 1.2, LA); v.position.set(vx, LY, vz); v.rotation.y = HA; group.add(v); });
     lightCv.width = 128; lightCv.height = 128; lightTex.colorSpace = THREE.SRGBColorSpace; lightTex.anisotropy = 8;   // 2 倍解析度，數字才不會糊
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), ledFace(basic(0xffffff, { map: lightTex, transparent: true }))), [sx, sz] = LPs(-1.7, LA - 0.292); sign.position.set(sx, LY, sz); sign.rotation.y = HA + PI; group.add(sign); }   // 秒數蓋在中間黃燈的燈面上（紅燈、綠燈時黃燈不亮，使用者）
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), basic(0xffffff, { map: lightTex, transparent: true })), [sx, sz] = LPs(-1.7, LA - 0.292); sign.position.set(sx, LY, sz); sign.rotation.y = HA + PI; group.add(sign); }   // 秒數蓋在中間黃燈的燈面上（紅燈、綠燈時黃燈不亮，使用者）
   // 平交道：兩側各一支交叉形標誌
   const board = lambert(0xf2f2f2);
   for (const [px, pz] of [[xA1(RAIL.stop) + Math.max(4.2, aR(RAIL.stop) + 1.2), RAIL.stop - 0.5]]) {   // 2026-12-01 使用者：安全島那一側（停大客車那邊）的平交道警示桿不用了，只留外側那根

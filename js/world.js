@@ -1198,16 +1198,32 @@ const SIG_CELL = 128;   // 每格 64×64 的 2 倍解析度（128×128），與�
 // 7 段式 LED 數字（真實的倒數秒數就是這種）：不亮的段用很淡的同色顯示，像真的 LED 面板。g 是 64×64 的畫布，數字置中
 const SEG7 = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
 export function drawLedRound(g, text, color) { g.save(); g.translate(32, 32); g.scale(0.78, 0.78); g.translate(-32, -32); drawLed(g, text, color); g.restore(); }   // 圓形燈面裡放得下的縮小版
+// 64×64 燈面。人物和倒數都直接畫燈珠，不再疊第二層網點。
+function dot(g,x,y,r) {
+  g.moveTo(x+r,y);
+  g.arc(x,y,r,0,2*Math.PI);
+}
 export function drawLed(g, text, color) {
-  text = text.padStart(2, ' ');   // 一律兩格（個位數時十位數那格不亮、只露出淡淡的底，不補 0）
-  const n = text.length, dw = Math.min(28, (62 - 3 * (n - 1)) / n), dh = 46, t = Math.max(5, dw * 0.3), y0 = 9, x00 = (64 - (n * dw + (n - 1) * 3)) / 2, hh = (dh - t) / 2;
-  for (let i = 0; i < n; i++) {
-    const x = x00 + i * (dw + 3), R = { a: [x + t * 0.5, y0, dw - t, t], g: [x + t * 0.5, y0 + hh, dw - t, t], d: [x + t * 0.5, y0 + dh - t, dw - t, t], f: [x, y0 + t * 0.6, t, hh - t * 0.2], b: [x + dw - t, y0 + t * 0.6, t, hh - t * 0.2], e: [x, y0 + hh + t * 0.8, t, hh - t * 0.2], c: [x + dw - t, y0 + hh + t * 0.8, t, hh - t * 0.2] };
+  text = text.padStart(2,' ');
+  const pitch = 62 / text.length;
+  g.save();
+  g.fillStyle = color;
+  for (let i=0; i<text.length; i++) {
     const on = SEG7[text[i]] ?? '';
-    g.fillStyle = color;
-    for (const k in R) { g.globalAlpha = on.includes(k) ? 1 : 0.2; g.fillRect(...R[k]); }
-    g.globalAlpha = 1;
+    const cx = 1 + pitch*(i+.5);
+    // 每個直段兩欄六排，上下段之間留一排；橫段兩排六欄。
+    for (const [k,x,y] of [['a',0,-6],['g',0,0],['d',0,6],
+                            ['f',-4,-3.5],['b',4,-3.5],['e',-4,3.5],['c',4,3.5]]) {
+      g.globalAlpha = on.includes(k) ? 1 : .035;
+      g.beginPath();
+      for (let j=0;j<6;j++) for (const side of [-.5,.5]) {
+        const u = x + (x ? side : j-2.5), v = y + (x ? j-2.5 : side);
+        dot(g,cx + u*pitch*.073,32 + v*3.15,Math.min(1.04,pitch*.035));
+      }
+      g.fill();
+    }
   }
+  g.restore();
 }
 function drawDigitsInAtlas(tex, cols, cellIdx, text, color, round = false) {
   const g = tex.userData.g, cx = (cellIdx % cols) * 64, cy = Math.floor(cellIdx / cols) * 64;
@@ -1221,17 +1237,129 @@ function drawDigitsInAtlas(tex, cols, cellIdx, text, color, round = false) {
   g.restore();
   tex.needsUpdate = true;
 }
-// 正面站姿、外撇鞋尖。綠燈面向左，前傾跨步、手肘與膝蓋交替彎曲。
-// 台灣小綠人側視步態。每格依序為頭、髖、支撐腳膝踝、擺動腳膝踝、前後手。
-// 支撐腳由左往右踏過，另一腳先屈膝離地再往左跨，換腳後重複。
+// 臺北小綠人側視步態。固定燈點，依序跨步、收腳、抬膝、換腳。
+// 每格 14 欄、16 排。第一格對照實拍，頭部亮點隨重心上下移動。
 const walkPoses = [
-  [[23,11],[34,35],[26,45],[18,56],[44,45],[51,55],[14,34],[48,34]],
-  [[24,12],[34,36],[27,46],[22,56],[42,46],[51,52],[16,35],[46,34]],
-  [[26,10],[34,35],[30,45],[27,56],[36,46],[46,51],[20,36],[42,36]],
-  [[28,8], [33,33],[33,45],[33,56],[30,44],[41,50],[26,36],[37,36]],
-  [[27,8], [33,33],[36,45],[38,56],[24,42],[32,51],[26,37],[36,36]],
-  [[25,9], [33,34],[39,45],[43,56],[22,42],[24,52],[20,36],[42,35]],
-  [[24,10],[34,35],[42,45],[48,56],[23,44],[19,54],[15,34],[46,34]]
+  [
+    '..............',
+    '....##........',
+    '...####.......',
+    '....##........',
+    '.....##.......',
+    '.....####.....',
+    '.....#####....',
+    '......##.#....',
+    '......####....',
+    '.....#.##.....',
+    '......###.....',
+    '.....##.##....',
+    '....##...##...',
+    '.....##...##..',
+    '......#....#..',
+    '....###.......'
+  ], [
+    '..............',
+    '....##........',
+    '...####.......',
+    '....##........',
+    '.....##.......',
+    '.....####.....',
+    '.....#####....',
+    '.....###.##...',
+    '....##.##.#...',
+    '....#..###....',
+    '......###.....',
+    '......##.#....',
+    '......#..##...',
+    '......##..##..',
+    '.......#...#..',
+    '.....###......'
+  ], [
+    '.....##.......',
+    '....####......',
+    '.....##.......',
+    '......##......',
+    '......###.....',
+    '......####....',
+    '......##.#....',
+    '.....###.#....',
+    '.....#.##.....',
+    '......###.....',
+    '......###.....',
+    '......##......',
+    '......####....',
+    '.......#.##...',
+    '.......#......',
+    '.....###......'
+  ], [
+    '.....##.......',
+    '....####......',
+    '.....##.......',
+    '......##......',
+    '......###.....',
+    '......###.....',
+    '......###.....',
+    '......###.....',
+    '......###.....',
+    '......###.....',
+    '.....####.....',
+    '.....####.....',
+    '......#.#.....',
+    '......###.....',
+    '........#.....',
+    '......###.....'
+  ], [
+    '.....##.......',
+    '....####......',
+    '.....##.......',
+    '......##......',
+    '......###.....',
+    '......####....',
+    '.....###.#....',
+    '.....#.###....',
+    '.....#.##.....',
+    '......###.....',
+    '.....####.....',
+    '....##.##.....',
+    '.....##.##....',
+    '.....##..#....',
+    '.........#....',
+    '.......###....'
+  ], [
+    '..............',
+    '....##........',
+    '...####.......',
+    '....##........',
+    '.....##.......',
+    '.....####.....',
+    '.....#####....',
+    '....####.#....',
+    '...##.##.##...',
+    '...#...##.....',
+    '.....####.....',
+    '....##..##....',
+    '....#....#....',
+    '....#....##...',
+    '..###.....#...',
+    '........###...'
+  ], [
+    '..............',
+    '....##........',
+    '...####.......',
+    '....##........',
+    '.....##.......',
+    '.....####.....',
+    '....######....',
+    '...##.##.##...',
+    '..##..##..#...',
+    '.......##.....',
+    '......###.....',
+    '.....##.##....',
+    '....##...##...',
+    '....#.....##..',
+    '....#......#..',
+    '..###.....##..'
+  ]
 ];
 // 臺北行人紅燈：9 欄、17 排，頸部兩顆燈在欄間，鞋底各四顆、兩排。
 const stopRows = [
@@ -1258,39 +1386,18 @@ function drawManAt(g, ox, oy, color, pose) {
   g.translate(ox,oy);
   g.fillStyle = '#04080a';
   g.fillRect(0,0,64,64);
-  g.strokeStyle = g.fillStyle = color;
-  if (!pose) {
-    for (const [row, dots] of stopRows.entries()) {
-      for (let col=0; col<dots.length; col++) {
-        if (dots[col] !== '#') continue;
-        const x = 32 + (col - 4 + (row === 3 ? .5 : 0)) * 3.5;
-        const y = 32 + (row - 8) * 3.15;
-        g.beginPath();
-        g.arc(x,y,1.26,0,2*Math.PI);
-        g.fill();
-      }
-    }
-    g.restore();
-    return;
-  }
-  g.lineCap = g.lineJoin = 'round';
-  const stroke = (width,...points) => {
-    g.lineWidth = width;
-    g.beginPath();
-    for (const [x,y] of points) g.lineTo(x,y);
-    g.stroke();
-  };
+  g.fillStyle = color;
+  const rows = pose ?? stopRows;
+  const dx = pose ? 3.9 : 3.5, dy = pose ? 3.72 : 3.15;
   g.beginPath();
-  const [hx,hy] = pose[0];
-  g.arc(hx,hy,6.1,0,2*Math.PI);
+  for (const [row,dots] of rows.entries()) {
+    const offset = !pose && row === 3 ? .5 : 0;
+    const y = 32 + (row - (rows.length-1)/2)*dy;
+    for (let col=0;col<dots.length;col++) {
+      if (dots[col] === '#') dot(g,32 + (col - (dots.length-1)/2 + offset)*dx,y,pose ? 1.47 : 1.26);
+    }
+  }
   g.fill();
-  const [,hip,knee,ankle,freeKnee,freeAnkle,front,back] = pose;
-  const shoulder = [hx+4,hy+11];
-  stroke(9,shoulder,hip);
-  stroke(4.5,shoulder,[front[0]+7,front[1]-7],front);
-  stroke(4.5,shoulder,[back[0]-6,back[1]-9],back);
-  stroke(5,hip,knee,ankle,[ankle[0]-6,57]);
-  stroke(5,hip,freeKnee,freeAnkle,[freeAnkle[0]-6,freeAnkle[1]+(freeAnkle[0]>35?3:0)]);
   g.restore();
 }
 function cellUv(cols, rows, cellIdx, texW, texH) {
@@ -1299,16 +1406,17 @@ function cellUv(cols, rows, cellIdx, texW, texH) {
   return new THREE.Vector4(c / cols + px, 1 - (r + 1) / rows + py, 1 / cols - 2 * px, 1 / rows - 2 * py);
 }
 // 以燈面本身的 UV 排列 LED，圖集切換時網點不移位。投影不足兩像素時淡出，避免遠景閃爍。
-export function ledFace(mat) {
+export function ledFace(mat, firstSlot = 0) {
   const compile = mat.onBeforeCompile, key = mat.customProgramCacheKey();
-  mat.customProgramCacheKey = () => 'led32_' + key;
+  mat.customProgramCacheKey = () => 'led32_' + firstSlot + '_' + key;
   mat.onBeforeCompile = function(shader, renderer) {
     compile.call(this, shader, renderer);
-    shader.vertexShader = 'varying vec2 ledUV;\n' + shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nledUV = uv * 24.0;');
+    const grid = firstSlot ? 'aSlot < ' + firstSlot + '.0 ? vec2(-1.0) : uv * 24.0' : 'uv * 24.0';
+    shader.vertexShader = 'varying vec2 ledUV;\n' + shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nledUV = ' + grid + ';');
     shader.fragmentShader = 'varying vec2 ledUV;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
       float pixel = max(length(dFdx(ledUV)), length(dFdy(ledUV)));
       float dotMask = 1.0 - smoothstep(.31, .46, length(fract(ledUV) - .5));
-      outgoingLight *= mix(1.0, .045 + 1.35 * dotMask, 1.0 - smoothstep(.23, .55, pixel));
+      if (ledUV.x >= 0.0) outgoingLight *= mix(1.0, .045 + 1.35 * dotMask, 1.0 - smoothstep(.23, .55, pixel));
       #include <opaque_fragment>`);
   };
   return mat;
@@ -1322,22 +1430,17 @@ function makeSignalAtlasMesh(items, tex, transparent, uUv, uTint) {
   const mat = basic(0xffffff, { map: tex, transparent });
   mat.customProgramCacheKey = () => 'sigAtlas_' + N + '_' + (transparent ? 1 : 0);
   mat.onBeforeCompile = (shader) => {
-    // 紅燈圖格已逐點繪製，跳過一般燈面網點，避免兩層點陣重疊。
-    if (!transparent) {
-      shader.uniforms.uRedUv = { value: manRedUv };
-      shader.vertexShader = 'uniform vec4 uRedUv;\n' + shader.vertexShader;
-    }
     shader.uniforms.uUv = { value: uUv };
     shader.uniforms.uTint = { value: uTint };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nattribute float aSlot;\nuniform vec4 uUv[${N}];\nuniform vec3 uTint[${N}];\nvarying vec3 vSlotTint;\n`)
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nint _sIdx = int(aSlot + 0.5);\nvMapUv = uv * uUv[_sIdx].zw + uUv[_sIdx].xy;\nvSlotTint = uTint[_sIdx];\n' +
-        (transparent ? '' : 'if (all(equal(uUv[_sIdx], uRedUv))) ledUV = vec2(0.5);\n'));
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nint _sIdx = int(aSlot + 0.5);\nvMapUv = uv * uUv[_sIdx].zw + uUv[_sIdx].xy;\nvSlotTint = uTint[_sIdx];\n');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSlotTint;\n')
       .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= vSlotTint;\n');
   };
-  ledFace(mat);
+  // 透明圖集前段是逐點倒數，只有後段的箭頭需要網點。
+  if (transparent) ledFace(mat, KEYS.length);
   const m = new THREE.InstancedMesh(g, mat, items.length);
   for (let k = 0; k < items.length; k++) {
     const it = items[k];
