@@ -22,13 +22,13 @@ path{stroke-linejoin:round}
 </defs>
 <rect width="1800" height="1850" fill="#f5f4ed"/>
 <text x="52" y="69" class="title">自強路　從民權路口到自強國小</text>
-<text x="1745" y="64" text-anchor="end" class="h">32 路　／　#12　草案 03</text>
+<text x="1745" y="64" text-anchor="end" class="h">32 路　／　#12　草案 04</text>
 <text x="54" y="116">01　路口放大　　民權路對應遊戲北環大道，往右為出城方向。橘色為上山，藍色為下山。</text>
 <rect x="45" y="146" width="1110" height="995" fill="#dae6d7" rx="18"/>
 <rect x="1174" y="146" width="580" height="995" fill="#fff" rx="18"/>
 <g transform="translate(70 202)">
 <defs>
-<path id="asphalt" d="M0 0H1060V366Q930 363 917.785 414.176L908.414 446.858L778.38 900.46L663.99 867.66Q678 816 610 815Q469 815 385 792L320 773C210 741 134 718 0 718V599C134 599 242 627 352 659L418 678A68 68 0 0 0 502 631L544 483Q572 382 440 382H0Z"/>
+<path id="asphalt" d="M0 0H1060V366Q930 363 917.785 414.176L908.414 446.858L771.35 924.85L656.96 892.04Q666.34 859.36 625.48 847.65L470.24 803.13C432.65 792.35 417.7 801.33 385.02 791.96L320 773C210 741 134 718 0 718V599C134 599 242 627 352 659L418 678A68 68 0 0 0 502 631L544 483Q572 382 440 382H0Z"/>
 <path id="hillEdge" d="M0 599C134 599 242 627 352 659L418 678A68 68 0 0 0 502 631L544 483Q572 382 440 382H0M0 718C134 718 210 741 320 773L385 792"/>
 </defs>
 <use xlink:href="#asphalt" stroke="#b5c7b3" stroke-width="17" fill="#455059"/>
@@ -55,15 +55,15 @@ path{stroke-linejoin:round}
 <!-- 20 px/m before scaling. The four lanes share one coordinate frame. -->
 <g transform="translate(745 400) rotate(16) scale(.85)">
 <g fill="none" stroke="#fffdf4" stroke-width="3.2">
-<path d="M-100 34V340M96 -40V346M104 -40V346"/>
+<path d="M-100 34V405M96 -40V402M104 -40V402"/>
 <path d="M8 -40H96V-4H8ZM0 0H96V84H0Z"/>
-<path d="M-200 340H0M0 0H96M0 84H96M104 -40H200" stroke-width="7"/>
-<path d="M-280 490C-165 490 -36 476 0 340" stroke-dasharray="13 11" stroke-width="4" pathLength="325"/>
+<path d="M-233.363 405H0M0 0H96M0 84H96M104 -40H200" stroke-width="7"/>
+<path d="M-280 490C-240 490 -226 475 -180 475H-70A70 70 0 0 0 0 405" stroke-dasharray="13 11" stroke-width="4" pathLength="325"/>
 </g>
-<path d="M-3 0V337M3 0V337" stroke="#ffcf58" stroke-width="3.2"/>
+<path d="M-3 0V402M3 0V402" stroke="#ffcf58" stroke-width="3.2"/>
 <g fill="#fffdf4">
-<use xlink:href="#turn" transform="translate(-130.903125 221) scale(-1.2125 1.2125)"/>
-<use xlink:href="#turn" transform="translate(-69.096875 221) scale(1.2125)"/>
+<use xlink:href="#turn" transform="translate(-130.903125 286) scale(-1.2125 1.2125)"/>
+<use xlink:href="#turn" transform="translate(-69.096875 286) scale(1.2125)"/>
 <use xlink:href="#turn" transform="translate(69.096875 214) scale(-1.2125)"/>
 <use xlink:href="#turn" transform="translate(130.903125 93) scale(1.2125 -1.2125)"/>
 </g>
@@ -73,8 +73,8 @@ path{stroke-linejoin:round}
 <circle cx="454" cy="561" r="47" fill="#7da269" stroke="#e3dcc3" stroke-width="8"/>
 <rect x="439" y="539" width="30" height="44" rx="3" fill="#805833" stroke="#e2b768" stroke-width="4"/>
 <g fill="none" stroke-width="5" stroke-dasharray="13 10">
-<path d="M28 353H246M362 353C556 350 637 414 594 530M542 660Q503 731 410 706L344 687C236 655 130 629 24 629" stroke="#ff9c57"/>
-<path d="M22 689C134 689 218 714 328 745L393 763Q669 843 706 690L721 635M804 361Q844 173 617 82H407" stroke="#83d6ff"/>
+<path d="M28 353H246M362 353C556 350 637 414 594 530L576 590M529 697Q522 725 491.57 716.4Q454 706 410 706L344 687C236 655 130 629 24 629" stroke="#ff9c57"/>
+<path d="M22 689C134 689 218 714 328 745L393 763C425.9 772.73 440.85 763.76 478.44 774.53L568.32 800.31C634 819 675 800 690.97 742.63L722 635M804 361Q844 173 617 82H407" stroke="#83d6ff"/>
 </g>
 <path d="M90 619L63 629L90 641M584 502L594 530L610 510M212 341L237 353L212 365" fill="#ff9c57"/>
 <path d="M792 335L812 308L818 340M561 70L535 82L561 94" fill="#83d6ff"/>
@@ -82,7 +82,7 @@ path{stroke-linejoin:round}
 <text x="44" y="462" class="h">自強路</text>
 <text x="44" y="504">兩側各 3.5 m，沿彎道等寬</text>
 <text x="44" y="552">關聖帝君地標</text><path class="lead" d="M210 544H337L405 561"/>
-<text x="42" y="841" class="k">白虛線銜接兩段雙黃線</text><path class="lead" d="M316 833H492L567 739"/>
+<text x="42" y="841" class="k">白虛線銜接兩段雙黃線</text><path class="lead" d="M316 833H463L552 765"/>
 <text x="870" y="820" class="h">92 巷</text><path class="lead" d="M850 814L802 814"/>
 <text x="0" y="-19" class="s">往市區</text><text x="1054" y="-19" class="s" text-anchor="end">民權路續行</text>
 </g>
@@ -95,9 +95,9 @@ path{stroke-linejoin:round}
 <text x="1210" y="480">保留雙白線、停等框、機車圖案與導引線。</text>
 <path d="M1210 518H1718" stroke="#cbd6d3"/>
 <text x="1210" y="572" class="h">四條車道　各寬 5 m</text>
-<text x="1210" y="622">四線並列約 17 m，轉向箭頭各自置中。</text>
-<text x="1210" y="661">停等區後保留 12.8 m，可排約 2.5 輛車。</text>
-<text x="1210" y="700">停止線下移，靠地標端與圓弧相接。</text>
+<text x="1210" y="622">入口至停止線約 20 m，轉向箭頭置中。</text>
+<text x="1210" y="661">停等區後約 16 m，可排至少 2.5 輛車。</text>
+<text x="1210" y="700">外側箭頭前方，白虛線兩側各約 3.5 m。</text>
 <g transform="translate(1210 737)">
 <rect width="118" height="169" fill="#455059" rx="6"/>
 <path d="M8 9H110V47H8ZM8 54H110V160H8Z" stroke="#fffdf4" fill="none" stroke-width="3"/>

@@ -8,7 +8,7 @@
 | project-status | 目前做到哪：分支與進度、#17 車流轉彎與燈具、大客車正式整合、車門與乘客對位、前擋接縫、門框與儀表台閃爍、倒檔頭部回正、交替換握、舵角微調與跟趾動畫、碰撞輪廓、站名連動及本機同步比較、第一人稱操作介面、自由駕駛三鏡與輪胎接地、窄 A 柱與轉頭視角、折門、後排階梯與市區車前後門刷卡機、投幣箱及站名板、教練車配色偏好、車內外 LED 看板、安全帶與前後座亂數乘客、四車種外觀、內裝與亂數車牌、窗框接縫、行人乘客整合與實機待驗、#19 設定、#20 偏航重算、離站直行、轉彎與圓環語音去重、#11 和 #22 同步與 PR 順序、台灣街景四階段、上游畫面對照、待辦的診斷開關、市區交通、總站、關卡選單啟動、結算主按鈕與 HUD、駕訓班現況、尚未實測、待辦與想法 | [project-status.md](project-status.md) |
 | feedback-user-preferences | 使用者偏好與工作方式：溝通、GitHub Issues 網址與範圍指令、git／分支規矩、遊戲設計與操作圖示要求、功能要對應真實情況、駕訓班場地工作方式、示範停點 | [feedback-user-preferences.md](feedback-user-preferences.md) |
 | reference-driving-model | 動力、煞車、排檔、離合器、方向燈自動熄滅、平順度扣款、鍵盤轉向速度、司機換手方式與實測數據；調手感前先看 | [reference-driving-model.md](reference-driving-model.md) |
-| reference-city-roads | #12 山坡路等寬四車道、停止線與機車停等區、估坡與確認流程、#11 海濱路網、圓環匯入與出口、路線對照、斜停止線、方向號誌、#22 路口淨空與待轉匯入、單左轉與出站換道、車道介面、驗收、路網重規劃決定 | [reference-city-roads.md](reference-city-roads.md) |
+| reference-city-roads | #12 山坡路四車道、彎口寬度、停止線與機車停等區、估坡與確認流程、#11 海濱路網、圓環匯入與出口、路線對照、斜停止線、方向號誌、#22 路口淨空與待轉匯入、單左轉與出站換道、車道介面、驗收、路網重規劃決定 | [reference-city-roads.md](reference-city-roads.md) |
 | reference-world-model | 道路與座標模型：格子座標與世界座標、三種道路規格、路口尺寸、後輪與乘客腳踏面、機件平台、圍牆接縫與燈光、青禾總站與入口標誌、兩張場地圖、行人燈步態、號誌點陣倒數與車輛碰撞；改道路或新增場景物件前先看 | [reference-world-model.md](reference-world-model.md) |
 | reference-driving-school-map | 大新店駕訓班場地參考：路線順序、使用者描述的走法、衛星圖、兩端迴轉比對、俯視圖與照片位置（images/driving-school/，不提交）、場地形狀 | [reference-driving-school-map.md](reference-driving-school-map.md) |
 | reference-driving-test-spec | 大客車場考官方規格：S 型規格表、評分表（70 分及格）、沒查到的項目、資料來源 | [reference-driving-test-spec.md](reference-driving-test-spec.md) |
