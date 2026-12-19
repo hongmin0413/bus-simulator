@@ -9,7 +9,7 @@ import { refreshGrid } from '../js/state.js';
 import { addPoints } from '../js/ui.js';
 import { updateHud } from '../js/hud.js';
 import { LAYOUT, BOUND, ISSUES, schoolBlocked, OX, OZ } from '../js/school.js';
-import { rigs } from '../js/bus.js';
+import { rigs, resetBusContacts, updateBus } from '../js/bus.js';
 import { cabin, floorAt, slopeEnd, firstStep, secondStep } from '../js/city-interior.js';
 import { canopy } from '../js/scenery.js';
 
@@ -89,6 +89,23 @@ export async function run() {
   checkInterior();
   const stats = document.getElementById('stats');
   check(stats.hidden, '自由駕駛仍有分數表');
+  const mirrors = () => ['mirL', 'mirC', 'mirR'].flatMap(id => {
+    const { x, y, width, height } = document.getElementById(id).getBoundingClientRect();
+    return [x, y, width, height];
+  });
+  const freeRects = mirrors(), freeTop = document.getElementById('sysBtns').getBoundingClientRect().top;
+  // 讓前輪正向接近總站人行道，檢查剛接觸那一格，車身懸吊尚未跟上。
+  for (const dist of [.45, .39, .3, .2, .1, -.01]) {
+    [bus.x, bus.z] = DEPOT.w(DEPOT.xc + DEPOT.gateHalf + DEPOT.ramp + 2, DEPOT.z0 - dims.wb - dist);
+    Object.assign(bus, { h: DEPOT.th(), v: 0 });
+    resetBusContacts();
+    updateBus(1 / 60);
+    const lift = rigs.city.wheelUniforms.uLift.value;
+    const front = bus.viewY + dims.wb * Math.tan(bus.viewPitch);
+    const expected = Math.max(0, Math.sqrt(.25 - Math.max(0, dist) ** 2) - .3);
+    for (const y of [lift.z, lift.w]) check(Math.abs(front + y - expected) < .005, '前輪穿入路緣或浮空');
+    for (const y of [lift.x, lift.y]) check(Math.abs(bus.viewY + y) < .005, '後輪提前離地');
+  }
   addPoints(-40, '紅燈越過停止線');
   check(!game.score && !game.stats.penaltyTotal && document.getElementById('toasts').lastElementChild.textContent === '紅燈越過停止線', '自由駕駛違規提示或分數錯誤');
   sim.loadLevel(1, true);
@@ -243,6 +260,8 @@ export async function run() {
   for (const t of [0, 4, 17, 39, 67]) { app.time = t; updateLights(); }
   for (let i = 2; i < sim.LEVELS.length; i++) {
     await sim.startLevel(i);
+    check(mirrors().every((v, k) => Math.abs(v - freeRects[k]) < .05), '自由駕駛鏡面尺寸或位置改變');
+    check(document.getElementById('sysBtns').getBoundingClientRect().top > freeTop, '自由駕駛按鈕未上移');
     check(!stats.hidden, '客運關卡未恢復分數表');
     check(app.level === i && sim.stops.length > 0, '客運關卡載入失敗');
   }

@@ -47,9 +47,10 @@ function makeBusWheelMat(baseMat,uniforms,cacheKey){
  m.onBeforeCompile=shader=>{
   if(prev)prev(shader);
   shader.uniforms.uWRoll=uniforms.uRoll;
+  shader.uniforms.uWLift=uniforms.uLift;
   shader.uniforms.uWSteer=uniforms.uSteer;
   shader.vertexShader=shader.vertexShader
-   .replace('#include <common>','#include <common>\nattribute vec3 aWheel;\nuniform float uWRoll;\nuniform float uWSteer;')
+   .replace('#include <common>','#include <common>\nattribute vec3 aWheel;\nuniform float uWRoll;\nuniform float uWSteer;\nuniform vec4 uWLift;')
    .replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
     {float cr=cos(uWRoll),sr=sin(uWRoll);
      float ny=objectNormal.y*cr-objectNormal.z*sr,nz=objectNormal.y*sr+objectNormal.z*cr;
@@ -63,7 +64,8 @@ function makeBusWheelMat(baseMat,uniforms,cacheKey){
      float px=wp.x;
      if(aWheel.x>0.5){float cs=cos(uWSteer),ss=sin(uWSteer);
       float tx=px*cs+pz*ss;pz=-px*ss+pz*cs;px=tx;}
-     transformed=vec3(px,py,pz)+wc;}`);
+     vec2 lift=aWheel.x>0.5?uWLift.zw:uWLift.xy;
+     transformed=vec3(px,py+(aWheel.y<0.0?lift.x:lift.y),pz)+wc;}`);
  };
  m.customProgramCacheKey=()=>cacheKey;
  return m;
@@ -1363,7 +1365,7 @@ function finishBatches(rig,trim,body,noCabin,coach){
  buildClosedDoors(rig);
  // 四輪以 GPU 頂點著色器旋轉與轉向，6 次繪製合併為 2 次（輪胎螺帽 1 次 + 輪面 1 次）。
  if(rig.wheels.length===4){
-  const u={uRoll:{value:0},uSteer:{value:0}};
+  const u={uRoll:{value:0},uSteer:{value:0},uLift:{value:new T.Vector4(0,0,0,0)}};
   rig.wheelUniforms=u;
   const wheelBodyMat=makeBusWheelMat(unifiedFinish,u,'busWheelBody');
   const wheelFaceMat=makeBusWheelMat(wheelAtlas.mat,u,'busWheelFace');

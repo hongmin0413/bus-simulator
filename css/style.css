@@ -32,6 +32,8 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #rightCol { grid-column: 5; position: relative; width: var(--cd); align-self: stretch; }   /* 倒車畫面下緣和右鏡對齊。 */
 #leftCol { grid-column: 1; position: relative; flex: none; width: var(--mw); align-self: stretch; }
 #leftCol .mirror { position: absolute; inset: 0; width: auto; height: auto; }
+/* 自由駕駛隱藏分數後，保留三列高度給鏡子，按鈕仍往上排。 */
+#hud:not(.extCam) #info { min-height: calc(3 * var(--controlHeight) + 2 * var(--infoGap)); }
 #info { grid-column: 2; flex: none; display: flex; flex-direction: column; gap: var(--infoGap); }
 #stats { height: var(--controlHeight); width: calc(var(--controlHeight) * 2 + var(--buttonGap));   /* 跟下面兩顆按鈕一樣寬，右緣對齊；分數太長時由 hud.js 的 setScore 縮小字級（2026-12-07 使用者：1000 分以上右緣沒對齊） */
   padding: 0 4px; display: grid; align-items: center; text-align: right; font-size: clamp(13px, calc(var(--controlHeight) * 0.41), 22px); line-height: 1.25; white-space: nowrap; }
