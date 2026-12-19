@@ -197,6 +197,11 @@ function openMenu(mode, cont = false) {
   $('menuCard').classList.toggle('result', result && !app.school);
   $('menuTitle').textContent = !result ? '暫停' : !app.school ? `${LEVELS[app.level].name} · 完成一圈！` : school.score >= 70 ? '考驗及格' : '考驗不及格';
   $('mResume').hidden = result && !cont;   // 駕訓班低於 70 分先跳出的結算多一個「繼續」
+  const group = LEVELS[app.level].group;
+  const hasNext = result && !!group && LEVELS[app.level + 1]?.group === group;
+  $('mNext').hidden = !hasNext;
+  $('mRestart').classList.toggle('main', result && !hasNext);
+  $('mResume').classList.toggle('main', !result);
   $('result').hidden = !result;
   syncFullscreenIcon();
   $('menu').hidden = false;
@@ -285,6 +290,7 @@ function showResult(cont = false) {
 
 $('pauseBtn').addEventListener('click', () => openMenu('pause'));
 $('mResume').addEventListener('click', closeMenu);
+$('mNext').addEventListener('click', () => startLevel(app.level + 1));
 $('mRestart').addEventListener('click', () => startLevel(app.level));
 // 從暫停選單去選關卡：遊戲維持暫停，選了才真的換；按取消就回到原本的選單，進度不變
 $('mLevels').addEventListener('click', () => {

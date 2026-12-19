@@ -260,13 +260,15 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 /* 結算和暫停依內容縮高，項目多時由清單捲動。 */
 #menu .card.small { display: flex; flex-direction: column; }
 #menu .card.small #menuBtns { margin-top: auto; padding-top: 10px; }
-.card.small.result { max-width: 530px; padding: 10px 14px; }
+#menuCard.result { min-height: 286px; }
+.card.small.result { max-width: 620px; padding: 10px 14px; }
 .card.small.result h1 { font-size: 17px; margin-bottom: 2px; }
 #menuBtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 #menuBtns button { padding: 7px 6px; font-size: 14px; font-weight: 700; border: 1px solid rgba(255,255,255,.2); border-radius: 10px; background: #223046; color: #fff; }
 .card.small.result #menuBtns { display: flex; gap: 8px; margin-top: 8px; }
 .card.small.result #menuBtns button { flex: 1; padding: 6px; font-size: 13.5px; }
-#menuBtns button.main { grid-column: span 2; background: #2f8cff; border-color: #2f8cff; font-size: 15px; }
+#menuBtns #mResume { grid-column: span 2; }
+#menuBtns button.main { background: #2f8cff; border-color: #2f8cff; font-size: 15px; }
 .card.small.result #menuBtns button.main { font-size: 13.5px; }
 #settings { margin: auto; padding: 16px; width: min(322px, 90vw); background: #18202c; color: white; border: 1px solid #405068; border-radius: 14px; }
 #settings::backdrop { background: rgba(8,12,18,.86); }
