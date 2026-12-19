@@ -306,3 +306,4 @@
   - 已提交至 feat/issue-32 並推送至同名遠端分支。
 - **#32 合併**：feat/issue-32 共 15 個 commit 以 squash merge 併入 main（未推送）。
 - **#12 市區環線山坡路**　從 main（f7cd8e5）建立 feat/issue-12，核對衛星圖、街景、原設計與現行站序，繪製 images/issue-12.svg 並以 Chrome 輸出 PNG 檢視。待確認設計，未改遊戲、未跑行駛或效能測試。
+- **#12 第二版圖稿**　按使用者要求將原圖及初稿加 _old，後續圖稿只放 .agents/memory/images/city/山坡路。核對衛星圖與 Google 街景後重畫短路口、兩支箭頭、下山左轉、雙黃線終點及站格，依沿線 10 個街景點估算坡度。已檢視 PNG，待使用者確認，未變更遊戲。

@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1800" height="1720" viewBox="0 0 1800 1720">
+<style>
+text{font:500 23px "Microsoft JhengHei",sans-serif;fill:#183e40}
+.h{font-size:30px;font-weight:bold}.title{font-size:43px;font-weight:bold}.s{font-size:19px}.k{fill:#a53b13;font-weight:bold}
+.w{fill:white}.b{fill:#1f609b}.lead{stroke:#264e52;stroke-width:2;fill:none}
+path{stroke-linejoin:round}
+</style>
+<defs>
+<path id="straight" d="M0 -2.6H56V-10L82 0L56 10V2.6H0Z" fill="#fffdf4"/>
+<g id="turn"><path d="M0 0V55Q0 70 15 70" stroke="#fffdf4" stroke-width="5" fill="none"/><path d="M14 60L34 70L14 80Z" fill="#fffdf4"/></g>
+<path id="scoot" d="M0 -17V-9M-7 -9H7M0 -9V16" stroke="#fffdf4" stroke-width="5" fill="none"/>
+<g id="signal"><rect x="-23" y="-10" width="46" height="20" rx="6" fill="#1b292e"/><circle cx="-13" r="6" fill="#ff5c4b"/><circle r="6" fill="#987b45"/><circle cx="13" r="6" fill="#46796c"/></g>
+</defs>
+<rect width="1800" height="1720" fill="#f5f4ed"/>
+<text x="52" y="69" class="title">自強路　從民權路口到自強國小</text>
+<text x="1745" y="64" text-anchor="end" class="h">32 路　／　#12　草案 02</text>
+<text x="54" y="116">01　路口放大　　民權路對應遊戲北環大道，往右為出城方向。橘色為上山，藍色為下山。</text>
+<rect x="45" y="146" width="1110" height="865" fill="#dae6d7" rx="18"/>
+<rect x="1174" y="146" width="580" height="865" fill="#fff" rx="18"/>
+<g transform="translate(70 202)">
+<path d="M0 0H1060V415Q972 438 935 534L857 808H738Q777 729 653 693L340 573Q167 513 0 522V399Q207 394 365 503Q438 558 464 483Q472 411 386 402L0 398Z" fill="#779585"/>
+<path d="M0 0H1060V425Q982 439 948 528L870 808H745Q770 735 638 695L320 577Q156 530 0 531V413Q197 406 354 513Q427 562 458 493Q485 400 386 395L0 392Z" fill="#b9ccab"/>
+<path d="M0 0H1060V428Q970 442 933 547L861 809H754Q782 767 640 734L322 596Q157 537 0 539V420Q186 409 350 521Q441 583 467 495Q498 389 395 384L0 382Z" fill="#455059"/>
+<path d="M0 420Q186 409 350 521Q441 583 467 495Q498 389 395 384L0 382M0 539Q157 537 322 596L640 734" fill="none" stroke="#f38c80" stroke-width="4"/>
+<path d="M0 407Q188 399 351 508" fill="none" stroke="#91a5a0" stroke-width="9"/>
+<path d="M0 407Q188 399 351 508" fill="none" stroke="#566f6f" stroke-width="9" stroke-dasharray="3 22"/>
+<path d="M0 187H375M977 195H1060" stroke="#d5d5b2" stroke-width="32" stroke-linecap="round"/>
+<path d="M0 187H375M977 195H1060" stroke="#8ca973" stroke-width="25" stroke-linecap="round"/>
+<g fill="none" stroke="#fffdf4" stroke-width="3">
+<path d="M0 45H380M0 109H380M0 261H392M0 322H395M969 65H1060M963 125H1060M965 273H1060M963 338H1060" stroke-dasharray="31 20"/>
+<path d="M0 371H395M0 365H395M0 205H389M974 212H1060M960 179H1060"/>
+<path d="M387 204L400 374M955 0L952 178" stroke-width="7"/>
+<path d="M637 445L573 643M716 475L656 676M838 450L760 716M846 452L768 717M848 453L970 482M747 427L836 450L824 492L736 469ZM717 476L824 505L792 610L686 580Z"/>
+<path d="M450 594L658 676M718 477L827 505M685 582L793 612M844 451L968 481" stroke-width="7"/>
+<path d="M717 475Q762 264 835 200" stroke-dasharray="8 9"/>
+<path d="M737 734Q756 693 661 654L417 555" stroke-dasharray="9 11" stroke-width="3"/>
+</g>
+<path d="M711 479L650 675M705 477L644 673M0 476Q170 466 354 551L400 570M0 482Q170 472 352 557L398 576" stroke="#ffcf58" stroke-width="3" fill="none"/>
+<use xlink:href="#straight" transform="translate(269 232)"/>
+<use xlink:href="#straight" transform="translate(269 291)"/>
+<use xlink:href="#straight" transform="translate(269 346)"/>
+<path d="M280 346Q314 346 323 358L328 367L333 350L322 353" stroke="white" stroke-width="4" fill="none"/>
+<use xlink:href="#straight" transform="translate(383 24) rotate(180)"/>
+<use xlink:href="#straight" transform="translate(383 79) rotate(180)"/>
+<use xlink:href="#turn" transform="translate(388 139) rotate(90)"/>
+<use xlink:href="#turn" transform="translate(564 509) rotate(20) scale(-1 1)"/>
+<use xlink:href="#turn" transform="translate(629 542) rotate(20)"/>
+<use xlink:href="#turn" transform="translate(730 695) rotate(198)"/>
+<use xlink:href="#turn" transform="translate(885 591) rotate(198) scale(-1 1)"/>
+<use xlink:href="#scoot" transform="translate(756 544) rotate(17)"/>
+<use xlink:href="#signal" transform="translate(404 185)"/><use xlink:href="#signal" transform="translate(953 197)"/>
+<circle cx="406" cy="463" r="41" fill="#7da269" stroke="#e3dcc3" stroke-width="8"/>
+<rect x="391" y="441" width="30" height="44" rx="3" fill="#805833" stroke="#e2b768" stroke-width="4"/>
+<g fill="none" stroke-width="5" stroke-dasharray="13 10">
+<path d="M28 353H246M362 353C570 349 543 482 492 548Q466 598 357 534Q190 434 24 449" stroke="#ff9c57"/>
+<path d="M22 509Q193 498 402 594L627 687Q709 722 742 616L775 502Q820 340 765 221Q696 75 585 75H407" stroke="#83d6ff"/>
+</g>
+<path d="M90 438L63 448L90 460M484 534L488 561L510 544M212 341L237 353L212 365" fill="#ff9c57"/>
+<path d="M781 344L800 315L807 347M561 63L535 75L561 88" fill="#83d6ff"/>
+<text x="575" y="194" class="w h">民權路</text>
+<text x="48" y="598" class="h">自強路</text>
+<text x="48" y="631">雙向各一線　約 7 m</text>
+<text x="48" y="694">關聖帝君地標</text><path class="lead" d="M226 686H334L406 501"/>
+<text x="48" y="752" class="k">箭頭前移，保留橫向停止線</text><path class="lead" d="M362 744H477L542 611"/>
+<text x="932" y="741" class="h">92 巷</text><path class="lead" d="M919 735L866 716"/>
+<text x="0" y="-19" class="s">往市區</text><text x="1054" y="-19" class="s" text-anchor="end">民權路續行</text>
+</g>
+<text x="1210" y="208" class="h">短路口　兩個轉向出口</text>
+<text x="1210" y="262">從民權路右轉，繞過地標再靠右進自強路。</text>
+<text x="1210" y="301">內側往 92 巷，外側往自強路。四線只在</text>
+<text x="1210" y="340">路口內並列，過停止線即分流。</text>
+<text x="1210" y="400" class="k">下山進路口</text>
+<text x="1210" y="441">循白色虛線接左轉道，跨過路口回市區。</text>
+<text x="1210" y="480">保留雙白線、停等框、機車圖案與導引線。</text>
+<path d="M1210 518H1718" stroke="#cbd6d3"/>
+<text x="1210" y="572" class="h">標線比例</text>
+<text x="1210" y="622">遊戲轉彎箭頭沿車道長 4.85 m，桿寬 0.3 m。</text>
+<text x="1210" y="661">放大圖以箭身方向約 80 px 為尺，短路口</text>
+<text x="1210" y="700">約 3 支箭頭長，先抓 14～16 m。</text>
+<path d="M1210 743H1450M1210 735V751M1290 735V751M1370 735V751M1450 735V751" stroke="#163d40" stroke-width="3"/>
+<text class="s" x="1210" y="781">0　　　 4.85　　 9.7　　 14.55 m</text>
+<text x="1210" y="848" class="h">彎內起坡</text>
+<text x="1210" y="896">入口至地標後約 37 m，估升 4 m。</text>
+<text x="1210" y="936">平均約 11%，每支箭頭長度升約 0.52 m。</text>
+<text x="1210" y="976" class="s">位置依街景 02、03、05、13～15 與衛星放大圖。</text>
+<text class="h" x="52" y="1073">02　沿線標線與坡度</text>
+<text x="382" y="1073">北朝上　／　站後另接逆時針迴車圈，原路下山</text>
+<rect x="45" y="1100" width="1020" height="540" rx="18" fill="#dae6d7"/>
+<rect x="1085" y="1100" width="670" height="540" rx="18" fill="white"/>
+<clipPath id="panel"><rect x="45" y="1100" width="1020" height="540" rx="18"/></clipPath><g clip-path="url(#panel)"><g transform="translate(75 1150) scale(2.34) translate(-532 -213)">
+<defs>
+<path id="trace" d="M588 348L624 317Q652 368 685 380Q726 411 774 397C843 377 882 352 865 293L838 216"/>
+<path id="two" d="M629 326Q652 368 685 380Q693 386 703 390"/>
+<path id="min" d="M545 311Q633 396 793 448"/>
+</defs>
+<use xlink:href="#min" stroke="#65727a" stroke-width="43" fill="none"/>
+<use xlink:href="#min" stroke="#ece4b2" stroke-width="3" fill="none"/>
+<path d="M623 318Q614 272 583 218" stroke="#455059" stroke-width="12" fill="none"/>
+<use xlink:href="#trace" stroke="#455059" stroke-width="14" fill="none"/>
+<path d="M589 347L622 320" stroke="#455059" stroke-width="26"/>
+<use xlink:href="#trace" stroke="#ec857b" stroke-width="12.4" fill="none"/>
+<use xlink:href="#trace" stroke="#455059" stroke-width="11" fill="none"/>
+<use xlink:href="#two" stroke="#ffda69" stroke-width="2" fill="none"/>
+<use xlink:href="#two" stroke="#455059" stroke-width=".8" fill="none"/>
+<path d="M589 349L624 317Q652 368 685 380Q726 411 774 397C843 377 882 352 865 293L838 216" stroke="#ff9c57" stroke-dasharray="4 5" stroke-width="1.2" fill="none"/>
+<path d="M598 332L610 329L605 340M660 362L671 375L656 371M788 387L802 387L793 396M857 253L849 243L845 256" fill="#ff9c57"/>
+<path d="M841 238L836 224L840 223L845 237ZM849 235L844 221L848 220L853 234Z" fill="none" stroke="white" stroke-width="1"/>
+<text x="548" y="243" style="font-size:10px">92 巷</text>
+<text x="561" y="395" style="font-size:11px">民權路</text>
+<text x="650" y="341" style="font-size:11px">雙黃線</text>
+<text x="696" y="353" style="font-size:10px">兩側紅線、臨路護欄</text>
+<text x="803" y="415" style="font-size:10px">雙黃線止於 30 之後</text>
+<text x="881" y="308" style="font-size:10px">住宅彎道</text>
+<text x="885" y="237" style="font-size:10px">雙側站格</text>
+<path d="M855 231L880 234" stroke="#173e40" stroke-width=".7"/>
+<text transform="translate(688 384) rotate(120)" style="font:6px Arial;fill:#ffcf58">30</text><text transform="translate(683 382) rotate(-60)" style="font:6px Arial;fill:#ffcf58">30</text>
+</g></g>
+<text x="104" y="1161" class="h">N ↑</text>
+<text x="364" y="1174" class="h">⑥ 自強國小</text>
+<text x="364" y="1216">白色公車格，前方黃色 30</text>
+<path class="lead" d="M563 1168H749L786 1185"/>
+<g transform="translate(347 1240)">
+<rect width="393" height="118" rx="8" fill="#455059"/>
+<path d="M7 6H110M305 6H386M7 112H68M264 112H386" stroke="#f18680" stroke-width="3"/>
+<path d="M110 6V31H305V6M68 112V87H264V112" stroke="white" fill="none" stroke-width="2"/>
+<text x="132" y="25" class="w s">公 車 停 靠 區</text>
+<text transform="translate(237 93) rotate(180)" class="w s">公 車 停 靠 區</text>
+<text transform="translate(48 29) rotate(-90)" style="fill:#ffce59;font:bold 22px Arial">30</text>
+<text x="120" y="68" class="w s">← 上坡往迴車圈</text>
+</g>
+<text x="1120" y="1158" class="h">街景取樣　約 226 m ／ 升 20 m</text>
+<text x="1120" y="1208" class="s">沿線距離　　　　　相對高度　　　　分段平均坡度</text>
+<path d="M1120 1226H1715" stroke="#bacbc4"/>
+<g font-size="22">
+<text x="1120" y="1266">0 – 37 m<tspan x="1335">0 → 4 m</tspan><tspan x="1560">約 11%</tspan></text>
+<text x="1120" y="1312">37 – 86 m<tspan x="1335">4 → 9 m</tspan><tspan x="1560">約 10%</tspan></text>
+<text x="1120" y="1358">86 – 126 m<tspan x="1335">9 → 11 m</tspan><tspan x="1560">約 5%</tspan></text>
+<text x="1120" y="1404">126 – 166 m<tspan x="1335">11 → 15 m</tspan><tspan x="1560">約 10%</tspan></text>
+<text x="1120" y="1450">166 – 226 m<tspan x="1335">15 → 20 m</tspan><tspan x="1560">約 8%</tspan></text>
+</g>
+<path d="M1120 1561L1218 1545L1346 1525L1452 1517L1557 1501L1715 1481V1561Z" fill="#f9e4d6"/>
+<path d="M1120 1561L1218 1545L1346 1525L1452 1517L1557 1501L1715 1481" fill="none" stroke="#c75325" stroke-width="5"/>
+<text x="1120" y="1604" class="s">路口　　　　　沿主路　　　　離開主路　　　　站區</text>
+<text x="53" y="1686" class="s">估算方式　沿 10 個 Google 街景視點連線取距離，以視點高度差近似地面起伏。坡度為分段估值，受鏡頭高度及取整影響。路口與全線圖比例不同。</text>
+</svg>
