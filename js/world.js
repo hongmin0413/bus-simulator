@@ -1711,12 +1711,12 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       for (const y of [2.95 - .48 * size, 2.95 + .48 * size]) brackets.push({
         x: post.x + x / 2, y, z: post.z + z / 2, sx: Math.hypot(x,z), ry: Math.atan2(-z,x)
       });
-      // 行人號誌改用對齊外殼、遮陽罩與安裝支架的 3D 碰撞體（保留實際懸空高度，避免圓柱空氣牆與擋到下方低車）。
+      // 行人號誌改用對齊外殼、遮陽罩與安裝支架的 3D 碰撞體；下緣預留車輪壓上 20 cm 人行道時的抬升與側傾裕度（仍高於轎車／機車），並加 2 cm 視覺包絡防貼邊穿模。
       const blx = z * nx - x * nz, blz = -(x * nx + z * nz);
       const collision = collideBody([
-        collideRect(.31 * size, .15 * size, .06 * size, 2.95 - .625 * size, 2.95 + .625 * size),
-        collideRect(.30 * size, .075 * size, .02 * size, 2.95 - .555 * size, 2.95 + .595 * size, 0, .185 * size),
-        collideCapsule(0, 0, blx, blz, .045, 2.95 - .48 * size - .045, 2.95 - .48 * size + .045),
+        collideRect(.31 * size + .02, .15 * size + .02, .06 * size, 2.95 - .625 * size - .3, 2.95 + .625 * size),
+        collideRect(.30 * size + .02, .075 * size + .02, .02 * size, 2.95 - .555 * size - .3, 2.95 + .595 * size, 0, .185 * size),
+        collideCapsule(0, 0, blx, blz, .045, 2.95 - .48 * size - .345, 2.95 - .48 * size + .045),
         collideCapsule(0, 0, blx, blz, .045, 2.95 + .48 * size - .045, 2.95 + .48 * size + .045),
       ], q.x, q.z, a);
       OBSTACLES.push({...center, r, size, qx: q.x, qz: q.z, collision, name: '撞到行人號誌', post, facing:a, crossing});

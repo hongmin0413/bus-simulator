@@ -121,8 +121,8 @@ export async function run() {
     check(offRoad(o.x, o.z) > o.r, '燈罩侵入車道 ' + JSON.stringify(o));
     check(polesNear(o.x, o.z, 2).includes(o), '號誌未納入碰撞索引');
     check(o.collision && gap(body(shape, o.qx, o.qz, 0), o.collision) < 0, '車身穿過燈箱');
-    // 矮車（轎車、機車、貨車）高度皆低於懸空燈箱（y0 >= 2.21 m），在燈箱正下方不應觸發碰撞
-    for (const kind of ['car', 'scooter', 'truck']) {
+    // 矮車（轎車、計程車、機車）高度皆低於懸空燈箱下緣（y0 >= 1.91 m），在燈箱正下方不應觸發碰撞
+    for (const kind of ['car', 'taxi', 'scooter']) {
       check(gap(body(SHAPES[kind], o.qx, o.qz, o.facing), o.collision) === Infinity, `矮車 ${kind} 被懸空行人號誌擋住`);
     }
   }
