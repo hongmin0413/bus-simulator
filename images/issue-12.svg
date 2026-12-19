@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1500" height="980" viewBox="0 0 1500 980">
+<style>
+text{font:500 19px "Microsoft JhengHei",sans-serif;fill:#163c38}
+.title{font-size:34px;font-weight:bold}.head{font-size:23px;font-weight:bold}
+.small{font-size:16px}.white{fill:white}.up{fill:#a83510}.down{fill:#165aaf}
+path,circle{fill:none;stroke-linejoin:round}
+.line{stroke:#375b53;stroke-width:1.8}
+</style>
+<defs>
+ <path id="main" d="M40 211H998"/>
+ <path id="hill" d="M676 384H414C222 384 152 456 152 542S224 700 351 700H624"/>
+ <path id="wide" d="M678 211Q800 211 800 308Q800 384 700 384H666"/>
+ <path id="side" d="M800 318Q867 340 961 455"/>
+ <path id="merge" style="fill:#414e54" d="M680 352H644L478 368H404V400H478L644 416H680"/>
+ <path id="terrain" d="M65 429Q164 302 368 312T648 302M47 390Q189 266 369 287T630 292M54 690Q111 810 425 803T945 780M74 659Q159 794 421 780T958 743M254 559Q244 464 454 470T785 506T960 572Q906 643 757 598T434 631T254 559Z"/>
+ <path id="arrow" d="M-9 -6L2 0L-9 6" stroke-width="4" stroke-linecap="round"/>
+</defs>
+<rect width="1500" height="980" fill="#f6f6f0"/>
+<text x="42" y="57" class="title">市區環線　自強路山坡段</text>
+<text x="44" y="92">32 路　／　北環大道東端銜接（600, 100）　／　依民權路與自強路衛星圖轉向配置</text>
+<text x="1456" y="61" text-anchor="end" class="head">#12　路線草案  01</text>
+<text x="1456" y="92" text-anchor="end" class="small">俯視示意　·　北朝上　·　非等比例</text>
+<rect x="40" y="120" width="958" height="710" rx="17" fill="#e1ebdf"/>
+<use xlink:href="#terrain" stroke="#c6d9c6" stroke-width="2"/>
+<use xlink:href="#terrain" transform="translate(8 12)" stroke="#cfdecd" stroke-width="2"/>
+<g stroke="#fcf9ee">
+ <use xlink:href="#hill" stroke-width="37"/><use xlink:href="#side" stroke-width="36"/>
+ <use xlink:href="#wide" stroke-width="69"/><use xlink:href="#merge" style="fill:#414e54" stroke-width="5"/>
+ <circle cx="700" cy="700" r="88" stroke-width="37"/>
+ <use xlink:href="#main" stroke-width="105"/>
+</g>
+<g stroke="#414e54">
+ <path d="M573 700Q610 700 631 650M573 700Q610 700 631 750" stroke-width="29"/><use xlink:href="#main" stroke-width="100"/><use xlink:href="#hill" stroke-width="32"/>
+ <use xlink:href="#wide" stroke-width="64"/><use xlink:href="#side" stroke-width="31"/>
+ <circle cx="700" cy="700" r="88" stroke-width="32"/>
+ <use xlink:href="#merge" style="fill:#414e54" stroke="none"/>
+</g>
+<path stroke="#a8c990" stroke-width="10" stroke-linecap="round" d="M46 211H748M852 211H992"/>
+<path stroke="#e4e7df" stroke-width="1.6" stroke-dasharray="12 10" d="M40 181H747M40 196H747M40 226H714M40 241H693M850 181H998M850 196H998M850 226H998M850 241H998"/>
+<path stroke="#f6cd64" stroke-width="2" d="M800 272V308Q800 384 700 384H673M838 337Q895 371 961 455" />
+<use xlink:href="#hill" stroke="#f6cd64" stroke-width="2"/>
+<path stroke="#e4e7df" stroke-dasharray="10 7" stroke-width="2" d="M784 272V308Q784 368 700 368H644L486 383M816 272V308Q816 400 700 400H644L486 385"/>
+<path stroke="white" stroke-width="4" d="M801 275H832"/>
+<path stroke="#fcbb83" stroke-width="12" d="M351 724H447"/>
+<g stroke-width="5" stroke-linecap="round">
+ <path stroke="#ff8348" d="M59 249H694Q776 249 776 308Q776 360 700 360H644L478 376H414C219 376 144 451 144 542S220 708 351 708H580C624 708 612 788 700 788A88 88 0 0 0 700 612"/>
+ <path stroke="#76bdff" d="M700 612C612 612 624 692 580 692H351C228 692 160 623 160 542S225 392 414 392H478L644 408H700Q824 408 824 308V256Q824 173 724 173H59"/>
+</g>
+<g stroke="#ff8348">
+ <use xlink:href="#arrow" x="295" y="249"/><use xlink:href="#arrow" x="678" y="249"/>
+ <use xlink:href="#arrow" transform="translate(776 310) rotate(90)"/><use xlink:href="#arrow" transform="translate(618 363) rotate(175)"/>
+ <use xlink:href="#arrow" transform="translate(339 380) rotate(173)"/><use xlink:href="#arrow" transform="translate(144 548) rotate(90)"/>
+ <use xlink:href="#arrow" x="478" y="708"/><use xlink:href="#arrow" transform="translate(788 700) rotate(-90)"/>
+</g>
+<g stroke="#76bdff">
+ <use xlink:href="#arrow" transform="translate(312 173) rotate(180)"/><use xlink:href="#arrow" transform="translate(824 298) rotate(-90)"/>
+ <use xlink:href="#arrow" x="661" y="408"/><use xlink:href="#arrow" x="440" y="392"/>
+ <use xlink:href="#arrow" transform="translate(161 531) rotate(-85)"/><use xlink:href="#arrow" transform="translate(536 692) rotate(180)"/>
+ <use xlink:href="#arrow" transform="translate(637 638) rotate(135)"/>
+</g>
+<text x="63" y="150" class="small">往總站</text>
+<text x="362" y="150" class="head">北環大道（對應民權路）</text>
+<text x="864" y="150" class="small">往東續行</text>
+<text x="60" y="296" class="up">由第 5 站進入</text>
+<text x="577" y="307">關聖帝君地標</text>
+<path class="line" d="M703 301H735"/>
+<circle cx="744" cy="301" r="12" stroke="white" stroke-width="3" style="fill:#926640"/>
+<text x="860" y="312" class="small">92 巷</text>
+<text x="860" y="334" class="small">僅示支路口</text>
+<path class="line" d="M558 416V448H508"/>
+<text x="358" y="455" class="head">四線收為兩線</text>
+<text x="209" y="333" class="head">自強路</text>
+<text x="209" y="357" class="small">沿山腰續爬</text>
+<path d="M301 537H362" stroke="#df581e" stroke-width="5"/>
+<text x="380" y="544" class="up head">上山　右轉近 180°</text>
+<path d="M301 584H362" stroke="#2878c5" stroke-width="5"/>
+<text x="380" y="591" class="down head">下山　路口左轉回城</text>
+<text x="700" y="696" text-anchor="middle" class="head">迴車圈</text>
+<text x="700" y="721" text-anchor="middle" class="small">逆時針</text>
+<text x="821" y="679">中心線半徑</text><text x="821" y="709" class="head">約 22 m</text>
+<text x="821" y="736" class="small">遊戲增設</text>
+<circle cx="399" cy="724" r="7" stroke="white" stroke-width="3" style="fill:#bd431a"/>
+<text x="324" y="762" class="head up">⑥ 自強國小</text>
+<text x="324" y="790" class="small">上坡後靠右停站</text>
+<rect x="1020" y="120" width="440" height="710" rx="17" fill="#fff"/>
+<text x="1050" y="165" class="head">入口與道路配置</text>
+<text x="1050" y="207">東行外側車道右轉，繞地標上坡。</text>
+<text x="1050" y="238">路口就起坡，出彎後才逐漸縮道。</text>
+<text x="1050" y="286" class="head">彎中　雙向四線</text>
+<path stroke="#414e54" stroke-width="38" d="M1050 323H1386M1050 436H1218"/>
+<path stroke="#f6cd64" stroke-width="2" d="M1218 304V342M1134 417V455"/>
+<path stroke="white" stroke-width="2" stroke-dasharray="6 5" d="M1134 304V342M1302 304V342"/>
+<text x="1084" y="331" class="white"><tspan x="1083">↓</tspan><tspan x="1167">↓</tspan><tspan x="1251">↑</tspan><tspan x="1335">↑</tspan></text>
+<text x="1084" y="444" class="white">↓<tspan x="1167">↑</tspan></text>
+<text x="1050" y="368" class="small">每向兩線，各 3.5 m，彎道另留加寬空間</text>
+<text x="1050" y="401" class="head">山腰　雙向兩線</text>
+<text x="1050" y="483" class="small">每向一線，各 3.5 m，車身寬約 2.5 m</text>
+<path d="M1050 510H1430" stroke="#cedbd4"/>
+<text x="1050" y="552" class="head">縱坡草案</text>
+<path d="M1052 686Q1088 686 1120 672L1208 645L1322 606Q1342 599 1372 599H1428V686Z" style="fill:#fbe7d7"/>
+<path d="M1052 686Q1088 686 1120 672L1208 645L1322 606Q1342 599 1372 599H1428" stroke="#d95419" stroke-width="4"/>
+<text x="1050" y="661" class="small">0 m</text>
+<text x="1139" y="633" class="small">+4 m</text>
+<text x="1360" y="586" class="small">+19 m</text>
+<text x="1050" y="714" class="small">路口　　　出彎　　　山腰　　　站區</text>
+<text x="1050" y="762">站區轉平，繞圈後走對向車道下山。</text>
+<text x="1050" y="796" class="small">高差與半徑為提案值，待大客車試轉驗證。</text>
+<text x="43" y="880" class="head">站序調整</text>
+<text x="207" y="880">③ 東門市場　→　④ 海濱公園　→　⑤ 市立體育館　→　⑥ 自強國小　→　⑦ 科技園區　→　⑧ 市立美術館</text>
+<text x="207" y="925" class="small">取消原第 4 站大學城。回程不重複停靠自強國小，回到北環大道後接續原路線。</text>
+</svg>
