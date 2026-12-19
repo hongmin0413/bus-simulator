@@ -949,7 +949,7 @@ function copyBody(dst, src) {
   dst.x = src.x; dst.z = src.z; dst.y = src.y; dst.fx = src.fx; dst.fz = src.fz; dst.parts = src.parts; dst.bounds = src.bounds;
   return dst;
 }
-const poleGap = (A, p) => p.collision ? gap(A, p.collision) : postGap(A, p.wx ?? warp(p.x, p.z, warpTmp).x, p.wz ?? warpTmp.z, p.r);
+const poleGap = (A, p, limit = Infinity) => p.collision ? gap(A, p.collision, limit) : postGap(A, p.wx ?? warp(p.x, p.z, warpTmp).x, p.wz ?? warpTmp.z, p.r);
 
 let blocker = null, blockPed = null, lastGapWry = 0;
 function gapAt(c, x, z, h, previous = null, margin = 0) {
@@ -1026,7 +1026,7 @@ function gapAt(c, x, z, h, previous = null, margin = 0) {
         const p = b[k], dx = p.x - x, dz = p.z - z;
         const mr = cHalf + p.r + 1.0;
         if (dx * dx + dz * dz > mr * mr) continue;
-        const d = poleGap(A, p);
+        const d = poleGap(A, p, limit);
         if (d < limit && d < best && (!previous || (d < margin && d < poleGap(previous, p) - 1e-5))) { best = d; blocker = null; blockPed = null; }
       }
     }
@@ -1474,6 +1474,8 @@ function unjam() {
     for (let i = 0; i < near.length; i++) {
       const o = near[i];
       if (o === c) continue;
+      const dx = o.x - c.x, dz = o.z - c.z, mr = (c.len + o.len) * 0.55 + 1.4;
+      if (dx * dx + dz * dz > mr * mr) continue;
       if (gap(A, carBody(o), -0.15) < -0.15) { hit = o; break; }
     }
     if (!hit && busB && Math.abs(bg.x - c.x) < 16 && Math.abs(bg.z - c.z) < 16 && gap(A, busB, -0.15) < -0.15) hit = true;

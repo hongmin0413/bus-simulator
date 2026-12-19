@@ -341,8 +341,9 @@ function lens(p,x,y,z,r,color,lamp){
   spot(c,a*.15,'#f5fbfe',-a*.24,-a*.34);
  });
 }
-function wheelFace(p,front,city){
- relief(p,0,0,0,.497,[[0,.041],[.174,.041],[.2,.021],[.266,.021],[.293,.037],[.32,.005],[.45,.005],[.485,-.009],[.497,-.041],[.45,-.085]],40,'wheel'+front,c=>{
+function wheelFace(p,front,city,parked=false){
+ const steps=parked?16:40;
+ relief(p,0,0,0,.497,[[0,.041],[.174,.041],[.2,.021],[.266,.021],[.293,.037],[.32,.005],[.45,.005],[.485,-.009],[.497,-.041],[.45,-.085]],steps,'wheel'+front+(parked?'-lo':''),c=>{
   c.fillStyle='#1d2023';c.fillRect(-1,-1,2,2);
   for(const r of [.345,.397,.449]){
    c.strokeStyle='#303336';c.lineWidth=.018;c.beginPath();c.arc(0,0,r/.497,0,pi*2);c.stroke();
@@ -352,12 +353,14 @@ function wheelFace(p,front,city){
    c.rotate(pi/5);spot(c,.065,'#2c353c',.459,0);spot(c,.035,'#757e86',.29,0);
   }
  });
- for(let i=0;i<10;i++){
-  const a=i*pi/5;
-  disk(p,.145*Math.cos(a),.145*Math.sin(a),.047,.015,.024,0x454c52);
+ if(!parked){
+  for(let i=0;i<10;i++){
+   const a=i*pi/5;
+   disk(p,.145*Math.cos(a),.145*Math.sin(a),.047,.015,.024,0x454c52);
+  }
+  hoop(p,0,0,.07,.089,.006,0xd2d5cf);
  }
  disk(p,0,0,.049,.105,.04,front?0xaab4b9:0x6d787d);
- hoop(p,0,0,.07,.089,.006,0xd2d5cf);
  disk(p,0,0,.071,.056,.006,city?0x44505a:0x1c6357);
 }
 function sign(p,y,z,w,h,material){
@@ -538,23 +541,25 @@ function sides(parent,s,n,rig){
    rim.absarc(0,0,rad-.003,0,pi,false);rim.lineTo(-rad+.003,-.05);
    rim.lineTo(-rad-.027,-.05);rim.lineTo(-rad-.027,0);
    rim.absarc(0,0,rad+.027,pi,0,true);rim.lineTo(rad+.027,-.05);rim.closePath();
-   add(wh,new T.ExtrudeGeometry(rim,{depth:.06,bevelEnabled:false,curveSegments:16}),0x22262a,0,0,-.051);
-   const flare=new T.TubeGeometry(new T.CatmullRomCurve3(Array.from({length:49},(_,i)=>new T.Vector3((rad+.024)*Math.cos(pi*i/48),(rad+.024)*Math.sin(pi*i/48),.005))),32,.009,5);
+   add(wh,new T.ExtrudeGeometry(rim,{depth:.06,bevelEnabled:false,curveSegments:s.parked?8:16}),0x22262a,0,0,-.051);
+   const flare=new T.TubeGeometry(new T.CatmullRomCurve3(Array.from({length:s.parked?13:49},(_,i)=>new T.Vector3((rad+.024)*Math.cos(pi*i/(s.parked?12:48)),(rad+.024)*Math.sin(pi*i/(s.parked?12:48)),.005))),s.parked?10:32,.009,s.parked?4:5);
    add(wh,flare,city?s.stripe:s.paint,0,0,0);
    // 圓弧內襯在輪圈之後，延伸至車體內側。
-   const shield=new T.RingGeometry(.489,rad+.005,32,1,0,pi);
+   const shield=new T.RingGeometry(.489,rad+.005,s.parked?12:32,1,0,pi);
    add(wh,shield,0x111316,0,0,-.093);
    const hub=rig.wheels[(z?2:0)+(a>0?1:0)];
    const wheel=group(hub,a*(1.26-(z?.058:.036))-hub.position.x,0,0,a*pi/2);
-   wheelFace(wheel,!!z,city);batchParts(wheel);
+   wheelFace(wheel,!!z,city,s.parked);batchParts(wheel);
   }
  }
  if(city){
   for(const z of [.105,1.1,2.095]){
    const fan=group(parent,0,3.5,z);fan.rotation.x=-pi/2;
    disk(fan,0,0,0,.402,.025,black);
-   for(let k=1;k<8;k++)hoop(fan,0,0,.019,.05*k,.006,0x667078);
-   for(let k=0;k<6;k++)box(fan,0,0,.022,.011,.797,.015,0x6c7881).rotation.z=k*pi/6;
+   if(!s.parked){
+    for(let k=1;k<8;k++)hoop(fan,0,0,.019,.05*k,.006,0x667078);
+    for(let k=0;k<6;k++)box(fan,0,0,.022,.011,.797,.015,0x6c7881).rotation.z=k*pi/6;
+   }
   }
  }
 }
@@ -869,8 +874,8 @@ function farebox(p,z){
  label(g,0,.957,.18,.232,.062,'▲  投 幣 口','#fff4cc');
  label(g,0,.549,.16,.198,.047,'恕 不 找 零','#1b303d');
 }
-function finishInterior(p,s,rig){
- const city=!s.oneDoor,{zr,zf}=s,mid=(zf+zr)/2,len=zf-zr;
+function finishInterior(p,s,rig,noCabin=false){
+ const city=!s.oneDoor,parked=!!(s.parked||noCabin),{zr,zf}=s,mid=(zf+zr)/2,len=zf-zr;
  const cream=0xe5e2d8,light=lampWhite,slate=0x515962,gold=0xffc427;
  const seats=[],standing=[];
  // 底板封住行李艙，車軸與擋泥皮保持在輪井後方。
@@ -914,14 +919,16 @@ function finishInterior(p,s,rig){
    box(z>0?rig.outerPosts:p,a*1.167,2.26,jamb?zf-.107:z,.125,1.603,jamb?.078:.136,city?dark:s.paint);
   }
   box(p,a*.964,2.956,mid-.73,.45,.194,len-1.69,city?0xc9ced1:0xbfa376);
-  for(let i=0;i<5;i++)box(p,a*(.777+.025*i),2.856,mid-.73,.011,.013,len-1.74,dark);
-  for(let z=zr+.895;z<zf-.69;z+=1.41){
-   box(p,a*.484,3.037,z,.169,.038,1.265,metal);
-   box(p,a*.484,3.015,z,.124,.016,1.208,light);
-   box(p,0,3.043,z-.66,1.53,.016,.024,metal);
-   if(z>zf-1.71)continue;
-   box(p,a*.97,2.842,z,.19,.04,.24,0x766e62);
-   for(let k=0;k<3;k++)box(p,a*.97,2.82,z-.059+k*.057,.124,.009,.019,dark);
+  if(!parked){
+   for(let i=0;i<5;i++)box(p,a*(.777+.025*i),2.856,mid-.73,.011,.013,len-1.74,dark);
+   for(let z=zr+.895;z<zf-.69;z+=1.41){
+    box(p,a*.484,3.037,z,.169,.038,1.265,metal);
+    box(p,a*.484,3.015,z,.124,.016,1.208,light);
+    box(p,0,3.043,z-.66,1.53,.016,.024,metal);
+    if(z>zf-1.71)continue;
+    box(p,a*.97,2.842,z,.19,.04,.24,0x766e62);
+    for(let k=0;k<3;k++)box(p,a*.97,2.82,z-.059+k*.057,.124,.009,.019,dark);
+   }
   }
  }
  for(const a of [-1,1]){
@@ -936,16 +943,17 @@ function finishInterior(p,s,rig){
   // 市區車的坐墊及靠背共用包邊軟墊，原點保留在腳踏面。
   if(city){
    const base=cabin.seatTop-cabin.pad;
-   box(g,0,base/2,-.044,.16,base,.18,0x46515b);
-   box(g,0,.018,-.044,.23,.036,.23,0x343f47);
-   box(g,0,base-.019,.017,.393,.038,.365,0x434d55);
-   if(s.parked){
+   if(parked){
+    box(g,0,base/2,-.044,.16,base,.18,0x46515b);
     box(g,0,base+cabin.pad/2,.041,.424,.08,.408,fabric);
     const back=box(g,0,.72,-.215,.41,.68,.09,fabric);
     back.rotation.x=-.085;
     seats.push([x,z,floor+base+cabin.pad-.075,Math.sign(yaw)]);
     return;
    }
+   box(g,0,base/2,-.044,.16,base,.18,0x46515b);
+   box(g,0,.018,-.044,.23,.036,.23,0x343f47);
+   box(g,0,base-.019,.017,.393,.038,.365,0x434d55);
    const pad=add(g,cushion(false,fabric),fabric,0,base+cabin.pad/2,.041);
    pad.rotation.x=-pi/2;
    // 轉向後局部 +Z 就是墊面法線；坐姿大腿下緣距人物原點 7.5 cm。
@@ -1055,11 +1063,12 @@ function finishInterior(p,s,rig){
    box(p,a*.744,.846,6,.192,.585,1.496,slate);
    for(const zz of [5.346,6.654])box(p,x,.846,zz,.546,.585,.18,slate);
    box(p,x,1.16,6,.555,.081,1.532,0x9b9e98);
+   for(let i=0;i<4;i++)seat(x,3.476+i*.491,base,-a*pi/2,true);
+   if(parked)continue;
    // 行李台面上方留 15 公分，後端接隔板立柱。
    rod(p,[a*.666,1.171,6.69],[a*.666,railY,6.69],.018,metal);
    rod(p,[a*.666,railY,6.69],[a*1.171,railY,6.69],.018,metal);
    rod(p,[a*.666,railY,5.254],[a*.666,railY,6.69],.018,metal);
-   for(let i=0;i<4;i++)seat(x,3.476+i*.491,base,-a*pi/2,true);
    for(const z of [rows[0].front,3.16,5.254]){
     // 行李區後方改為中空護欄，只留立柱、上方橫桿與下車鈴。
     if(z<5)box(p,x,1.008,z,.516,.884,.047,cream);
@@ -1082,47 +1091,58 @@ function finishInterior(p,s,rig){
     rod(p,[x-.084,2.164,z],[x+.084,2.164,z],.015,0xa91f36);
    }
   }
-  // 斜坡、後排及門側留空，只在中門對面平地保留三個沿窗站位。
-  rod(p,[1.077,1.75,1.66],[1.077,1.75,3.16],.019,metal);
-  for(const z of [1.66,3.16])rod(p,[1.077,1.471,z],[1.077,1.75,z],.018,metal);
-  rod(p,[1.077,1.471,1.66],[1.175,1.471,1.66],.018,metal);
-  for(const z of [1.93,2.40,2.87])standing.push([.804,z,.572,1,{b:[1.077,1.75,z-.19]}]);
-  slab(.53,1.13,1.411,2.939,.572,.009,0xdcaa24);
-  box(p,.795,1.334,6.827,.756,1.197,.076,0x414853);
-  box(p,.795,2.144,6.827,.756,.468,.048,dividerGlass);
-  box(p,.795,2.395,6.827,.78,.065,.08,dark);
-  // 前圍內襯延伸到門檻，儀表台與投幣箱後方不露出外殼或地面。
-  box(p,0,1.013,zf-.086,2.336,.973,.093,0x39434b);
-  box(p,-.625,.555,zf-.189,1.171,.042,.279,slate);
-  box(p,-1.185,1.038,zf-.222,.096,.948,.242,0x39434b);
-  panel(p,-.669,.899,zf-.136,.738,.486,.077,.044,0x283138).rotation.y=pi;
-  box(p,.36,.947,zf-.341,1.49,.43,.467,0x303941);
-  farebox(p,zf-1.063);
-  // 從前門上車朝車內看，+Z 在投幣口右側。後門機固定在靠車頭的隔板立桿。
-  function readerAt(x,y,z,angle){
-   const reader=group(p,x,y,z,angle);
-   panel(reader,0,0,.066,.202,.302,.106,.034,0xe9a715);
-   panel(reader,0,.062,.078,.162,.107,.017,.012,0x1d2b33);
-   paint(reader,0,.062,.089,.145,.089,'readerScreen',(c,w,h)=>{
-    c.fillStyle='#104061';c.fillRect(0,0,w,h);
-    text(c,'請刷卡',w/2,.041,.112,.033,'#f4fbff');
-    c.fillStyle='#65e8af';c.fillRect(.019,.072,.107,.005);
-   },true);
-   disk(reader,0,-.069,.082,.057,.018,0x174e72);
-   ring(reader,0,-.07,.093,.062,.041,.007,.003,0xe8f6ff).rotation.z=.19;
-   for(const r of [.013,.022,.031])add(reader,new T.TorusGeometry(r,.0016,6,14,1.48),0xf7fafc,0,-.047,.093).rotation.z=.83;
+  // 停放於總站且車內已壓暗的市區公車，略過車窗外不可見之扶手、刷卡機、投幣箱與細部儀表台。
+  if(!parked){
+   // 斜坡、後排及門側留空，只在中門對面平地保留三個沿窗站位。
+   rod(p,[1.077,1.75,1.66],[1.077,1.75,3.16],.019,metal);
+   for(const z of [1.66,3.16])rod(p,[1.077,1.471,z],[1.077,1.75,z],.018,metal);
+   rod(p,[1.077,1.471,1.66],[1.175,1.471,1.66],.018,metal);
+   for(const z of [1.93,2.40,2.87])standing.push([.804,z,.572,1,{b:[1.077,1.75,z-.19]}]);
+   slab(.53,1.13,1.411,2.939,.572,.009,0xdcaa24);
+   box(p,.795,1.334,6.827,.756,1.197,.076,0x414853);
+   box(p,.795,2.144,6.827,.756,.468,.048,dividerGlass);
+   box(p,.795,2.395,6.827,.78,.065,.08,dark);
+   // 前圍內襯延伸到門檻，儀表台與投幣箱後方不露出外殼或地面。
+   box(p,0,1.013,zf-.086,2.336,.973,.093,0x39434b);
+   box(p,-.625,.555,zf-.189,1.171,.042,.279,slate);
+   box(p,-1.185,1.038,zf-.222,.096,.948,.242,0x39434b);
+   panel(p,-.669,.899,zf-.136,.738,.486,.077,.044,0x283138).rotation.y=pi;
+   box(p,.36,.947,zf-.341,1.49,.43,.467,0x303941);
+   farebox(p,zf-1.063);
+   // 從前門上車朝車內看，+Z 在投幣口右側。後門機固定在靠車頭的隔板立桿。
+   function readerAt(x,y,z,angle){
+    const reader=group(p,x,y,z,angle);
+    panel(reader,0,0,.066,.202,.302,.106,.034,0xe9a715);
+    panel(reader,0,.062,.078,.162,.107,.017,.012,0x1d2b33);
+    paint(reader,0,.062,.089,.145,.089,'readerScreen',(c,w,h)=>{
+     c.fillStyle='#104061';c.fillRect(0,0,w,h);
+     text(c,'請刷卡',w/2,.041,.112,.033,'#f4fbff');
+     c.fillStyle='#65e8af';c.fillRect(.019,.072,.107,.005);
+    },true);
+    disk(reader,0,-.069,.082,.057,.018,0x174e72);
+    ring(reader,0,-.07,.093,.062,.041,.007,.003,0xe8f6ff).rotation.z=.19;
+    for(const r of [.013,.022,.031])add(reader,new T.TorusGeometry(r,.0016,6,14,1.48),0xf7fafc,0,-.047,.093).rotation.z=.83;
+   }
+   rod(p,[-.109,.558,7.977],[-.109,1.619,7.977],.023,metal);
+   readerAt(-.147,1.616,7.977,-1.733);
+   rod(p,[-.63,1.664,3.16],[-.552,1.664,3.052],.029,metal);
+   readerAt(-.552,1.664,3.052,pi-.17);
+   // 乘客看板面向走道，與駕駛螢幕同步切站。
+   const led=group(p,0,2.693,6.696,pi);
+   for(const a of [-1,1])box(led,a*.464,.208,0,.032,.308,.049,metal);
+   panel(led,0,0,.055,1.308,.284,.116,.032,0x272e35);
+   stopPanel(rig,led,.067,1.235,.216,false);
+  } else {
+   box(p,0,1.013,zf-.086,2.336,.973,.093,0x39434b);
+   box(p,.36,.947,zf-.341,1.49,.43,.467,0x303941);
   }
-  rod(p,[-.109,.558,7.977],[-.109,1.619,7.977],.023,metal);
-  readerAt(-.147,1.616,7.977,-1.733);
-  rod(p,[-.63,1.664,3.16],[-.552,1.664,3.052],.029,metal);
-  readerAt(-.552,1.664,3.052,pi-.17);
-  // 乘客看板面向走道，與駕駛螢幕同步切站。
-  const led=group(p,0,2.693,6.696,pi);
-  for(const a of [-1,1])box(led,a*.464,.208,0,.032,.308,.049,metal);
-  panel(led,0,0,.055,1.308,.284,.116,.032,0x272e35);
-  stopPanel(rig,led,.067,1.235,.216,false);
  }
- entry(p,s,rig);details(p,s,rig);drivingDesk(p,s,rig);
+ if(!parked){
+  entry(p,s,rig);details(p,s,rig);drivingDesk(p,s,rig);
+ } else {
+  entry(p,s,rig);
+  rig.desk=group(p,0,0,0);rig.wheel=group(p,0,0,0);rig.shifter=group(p,0,0,0);
+ }
  rig.capacity={seats,standing};
 }
 
@@ -1178,14 +1198,14 @@ function buildMirrors(rig,s){
  function bend(points,r,col){
   const curve=new T.CatmullRomCurve3(points.map(v=>new T.Vector3(...v)));
   if(buildCollision)for(let j=0;j<10;j++)span(curve.getPointAt(j/10).toArray(),curve.getPointAt((j+1)/10).toArray(),r);
-  add(root,new T.TubeGeometry(curve,10,r,7,false),col,0,0,0);
+  add(root,new T.TubeGeometry(curve,s.parked?5:10,r,s.parked?5:7,false),col,0,0,0);
  }
  function mount(key,x,y,z,dir,fov,w,h,round=false){
   const g=group(root,x,y,front+z),look=new T.Vector3(...dir).normalize();
   const normal=eye.clone().sub(g.position).normalize().add(look).normalize();
   g.rotation.order='YXZ';g.rotation.set(Math.asin(normal.y),Math.atan2(-normal.x,-normal.z),0);
   const r=round?w/2:Math.min(w,h)*.18;
-  const geo=round?new T.CircleGeometry(r,32):new T.ShapeGeometry(rounded(w,h,r),5);
+  const geo=round?new T.CircleGeometry(r,s.parked?12:32):new T.ShapeGeometry(rounded(w,h,r),s.parked?2:5);
   const {position}=geo.attributes,baseCol=new T.Color(0xb9d4e4),colArr=new Float32Array(position.count*3);
   for(let j=0;j<position.count;j++){
    const tone=position.getY(j)<0?.24:1.17;
@@ -1196,18 +1216,20 @@ function buildMirrors(rig,s){
   rig.mirrors[key]=m;
   rig.mirrorViews[key]={pos:g.position.clone(),look:g.position.clone().addScaledVector(look,14),fov};
   if(round){
-   const shell=add(g,new T.SphereGeometry(r+.014,16,7,0,pi),key==='A'?s.paint:carbon,0,0,.009);
+   const shell=add(g,new T.SphereGeometry(r+.014,s.parked?8:16,s.parked?5:7,0,pi),key==='A'?s.paint:carbon,0,0,.009);
    shell.scale.z=.36;addMirrorCollision(shell,g);
-   hoop(g,0,0,.002,r+.005,.011,black);
-   hoop(g,0,0,.012,r+.011,.006,key==='A'?s.paint:steel);
-   disk(g,0,0,.061,.026,.027,steel);
+   if(!s.parked){
+    hoop(g,0,0,.002,r+.005,.011,black);
+    hoop(g,0,0,.012,r+.011,.006,key==='A'?s.paint:steel);
+    disk(g,0,0,.061,.026,.027,steel);
+   }
   }else{
    const inside=key==='I',d=inside?.045:coach?.091:.127;
    // 橡膠唇、最寬腰線及逐漸收窄的背殼共用同一圈取樣點。
-   const verts=[],idx=[],N=16;
+   const verts=[],idx=[],N=s.parked?8:16;
    for(const [i,[scale,depth]] of [[1,0],[1.112,.08],[1.13,.26],[1.08,.58],[.94,.81],[.64,.96],[.05,1]].entries()){
     for(let j=0;j<N;j++){
-     const q=Math.floor(j/4),a=(q+j%4/3)*pi/2;
+     const q=Math.floor(j/(N/4)),a=(q+(j%(N/4))/(N/4-1||1))*pi/2;
      const px=(q===0||q===3?1:-1)*(w/2-r)+r*Math.cos(a);
      const py=(q<2?1:-1)*(h/2-r)+r*Math.sin(a);
      verts.push(px*scale,py*(1+(scale-1)*(scale>1?w/h:1)),depth*d);
@@ -1219,8 +1241,10 @@ function buildMirrors(rig,s){
    const shell=new T.BufferGeometry();shell.setAttribute('position',new T.Float32BufferAttribute(verts,3));shell.setIndex(idx);shell.computeVertexNormals();
    const housing=add(g,shell,coach?0x303238:0x1c2023,0,0,0);
    if(!inside)addMirrorCollision(housing,g);
-   ring(g,0,0,-.003,w+.026,h+.026,r+.013,.015,black);
-   ring(g,0,0,-.004,w+.006,h+.006,r+.003,.004,steel);
+   if(!s.parked){
+    ring(g,0,0,-.003,w+.026,h+.026,r+.013,.015,black);
+    ring(g,0,0,-.004,w+.006,h+.006,r+.003,.004,steel);
+   }
   }
   return (x,y,z)=>new T.Vector3(x,y,z).applyQuaternion(g.quaternion).add(g.position).toArray();
  }
@@ -1642,7 +1666,7 @@ export function dressBus(rig,spec,opts){
  buildMirrors(rig,s);
  const trim=group(rig.ext,0,0,0),body=group(rig.ext,0,0,0);
  fascia(body,s,n,rig);
- finishInterior(trim,s,rig);
+ finishInterior(trim,s,rig,!!opts.noCabin);
  sides(body,s,n,rig);
  rig.steeringWheel=rig.wheel;
  rig.setDoorT(0);
