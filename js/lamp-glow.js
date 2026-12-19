@@ -1,11 +1,28 @@
 // 柔光面片與燈具一起做深度測試，不照亮牆後的物件，也不需要全螢幕後製。
 import * as T from '../lib/three.module.min.js';
 
+// 預烘焙徑向衰減查表，取代 fragment shader 每像素 exp() 運算。
+const glowLutData = new Uint8Array(64 * 4);
+for (let i = 0; i < 64; i++) {
+  const d = i / 63, a = Math.max(0, 1 - d);
+  const v = Math.round(255 * Math.min(1, a * a * (.25 + .64 * Math.exp(-7 * d))));
+  glowLutData[i * 4] = glowLutData[i * 4 + 1] = glowLutData[i * 4 + 2] = glowLutData[i * 4 + 3] = v;
+}
+const glowLut = new T.DataTexture(glowLutData, 64, 1, T.RGBAFormat);
+glowLut.minFilter = glowLut.magFilter = T.LinearFilter;
+glowLut.needsUpdate = true;
+
+const glowMeshes = [];
+export function setGlowVisible(on) {
+  for (let i = 0; i < glowMeshes.length; i++) glowMeshes[i].visible = on;
+}
+
 function glowMesh(count, traffic=false) {
   const mat=new T.ShaderMaterial({
     transparent:true, blending:T.AdditiveBlending, depthWrite:false,
-    side:traffic ? T.DoubleSide : T.FrontSide,
+    side:T.FrontSide,
     defines:traffic ? {VEHICLE_BOX:1} : {},
+    uniforms:{ glowLut:{ value:glowLut } },
     vertexShader:`
       varying vec2 vRadial;
       varying vec3 vLight;
@@ -17,9 +34,10 @@ function glowMesh(count, traffic=false) {
         vPower=smoothstep(.36,.95,level);
         if(vPower==0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
         #ifdef VEHICLE_BOX
-          // 車流的燈具是扁盒，朝前或朝後，沿鏡頭平面擴散。
+          // 車流的燈具是扁盒，朝前或朝後，沿鏡頭平面擴散；日間大幅收斂強度與半徑。
+          vPower*=.32;
           vec4 p=modelViewMatrix*instanceMatrix[3];
-          p.xy+=position.xy*clamp(length(instanceMatrix[0])*.95,.13,.29);
+          p.xy+=position.xy*clamp(length(instanceMatrix[0])*.62,.085,.19);
           p.z+=.025;
         #else
           vec4 p=modelViewMatrix*instanceMatrix*vec4(position.xy,.006,1.);
@@ -27,13 +45,15 @@ function glowMesh(count, traffic=false) {
         gl_Position=projectionMatrix*p;
       }`,
     fragmentShader:`
+      uniform sampler2D glowLut;
       varying vec2 vRadial;
       varying vec3 vLight;
       varying float vPower;
       void main(){
         float d=dot(vRadial,vRadial);
-        float a=max(0.,1.-d);
-        gl_FragColor=vec4(vLight,vPower*a*a*(.25+.64*exp(-7.*d)));
+        if(d>=1.0) discard;
+        float falloff=texture2D(glowLut,vec2(d,.5)).a;
+        gl_FragColor=vec4(vLight,vPower*falloff);
         #include <colorspace_fragment>
       }`
   });
@@ -42,6 +62,7 @@ function glowMesh(count, traffic=false) {
   mesh.name='lampGlow';
   mesh.frustumCulled=false;
   mesh.renderOrder=3;
+  glowMeshes.push(mesh);
   return mesh;
 }
 

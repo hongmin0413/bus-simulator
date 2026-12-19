@@ -108,23 +108,28 @@ function paving(tiles) {
 }
 export const asphalt = paving(false);
 
-// 平面草地保留原有路面高度。週期性色塊與短草葉共用一張可重複的貼圖。
-export const turf = paint(512, 512, g => {
-  const random = noise(32), pixels = g.createImageData(512,512);
-  for (let y=0,i=0;y<512;y++) for (let x=0;x<512;x++) {
-    const u=x*Math.PI/256, v=y*Math.PI/256;
-    const f=5*Math.sin(u+2*v)+5*Math.cos(4*u-v)+4*Math.sin(9*v-5*u)+48*(random()-.5);
-    pixels.data.set([111+f,144+f,73+f*.64,255],i);
-    i+=4;
-  }
-  g.putImageData(pixels,0,0);
-  for(let i=0;i<12000;i++){
-    const x=random()*512,y=random()*512;
-    g.strokeStyle=i%2?'#e5db8859':'#294b3455';
-    g.beginPath();g.moveTo(x,y);g.lineTo(x+random()*4-2,y-3);g.stroke();
-  }
-});
-turf.wrapS = turf.wrapT = THREE.RepeatWrapping;
+// 平面草地保留原有路面高度。延後到進入駕訓班或畫場地圖時才建立，減少非駕訓班關卡啟動時間。
+let _turf = null;
+export function getTurf() {
+  if (_turf) return _turf;
+  _turf = paint(256, 256, g => {
+    const random = noise(32), pixels = g.createImageData(256,256);
+    for (let y=0,i=0;y<256;y++) for (let x=0;x<256;x++) {
+      const u=x*Math.PI/128, v=y*Math.PI/128;
+      const f=5*Math.sin(u+2*v)+5*Math.cos(4*u-v)+4*Math.sin(9*v-5*u)+48*(random()-.5);
+      pixels.data.set([111+f,144+f,73+f*.64,255],i);
+      i+=4;
+    }
+    g.putImageData(pixels,0,0);
+    for(let i=0;i<3000;i++){
+      const x=random()*256,y=random()*256;
+      g.strokeStyle=i%2?'#e5db8859':'#294b3455';
+      g.beginPath();g.moveTo(x,y);g.lineTo(x+random()*2-1,y-2);g.stroke();
+    }
+  });
+  _turf.wrapS = _turf.wrapT = THREE.RepeatWrapping;
+  return _turf;
+}
 
 // 地面用預烘焙的基本材質。直接在原有地表計算兩道光斑，坡道與鏡面共用車頭座標。
 const beamPose = new THREE.Vector4(), beamMode = { value: 0 };
@@ -272,19 +277,19 @@ export const vehicleShadeInst = vehicleShade.clone();   // 只分開實例與一
 export const foliage = paint(256,256,g => {
   const random = noise(317);
   for (let j=0;j<48;j++) {
-    const a = j*2.4, d = Math.sqrt(random())*94;
+    const a = j*2.4, d = Math.sqrt(random())*102;
     const x = 128+d*Math.cos(a), y = 128+d*Math.sin(a);
     for (let i=0;i<68;i++) {
-      const t = random()*Math.PI*2, l = Math.sqrt(random())*26;
+      const t = random()*Math.PI*2, l = Math.sqrt(random())*25;
       const v = Math.floor(142+random()*112);
       g.fillStyle = 'rgb('+v+','+v+','+v+')';
       g.beginPath();
-      g.ellipse(x+l*Math.cos(t),y+l*Math.sin(t),4+random()*6,2+random()*2,t+.4,0,Math.PI*2);
+      g.ellipse(x+l*Math.cos(t),y+l*Math.sin(t),4.5+random()*6.5,2.3+random()*2.2,t+.4,0,Math.PI*2);
       g.fill();
     }
   }
 });
-foliage.anisotropy = 4;
+foliage.anisotropy = 1;
 
 export function canopy(kind) {
   // 葉叢在三維空間分層，方向固定，從車外與後照鏡看都不隨鏡頭轉向。
@@ -292,11 +297,11 @@ export function canopy(kind) {
   const pos = [], uv = [], colors = [], color = new THREE.Color();
   const low = new THREE.Color([0x173d27,0x1e4220,0x11392e][kind]);
   const high = new THREE.Color([0x8bb452,0xa5be58,0x63a66a][kind]);
-  for (let i=0;i<48;i++) {
+  for (let i=0;i<22;i++) {
     const a = i*2.4, d = Math.sqrt(random()), t = a+random()*2;
     const x = Math.cos(a)*d, z = Math.sin(a)*d*.88;
     const y = .47-.73*d*d+.48*(random()-.5)+.13*Math.sin(3*a);
-    const w = .45+.28*random(), h = .28+.2*random(), tilt = random()*2.8-1.4;
+    const w = (.45+.28*random())*1.28, h = (.28+.2*random())*1.28, tilt = random()*2.8-1.4;
     const u = new THREE.Vector3(Math.cos(t),0,Math.sin(t)).multiplyScalar(w);
     const v = new THREE.Vector3(-Math.sin(t)*Math.sin(tilt),Math.cos(tilt),Math.cos(t)*Math.sin(tilt)).multiplyScalar(h);
     const shade = random()*.22;
@@ -320,7 +325,7 @@ export function branches() {
   for (let i=0;i<6;i++) {
     const a = i*2.4, end = new THREE.Vector3(.74*Math.cos(a),.16+.15*Math.sin(3*a),.64*Math.sin(a));
     const start = new THREE.Vector3(0,-.89+.08*i,0), dir = end.clone().sub(start);
-    const g = new THREE.CylinderGeometry(.02,.062,dir.length(),5,1,true);
+    const g = new THREE.CylinderGeometry(.02,.062,dir.length(),4,1,true);
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),dir.normalize()));
     const mid = start.lerp(end,.5);
     g.translate(mid.x,mid.y,mid.z);

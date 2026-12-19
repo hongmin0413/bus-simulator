@@ -1,14 +1,14 @@
 // 獨立遊戲分頁執行 (await import('./tests/scene.js')).run()
-import { DEPOT, dims } from '../js/config.js';
+import { DEPOT, dims, warp } from '../js/config.js';
 import { OBSTACLES, renderer, updateLights } from '../js/world.js';
-import { offRoad, HALVES } from '../js/roadnet.js';
-import { body, busShape, postGap } from '../js/collide.js';
+import { offRoad, HALVES, OUTLINE } from '../js/roadnet.js';
+import { SHAPES, body, busShape, gap } from '../js/collide.js';
 import { curbHeight } from '../js/peds.js';
 import { polesNear } from '../js/traffic.js';
 import { refreshGrid } from '../js/state.js';
 import { addPoints } from '../js/ui.js';
 import { updateHud } from '../js/hud.js';
-import { LAYOUT, ISSUES, schoolBlocked, OX, OZ } from '../js/school.js';
+import { LAYOUT, BOUND, ISSUES, schoolBlocked, OX, OZ } from '../js/school.js';
 import { rigs } from '../js/bus.js';
 import { cabin, floorAt, slopeEnd, firstStep, secondStep } from '../js/city-interior.js';
 import { canopy } from '../js/scenery.js';
@@ -57,6 +57,18 @@ export async function run() {
   const [x,z] = LAYOUT.CURBSEGS[0];
   check(schoolBlocked(OX + x + .98, OZ + z, 0), '後輪可穿過緣石');
   check(schoolBlocked(OX - 500, OZ, 0), '場地外牆未擋車');
+  // 駕訓班四面外牆（內牆面在 BOUND ± 0.125）貼近與撞牆檢查：距牆 0.15 m 不擋、越過 0.05 m 必擋。
+  {
+    const { x0, x1, z0, z1 } = BOUND, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+    check(!schoolBlocked(OX + x0 + 0.125 + 1.25 + 0.15, OZ + mz, 0), '駕訓班西牆提前擋車');
+    check(schoolBlocked(OX + x0 + 0.125 + 1.25 - 0.05, OZ + mz, 0), '駕訓班西牆穿牆');
+    check(!schoolBlocked(OX + x1 - 0.125 - 1.25 - 0.15, OZ + mz, 0), '駕訓班東牆提前擋車');
+    check(schoolBlocked(OX + x1 - 0.125 - 1.25 + 0.05, OZ + mz, 0), '駕訓班東牆穿牆');
+    check(!schoolBlocked(OX + mx, OZ + z0 + 0.125 - dims.zr + 0.15, 0), '駕訓班南牆提前擋車');
+    check(schoolBlocked(OX + mx, OZ + z0 + 0.125 - dims.zr - 0.05, 0), '駕訓班南牆穿牆');
+    check(!schoolBlocked(OX + mx, OZ + z1 - 0.125 - dims.zf - 0.15, 0), '駕訓班北牆提前擋車');
+    check(schoolBlocked(OX + mx, OZ + z1 - 0.125 - dims.zf + 0.05, 0), '駕訓班北牆穿牆');
+  }
   for (let i = 0; i < 3; i++) {
     const tree = canopy(i);
     tree.computeBoundingBox();
@@ -103,10 +115,44 @@ export async function run() {
     check(Math.hypot(a.x-b.x,a.z-b.z) > a.r+b.r, '同桿燈箱重疊');
   }
   const shape = busShape(dims.zr, dims.zf);
+  // 僅取與行人號誌高度有重疊的車身主體（排除低處保險桿與偏在車側的後照鏡）算中線前伸量
+  const pedReach = Math.max(...shape.filter((p) => p.y1 > 2.21 && Math.abs(p.lx) < 0.5).map((p) => p.lz + p.hl));
   for (const o of markers) {
     check(offRoad(o.x, o.z) > o.r, '燈罩侵入車道 ' + JSON.stringify(o));
     check(polesNear(o.x, o.z, 2).includes(o), '號誌未納入碰撞索引');
-    check(postGap(body(shape, o.wx, o.wz, 0), o.wx, o.wz, o.r) < 0, '車身穿過燈箱');
+    check(o.collision && gap(body(shape, o.qx, o.qz, 0), o.collision) < 0, '車身穿過燈箱');
+    // 矮車（轎車、機車、貨車）高度皆低於懸空燈箱（y0 >= 2.21 m），在燈箱正下方不應觸發碰撞
+    for (const kind of ['car', 'scooter', 'truck']) {
+      check(gap(body(SHAPES[kind], o.qx, o.qz, o.facing), o.collision) === Infinity, `矮車 ${kind} 被懸空行人號誌擋住`);
+    }
+  }
+  // 抽樣檢查行人號誌外殼與遮陽罩四面（正面遮陽罩前緣 +0.26*size、背面 -0.15*size、左右側面 ±0.31*size）精確對位：
+  // 距可視表面留 0.10 m 不撞，推入 0.05 m 必撞。
+  {
+    const o = markers[0], s = o.size, fx = Math.sin(o.facing), fz = Math.cos(o.facing), rx = fz, rz = -fx;
+    const housingOnly = body(o.collision.parts.slice(0, 2), o.qx, o.qz, o.facing);
+    for (const [label, dx, dz, surface] of [
+      ['正面遮陽罩', fx, fz, .26 * s],
+      ['背面外殼', -fx, -fz, .15 * s],
+      ['左側面', rx, rz, .31 * s],
+      ['右側面', -rx, -rz, .31 * s],
+    ]) {
+      const h = Math.atan2(-dx, -dz);
+      const safe = body(shape, o.qx + dx * (surface + pedReach + .10), o.qz + dz * (surface + pedReach + .10), h);
+      const hit = body(shape, o.qx + dx * (surface + pedReach - .05), o.qz + dz * (surface + pedReach - .05), h);
+      check(gap(safe, housingOnly) > 0, `行人號誌${label}留有安全間隙卻提前碰撞`);
+      check(gap(hit, housingOnly) < 0, `行人號誌${label}接觸可視表面未碰撞`);
+    }
+    // 實際行駛碰撞測試：從正面留安全間隙啟動前進，確認先不撞、接觸遮陽罩後觸發「撞到行人號誌」
+    sim.loadLevel(1, true);
+    const h = Math.atan2(-fx, -fz), d0 = .26 * s + pedReach + dims.mid + .15;
+    Object.assign(bus, { x: o.qx + fx * d0, z: o.qz + fz * d0, h, hand: false, v: 0.6, lastHit: null });
+    refreshGrid();
+    sim.step(5);
+    check(!bus.lastHit, '行人號誌正面實駕留安全間隙卻提前判定撞擊');
+    bus.v = 4;
+    sim.step(30);
+    check(bus.lastHit === '撞到行人號誌', '行人號誌正面接觸未觸發撞到行人號誌');
   }
   for (const offset of [0, DEPOT.gateHalf + 2]) {
     sim.loadLevel(1, true);
@@ -116,16 +162,66 @@ export async function run() {
     sim.step(25);
     check(offset ? bus.lastHit === '撞到圍牆' : !bus.lastHit, '總站出入口碰撞異常');
   }
-  // 由兩側弧牆的內法線接近，預留 0.7 m 後直行，應在牆面停住。
-  for (const side of [-1,1]) {
-    const w = DEPOT.walls.find(w => side*w.nx > .6 && w.nz > .6);
-    sim.loadLevel(1, true);
-    const d = dims.zf + .9;
-    [bus.x,bus.z] = DEPOT.w(w.x + w.nx*d, w.z + w.nz*d);
-    Object.assign(bus,{h:DEPOT.th()+Math.atan2(-w.nx,-w.nz), hand:false,v:5,lastHit:null});
-    refreshGrid();
-    sim.step(25);
-    check(bus.lastHit === '撞到圍牆', '車身穿過入口弧牆');
+  // 總站四邊圍牆（前牆左／右、後牆、左牆、右牆）與弧角雙向貼近檢查：
+  // 計算公車前端（含保險桿與後照鏡）離後軸最遠的碰撞前伸量 frontReach，確認留 0.15 m 安全間隙時不撞牆，繼續前進則確實撞牆且不穿牆。
+  {
+    const frontReach = Math.max(...shape.map((p) => p.lz + p.hl)) + dims.mid;
+    const probeWall = (label, lx, lz, nx, nz, halfThick = 0.15) => {
+      const th = DEPOT.th() + Math.atan2(-nx, -nz);
+      // 距離可視表面（牆面 0.15 或緊鄰門柱 0.20）尚有 0.15 m 安全間隙 → 不應觸發撞牆
+      sim.loadLevel(1, true);
+      const safeD = halfThick + frontReach + 0.15;
+      [bus.x, bus.z] = DEPOT.w(lx + nx * safeD, lz + nz * safeD);
+      Object.assign(bus, { h: th, hand: false, v: 0.6, lastHit: null });
+      refreshGrid();
+      sim.step(6);   // 前進約 0.06 m，仍留 ~0.09 m 間隙
+      check(!bus.lastHit, `${label} 留有安全間隙卻提前判定撞牆`);
+      // 繼續前進撞上可視牆面 → 必須觸發撞牆
+      bus.v = 4;
+      sim.step(30);
+      check(bus.lastHit === '撞到圍牆', `${label} 接觸可視牆面未觸發撞牆`);
+    };
+    // 前牆左段（由內往外 & 由外往內）、前牆右段（長 1.6 m 緊鄰半厚 0.2 m 門柱，由內往外 & 由外往內）
+    const frontL = DEPOT.walls.find((w) => Math.abs(w.nz - 1) < 0.05 && w.x < DEPOT.xc);
+    const frontR = DEPOT.walls.find((w) => Math.abs(w.nz - 1) < 0.05 && w.x > DEPOT.xc);
+    if (frontL) {
+      probeWall('總站前牆左段(內→外)', frontL.x, frontL.z, frontL.nx, frontL.nz);
+      probeWall('總站前牆左段(外→內)', frontL.x, frontL.z, -frontL.nx, -frontL.nz);
+    }
+    if (frontR) {
+      probeWall('總站前牆右段(內→外)', frontR.x, frontR.z, frontR.nx, frontR.nz, 0.28);
+      probeWall('總站前牆右段(外→內)', frontR.x, frontR.z, -frontR.nx, -frontR.nz, 0.2);
+    }
+    // 後牆、左牆、右牆
+    const backW = DEPOT.walls.find((w) => w.nz < -0.9 && w.len > 5);
+    const leftW = DEPOT.walls.find((w) => w.nx > 0.9 && w.len > 5);
+    const rightW = DEPOT.walls.find((w) => w.nx < -0.9 && w.len > 5);
+    if (backW) probeWall('總站後牆', backW.x, backW.z, backW.nx, backW.nz);
+    if (leftW) probeWall('總站左牆', leftW.x, leftW.z, leftW.nx, leftW.nz);
+    if (rightW) probeWall('總站右牆', rightW.x, rightW.z, rightW.nx, rightW.nz);
+    // 兩側入口弧牆（凹弧車身兩角比中心早接觸弧面，左弧 R=5.6 矢高約 0.22 m、右弧 R=8.6 矢高約 0.14 m）
+    for (const side of [-1, 1]) {
+      const w = DEPOT.walls.find((w) => side * w.nx > .6 && w.nz > .6);
+      if (w) probeWall(`總站入口弧牆(${side > 0 ? '左' : '右'})`, w.x, w.z, w.nx, w.nz, side > 0 ? 0.4 : 0.3);
+    }
+    // 市區外圍圍牆（R0 = 3.6）貼近與撞牆檢查：取西側外框直段
+    const westEdge = OUTLINE.pts.find(([px, pz], i) => {
+      const q = OUTLINE.pts[(i + 1) % OUTLINE.pts.length];
+      return px < 50 && Math.abs(px - q[0]) < 1 && Math.abs(pz - q[1]) > 40;
+    });
+    if (westEdge) {
+      const idx = OUTLINE.pts.indexOf(westEdge), q = OUTLINE.pts[(idx + 1) % OUTLINE.pts.length];
+      const mz = (westEdge[1] + q[1]) / 2, wallX = westEdge[0] - 3.6;
+      sim.loadLevel(1, true);
+      const pSafe = warp(wallX + dims.zf + 0.25, mz);
+      Object.assign(bus, { x: pSafe.x, z: pSafe.z, h: -Math.PI / 2, hand: false, v: 0.5, lastHit: null });
+      refreshGrid();
+      sim.step(6);
+      check(!bus.lastHit, '市區外牆留有安全間隙卻提前判定撞牆');
+      bus.v = 4;
+      sim.step(40);
+      check(bus.lastHit === '撞到圍牆', '市區外牆接觸未觸發撞牆');
+    }
   }
   // 由迴轉區倒車進入中央車格，確認不撞雨棚支柱、鄰車，並能完成回站。
   sim.loadLevel(2, true);

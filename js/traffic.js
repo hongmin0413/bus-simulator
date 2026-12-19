@@ -949,7 +949,7 @@ function copyBody(dst, src) {
   dst.x = src.x; dst.z = src.z; dst.y = src.y; dst.fx = src.fx; dst.fz = src.fz; dst.parts = src.parts; dst.bounds = src.bounds;
   return dst;
 }
-const poleGap = (A, p) => postGap(A, p.wx ?? warp(p.x, p.z, warpTmp).x, p.wz ?? warpTmp.z, p.r);
+const poleGap = (A, p) => p.collision ? gap(A, p.collision) : postGap(A, p.wx ?? warp(p.x, p.z, warpTmp).x, p.wz ?? warpTmp.z, p.r);
 
 let blocker = null, blockPed = null, lastGapWry = 0;
 function gapAt(c, x, z, h, previous = null, margin = 0) {

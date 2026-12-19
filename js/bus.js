@@ -88,8 +88,7 @@ export function setBusModel(school) {
   dims.mid = (dims.zr + dims.zf) / 2;
 }
 
-// 車身上用來判斷是否壓上人行道的取樣點 [左右, 前後]
-const SAMPLE = [[-1.05, -2.7], [1.05, -2.7], [-1.05, 8.3], [1.05, 8.3], [-1.05, 2.7], [1.05, 2.7]];
+// 車身上用來判斷是否超出市區外牆的取樣點 [左右, 前後]
 const WHEELS = [[-0.95, 0], [0.95, 0], [-1.03, 6], [1.03, 6]];   /* 2026-12-01 輪距照真實大客車：後輪雙胎中心 ±0.95、前輪 ±1.03（原本 ±1.15 太寬） */   // 後軸與前軸的四個輪子 [左右, 前後]（軸距 6）
 const tmp = {};
 // 累計車身取樣點超出市區外圍的深度。輪子壓上路緣由 checkCurb 處理，總站圍牆另用車身輪廓判定。
@@ -98,16 +97,18 @@ const tmp = {};
 function curbPen(x, z, h) {
   const fx = Math.sin(h), fz = Math.cos(h);
   let pen = 0;
-  for (const [lx, lz] of SAMPLE) {
+  for (const lz of [dims.zr, dims.mid, dims.zf]) for (const lx of [-1.25, 1.25]) {
     const wx = x + lx * fz + lz * fx, wz = z - lx * fx + lz * fz;
     if (DEPOT.contains(wx, wz, 0.5)) continue;   // 總站範圍（世界座標）
-    unwarp(wx, wz, tmp);   // 市區外圍：最外側那條路的路緣再出去 3.5 公尺就不能開（城市的邊、海岸）。人行道、樓前空地可以壓上去，撞到樓、樹、柱子由 bodyHit 擋（2026-12-03 使用者：開上人行道一點就卡住）
-    pen += Math.max(0, outsideCity(tmp.x, tmp.z) - 3.5);
+    unwarp(wx, wz, tmp);   // 市區外圍牆內面在離外圈路緣 3.6 m（world.js cityWallGeo R0 = 3.6）
+    pen += Math.max(0, outsideCity(tmp.x, tmp.z) - 3.6);
   }
   return pen;
 }
-const depotWalls = DEPOT.walls.map(({x,z,len,angle}) =>
-  body({hw:len/2+.03, hl:.2, r:0, y0:0, y1:2.6}, x,z,angle));
+const depotWalls = [
+  ...DEPOT.walls.map(({x,z,len,angle}) => body({hw:len/2, hl:.15, r:0, y0:0, y1:2.39}, x,z,angle)),
+  ...[-1, 1].map((sign) => body({hw:.2, hl:.2, r:0, y0:0, y1:2.5}, DEPOT.xc + sign * (DEPOT.gateHalf + .2), DEPOT.wallZ, 0)),
+];
 const depotNext = {}, depotPrev = {};
 function depotWallHit(x, z, h) {
   const at = (out, px, pz, ph) => {
@@ -195,8 +196,14 @@ function bodyHit(x, z, h) {
   if (carHit) return { text: carHit.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car: carHit };
   const nearPoles = polesNear(bg.x, bg.z, 10);
   for (let i = 0; i < nearPoles.length; i++) {
-    const p = nearPoles[i], wx = p.wx ?? warp(p.x, p.z, tmpG).x, wz = p.wz ?? tmpG.z, g = postGap(N, wx, wz, p.r);
-    if (g < 0 && worse(g, postGap(O, wx, wz, p.r))) return { text: p.name ?? '撞到柱子' };
+    const p = nearPoles[i];
+    if (p.collision) {
+      const g = gap(N, p.collision, 0);
+      if (g < 0 && worse(g, gap(O, p.collision))) return { text: p.name ?? '撞到柱子' };
+    } else {
+      const wx = p.wx ?? warp(p.x, p.z, tmpG).x, wz = p.wz ?? tmpG.z, g = postGap(N, wx, wz, p.r);
+      if (g < 0 && worse(g, postGap(O, wx, wz, p.r))) return { text: p.name ?? '撞到柱子' };
+    }
   }
   if (!school) {
     syncBldGrid();

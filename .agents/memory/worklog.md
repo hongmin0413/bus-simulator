@@ -284,3 +284,15 @@
 - **#32 點陣同步**：依 11 秒實拍重畫七格小綠人及兩欄六排的數字段，套用行人、市區車燈和駕訓班倒數。檢查 0–99 亮點數、七格步態、五關場景、鏡面及 11.5 秒影片，確認末五秒加速、閃爍與轉紅。未測手機實機與效能。
 - **#32 第十輪**：後排前移、後輪對正第二排腳底，調整坐客與機件平台。三處圍牆改為相接的面。縮窄回站結算、移除下一關及小地圖站名，自由駕駛隱藏分數並保留純文字違規提示。新增燈光光暈，紅綠小人和各處倒數共用同尺寸燈珠。檢查 0～99 秒、乘客位置、低角度牆面、橫向介面、交通及後照鏡。
 - **#32 結算更正**：恢復載客結算原尺寸與 3-1、3-2 的下一關，同組還有下一關時用藍底突顯，否則藍底改給重新開始。駕訓班結算依內容縮高，暫停時繼續仍是主按鈕。
+- **#32 效能優化與回歸修正**（依 `.agents/perf-optimization-plan.md` 九項）：
+  - 樹冠葉片 48→22 片並放大 1.28×（保留 `min.y >= -1`）、`foliage.anisotropy` 4→1 與外緣加密、`branches` 5→4 邊；樹冠改依 `CITY_CHUNK` 3×3 空間分塊併入 `cityChunks` 剔除。
+  - 圓環中心島碰撞改 $O(1)$ 圓心距離（移出 `SOLIDS`），街角圓弧步長 0.38→0.8、圓環 0.55→1.1、`along` 0.75→1.5、`restrict` 0.75→2.5、圓環虛線 `steps` 6→3。
+  - 市區車 `cushion` 24→12 步並精簡 `padProfile`（8 圈、鎖定 `max.z=0.04`）與 `backProfile`（10 圈），停放公車（`s.parked`）改用雙 `box` 座椅；輪拱 32→12 段；坐客 `limbGeo` 6×8→4×6。
+  - 重構 `wallGeometry`：牆腳／壓頂／頂面移出迴圈、浪板取消 0.19 m 細切改 2.4 m 分段、修正繞序後移除市區／總站／駕訓班三處多餘 `DoubleSide`；簡化 `depotDriveway` 警示磚與格柵並併回 `medianParts`（省 1 Draw Call）；總站入口 4 面招牌合併為單張圖集與單一靜態網格；`DEPOT.outline` 弧牆步數改 `Math.max(4, Math.ceil(radius * 0.8))`。
+  - `drawLed` 改為依 `(color, round)` 預烘焙含 `LED_BLUR` 光暈之數字圖塊表，執行期僅 `drawImage`；`turf` 改延遲初始化 `getTurf()`（256²、3000 筆草葉，保留草地 `depthWrite: false`／`renderOrder: -2`）。
+  - `lamp-glow.js`：車流 `VEHICLE_BOX` 日間強度 ×0.32、半徑下修約 35%；fragment shader 改 `if (d >= 1.0) discard;` 搭配 64×1 預烘焙衰減 `DataTexture`；統一 `FrontSide`；後照鏡與低畫質模式（`app.quality === 0`）略過光暈。
+  - 修正標線／路面文字吃車：`markOffset` 移除負向 `polygonOffsetFactor`（改 `factor: 0, units: -layer`），柏油路面改用正向 `groundOffset`（`factor: 1, units: 2`）往後推，兼顧不吃車與不閃爍。
+  - 駕訓班紅綠燈由停止線前方 `LA = 10` 後移至 `20` m，手機橫向 844×390 停在停止線前可完整看見三色燈號與倒數。
+  - 圍牆碰撞對位：總站 `depotWalls` 改 `hl: 0.15, hw: len/2, y1: 2.39` 並補左右門柱（`hl: 0.2, hw: 0.2, y1: 2.5`）、`DEPOT.contains` 改 `0.15`；駕訓班 `schoolBlocked` 外牆邊界 0.2→0.125；市區 `curbPen` 對齊車身四角與 `R0 = 3.6`。`tests/scene.js` 補齊總站四邊與弧角、駕訓班四邊及市區外牆貼近／碰撞檢查。
+  - 驗收：`city-roads.mjs`、`junctions.mjs`、`tests/scene.js`（166 面行人燈、5 關）、`tests/model-budget.js` 全過；無頭截圖確認紅綠燈可視、標線不吃車、日間光暈自然。效能對照（`phone-emulation.cjs frames --spot=rb --warm=20`）：鏡子 `draws` 41→38；手機 1× `mainTriangles` 423,697→409,875、`mirrorTriangles` 中位 297,595→285,103；手機 2× CPU 中位 6.2→4.8 ms；手機 4× CPU 平均 14.25→10.00 ms、中位 12.6→5.6 ms（-55.6%）。待驗：手機實機 `?performance`、觸控、傾斜與聲音。
+- **行人號誌 3D 碰撞對位**（[world.js](js/world.js)、[bus.js](js/bus.js)、[traffic.js](js/traffic.js)、[scene.js](tests/scene.js)）：行人號誌原用無高度限制圓柱（`r = 0.4 * size`），正面多出約 26 cm 空氣牆且會擋到低處保險桿／矮車。改為帶朝向與實際懸空高度的 3D `collision`（外殼 `0.62×1.25×0.30`、遮陽罩、上下兩支支架細管），`bus.js` 與 `traffic.js` 改走 `gap`。`tests/scene.js` 補齊 166 面懸空高度（矮車不擋）、外殼＋遮陽罩四面貼近／接觸對位與正面實駕碰撞測試，全數通過。

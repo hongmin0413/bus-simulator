@@ -29,10 +29,10 @@ export const stander = (x, y0, z, shirt, skin, face, tg) => {
 // 沿肩、肘、腕共用截面，袖口收窄，避免手肘像串珠。
 export const limbGeo = (A, elbow, B, color) => {
   const path = new THREE.CatmullRomCurve3([A,elbow,B].map(p=>new THREE.Vector3(...p)));
-  const tube = new THREE.TubeGeometry(path,6,1,8,false);
+  const tube = new THREE.TubeGeometry(path,4,1,6,false);
   const {position,normal}=tube.attributes, v=new THREE.Vector3(), n=new THREE.Vector3();
   for(let i=0;i<position.count;i++){
-    const radius=.057-.018*Math.floor(i/9)/6;
+    const radius=.057-.018*Math.floor(i/7)/4;
     v.fromBufferAttribute(position,i);
     v.addScaledVector(n.fromBufferAttribute(normal,i),radius-1);
     position.setXYZ(i,v.x,v.y,v.z);

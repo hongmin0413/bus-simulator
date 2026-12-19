@@ -3,7 +3,8 @@ import * as THREE from '../lib/three.module.min.js';   // three 0.160.0 壓縮�
 import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, unwarp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
 import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, ringPoints, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, arrowYellow, redLeftOf, walkLeftOf } from './roadnet.js';
 import { app } from './state.js';
-import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from './markings.js';
+import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, groundOffset, bayLat, bayShift, depotShift } from './markings.js';
+import { body as collideBody, rect as collideRect, capsule as collideCapsule } from './collide.js';
 import { LEVELS } from './levels.js';
 import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy, foliage, branches } from './scenery.js';
 import { instanceGlow } from './lamp-glow.js';
@@ -611,6 +612,7 @@ export function wallGeometry(inner,outer,project,depot=false) {
   }
   const mix=([x,z],[u,v],t)=>[x+(u-x)*t,z+(v-z)*t];
   const at=([x,z],y)=>[x,y,z];
+  const face=(v,w,lo,hi,col)=>quad(at(v,lo),at(v,hi),at(w,hi),at(w,lo),col);
   for(let i=0;i<inner.length-(depot?1:0);i++) {
     const j=(i+1)%inner.length;
     const len=Math.hypot(inner[j][0]-inner[i][0],inner[j][1]-inner[i][1]);
@@ -621,22 +623,22 @@ export function wallGeometry(inner,outer,project,depot=false) {
     const trim=metal?0x426953:solid?0x83867c:0x496363;
     const panel=metal?0x79a58a:solid?0xaaa797:0xc6c1b1;
     const line=metal?0x629175:solid?0x949183:0x938e82;
-    const count=Math.max(1,Math.round(len/(metal ? .19 : solid ? 2.4 : 4)));
-    const gap=Math.min(.28,(metal ? .045 : solid ? .16 : .22)*count/len);
-    const point=(ring,t)=>project(...mix(ring[i],ring[j],t));
-    for(let n=0;n<count;n++){
-      const t=n/count,u=(n+1)/count;
-      const a=point(inner,t),b=point(inner,u),c=point(outer,u),d=point(outer,t);
-      for(const [p,q] of [[a,b],[d,c]]) {
-        const bar=mix(p,q,gap);
-        const face=(v,w,lo,hi,col)=>quad(at(v,lo),at(v,hi),at(w,hi),at(w,lo),col);
-        face(p,q,0,foot,depot?0x918e80:trim);
+    const count=Math.max(1,Math.round(len/(depot ? 2.4 : 4)));
+    const gap=Math.min(.28,(metal ? .14 : solid ? .16 : .22)*count/len);
+    const a0=project(...inner[i]), b0=project(...inner[j]), c0=project(...outer[j]), d0=project(...outer[i]);
+    const flip=(b0[1]-a0[1])*(d0[0]-a0[0])-(b0[0]-a0[0])*(d0[1]-a0[1])>0;
+    const sides=flip?[[b0,a0],[d0,c0]]:[[a0,b0],[c0,d0]];
+    for(const [p0,q0] of sides) {
+      face(p0,q0,0,foot,depot?0x918e80:trim);
+      face(p0,q0,cap,height,trim);
+      for(let n=0;n<count;n++) {
+        const p=mix(p0,q0,n/count), q=mix(p0,q0,(n+1)/count), bar=mix(p,q,gap);
         face(p,bar,foot,cap,line);
         face(bar,q,foot,cap,panel);
-        face(p,q,cap,height,trim);
       }
-      quad(at(a,height),at(b,height),at(c,height),at(d,height),trim);
     }
+    if(flip) quad(at(a0,height),at(b0,height),at(c0,height),at(d0,height),trim);
+    else quad(at(a0,height),at(d0,height),at(c0,height),at(b0,height),trim);
   }
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
@@ -741,11 +743,7 @@ function depotDriveway() {
     const start=side*(gate+ramp-.33);
     for(let j=0;j<4;j++){
       const t=.13+j*.212;
-      tile(0xd7a342,start-.151,start+.151,t,t+.204,.004);
-      for(let k=-2;k<=2;k++)for(let n=0;n<5;n++){
-        const x=start+.057*k, z=t+.02+n*.04;
-        tile(0xfcd46b,x-.014,x+.014,z,z+.018,.008);
-      }
+      tile(0xe3b44e,start-.151,start+.151,t,t+.204,.004);
     }
   }
   const drain=(DEPOT.wallZ-z0)/(walkZ-z0), half=.09/(walkZ-z0);
@@ -754,10 +752,7 @@ function depotDriveway() {
     tile(i%2?0xc3c0b7:0xc8c5bc,x,x+gate/4,0,drain-half);
     tile(0x827e74,x,x+.014,0,drain-half,.003);
     tile(0x555959,x,x+gate/4,drain-half,drain+half);
-    for(let j=0;j<18;j++) {
-      const a=x+(j+.25)*gate/72;
-      tile(0x282d2d,a,a+.036,drain-half*.75,drain+half*.75,.003);
-    }
+    tile(0x303636,x+.04,x+gate/4-.04,drain-half*.72,drain+half*.72,.003);
   }
   return Array.from(parts,([color,vertices])=>{
     const g=new THREE.BufferGeometry();
@@ -882,6 +877,7 @@ function makeChunkBuilder(chunkSize) {
 }
 const cityChunker = makeChunkBuilder(CITY_CHUNK);
 let cityChunks, cityUploaded = false;   // 號誌桿件加完後才合併，所有市區關卡共用
+const canopyChunks = [];
 const groundSurfaces = [];
 
 {
@@ -898,7 +894,7 @@ const groundSurfaces = [];
   const shore = perimeter.shore.map(([x, z]) => [x, z]);
   const sea = flat(warpPoly([[-700, shore[0][1]], ...shore, [limit, shore.at(-1)[1]], [limit, limit], [-700, limit]], 6), -0.03);
   scene.add(freezeStatic(seaSurface(sea)));
-  cityChunker.addGeo(perimeter.geometry, null, { doubleSide: true, splitTris: true });   // 雙面：牆面朝向不用管繞行方向
+  cityChunker.addGeo(perimeter.geometry, null, { splitTris: true });
 
   // 沿用原本 6×12 窗戶的亂數量；增加立面樣式不會改變後面的街廓抽樣。
   const variations = Array.from({ length: 72 }, () => Math.floor(Math.random() * 256));
@@ -1054,7 +1050,7 @@ const groundSurfaces = [];
   const aoMap = groundShade(buildings, crowns, STOP_LAYOUT.phys, sun.position, renderer.capabilities.isWebGL2);
   for (const g of parks) bgParts.push([g, new THREE.Color(0x80af62)]);
   const ground = (parts, map, size) => {
-    const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true });
+    const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true, ...(map === asphalt ? groundOffset() : {}) });
     if (map === asphalt) roadMaterial(material);
     const geo = bakeDaylight(mergeColored(parts), hemi, sun);
     const m = new THREE.Mesh(indexGeometry(groundUV(geo, size, true)), material);
@@ -1062,11 +1058,11 @@ const groundSurfaces = [];
     scene.add(freezeStatic(m));
     groundSurfaces.push(m);
   };
-  ground(depotDriveway(), asphalt, 3);
   ground(bgParts, asphalt, 8);
   const stone = new THREE.Color(0xbebbb1);
   ground(paved.map(g => [g, stone]), sidewalk, 4);
   tagNew('地面');
+  medianParts.push(...depotDriveway());
   for (const [g, c] of medianParts) cityChunker.addGeo(g, c);
   const houses = cityFacades(buildings, STOP_LAYOUT.phys, variations);
   bakeDaylight(houses.geometry, hemi, sun);
@@ -1076,7 +1072,38 @@ const groundSurfaces = [];
     cityChunker.addInstances(TRUNK, 0x70533f, trunks, { dispose: false });
     cityChunker.addInstances(branches(),0x634733,crowns);
     const leaves = basic(0xffffff,{map:foliage,alphaTest:.38,vertexColors:true,side:THREE.DoubleSide});
-    for (let k=0;k<3;k++) instanced(canopy(k),leaves,crowns.filter(t=>t.kind===k));
+    const templates = [0, 1, 2].map((k) => canopy(k));
+    const clampCell = (v) => { const c = Math.floor(v / CITY_CHUNK); return c < 0 ? 0 : c > 2 ? 2 : c; };
+    const buckets = new Map();
+    for (const it of crowns) {
+      const key = clampCell(it.x) + ',' + clampCell(it.z);
+      let b = buckets.get(key);
+      if (!b) buckets.set(key, b = { pos: [], uv: [], col: [] });
+      const tpl = templates[it.kind];
+      const pa = tpl.attributes.position.array, ua = tpl.attributes.uv.array, ca = tpl.attributes.color.array;
+      const sx = it.sx ?? 1, sy = it.sy ?? 1, sz = it.sz ?? 1, ry = it.ry ?? 0;
+      const cs = Math.cos(ry), sn = Math.sin(ry), tx = it.x, ty = it.y, tz = it.z;
+      for (let i = 0; i < pa.length; i += 3) {
+        const lx = pa[i] * sx, ly = pa[i + 1] * sy, lz = pa[i + 2] * sz;
+        b.pos.push(lx * cs + lz * sn + tx, ly + ty, -lx * sn + lz * cs + tz);
+        b.col.push(ca[i], ca[i + 1], ca[i + 2]);
+      }
+      for (let i = 0; i < ua.length; i++) b.uv.push(ua[i]);
+    }
+    for (const tpl of templates) tpl.dispose();
+    for (const b of buckets.values()) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+      const m = new THREE.Mesh(indexGeometry(g), leaves);
+      m.geometry.computeBoundingBox();
+      m.geometry.boundingSphere = m.geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
+      m.frustumCulled = false;
+      freezeStatic(m);
+      scene.add(m);
+      canopyChunks.push(m);
+    }
   }
 
   // ── 標線（線段在 markings.js，道路平面座標；這裡擺到世界座標）──
@@ -1110,7 +1137,7 @@ const groundSurfaces = [];
       const f=width/(1+a.nx*b.nx+a.nz*b.nz);
       return [x+(a.nx+b.nx)*f,z+(a.nz+b.nz)*f];
     });
-    cityChunker.addGeo(wallGeometry(edge(.15),edge(-.15),DEPOT.w,true),null,{doubleSide:true});
+    cityChunker.addGeo(wallGeometry(edge(.15),edge(-.15),DEPOT.w,true),null);
     for (const sign of [-1,1]) {
       const x = xc + sign*(DEPOT.gateHalf+.2);
       piece(0x7e776d,x,1.24,DEPOT.wallZ,.4,2.48,.4);
@@ -1137,31 +1164,41 @@ const groundSurfaces = [];
       dseg(left + k + a, z + s * a, left + k + b, z + s * b, 0.1, 0.001);
     }
 
-    // 兩側站名靠門柱，速限牌靠外。共用貼圖，只鏡射位置，文字都朝向道路。
-    const board = (offset,width,height,draw) => {
-      const map = canvasTex(160,Math.round(160*height/width),draw,2);
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(width,height), basic(0xffffff,{map}));
-      m.rotation.y = th+Math.PI;
-      for (const side of [-1,1]) {
-        const panel = m.clone();
-        const [x,z] = DEPOT.w(xc+side*(DEPOT.gateHalf+offset),DEPOT.wallZ-.215);
-        panel.position.set(x,1.32,z);
-        scene.add(freezeStatic(panel));
-      }
-    };
-    const sign = (x,name,bg,ink) => board(x,.51,1.91,g => {
-      g.fillStyle=bg; g.fillRect(0,0,160,600);
-      g.strokeStyle=ink; g.lineWidth=4; g.strokeRect(7,7,146,586);
-      g.textAlign='center'; g.textBaseline='middle'; g.fillStyle=ink;
-      g.font='bold 112px "Noto Sans TC",sans-serif';
-      [...name].forEach((ch,i)=>g.fillText(ch,80,300+128*(i-(name.length-1)/2)));
-    });
-    sign(.62,DEPOT.name,'#17352e','#fffbea');
-    board(1.45,.76,.76,g=>{
-      g.fillStyle='#faf9ed'; g.fillRect(0,0,160,160);
-      g.strokeStyle='#be2919'; g.lineWidth=14; g.beginPath(); g.arc(80,80,70,0,Math.PI*2); g.stroke();
-      g.fillStyle='#222'; g.font='bold 108px Arial'; g.textAlign='center'; g.fillText('5',80,118);
-    });
+    // 兩側站名靠門柱，速限牌靠外。四面招牌共用單張圖集與單一靜態網格，文字皆朝向道路。
+    const signAtlas = canvasTex(320, 600, (g) => {
+      g.fillStyle = '#17352e'; g.fillRect(0, 0, 160, 600);
+      g.strokeStyle = '#fffbea'; g.lineWidth = 4; g.strokeRect(7, 7, 146, 586);
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fffbea';
+      g.font = 'bold 112px "Noto Sans TC",sans-serif';
+      [...DEPOT.name].forEach((ch, i) => g.fillText(ch, 80, 300 + 128 * (i - (DEPOT.name.length - 1) / 2)));
+      g.save(); g.translate(160, 0);
+      g.fillStyle = '#faf9ed'; g.fillRect(0, 0, 160, 160);
+      g.strokeStyle = '#be2919'; g.lineWidth = 14; g.beginPath(); g.arc(80, 80, 70, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = '#222'; g.font = 'bold 108px Arial'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillText('5', 80, 118);
+      g.restore();
+    }, 2);
+    {
+      const pos = [], uv = [], idx = [];
+      const cs = Math.cos(th + Math.PI), sn = Math.sin(th + Math.PI);
+      const addPanel = (offset, width, height, u0, v0, u1, v1) => {
+        for (const side of [-1, 1]) {
+          const [cx, cz] = DEPOT.w(xc + side * (DEPOT.gateHalf + offset), DEPOT.wallZ - .215);
+          const hw = width / 2, hh = height / 2, base = pos.length / 3;
+          for (const [lx, ly] of [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]) {
+            pos.push(cx + lx * cs, 1.32 + ly, cz - lx * sn);
+          }
+          uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+          idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        }
+      };
+      addPanel(.62, .51, 1.91, 0, 0, .5, 1);
+      addPanel(1.45, .76, .76, .5, 1 - 160 / 600, 1, 1);
+      const sg = new THREE.BufferGeometry();
+      sg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      sg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      sg.setIndex(idx);
+      scene.add(freezeStatic(new THREE.Mesh(sg, basic(0xffffff, { map: signAtlas }))));
+    }
   }
   tagNew('總站');
   for (const it of yellow) it.c ??= CURB_COLOR.yellow;
@@ -1231,31 +1268,53 @@ function dot(g,x,y,r) {
   g.moveTo(x+r,y);
   g.arc(x,y,r,0,2*Math.PI);
 }
+const ledGlyphCache = new Map();
+function getLedSheet(color, round) {
+  const key = color + '|' + (round ? 1 : 0);
+  let cv = ledGlyphCache.get(key);
+  if (cv) return cv;
+  const cols = round ? 7 : 8, half = round ? 5 : 6, pitch = round ? 3.25 : 3.54, edge = cols / 2 - 1;
+  cv = document.createElement('canvas');
+  cv.width = 11 * 128; cv.height = 128;
+  const g = cv.getContext('2d');
+  g.setTransform(2, 0, 0, 2, 0, 0);
+  g.fillStyle = g.shadowColor = color;
+  const chars = ' 0123456789';
+  for (let idx = 0; idx < chars.length; idx++) {
+    const on = SEG7[chars[idx]] ?? '', cx = idx * 64 + 32;
+    g.save();
+    g.beginPath();
+    g.rect(idx * 64, 0, 64, 64);
+    g.clip();
+    for (const [k, x, y] of [['a',0,-half],['g',0,0],['d',0,half],
+                             ['f',-edge,-half/2],['b',edge,-half/2],['e',-edge,half/2],['c',edge,half/2]]) {
+      const lit = on.includes(k), n = x ? half : cols - 4;
+      g.globalAlpha = lit ? 1 : .035;
+      g.shadowBlur = lit ? LED_BLUR : 0;
+      g.beginPath();
+      for (let j = 0; j < n; j++) for (const side of [-.5, .5]) {
+        const along = j - (n - 1) / 2;
+        dot(g, cx + (x + (x ? side : along)) * pitch, 32 + (y + (x ? along : side)) * pitch, LED_RADIUS);
+      }
+      g.fill();
+    }
+    g.restore();
+  }
+  ledGlyphCache.set(key, cv);
+  return cv;
+}
 export function drawLed(g, text, color, round = false) {
   text = text.padStart(2,' ');
-  const cols = round ? 7 : 8, half = round ? 5 : 6;
-  const pitch = round ? 3.25 : 3.54;
+  const cols = round ? 7 : 8, pitch = round ? 3.25 : 3.54;
+  const sheet = getLedSheet(color, round);
   g.save();
   g.beginPath();
   g.rect(0,0,64,64);
   g.clip();
-  g.fillStyle = g.shadowColor = color;
   for (let i=0; i<text.length; i++) {
-    const on = SEG7[text[i]] ?? '';
+    const ch = text[i], idx = ch >= '0' && ch <= '9' ? ch.charCodeAt(0) - 47 : 0;
     const cx = 32 + (i-(text.length-1)/2)*(cols+1)*pitch;
-    const edge = cols/2-1;
-    for (const [k,x,y] of [['a',0,-half],['g',0,0],['d',0,half],
-                            ['f',-edge,-half/2],['b',edge,-half/2],['e',-edge,half/2],['c',edge,half/2]]) {
-      const lit = on.includes(k), n = x ? half : cols-4;
-      g.globalAlpha = lit ? 1 : .035;
-      g.shadowBlur = lit ? LED_BLUR : 0;
-      g.beginPath();
-      for (let j=0; j<n; j++) for (const side of [-.5,.5]) {
-        const along = j-(n-1)/2;
-        dot(g,cx+(x+(x ? side : along))*pitch,32+(y+(x ? along : side))*pitch,LED_RADIUS);
-      }
-      g.fill();
-    }
+    g.drawImage(sheet, idx * 128, 0, 128, 128, cx - 32, 0, 64, 64);
   }
   g.restore();
 }
@@ -1652,7 +1711,15 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       for (const y of [2.95 - .48 * size, 2.95 + .48 * size]) brackets.push({
         x: post.x + x / 2, y, z: post.z + z / 2, sx: Math.hypot(x,z), ry: Math.atan2(-z,x)
       });
-      OBSTACLES.push({...center, r, name: '撞到行人號誌', post, facing:a, crossing});
+      // 行人號誌改用對齊外殼、遮陽罩與安裝支架的 3D 碰撞體（保留實際懸空高度，避免圓柱空氣牆與擋到下方低車）。
+      const blx = z * nx - x * nz, blz = -(x * nx + z * nz);
+      const collision = collideBody([
+        collideRect(.31 * size, .15 * size, .06 * size, 2.95 - .625 * size, 2.95 + .625 * size),
+        collideRect(.30 * size, .075 * size, .02 * size, 2.95 - .555 * size, 2.95 + .595 * size, 0, .185 * size),
+        collideCapsule(0, 0, blx, blz, .045, 2.95 - .48 * size - .045, 2.95 - .48 * size + .045),
+        collideCapsule(0, 0, blx, blz, .045, 2.95 + .48 * size - .045, 2.95 + .48 * size + .045),
+      ], q.x, q.z, a);
+      OBSTACLES.push({...center, r, size, qx: q.x, qz: q.z, collision, name: '撞到行人號誌', post, facing:a, crossing});
       const pedPart = (it) => scaledPart(it, q.x, 2.95, q.z, size);
       pedBox.push(pedPart({ x: q.x, y: 2.95, z: q.z, ry: a }));
       (pedNums[key] ||= []).push(pedPart({ x: q.x + nx * 0.16, y: 3.26, z: q.z + nz * 0.16, sx: 0.54, sy: 0.54, ry: a }));
@@ -1671,7 +1738,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   cityChunker.addInstances(new THREE.CylinderGeometry(0.56, 0.56, 0.55, 20, 1, true, Math.PI - 1.92, 3.84).rotateX(Math.PI / 2).translate(0, 0, -0.55), HOUSING, visors, { doubleSide: true });
   cityChunker.addInstances(rb(0.62, 1.25, 0.3, 0.06), null, pedBox);
   cityChunker.addInstances(hoodGeo(0.6, 0.57, 0.15), HOUSING, pedHoods);
-  cityChunks = cityChunker.flush();
+  cityChunks = [...cityChunker.flush(), ...canopyChunks];
   tagNew('城市分塊');   // 同一網格含植栽、分隔島、牆面、燈桿及燈殼。
 
   // 燈框與燈面同為圓形 Basic 實例，合併為單一 InstancedMesh（2 → 1 次繪製）

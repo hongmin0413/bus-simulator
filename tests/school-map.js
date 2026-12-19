@@ -1,6 +1,6 @@
 // 在遊戲測試分頁呼叫 (await import('./tests/school-map.js')).draw()，存回 images/driving-school.png。
 import { BOUND, SIGNS, ITEMS, LAYOUT } from '../js/school.js';
-import { turf } from '../js/scenery.js';
+import { getTurf } from '../js/scenery.js';
 
 export async function draw() {
   await window.__sim.startLevel(0);
@@ -12,6 +12,7 @@ export async function draw() {
   const bottom=Math.round(Y(x0-6));
   g.fillStyle='#f2efe8'; g.fillRect(0,0,2100,693);
   g.fillStyle='#8a857a'; g.fillRect(0,70,2100,bottom-70);
+  const turf=getTurf();
   const grass=g.createPattern(turf.image,'repeat');
   grass.setTransform(new DOMMatrix().scale(7*scale/turf.image.width));
   g.fillStyle=grass;

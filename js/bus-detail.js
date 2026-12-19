@@ -88,31 +88,29 @@ function rounded(w,h,r){
 }
 // 每圈定義高度、半寬、前後偏移、半厚度。腰靠向前鼓，肩部收窄，再向頭枕展開。
 const backProfile=[
- [.016,.176,.005,.015],[.028,.199,.005,.035],[.06,.210,.008,.049],
- [.15,.212,.017,.051],[.235,.206,.021,.052],[.315,.193,.013,.048],
- [.39,.171,-.001,.044],[.445,.161,-.009,.043],[.50,.164,-.009,.043],
- [.57,.183,.002,.048],[.635,.194,.013,.054],[.672,.187,.014,.046],
- [.691,.171,.014,.032],[.701,.133,.014,.015],[.704,.085,.014,.006]
+ [.016,.176,.005,.015],[.045,.206,.007,.044],[.15,.212,.017,.051],
+ [.235,.206,.021,.052],[.33,.188,.010,.047],[.445,.161,-.009,.043],
+ [.54,.175,-.003,.046],[.635,.194,.013,.054],[.685,.176,.014,.036],
+ [.704,.085,.014,.006]
 ];
 const padProfile=[
- [-.204,.18,0,.009],[-.197,.20,0,.026],[-.18,.21,0,.037],
- [-.15,.212,0,.04],[-.105,.212,0,.04],[-.09,.212,0,.04],
- [-.078,.212,0,.04],[-.06,.212,0,.04],[.14,.212,0,.04],
- [.18,.209,0,.037],[.198,.198,0,.026],[.204,.18,0,.012]
+ [-.204,.18,0,.009],[-.188,.206,0,.032],[-.15,.212,0,.04],
+ [-.105,.212,0,.04],[-.09,.212,0,.04],[-.075,.212,0,.04],
+ [.155,.212,0,.04],[.204,.18,0,.012]
 ];
 // 合批會把顏色寫入幾何，紅藍座椅各自共用一套。坐墊轉向後 +Z 朝上。
 const cushions=new Map();
 function cushion(back,color){
  const key=back+':'+color;
  if(cushions.has(key))return cushions.get(key);
- const profile=back?backProfile:padProfile, steps=24;
+ const profile=back?backProfile:padProfile, steps=12;
  const xyz=[],colors=[],indices=[],fabric=new T.Color(color);
  const curve=v=>Math.sign(v)*Math.abs(v)**.43;
  for(const [i,[y,width,offset,depth]] of profile.entries()){
   for(let k=0;k<steps;k++){
    const angle=2*pi*k/steps,u=curve(Math.cos(angle)),v=curve(Math.sin(angle));
    const seam=Math.abs(v)<.01;
-   const crease=!back&&i===5&&v>0;
+   const crease=!back&&i===4&&v>0;
    const center=back?.011*u*u:0;
    const z=offset+v*depth+center-(crease?.004:0);
    xyz.push(width*u*(seam?.985:1),y,z);
@@ -939,6 +937,13 @@ function finishInterior(p,s,rig){
    box(g,0,base/2,-.044,.16,base,.18,0x46515b);
    box(g,0,.018,-.044,.23,.036,.23,0x343f47);
    box(g,0,base-.019,.017,.393,.038,.365,0x434d55);
+   if(s.parked){
+    box(g,0,base+cabin.pad/2,.041,.424,.08,.408,fabric);
+    const back=box(g,0,.72,-.215,.41,.68,.09,fabric);
+    back.rotation.x=-.085;
+    seats.push([x,z,floor+base+cabin.pad-.075,Math.sign(yaw)]);
+    return;
+   }
    const pad=add(g,cushion(false,fabric),fabric,0,base+cabin.pad/2,.041);
    pad.rotation.x=-pi/2;
    // 轉向後局部 +Z 就是墊面法線；坐姿大腿下緣距人物原點 7.5 cm。
@@ -1031,7 +1036,7 @@ function finishInterior(p,s,rig){
    // 內、外兩側共用同一個水平面，輪胎上方只挖掉平台底部的半圓。
    profile(a<0?-arch.inner:l,a<0?r:arch.inner,[[rear,.537],[rows[0].front,.537],...surface],slate);
    const curve=[];
-   for(let i=0;i<=32;i++)curve.push([-arch.radius*Math.cos(pi*i/32),arch.axleY+arch.radius*Math.sin(pi*i/32)]);
+   for(let i=0;i<=12;i++)curve.push([-arch.radius*Math.cos(pi*i/12),arch.axleY+arch.radius*Math.sin(pi*i/12)]);
    profile(a<0?l:arch.inner,a<0?-arch.inner:r,[[rear,.537],...curve,[rows[0].front,.537],...surface],slate);
    // 窗側輪井上緣的內襯，與兩側不同高度的地板銜接。
    box(p,a*1.157,(y1+y2)/2,.528,.032,y2-y1,.056,0xced3d3);

@@ -68,7 +68,7 @@ export const DEPOT = (() => {
   const front = d.wallZ, back = z0 + D + .2, side = hw + .2;
   const outline = [[xc - d.gateHalf - .2, front]];
   const arc = (x, z, radius, start) => {
-    const steps = Math.ceil(radius * 2);
+    const steps = Math.max(4, Math.ceil(radius * 0.8));
     for (let i = 0; i <= steps; i++) {
       const a = (start - i / steps) * Math.PI / 2;
       outline.push([xc + x + radius * Math.cos(a), z + radius * Math.sin(a)]);
@@ -89,7 +89,7 @@ export const DEPOT = (() => {
     const {x,z} = d.localInto(wx,wz,local);
     if (Math.abs(x-xc) > hw+tol || z < z0-tol || z > z0+D+tol) return false;
     if (Math.abs(x-xc) <= d.gateHalf+tol) return true;
-    return d.walls.every(w => (x-w.x)*w.nx + (z-w.z)*w.nz >= .2-tol);
+    return d.walls.every(w => (x-w.x)*w.nx + (z-w.z)*w.nz >= .15-tol);
   };
   d.w = (x, z) => { init(); const dx = x - d.xc, dz = z - d.z0; return [c0.x + dx * ca + dz * sa, c0.z - dx * sa + dz * ca]; };   // 格子 +x → 世界 (cos th, -sin th)，格子 +z → (sin th, cos th)
   d.box = { left: xc - d.gateHalf, right: xc + d.gateHalf, north: ROAD_Z + ROAD.median, south: ROAD_Z + ROAD.bounds[ROAD.n] };   // 黃網線：往東的三個車道（分隔島到外側車道線）
