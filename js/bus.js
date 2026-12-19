@@ -9,7 +9,7 @@ import { cars, carsNear, polesNear, pedsNear, addTrafficCar } from './traffic.js
 import { addPoints } from './ui.js';
 import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
-import { peds } from './peds.js';
+import { peds, curbHeight } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, gap, postGap } from './collide.js';
 import { updateRules, updateComfort, checkDoors } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES } from './school.js';
@@ -57,7 +57,7 @@ export function setupDepot(on) {
   scene.add(depotGroup);   // resetTraffic 清車輛時會把它從場景拿掉，要放回去
   const mid = (CITY.zr + CITY.zf) / 2;
   DEPOT_SLOTS.forEach((slot, k) => {
-    const x = DEPOT.xc + slot * DEPOT.bw, z = DEPOT.cz, w = DEPOT.w(x, z), hh = DEPOT.th() + DEPOT.h;   // 總站是固定的長方形（不跟著城市彎），用 DEPOT.w 轉成世界座標
+    const x = DEPOT.xc + slot * DEPOT.bw, z = DEPOT.cz, w = DEPOT.w(x, z), hh = DEPOT.th() + DEPOT.h;   // 總站車位不跟著城市彎，用 DEPOT.w 轉成世界座標
     slotM.compose(slotP.set(w[0] - Math.sin(hh) * mid, 0, w[1] - Math.cos(hh) * mid), slotQ.setFromAxisAngle(UP, hh), slotS);   // 模型原點在後軸，車身中心在它前方 mid
     for (const [im, rel] of depotParts) im.setMatrixAt(k, partM.multiplyMatrices(slotM, rel));
     const proxy = depotProxies[k];
@@ -88,8 +88,7 @@ export function setBusModel(school) {
   dims.mid = (dims.zr + dims.zf) / 2;
 }
 
-// 車身上用來判斷是否壓上人行道的取樣點 [左右, 前後]
-const SAMPLE = [[-1.05, -2.7], [1.05, -2.7], [-1.05, 8.3], [1.05, 8.3], [-1.05, 2.7], [1.05, 2.7]];
+// 車身上用來判斷是否超出市區外牆的取樣點 [左右, 前後]
 const WHEELS = [[-0.95, 0], [0.95, 0], [-1.03, 6], [1.03, 6]];   /* 2026-12-01 輪距照真實大客車：後輪雙胎中心 ±0.95、前輪 ±1.03（原本 ±1.15 太寬） */   // 後軸與前軸的四個輪子 [左右, 前後]（軸距 6）
 const tmp = {};
 // 累計車身取樣點超出市區外圍的深度。輪子壓上路緣由 checkCurb 處理，總站圍牆另用車身輪廓判定。
@@ -98,26 +97,18 @@ const tmp = {};
 function curbPen(x, z, h) {
   const fx = Math.sin(h), fz = Math.cos(h);
   let pen = 0;
-  for (const [lx, lz] of SAMPLE) {
+  for (const lz of [dims.zr, dims.mid, dims.zf]) for (const lx of [-1.25, 1.25]) {
     const wx = x + lx * fz + lz * fx, wz = z - lx * fx + lz * fz;
-    if (DEPOT.contains(wx, wz, 0.5)) continue;   // 總站前牆靠馬路的區域（長方形，用世界座標判斷）
-    unwarp(wx, wz, tmp);   // 市區外圍：最外側那條路的路緣再出去 3.5 公尺就不能開（城市的邊、海岸）。人行道、樓前空地可以壓上去，撞到樓、樹、柱子由 bodyHit 擋（2026-12-03 使用者：開上人行道一點就卡住）
-    pen += Math.max(0, outsideCity(tmp.x, tmp.z) - 3.5);
+    if (DEPOT.contains(wx, wz, 0.5)) continue;   // 總站範圍（世界座標）
+    unwarp(wx, wz, tmp);   // 市區外圍牆內面在離外圈路緣 3.6 m（world.js cityWallGeo R0 = 3.6）
+    pen += Math.max(0, outsideCity(tmp.x, tmp.z) - 3.6);
   }
   return pen;
 }
-const depotWalls = (() => {
-  const { xc, z0, D, hw, gateHalf, wallZ } = DEPOT;
-  const make = (x, z, xSize, zSize) => body({ hw: xSize / 2, hl: zSize / 2, r: 0, y0: 0, y1: 2.6, parts: [] }, x, z, 0);
-  const sideStart = wallZ + 0.2, sideEnd = z0 + D + 0.4, span = hw + 0.4 - gateHalf;
-  return [
-    make(xc, z0 + D + 0.2, 2 * hw + 0.8, 0.4),
-    ...[-1, 1].flatMap((sign) => [
-      make(xc + sign * (hw + 0.2), (sideStart + sideEnd) / 2, 0.4, sideEnd - sideStart),
-      make(xc + sign * (gateHalf + span / 2), wallZ, span, 0.4),
-    ]),
-  ];
-})();
+const depotWalls = [
+  ...DEPOT.walls.map(({x,z,len,angle}) => body({hw:len/2, hl:.15, r:0, y0:0, y1:2.39}, x,z,angle)),
+  ...[-1, 1].map((sign) => body({hw:.2, hl:.2, r:0, y0:0, y1:2.5}, DEPOT.xc + sign * (DEPOT.gateHalf + .2), DEPOT.wallZ, 0)),
+];
 const depotNext = {}, depotPrev = {};
 function depotWallHit(x, z, h) {
   const at = (out, px, pz, ph) => {
@@ -136,10 +127,39 @@ const blocked = (x, z, h) => { const p = curbPen(x, z, h); return p > 1e-4 && p 
 const onCurb = [false, false, false, false], wheelY = [0, 0, 0, 0];   // wheelY：各輪底下的高度（壓上路緣時 0.2，爬上去要一點時間）
 let curbFined = false, curbClearT = 0;
 export function resetBusContacts() {
-  onCurb.fill(false); wheelY.fill(0); curbFined = false; curbClearT = 0;
+  contactY.fill(0); onCurb.fill(false); wheelY.fill(0); curbFined = false; curbClearT = 0;
   bus.obstructed = false; bus.impact = 0;
   pedCool = hitCooldown = peakP = prevBrk = 0;
 }
+// 輪胎半徑 0.5 m，碰到 0.2 m 路緣時輪心距邊緣最多 0.4 m。
+function raisedAt(x, z) {
+  const L = DEPOT.localInto(x, z, curbL);
+  if (DEPOT.onWalk(L.x, L.z)) return true;
+  if (DEPOT.contains(x, z, 0.5)) return false;
+  unwarp(x, z, tmp);
+  return isSolid(tmp.x, tmp.z);
+}
+function tireHeight(x, z, heading, halfWidth) {
+  const sx = Math.sin(heading), sz = Math.cos(heading);
+  let nearest = 0.4;
+  for (let side = -halfWidth; side <= halfWidth; side += 2 * halfWidth) {
+    const tx = x + side * sz, tz = z - side * sx;
+    if (raisedAt(tx, tz)) return 0.2;
+    for (let dir = -1; dir <= 1; dir += 2) {
+      const dx = dir * sx, dz = dir * sz;
+      if (!raisedAt(tx + nearest * dx, tz + nearest * dz)) continue;
+      let lo = 0, hi = 0.4;
+      for (let i = 0; i < 9; i++) {
+        const mid = (lo + hi) / 2;
+        if (raisedAt(tx + mid * dx, tz + mid * dz)) hi = mid;
+        else lo = mid;
+      }
+      nearest = lo;
+    }
+  }
+  return nearest === 0.4 ? 0 : Math.sqrt(0.25 - nearest * nearest) - 0.3;
+}
+const contactY = [0, 0, 0, 0];
 const curbL = { x: 0, z: 0 };
 function checkCurb(dt) {
   const fx = Math.sin(bus.h), fz = Math.cos(bus.h), absV = Math.abs(bus.v);
@@ -150,10 +170,11 @@ function checkCurb(dt) {
     const L = DEPOT.localInto(wx, wz, curbL);
     let on = false;
     if (DEPOT.onWalk(L.x, L.z)) on = true;   // 總站前牆前面的人行道
-    else if (!(L.z > DEPOT.wallZ + 0.2 && L.z < DEPOT.z0 + DEPOT.D + 1.5 && Math.abs(L.x - DEPOT.xc) < DEPOT.hw + 1.5) && !DEPOT.contains(wx, wz, 0.5)) { unwarp(wx, wz, tmp); on = isSolid(tmp.x, tmp.z); if (on) kind ??= solidKind(tmp.x, tmp.z); }
+    else if (!DEPOT.contains(wx, wz, 0.5)) { unwarp(wx, wz, tmp); on = isSolid(tmp.x, tmp.z); if (on) kind ??= solidKind(tmp.x, tmp.z); }
     if (on !== onCurb[k] && absV > 0.3) { sfx.thump(on ? 0.22 : 0.15); if (on) bus.v *= 0.93; bus.impact = Math.max(bus.impact, on ? 1.6 : 1.15); }   // 爬上、掉下路緣：咚一聲，爬上去時被擋掉一點車速（車身抬高與傾斜見 syncBusMesh）
     onCurb[k] = on; any = any || on;
-    wheelY[k] += clamp((on ? 0.2 : 0) - wheelY[k], -dt * (0.45 + absV * 0.5), dt * (0.45 + absV * 0.5));
+    contactY[k] = on ? 0.2 : tireHeight(wx, wz, bus.h - (k < 2 ? 0 : clamp(bus.steer, -0.55, 0.55)), k < 2 ? 0.24 : 0.16);
+    wheelY[k] += clamp(contactY[k] - wheelY[k], -dt * (0.45 + absV * 0.5), dt * (0.45 + absV * 0.5));
   }
   if (any) { curbClearT = 0; if (!curbFined) { curbFined = true; addPoints(-20, kind === 'island' ? '壓上分隔島' : kind === 'rb' ? '壓上圓環中心島' : '壓到路緣石'); } }   // 2026-12-08 使用者：撞到分隔島要寫對（以前分隔島、人行道都寫壓到路緣石）
   else if ((curbClearT += dt) > 1) curbFined = false;
@@ -205,8 +226,14 @@ function bodyHit(x, z, h) {
   if (carHit) return { text: carHit.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car: carHit };
   const nearPoles = polesNear(bg.x, bg.z, 10);
   for (let i = 0; i < nearPoles.length; i++) {
-    const p = nearPoles[i], wx = p.wx ?? warp(p.x, p.z, tmpG).x, wz = p.wz ?? tmpG.z, g = postGap(N, wx, wz, p.r);
-    if (g < 0 && worse(g, postGap(O, wx, wz, p.r))) return { text: p.name ?? '撞到柱子' };
+    const p = nearPoles[i];
+    if (p.collision) {
+      const g = gap(N, p.collision, 0);
+      if (g < 0 && worse(g, gap(O, p.collision))) return { text: p.name ?? '撞到柱子' };
+    } else {
+      const wx = p.wx ?? warp(p.x, p.z, tmpG).x, wz = p.wz ?? tmpG.z, g = postGap(N, wx, wz, p.r);
+      if (g < 0 && worse(g, postGap(O, wx, wz, p.r))) return { text: p.name ?? '撞到柱子' };
+    }
   }
   if (!school) {
     syncBldGrid();
@@ -230,7 +257,7 @@ function bodyHit(x, z, h) {
   const nearPeds = pedsNear(bg.x, bg.z, 10);
   for (let i = 0; i < nearPeds.length; i++) {
     const p = nearPeds[i], w = warp(p.x, p.z, tmpG);
-    const B = bodyInto(hitB, SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), Math.abs(p.s) > p.half ? 0.2 : 0), g = gap(N, B, 0);
+    const B = bodyInto(hitB, SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), curbHeight(p, p.s)), g = gap(N, B, 0);
     if (g < 0 && worse(g, gap(O, B)) && (!pedHit || peds.indexOf(p) < peds.indexOf(pedHit))) pedHit = p;
   }
   return pedHit ? { ped: pedHit } : null;
@@ -457,6 +484,7 @@ export function syncBusMesh() {
     rig.doorLamp = bus.doors;
     rig.dashDoorMat.color.setHex(bus.doors ? 0x5dd787 : 0x687077);
   }
+  rig.glow.sync();
   setRoadBeams(bus, rig.zf);
   const { mesh: busMesh, ext, cabin, doorRoot, axles } = rig;
   // 坡道：前後軸所在的地面高度決定車身的高度與仰角
@@ -466,6 +494,15 @@ export function syncBusMesh() {
   } else bus.y = bus.pitch = 0;
   // 輪子壓上路緣（只有畫面）：照四個輪子底下的高度把車身抬高、前後仰、左右傾（不然輪子下緣陷進人行道裡；使用者）。WHEELS 順序：右後、左後、右前、左前
   const cy = app.school ? 0 : (wheelY[0] + wheelY[1]) / 2, cp = app.school ? 0 : Math.atan2((wheelY[2] + wheelY[3]) / 2 - cy, dims.wb), cr = app.school ? 0 : ((wheelY[0] + wheelY[2]) - (wheelY[1] + wheelY[3])) / 2 / 2.0;
+  // 懸吊保留緩動，輪胎逐輪補回車身平均高度與接地點的落差。
+  if (!app.school) {
+    const frontY = (wheelY[2] + wheelY[3]) / 2;
+    for (let k = 0; k < 4; k++) {
+      const lift = contactY[k] - (k < 2 ? cy : frontY) + WHEELS[k][0] * cr;
+      if (rig.wheelUniforms) rig.wheelUniforms.uLift.value.setComponent(k, lift);
+      else rig.wheels[k].position.y = 0.5 + lift;
+    }
+  }
   bus.viewY = bus.y + cy; bus.viewPitch = bus.pitch + cp; bus.viewRoll = bus.roll + cr;
   busMesh.position.set(bus.x, bus.viewY, bus.z);
   busMesh.rotation.y = bus.h;

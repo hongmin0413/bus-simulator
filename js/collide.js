@@ -67,7 +67,7 @@ SHAPES.bus = busShape(-3.3, 8.7);
 
 function boundsOf(parts) {
   if (parts._bc === parts.length) return parts._b;
-  let hw = 0, hl = 0;
+  let hw = 0, hl = 0, minY = Infinity, maxY = -Infinity;
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
     const w = p.hw - p.r, l = p.hl - p.r, c = Math.abs(p.cos), s = Math.abs(p.sin);
@@ -75,8 +75,10 @@ function boundsOf(parts) {
     const cl = Math.abs(p.lz) + l * c + w * s + p.r;
     if (cw > hw) hw = cw;
     if (cl > hl) hl = cl;
+    if (p.y0 < minY) minY = p.y0;
+    if (p.y1 > maxY) maxY = p.y1;
   }
-  const bounds = { hw, hl, r: 0 };
+  const bounds = { hw, hl, r: 0, minY, maxY };
   parts._b = bounds;
   parts._bc = parts.length;
   return bounds;
@@ -158,6 +160,7 @@ function rectGap(A, a, B, b, best) {
 }
 // 兩物體在高度有重疊處的最小水平間隙（公尺）。負值代表重疊。
 export function gap(A, B, limit = Infinity) {
+  if (A.y + A.bounds.maxY <= B.y + B.bounds.minY || B.y + B.bounds.maxY <= A.y + A.bounds.minY) return limit;
   if (limit < Infinity && (projectionGap(A, A.bounds, B, B.bounds, A.fx, A.fz) >= limit ||
       projectionGap(A, A.bounds, B, B.bounds, A.fz, -A.fx) >= limit ||
       projectionGap(A, A.bounds, B, B.bounds, B.fx, B.fz) >= limit ||

@@ -21,31 +21,34 @@ export function cubicPath(a, b, c, d) {
   return path;
 }
 
+// 預先配置暫存物件，避免路口轉彎評估時大量短命配置觸發 GC 暫停。
+const _q = {}, _aim = {}, _pose = { kind: '', fx: 0, fz: 1 };
+
 // 以車身四角及兩側中點檢查路緣和分隔島；進出口的實線區另檢查車道邊界。
 function incursions(car, a, path, h, out, off, limit = Infinity) {
-  let count = 0, [x, z] = a, pi = 0;
-  const q = {}, aim = {}, bike = car.kind === 'scooter';
+  let count = 0, x = a[0], z = a[1], pi = 0;
+  const bike = car.kind === 'scooter';
   const start = h.stopS(bike, car.lane), end = out.sIn + (out.from.xwalk ? STOP_LINE : 0.8);
   const fromLat = bike ? h.type.lanes.at(-1) : car.off, toLat = bike ? out.type.lanes.at(-1) : off;
-  const pose = { kind: car.kind, fx: car.fx, fz: car.fz };
+  _pose.kind = car.kind; _pose.fx = car.fx; _pose.fz = car.fz;
   const laneLimit = LANE_W / 2 - 0.02;
-  let angle = Math.atan2(pose.fx, pose.fz);
+  let angle = Math.atan2(_pose.fx, _pose.fz);
   // 轉向半徑受限，實際車身不會完全貼合曲線。用相同的追蹤器預走到出口。
   for (let step = 0; step < 700; step++) {
     if (count >= limit) return count;
-    pi = pathIndex(path, pi, x, z, pose, aim);
+    pi = pathIndex(path, pi, x, z, _pose, _aim);
     if (pi === path.length - 1 && (path[pi][0] - x) ** 2 + (path[pi][1] - z) ** 2 < 6.25) return count;
-    angle += pathTurn(pose, aim.x - x, aim.z - z, 0.15, step * 0.15);
-    const fx = pose.fx = Math.sin(angle), fz = pose.fz = Math.cos(angle);
+    angle += pathTurn(_pose, _aim.x - x, _aim.z - z, 0.15, step * 0.15);
+    const fx = _pose.fx = Math.sin(angle), fz = _pose.fz = Math.cos(angle);
     x += fx * 0.15; z += fz * 0.15;
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j += 2) {
       const along = i * car.len / 2, side = j * (car.w / 2 + 0.1);
       const u = x + fx * along - fz * side, v = z + fz * along + fx * side;
       if (isSolid(u, v)) { count += 10; continue; }
-      h.project(u, v, -1, q);
-      if (Math.abs(q.lat) <= h.type.half && q.s < start + h.xs(q.lat) && Math.abs(q.lat - fromLat) > laneLimit) count++;
-      out.project(u, v, -1, q);
-      if (Math.abs(q.lat) <= out.type.half && q.s > end + out.xin(q.lat) && Math.abs(q.lat - toLat) > laneLimit) count++;
+      h.project(u, v, -1, _q);
+      if (Math.abs(_q.lat) <= h.type.half && _q.s < start + h.xs(_q.lat) && Math.abs(_q.lat - fromLat) > laneLimit) count++;
+      out.project(u, v, -1, _q);
+      if (Math.abs(_q.lat) <= out.type.half && _q.s > end + out.xin(_q.lat) && Math.abs(_q.lat - toLat) > laneLimit) count++;
     }
   }
   return Infinity;
@@ -76,10 +79,27 @@ export function pathIndex(path, index, x, z, car, aim) {
   return index;
 }
 
+// 依路口進出組合快取預覽軌跡與最佳控制點索引，消除綠燈切換時多車同時重算 14 組貝茲曲線造成的凍結與 GC。
+const previewPathCache = new Map();
+const bestHandleCache = new Map();
+
 export function vehiclePath(car, out, off, sTo, preview = false) {
   const h = car.hf, s = preview ? car.ts0 : car.s;
-  if (h.to.rb) return junctionPath(h, car.off, s, out, off, out.sIn + 1, 0.6, 0.18);
-  if (h.lwait && car.turn === 'L') return junctionPath(h, car.off, s, out, off, sTo, 1);
+  const cacheKey = `${h.id}|${out.id}|${car.kind}|${car.turn}|${Math.round(car.off * 10)}|${Math.round(off * 10)}|${Math.round(sTo * 10)}`;
+  if (preview) {
+    const cached = previewPathCache.get(cacheKey);
+    if (cached) return cached;
+  }
+  if (h.to.rb) {
+    const res = junctionPath(h, car.off, s, out, off, out.sIn + 1, 0.6, 0.18);
+    if (preview) previewPathCache.set(cacheKey, res);
+    return res;
+  }
+  if (h.lwait && car.turn === 'L') {
+    const res = junctionPath(h, car.off, s, out, off, sTo, 1);
+    if (preview) previewPathCache.set(cacheKey, res);
+    return res;
+  }
   const p = h.P(s, car.off), q = out.P(sTo, off);
   const a = preview ? [p.x, p.z] : [car.x, car.z], d = [q.x, q.z];
   const fx = preview ? p.tx : car.fx, fz = preview ? p.tz : car.fz;
@@ -87,30 +107,52 @@ export function vehiclePath(car, out, off, sTo, preview = false) {
   const den = fx * q.tz - fz * q.tx;
   const i = (dx * q.tz - dz * q.tx) / den, j = (fx * dz - fz * dx) / den;
   const bend = Math.abs(den) > 0.2 && i > 0 && j > 0 && Math.max(i, j) < length * 1.5;
-  let best, score = Infinity;
-  if (bend && car.turn === 'R' && car.phase !== 3) {
-    // 兩側直線接等距圓角，避免斜向路口的長進口把轉向推遲到出口。
+  let best, score = Infinity, bestIdx = -1;
+  const buildRightArc = () => {
     const cut = Math.min(i, j, 4.6);
     const b = [a[0] + fx * (i - cut), a[1] + fz * (i - cut)];
     const c = [q.x - q.tx * (j - cut), q.z - q.tz * (j - cut)];
     const r = cut * 0.55;
     const arc = cubicPath(b, [b[0] + fx * r, b[1] + fz * r], [c[0] - q.tx * r, c[1] - q.tz * r], c);
-    const path = [b, ...arc, d];
-    score = incursions(car, a, path, h, out, off);
-    if (!score) return path;
-    best = path;
-  }
+    return [b, ...arc, d];
+  };
   // 窄巷右轉有時要先留出車尾空間，再提前對正出口。控制點距離以公尺計。
   const handles = bend ? [
     [0.64 * i, 0.64 * j], [1, 6], [1, 7], [1, 8], [1, 9], [1, 10], [1, 11], [1, 12],
     [i * 0.48, j * 0.78], [i * 0.78, j * 0.48], [i * 0.88, j * 0.88], [i, j], [1.16 * i, 1.16 * j],
   ] : [[length / 3, length / 3]];
-  for (const [l, r] of handles) {
+  const hint = bestHandleCache.get(cacheKey);
+  const tryRight = bend && car.turn === 'R' && car.phase !== 3;
+  // 先嘗試上次命中的控制點索引，絕大多數情況一次零違規即回傳。
+  if (hint === -2 && tryRight) {
+    const path = buildRightArc();
+    score = incursions(car, a, path, h, out, off);
+    best = path; bestIdx = -2;
+    if (!score) { if (preview) previewPathCache.set(cacheKey, path); return path; }
+  } else if (hint >= 0 && hint < handles.length && bend && car.phase !== 3) {
+    const [l, r] = handles[hint];
     const path = cubicPath(a, [a[0] + fx * l, a[1] + fz * l], [q.x - q.tx * r, q.z - q.tz * r], d);
-    if (!bend || car.phase === 3) return path;
-    const n = incursions(car, a, path, h, out, off, score);
-    if (!n) return path;
-    if (!best || n < score) { best = path; score = n; }
+    score = incursions(car, a, path, h, out, off);
+    best = path; bestIdx = hint;
+    if (!score) { if (preview) previewPathCache.set(cacheKey, path); return path; }
   }
+  if (tryRight && hint !== -2) {
+    // 兩側直線接等距圓角，避免斜向路口的長進口把轉向推遲到出口。
+    const path = buildRightArc();
+    const n = incursions(car, a, path, h, out, off, score);
+    if (n < score) { best = path; score = n; bestIdx = -2; }
+    if (!score) { bestHandleCache.set(cacheKey, -2); if (preview) previewPathCache.set(cacheKey, path); return path; }
+  }
+  for (let hi = 0; hi < handles.length; hi++) {
+    if (hi === hint) continue;
+    const [l, r] = handles[hi];
+    const path = cubicPath(a, [a[0] + fx * l, a[1] + fz * l], [q.x - q.tx * r, q.z - q.tz * r], d);
+    if (!bend || car.phase === 3) { if (preview) previewPathCache.set(cacheKey, path); return path; }
+    const n = incursions(car, a, path, h, out, off, score);
+    if (!n) { bestHandleCache.set(cacheKey, hi); if (preview) previewPathCache.set(cacheKey, path); return path; }
+    if (!best || n < score) { best = path; score = n; bestIdx = hi; }
+  }
+  if (bestIdx !== -1) bestHandleCache.set(cacheKey, bestIdx);
+  if (preview) previewPathCache.set(cacheKey, best);
   return best;
 }

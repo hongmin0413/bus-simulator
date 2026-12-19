@@ -1,6 +1,8 @@
 // 大客車鈑件、座艙、車門、燈具與鏡組。車頭朝 +Z，駕駛在 +X。
 import { THREE as T, mergeStatic } from './world.js';
 import { busShape, capsule, rect as collisionRect } from './collide.js';
+import { localGlow } from './lamp-glow.js';
+import { cabin, floorAt, slopeEnd, firstStep, secondStep } from './city-interior.js';
 const pi=Math.PI;
 const materials=new Map(),texCache=new Map(),sharedGeos=new Set();
 const dark=0x151c21,metal=0xaab4b8,black=0x101314;
@@ -45,9 +47,10 @@ function makeBusWheelMat(baseMat,uniforms,cacheKey){
  m.onBeforeCompile=shader=>{
   if(prev)prev(shader);
   shader.uniforms.uWRoll=uniforms.uRoll;
+  shader.uniforms.uWLift=uniforms.uLift;
   shader.uniforms.uWSteer=uniforms.uSteer;
   shader.vertexShader=shader.vertexShader
-   .replace('#include <common>','#include <common>\nattribute vec3 aWheel;\nuniform float uWRoll;\nuniform float uWSteer;')
+   .replace('#include <common>','#include <common>\nattribute vec3 aWheel;\nuniform float uWRoll;\nuniform float uWSteer;\nuniform vec4 uWLift;')
    .replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
     {float cr=cos(uWRoll),sr=sin(uWRoll);
      float ny=objectNormal.y*cr-objectNormal.z*sr,nz=objectNormal.y*sr+objectNormal.z*cr;
@@ -61,7 +64,8 @@ function makeBusWheelMat(baseMat,uniforms,cacheKey){
      float px=wp.x;
      if(aWheel.x>0.5){float cs=cos(uWSteer),ss=sin(uWSteer);
       float tx=px*cs+pz*ss;pz=-px*ss+pz*cs;px=tx;}
-     transformed=vec3(px,py,pz)+wc;}`);
+     vec2 lift=aWheel.x>0.5?uWLift.zw:uWLift.xy;
+     transformed=vec3(px,py+(aWheel.y<0.0?lift.x:lift.y),pz)+wc;}`);
  };
  m.customProgramCacheKey=()=>cacheKey;
  return m;
@@ -83,6 +87,52 @@ function rounded(w,h,r){
  s.moveTo(-a+r,-b);s.lineTo(a-r,-b);s.quadraticCurveTo(a,-b,a,-b+r);
  s.lineTo(a,b-r);s.quadraticCurveTo(a,b,a-r,b);s.lineTo(-a+r,b);s.quadraticCurveTo(-a,b,-a,b-r);
  s.lineTo(-a,-b+r);s.quadraticCurveTo(-a,-b,-a+r,-b);return s;
+}
+// 每圈定義高度、半寬、前後偏移、半厚度。腰靠向前鼓，肩部收窄，再向頭枕展開。
+const backProfile=[
+ [.016,.176,.005,.015],[.045,.206,.007,.044],[.15,.212,.017,.051],
+ [.235,.206,.021,.052],[.33,.188,.010,.047],[.445,.161,-.009,.043],
+ [.54,.175,-.003,.046],[.635,.194,.013,.054],[.685,.176,.014,.036],
+ [.704,.085,.014,.006]
+];
+const padProfile=[
+ [-.204,.18,0,.009],[-.188,.206,0,.032],[-.15,.212,0,.04],
+ [-.105,.212,0,.04],[-.09,.212,0,.04],[-.075,.212,0,.04],
+ [.155,.212,0,.04],[.204,.18,0,.012]
+];
+// 合批會把顏色寫入幾何，紅藍座椅各自共用一套。坐墊轉向後 +Z 朝上。
+const cushions=new Map();
+function cushion(back,color){
+ const key=back+':'+color;
+ if(cushions.has(key))return cushions.get(key);
+ const profile=back?backProfile:padProfile, steps=12;
+ const xyz=[],colors=[],indices=[],fabric=new T.Color(color);
+ const curve=v=>Math.sign(v)*Math.abs(v)**.43;
+ for(const [i,[y,width,offset,depth]] of profile.entries()){
+  for(let k=0;k<steps;k++){
+   const angle=2*pi*k/steps,u=curve(Math.cos(angle)),v=curve(Math.sin(angle));
+   const seam=Math.abs(v)<.01;
+   const crease=!back&&i===4&&v>0;
+   const center=back?.011*u*u:0;
+   const z=offset+v*depth+center-(crease?.004:0);
+   xyz.push(width*u*(seam?.985:1),y,z);
+   const light=seam?.58:crease?.81:1;
+   colors.push(fabric.r*light,fabric.g*light,fabric.b*light);
+   const a=i*steps+k,b=i*steps+(k+1)%steps;
+   if(i)indices.push(a-steps,a,b,b,b-steps,a-steps);
+  }
+ }
+ const end=(profile.length-1)*steps;
+ for(let i=1;i<steps-1;i++)indices.push(0,i,i+1,end,end+i+1,end+i);
+ const geo=new T.BufferGeometry();
+ geo.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+ geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+ geo.setIndex(indices);
+ geo.computeVertexNormals();
+ geo.computeBoundingBox();
+ sharedGeos.add(geo);
+ cushions.set(key,geo);
+ return geo;
 }
 function panel(p,x,y,z,w,h,d,r,c){
  const b=Math.min(.009,d*.32,r*.35);
@@ -291,8 +341,9 @@ function lens(p,x,y,z,r,color,lamp){
   spot(c,a*.15,'#f5fbfe',-a*.24,-a*.34);
  });
 }
-function wheelFace(p,front,city){
- relief(p,0,0,0,.497,[[0,.041],[.174,.041],[.2,.021],[.266,.021],[.293,.037],[.32,.005],[.45,.005],[.485,-.009],[.497,-.041],[.45,-.085]],40,'wheel'+front,c=>{
+function wheelFace(p,front,city,parked=false){
+ const steps=parked?16:40;
+ relief(p,0,0,0,.497,[[0,.041],[.174,.041],[.2,.021],[.266,.021],[.293,.037],[.32,.005],[.45,.005],[.485,-.009],[.497,-.041],[.45,-.085]],steps,'wheel'+front+(parked?'-lo':''),c=>{
   c.fillStyle='#1d2023';c.fillRect(-1,-1,2,2);
   for(const r of [.345,.397,.449]){
    c.strokeStyle='#303336';c.lineWidth=.018;c.beginPath();c.arc(0,0,r/.497,0,pi*2);c.stroke();
@@ -302,12 +353,14 @@ function wheelFace(p,front,city){
    c.rotate(pi/5);spot(c,.065,'#2c353c',.459,0);spot(c,.035,'#757e86',.29,0);
   }
  });
- for(let i=0;i<10;i++){
-  const a=i*pi/5;
-  disk(p,.145*Math.cos(a),.145*Math.sin(a),.047,.015,.024,0x454c52);
+ if(!parked){
+  for(let i=0;i<10;i++){
+   const a=i*pi/5;
+   disk(p,.145*Math.cos(a),.145*Math.sin(a),.047,.015,.024,0x454c52);
+  }
+  hoop(p,0,0,.07,.089,.006,0xd2d5cf);
  }
  disk(p,0,0,.049,.105,.04,front?0xaab4b9:0x6d787d);
- hoop(p,0,0,.07,.089,.006,0xd2d5cf);
  disk(p,0,0,.071,.056,.006,city?0x44505a:0x1c6357);
 }
 function sign(p,y,z,w,h,material){
@@ -488,23 +541,25 @@ function sides(parent,s,n,rig){
    rim.absarc(0,0,rad-.003,0,pi,false);rim.lineTo(-rad+.003,-.05);
    rim.lineTo(-rad-.027,-.05);rim.lineTo(-rad-.027,0);
    rim.absarc(0,0,rad+.027,pi,0,true);rim.lineTo(rad+.027,-.05);rim.closePath();
-   add(wh,new T.ExtrudeGeometry(rim,{depth:.06,bevelEnabled:false,curveSegments:16}),0x22262a,0,0,-.051);
-   const flare=new T.TubeGeometry(new T.CatmullRomCurve3(Array.from({length:49},(_,i)=>new T.Vector3((rad+.024)*Math.cos(pi*i/48),(rad+.024)*Math.sin(pi*i/48),.005))),32,.009,5);
+   add(wh,new T.ExtrudeGeometry(rim,{depth:.06,bevelEnabled:false,curveSegments:s.parked?8:16}),0x22262a,0,0,-.051);
+   const flare=new T.TubeGeometry(new T.CatmullRomCurve3(Array.from({length:s.parked?13:49},(_,i)=>new T.Vector3((rad+.024)*Math.cos(pi*i/(s.parked?12:48)),(rad+.024)*Math.sin(pi*i/(s.parked?12:48)),.005))),s.parked?10:32,.009,s.parked?4:5);
    add(wh,flare,city?s.stripe:s.paint,0,0,0);
    // 圓弧內襯在輪圈之後，延伸至車體內側。
-   const shield=new T.RingGeometry(.489,rad+.005,32,1,0,pi);
+   const shield=new T.RingGeometry(.489,rad+.005,s.parked?12:32,1,0,pi);
    add(wh,shield,0x111316,0,0,-.093);
    const hub=rig.wheels[(z?2:0)+(a>0?1:0)];
    const wheel=group(hub,a*(1.26-(z?.058:.036))-hub.position.x,0,0,a*pi/2);
-   wheelFace(wheel,!!z,city);batchParts(wheel);
+   wheelFace(wheel,!!z,city,s.parked);batchParts(wheel);
   }
  }
  if(city){
   for(const z of [.105,1.1,2.095]){
    const fan=group(parent,0,3.5,z);fan.rotation.x=-pi/2;
    disk(fan,0,0,0,.402,.025,black);
-   for(let k=1;k<8;k++)hoop(fan,0,0,.019,.05*k,.006,0x667078);
-   for(let k=0;k<6;k++)box(fan,0,0,.022,.011,.797,.015,0x6c7881).rotation.z=k*pi/6;
+   if(!s.parked){
+    for(let k=1;k<8;k++)hoop(fan,0,0,.019,.05*k,.006,0x667078);
+    for(let k=0;k<6;k++)box(fan,0,0,.022,.011,.797,.015,0x6c7881).rotation.z=k*pi/6;
+   }
   }
  }
 }
@@ -819,8 +874,8 @@ function farebox(p,z){
  label(g,0,.957,.18,.232,.062,'▲  投 幣 口','#fff4cc');
  label(g,0,.549,.16,.198,.047,'恕 不 找 零','#1b303d');
 }
-function finishInterior(p,s,rig){
- const city=!s.oneDoor,{zr,zf}=s,mid=(zf+zr)/2,len=zf-zr;
+function finishInterior(p,s,rig,noCabin=false){
+ const city=!s.oneDoor,parked=!!(s.parked||noCabin),{zr,zf}=s,mid=(zf+zr)/2,len=zf-zr;
  const cream=0xe5e2d8,light=lampWhite,slate=0x515962,gold=0xffc427;
  const seats=[],standing=[];
  // 底板封住行李艙，車軸與擋泥皮保持在輪井後方。
@@ -864,14 +919,16 @@ function finishInterior(p,s,rig){
    box(z>0?rig.outerPosts:p,a*1.167,2.26,jamb?zf-.107:z,.125,1.603,jamb?.078:.136,city?dark:s.paint);
   }
   box(p,a*.964,2.956,mid-.73,.45,.194,len-1.69,city?0xc9ced1:0xbfa376);
-  for(let i=0;i<5;i++)box(p,a*(.777+.025*i),2.856,mid-.73,.011,.013,len-1.74,dark);
-  for(let z=zr+.895;z<zf-.69;z+=1.41){
-   box(p,a*.484,3.037,z,.169,.038,1.265,metal);
-   box(p,a*.484,3.015,z,.124,.016,1.208,light);
-   box(p,0,3.043,z-.66,1.53,.016,.024,metal);
-   if(z>zf-1.71)continue;
-   box(p,a*.97,2.842,z,.19,.04,.24,0x766e62);
-   for(let k=0;k<3;k++)box(p,a*.97,2.82,z-.059+k*.057,.124,.009,.019,dark);
+  if(!parked){
+   for(let i=0;i<5;i++)box(p,a*(.777+.025*i),2.856,mid-.73,.011,.013,len-1.74,dark);
+   for(let z=zr+.895;z<zf-.69;z+=1.41){
+    box(p,a*.484,3.037,z,.169,.038,1.265,metal);
+    box(p,a*.484,3.015,z,.124,.016,1.208,light);
+    box(p,0,3.043,z-.66,1.53,.016,.024,metal);
+    if(z>zf-1.71)continue;
+    box(p,a*.97,2.842,z,.19,.04,.24,0x766e62);
+    for(let k=0;k<3;k++)box(p,a*.97,2.82,z-.059+k*.057,.124,.009,.019,dark);
+   }
   }
  }
  for(const a of [-1,1]){
@@ -882,9 +939,31 @@ function finishInterior(p,s,rig){
  box(p,0,city?2.225:1.865,zr+.065,2.286,city?1.464:.78,.092,city?0x404650:0xb49972);
  if(city)box(p,0,2.872,zf-.073,2.297,.399,.13,black);
  function seat(x,z,floor,yaw,priority=false){
+  const g=group(p,x,floor,z,yaw),fabric=priority?0xe22e40:city?0x2558a4:0x295276;
+  // 市區車的坐墊及靠背共用包邊軟墊，原點保留在腳踏面。
+  if(city){
+   const base=cabin.seatTop-cabin.pad;
+   if(parked){
+    box(g,0,base/2,-.044,.16,base,.18,0x46515b);
+    box(g,0,base+cabin.pad/2,.041,.424,.08,.408,fabric);
+    const back=box(g,0,.72,-.215,.41,.68,.09,fabric);
+    back.rotation.x=-.085;
+    seats.push([x,z,floor+base+cabin.pad-.075,Math.sign(yaw)]);
+    return;
+   }
+   box(g,0,base/2,-.044,.16,base,.18,0x46515b);
+   box(g,0,.018,-.044,.23,.036,.23,0x343f47);
+   box(g,0,base-.019,.017,.393,.038,.365,0x434d55);
+   const pad=add(g,cushion(false,fabric),fabric,0,base+cabin.pad/2,.041);
+   pad.rotation.x=-pi/2;
+   // 轉向後局部 +Z 就是墊面法線；坐姿大腿下緣距人物原點 7.5 cm。
+   seats.push([x,z,floor+pad.position.y+pad.geometry.boundingBox.max.z-.075,Math.sign(yaw)]);
+   const back=add(g,cushion(true,fabric),fabric,0,.368,-.178);
+   back.rotation.x=-.085;
+   return;
+  }
   seats.push([x,z,floor+.39,Math.sign(yaw)]);
-  const g=group(p,x,floor,z,yaw),fabric=priority?0xba2636:city?0x204785:0x295276;
-  const shell=city?0x999fa3:0xb9a882;
+  const shell=0xb9a882;
   box(g,0,.201,-.044,.19,.402,.204,0x464e55);
   box(g,0,.025,-.044,.267,.05,.265,0x333a40);
   panel(g,0,.401,.183,.405,.113,.387,.047,shell);
@@ -892,12 +971,7 @@ function finishInterior(p,s,rig){
   const back=group(g,0,.409,-.198);back.rotation.x=-.097;
   panel(back,0,.318,.05,.423,.659,.093,.064,shell);
   panel(back,0,.321,.082,.377,.573,.054,.054,fabric);
-  if(city){
-   panel(back,0,.553,.086,.342,.127,.043,.039,0x9a9ca1);
-   rod(back,[-.159,.637,.006],[-.159,.733,.006],.016,metal);
-   rod(back,[.159,.637,.006],[.159,.733,.006],.016,metal);
-   rod(back,[-.159,.733,.006],[.159,.733,.006],.017,metal);
-  }else{
+  {
    panel(back,0,.565,.108,.331,.151,.048,.043,0x43647e);
    const trim=paint(back,0,.357,-.057,.398,.606,'backTrim',(c,w,h)=>{
     c.strokeStyle='#93876d';c.lineWidth=.009;c.beginPath();c.roundRect(.026,.202,.346,.387,.046);c.stroke();
@@ -936,44 +1010,71 @@ function finishInterior(p,s,rig){
   }
   for(let j=0;j<9;j++)for(const x of [-.937,-.49,.49,.937])seat(x,5.024-j*.911,j===8?1.766:1.5,0);
  }else{
-  // 低地板在前後輪間縮窄；輪箱側壁與踏板包住內輪井。
-  slab(-1.172,1.172,.547,5.255,.565,.021,0x626872);
-  slab(-.672,.672,5.255,6.746,.565,.021,0x626872);
-  slab(-1.172,1.172,6.746,zf-.117,.565,.021,0x626872);
-  slab(-1.194,1.194,zr+.212,.566,1.143,.073,slate);
-  slab(-1.18,1.18,zr+.212,-.55,1.074,.537,slate);
-  slab(-.688,.688,-.55,.552,1.074,.541,slate);
-  for(const side of [-1,1])box(p,side*.797,.83,.577,.792,.602,.05,slate);
-  for(let i=0;i<3;i++){
-   const z=.535+i*.266,y=1.143-i*.193;
-   slab(-.405,.405,z,z+.266,y,y-.539,slate);
-   box(p,0,y,z+.242,.812,.012,.046,gold);
+  const {base,half,start,rows,arch}=cabin;
+  const rear=zr+.13, deck=0x676f76;
+  // 末排椅背後的機件罩，頂蓋留一圈收邊與兩個檢修拉手。
+  const {front,height}=cabin.shelf, depth=front-rear, center=(front+rear)/2;
+  const top=base+rows[3].height;
+  box(p,0,top+(height-.035)/2,center,2.32,height-.035,depth,slate);
+  box(p,0,top+height-.0175,center,2.33,.035,depth+.012,0x555b60);
+  box(p,0,top+height+.004,center,2.18,.008,depth-.09,deck);
+  for(const x of [-.75,.75])box(p,x,top+height+.011,center+.12,.13,.006,.025,0x343a40);
+  // 把縱剖面沿車寬擠出，斜坡、階梯立面及底面為同一個封閉體。
+  function profile(l,r,points,color){
+   const shape=new T.Shape(points.map(([z,y])=>new T.Vector2(-z,y)));
+   const geo=new T.ExtrudeGeometry(shape,{depth:r-l,bevelEnabled:false});
+   add(p,geo.rotateY(pi/2),color,l,0,0);
   }
-  for(let j=0;j<4;j++){
-   const z=-2.538+j*.845,h=1.143+Math.max(0,2-j)*.119;
-   if(j<2){
-    const end=z+.497;
-    slab(-1.171,1.171,j?z-.348:zr+.212,end,h,h-1.143,slate);
-    box(p,0,h+.004,end-.018,.487,.01,.035,metal);
-   }
-   // 最後一排橫跨走道，其餘三排留出中央通道。
-   for(const x of j===0?[-.92,-.46,0,.46,.92]:[-.928,-.48,.48,.928])seat(x,z,h,0,j===3);
+  const low=floorAt(0,slopeEnd),midStep=floorAt(0,firstStep),high=floorAt(0,secondStep);
+  profile(-half,half,[[rear,.537],[start,.537],[start,base],[slopeEnd,low],
+    [firstStep,low],[firstStep,midStep],[secondStep,midStep],[secondStep,high],[rear,high]],deck);
+  for(const z of [firstStep,secondStep]){
+   const y=floorAt(0,z);
+   box(p,0,y+.002,z-.019,2*half,.006,.04,gold);
+   box(p,0,y-.017,z+.002,2*half,.036,.005,gold);
   }
   for(const a of [-1,1]){
-   const x=a*.912;
+   const strip=box(p,a*(half-.024),(low+base)/2+.002,(start+slopeEnd)/2,.022,.003,Math.hypot(cabin.slope,cabin.rise),gold);
+   strip.rotation.x=Math.atan2(cabin.rise,cabin.slope);
+   const [l,r]=a<0?[-1.164,-half]:[half,1.164];
+   slab(l,r,rows[0].front,start,base,.021,deck);
+   // 輪拱上方接窗台，封板不伸進輪井。
+   box(p,a*1.157,1.098,0,.032,.03,1.105,0xced3d3);
+   const [y1,y2,y3]=rows.map(row=>base+row.height);
+   const surface=[[rows[0].front,y1],[rows[1].front,y1],[rows[1].front,y2],
+     [rows[2].front,y2],[rows[2].front,y3],[rear,y3]];
+   // 內、外兩側共用同一個水平面，輪胎上方只挖掉平台底部的半圓。
+   profile(a<0?-arch.inner:l,a<0?r:arch.inner,[[rear,.537],[rows[0].front,.537],...surface],slate);
+   const curve=[];
+   for(let i=0;i<=12;i++)curve.push([-arch.radius*Math.cos(pi*i/12),arch.axleY+arch.radius*Math.sin(pi*i/12)]);
+   profile(a<0?l:arch.inner,a<0?-arch.inner:r,[[rear,.537],...curve,[rows[0].front,.537],...surface],slate);
+   // 窗側輪井上緣的內襯，與兩側不同高度的地板銜接。
+   box(p,a*1.157,(y1+y2)/2,.528,.032,y2-y1,.056,0xced3d3);
+  }
+  for(const row of rows.slice().reverse()){
+   const positions=row===rows.at(-1)?[-.92,-.46,0,.46,.92]:[-.946,-.516,.516,.946];
+   for(const x of positions)seat(x,row.z,floorAt(x,row.z),0,row.priority);
+  }
+  slab(-1.172,1.172,start,5.255,base,.021,deck);
+  slab(-.672,.672,5.255,6.746,base,.021,deck);
+  slab(-1.172,1.172,6.746,zf-.117,base,.021,deck);
+  for(const a of [-1,1]){
+   const x=a*.912,railY=1.35;
    box(p,a*.744,.846,6,.192,.585,1.496,slate);
    for(const zz of [5.346,6.654])box(p,x,.846,zz,.546,.585,.18,slate);
    box(p,x,1.16,6,.555,.081,1.532,0x9b9e98);
-   // 行李台護欄與後方隔板扶手齊高（1.471），前緣立柱接側牆，走道側直連後方隔板橫桿。
-   rod(p,[a*.666,1.171,6.69],[a*.666,1.471,6.69],.018,metal);
-   rod(p,[a*.666,1.471,6.69],[a*1.171,1.471,6.69],.018,metal);
-   rod(p,[a*.666,1.471,5.254],[a*.666,1.471,6.69],.019,metal);
-   for(let i=0;i<4;i++)seat(x,3.476+i*.491,.565,-a*pi/2,true);
-   for(const z of [.61,3.16,5.254]){
+   for(let i=0;i<4;i++)seat(x,3.476+i*.491,base,-a*pi/2,true);
+   if(parked)continue;
+   // 行李台面上方留 15 公分，後端接隔板立柱。
+   rod(p,[a*.666,1.171,6.69],[a*.666,railY,6.69],.018,metal);
+   rod(p,[a*.666,railY,6.69],[a*1.171,railY,6.69],.018,metal);
+   rod(p,[a*.666,railY,5.254],[a*.666,railY,6.69],.018,metal);
+   for(const z of [rows[0].front,3.16,5.254]){
     // 行李區後方改為中空護欄，只留立柱、上方橫桿與下車鈴。
     if(z<5)box(p,x,1.008,z,.516,.884,.047,cream);
     rod(p,[a*.63,.556,z],[a*.63,3.055,z],.019,metal);
-    rod(p,[a*.63,1.471,z],[a*1.185,1.471,z],.018,metal);
+    const height=z<5?1.471:railY;
+    rod(p,[a*.63,height,z],[a*1.185,height,z],.018,metal);
     box(p,a*.584,1.403,z,.077,.183,.089,gold);
     disk(p,a*.584,1.411,z+.052,.025,.016,0xc32226);
    }
@@ -981,70 +1082,67 @@ function finishInterior(p,s,rig){
    for(const z of [1.172,2.36,4.32,6.716])rod(p,[a*.63,2.49,z],[a*.63,3.084,z],.015,metal);
    for(let j=0;j<11;j++){
     // 每環一人。側向座椅旁往走道收，避開坐客的腳；後門內側讓出門扇和刷卡機。
-    const z=1.61+j*.49;
+    const z=1.67+j*.484;
     const aisle=j>=4&&j<=7?.175:a<0&&j<=3?.207:.284;
-    standing.push([a*aisle,z,.565,a,{a:[a*.63,2.164,z]}]);
+    standing.push([a*aisle,z,base,a,{a:[a*.63,2.164,z]}]);
     const x=a*.63;
     rod(p,[x,2.5,z],[x,2.286,z],.014,0x5d4446);
     for(const d of [-1,1])rod(p,[x,2.301,z],[x+d*.084,2.164,z],.014,0xa91f36);
     rod(p,[x-.084,2.164,z],[x+.084,2.164,z],.015,0xa91f36);
    }
   }
-  // 階梯兩側的平地各一人握立柱，乘客和鞋尖都在踏階之外。
-  for(const a of [-1,1])standing.push([a*.843,.9,.565,-a,{b:[a*.63,1.84,.61]}]);
-
-  // 後門對側沿窗扶桿，兩端接隔板。門側短桿停在門框之前。
-  for(const a of [-1,1]){
-   const end=a>0?3.16:1.6;
-   rod(p,[a*1.077,1.75,.61],[a*1.077,1.75,end],.019,metal);
-   for(const z of [.61,end])rod(p,[a*1.077,1.471,z],[a*1.077,1.75,z],.018,metal);
-   const count=a>0?4:1;
-   for(let j=0;j<count;j++){
-    const z=1.39+j*.49;
-    standing.push([a*.804,z,a>0?.572:.565,a,{b:[a*1.077,1.75,z-.19]}]);
+  // 停放於總站且車內已壓暗的市區公車，略過車窗外不可見之扶手、刷卡機、投幣箱與細部儀表台。
+  if(!parked){
+   // 斜坡、後排及門側留空，只在中門對面平地保留三個沿窗站位。
+   rod(p,[1.077,1.75,1.66],[1.077,1.75,3.16],.019,metal);
+   for(const z of [1.66,3.16])rod(p,[1.077,1.471,z],[1.077,1.75,z],.018,metal);
+   rod(p,[1.077,1.471,1.66],[1.175,1.471,1.66],.018,metal);
+   for(const z of [1.93,2.40,2.87])standing.push([.804,z,.572,1,{b:[1.077,1.75,z-.19]}]);
+   slab(.53,1.13,1.411,2.939,.572,.009,0xdcaa24);
+   box(p,.795,1.334,6.827,.756,1.197,.076,0x414853);
+   box(p,.795,2.144,6.827,.756,.468,.048,dividerGlass);
+   box(p,.795,2.395,6.827,.78,.065,.08,dark);
+   // 前圍內襯延伸到門檻，儀表台與投幣箱後方不露出外殼或地面。
+   box(p,0,1.013,zf-.086,2.336,.973,.093,0x39434b);
+   box(p,-.625,.555,zf-.189,1.171,.042,.279,slate);
+   box(p,-1.185,1.038,zf-.222,.096,.948,.242,0x39434b);
+   panel(p,-.669,.899,zf-.136,.738,.486,.077,.044,0x283138).rotation.y=pi;
+   box(p,.36,.947,zf-.341,1.49,.43,.467,0x303941);
+   farebox(p,zf-1.063);
+   // 從前門上車朝車內看，+Z 在投幣口右側。後門機固定在靠車頭的隔板立桿。
+   function readerAt(x,y,z,angle){
+    const reader=group(p,x,y,z,angle);
+    panel(reader,0,0,.066,.202,.302,.106,.034,0xe9a715);
+    panel(reader,0,.062,.078,.162,.107,.017,.012,0x1d2b33);
+    paint(reader,0,.062,.089,.145,.089,'readerScreen',(c,w,h)=>{
+     c.fillStyle='#104061';c.fillRect(0,0,w,h);
+     text(c,'請刷卡',w/2,.041,.112,.033,'#f4fbff');
+     c.fillStyle='#65e8af';c.fillRect(.019,.072,.107,.005);
+    },true);
+    disk(reader,0,-.069,.082,.057,.018,0x174e72);
+    ring(reader,0,-.07,.093,.062,.041,.007,.003,0xe8f6ff).rotation.z=.19;
+    for(const r of [.013,.022,.031])add(reader,new T.TorusGeometry(r,.0016,6,14,1.48),0xf7fafc,0,-.047,.093).rotation.z=.83;
    }
+   rod(p,[-.109,.558,7.977],[-.109,1.619,7.977],.023,metal);
+   readerAt(-.147,1.616,7.977,-1.733);
+   rod(p,[-.63,1.664,3.16],[-.552,1.664,3.052],.029,metal);
+   readerAt(-.552,1.664,3.052,pi-.17);
+   // 乘客看板面向走道，與駕駛螢幕同步切站。
+   const led=group(p,0,2.693,6.696,pi);
+   for(const a of [-1,1])box(led,a*.464,.208,0,.032,.308,.049,metal);
+   panel(led,0,0,.055,1.308,.284,.116,.032,0x272e35);
+   stopPanel(rig,led,.067,1.235,.216,false);
+  } else {
+   box(p,0,1.013,zf-.086,2.336,.973,.093,0x39434b);
+   box(p,.36,.947,zf-.341,1.49,.43,.467,0x303941);
   }
-  // 後段僅使用兩階之間的平坦走道。三人交錯握左右椅背上緣。
-  for(const [z,side,handleZ] of [[-.91,1,-1.113],[-.37,-1,-.268],[.17,1,-.268]]){
-   const hand=z>handleZ?'b':'a';
-   standing.push([0,z,1.143,side,{[hand]:[side*.35,2.282,handleZ]}]);
-  }
-  slab(.53,1.13,1.411,2.939,.572,.009,0xdcaa24);
-  box(p,.795,1.334,6.827,.756,1.197,.076,0x414853);
-  box(p,.795,2.144,6.827,.756,.468,.048,dividerGlass);
-  box(p,.795,2.395,6.827,.78,.065,.08,dark);
-  // 前圍內襯延伸到門檻，儀表台與投幣箱後方不露出外殼或地面。
-  box(p,0,1.013,zf-.086,2.336,.973,.093,0x39434b);
-  box(p,-.625,.555,zf-.189,1.171,.042,.279,slate);
-  box(p,-1.185,1.038,zf-.222,.096,.948,.242,0x39434b);
-  panel(p,-.669,.899,zf-.136,.738,.486,.077,.044,0x283138).rotation.y=pi;
-  box(p,.36,.947,zf-.341,1.49,.43,.467,0x303941);
-  farebox(p,zf-1.063);
-  // 從前門上車朝車內看，+Z 在投幣口右側。後門機固定在靠車頭的隔板立桿。
-  function readerAt(x,y,z,angle){
-   const reader=group(p,x,y,z,angle);
-   panel(reader,0,0,.066,.202,.302,.106,.034,0xe9a715);
-   panel(reader,0,.062,.078,.162,.107,.017,.012,0x1d2b33);
-   paint(reader,0,.062,.089,.145,.089,'readerScreen',(c,w,h)=>{
-    c.fillStyle='#104061';c.fillRect(0,0,w,h);
-    text(c,'請刷卡',w/2,.041,.112,.033,'#f4fbff');
-    c.fillStyle='#65e8af';c.fillRect(.019,.072,.107,.005);
-   },true);
-   disk(reader,0,-.069,.082,.057,.018,0x174e72);
-   ring(reader,0,-.07,.093,.062,.041,.007,.003,0xe8f6ff).rotation.z=.19;
-   for(const r of [.013,.022,.031])add(reader,new T.TorusGeometry(r,.0016,6,14,1.48),0xf7fafc,0,-.047,.093).rotation.z=.83;
-  }
-  rod(p,[-.109,.558,7.977],[-.109,1.619,7.977],.023,metal);
-  readerAt(-.147,1.616,7.977,-1.733);
-  rod(p,[-.63,1.664,3.16],[-.552,1.664,3.052],.029,metal);
-  readerAt(-.552,1.664,3.052,pi-.17);
-  // 乘客看板面向走道，與駕駛螢幕同步切站。
-  const led=group(p,0,2.693,6.696,pi);
-  for(const a of [-1,1])box(led,a*.464,.208,0,.032,.308,.049,metal);
-  panel(led,0,0,.055,1.308,.284,.116,.032,0x272e35);
-  stopPanel(rig,led,.067,1.235,.216,false);
  }
- entry(p,s,rig);details(p,s,rig);drivingDesk(p,s,rig);
+ if(!parked){
+  entry(p,s,rig);details(p,s,rig);drivingDesk(p,s,rig);
+ } else {
+  entry(p,s,rig);
+  rig.desk=group(p,0,0,0);rig.wheel=group(p,0,0,0);rig.shifter=group(p,0,0,0);
+ }
  rig.capacity={seats,standing};
 }
 
@@ -1100,14 +1198,14 @@ function buildMirrors(rig,s){
  function bend(points,r,col){
   const curve=new T.CatmullRomCurve3(points.map(v=>new T.Vector3(...v)));
   if(buildCollision)for(let j=0;j<10;j++)span(curve.getPointAt(j/10).toArray(),curve.getPointAt((j+1)/10).toArray(),r);
-  add(root,new T.TubeGeometry(curve,10,r,7,false),col,0,0,0);
+  add(root,new T.TubeGeometry(curve,s.parked?5:10,r,s.parked?5:7,false),col,0,0,0);
  }
  function mount(key,x,y,z,dir,fov,w,h,round=false){
   const g=group(root,x,y,front+z),look=new T.Vector3(...dir).normalize();
   const normal=eye.clone().sub(g.position).normalize().add(look).normalize();
   g.rotation.order='YXZ';g.rotation.set(Math.asin(normal.y),Math.atan2(-normal.x,-normal.z),0);
   const r=round?w/2:Math.min(w,h)*.18;
-  const geo=round?new T.CircleGeometry(r,32):new T.ShapeGeometry(rounded(w,h,r),5);
+  const geo=round?new T.CircleGeometry(r,s.parked?12:32):new T.ShapeGeometry(rounded(w,h,r),s.parked?2:5);
   const {position}=geo.attributes,baseCol=new T.Color(0xb9d4e4),colArr=new Float32Array(position.count*3);
   for(let j=0;j<position.count;j++){
    const tone=position.getY(j)<0?.24:1.17;
@@ -1118,18 +1216,20 @@ function buildMirrors(rig,s){
   rig.mirrors[key]=m;
   rig.mirrorViews[key]={pos:g.position.clone(),look:g.position.clone().addScaledVector(look,14),fov};
   if(round){
-   const shell=add(g,new T.SphereGeometry(r+.014,16,7,0,pi),key==='A'?s.paint:carbon,0,0,.009);
+   const shell=add(g,new T.SphereGeometry(r+.014,s.parked?8:16,s.parked?5:7,0,pi),key==='A'?s.paint:carbon,0,0,.009);
    shell.scale.z=.36;addMirrorCollision(shell,g);
-   hoop(g,0,0,.002,r+.005,.011,black);
-   hoop(g,0,0,.012,r+.011,.006,key==='A'?s.paint:steel);
-   disk(g,0,0,.061,.026,.027,steel);
+   if(!s.parked){
+    hoop(g,0,0,.002,r+.005,.011,black);
+    hoop(g,0,0,.012,r+.011,.006,key==='A'?s.paint:steel);
+    disk(g,0,0,.061,.026,.027,steel);
+   }
   }else{
    const inside=key==='I',d=inside?.045:coach?.091:.127;
    // 橡膠唇、最寬腰線及逐漸收窄的背殼共用同一圈取樣點。
-   const verts=[],idx=[],N=16;
+   const verts=[],idx=[],N=s.parked?8:16;
    for(const [i,[scale,depth]] of [[1,0],[1.112,.08],[1.13,.26],[1.08,.58],[.94,.81],[.64,.96],[.05,1]].entries()){
     for(let j=0;j<N;j++){
-     const q=Math.floor(j/4),a=(q+j%4/3)*pi/2;
+     const q=Math.floor(j/(N/4)),a=(q+(j%(N/4))/(N/4-1||1))*pi/2;
      const px=(q===0||q===3?1:-1)*(w/2-r)+r*Math.cos(a);
      const py=(q<2?1:-1)*(h/2-r)+r*Math.sin(a);
      verts.push(px*scale,py*(1+(scale-1)*(scale>1?w/h:1)),depth*d);
@@ -1141,8 +1241,10 @@ function buildMirrors(rig,s){
    const shell=new T.BufferGeometry();shell.setAttribute('position',new T.Float32BufferAttribute(verts,3));shell.setIndex(idx);shell.computeVertexNormals();
    const housing=add(g,shell,coach?0x303238:0x1c2023,0,0,0);
    if(!inside)addMirrorCollision(housing,g);
-   ring(g,0,0,-.003,w+.026,h+.026,r+.013,.015,black);
-   ring(g,0,0,-.004,w+.006,h+.006,r+.003,.004,steel);
+   if(!s.parked){
+    ring(g,0,0,-.003,w+.026,h+.026,r+.013,.015,black);
+    ring(g,0,0,-.004,w+.006,h+.006,r+.003,.004,steel);
+   }
   }
   return (x,y,z)=>new T.Vector3(x,y,z).applyQuaternion(g.quaternion).add(g.position).toArray();
  }
@@ -1241,7 +1343,7 @@ function pruneEmpty(node,keep,skip){
   if(!c.children.length&&!keep.has(c))node.remove(c);
  }
 }
-function finishBatches(rig,trim,body,noCabin){
+function finishBatches(rig,trim,body,noCabin,coach){
  rig.mesh.updateMatrixWorld(true);
  // 停放公車（總站與駕訓班教練車）不會切換視角、開門、轉輪或動雨刷，整車含車門一次合批。
  if(noCabin){
@@ -1250,10 +1352,11 @@ function finishBatches(rig,trim,body,noCabin){
   batchParts(rig.mesh,new Set([rig.driverPosts,trim]));
   bakeGlassAndLamps(rig.mesh,rig,true);
   // 停放公車車內熄燈，壓暗內裝頂點色與車外日照拉出明暗層次，合批數不變。
+  const interiorLight=coach?.085:.19;
   trim.traverseVisible(m=>{
    const c=m.isMesh&&!m.material.transparent&&m.geometry.attributes.color;
    if(!c)return;
-   for(let i=0;i<c.array.length;i++)c.array[i]*=.65;
+   for(let i=0;i<c.array.length;i++)c.array[i]*=interiorLight;
    c.needsUpdate=true;
   });
   mergeAndDispose(rig.mesh,m=>{
@@ -1286,7 +1389,7 @@ function finishBatches(rig,trim,body,noCabin){
  buildClosedDoors(rig);
  // 四輪以 GPU 頂點著色器旋轉與轉向，6 次繪製合併為 2 次（輪胎螺帽 1 次 + 輪面 1 次）。
  if(rig.wheels.length===4){
-  const u={uRoll:{value:0},uSteer:{value:0}};
+  const u={uRoll:{value:0},uSteer:{value:0},uLift:{value:new T.Vector4(0,0,0,0)}};
   rig.wheelUniforms=u;
   const wheelBodyMat=makeBusWheelMat(unifiedFinish,u,'busWheelBody');
   const wheelFaceMat=makeBusWheelMat(wheelAtlas.mat,u,'busWheelFace');
@@ -1346,8 +1449,8 @@ function stopPanel(rig,p,z,w,h,mini){
     text(ctx,name?'下一站　'+name:'不載客',w*.5,h*.61,w*.88,h*.29,'#ffe092');
     ctx.fillStyle='#50b7a1';ctx.fillRect(.016,.112,.199,.004);
    }else{
-    if(name)text(ctx,'下一站',.238,.109,.372,.126,'#77e495');
-    text(ctx,name||'不載客',name?.83:w/2,.109,name?.72:.51,.149,'#ffae2d');
+    if(name)text(ctx,'下一站',.238,.109,.318,.098,'#77e495');
+    text(ctx,name||'不載客',name?.83:w/2,.109,name?.68:.41,.111,'#ffae2d');
     drawLedGrid(ctx,w,h);
    }
   }
@@ -1563,7 +1666,7 @@ export function dressBus(rig,spec,opts){
  buildMirrors(rig,s);
  const trim=group(rig.ext,0,0,0),body=group(rig.ext,0,0,0);
  fascia(body,s,n,rig);
- finishInterior(trim,s,rig);
+ finishInterior(trim,s,rig,!!opts.noCabin);
  sides(body,s,n,rig);
  rig.steeringWheel=rig.wheel;
  rig.setDoorT(0);
@@ -1582,9 +1685,16 @@ export function dressBus(rig,spec,opts){
   const inv=new T.Matrix4().copy(rig.mesh.matrixWorld).invert();
   rig.numbers=fleetNumbers(n.map(o=>({...o,m:new T.Matrix4().multiplyMatrices(inv,o.p.matrixWorld).multiply(new T.Matrix4().makeTranslation(o.x,o.y,o.z))})),s.plates);
  }
- finishBatches(rig,trim,body,!!opts.noCabin);
+ if(!opts.noCabin){
+  const lights=[];
+  body.traverse(o=>{if(o.isMesh&&rig.lampMats.includes(o.material))lights.push(o);});
+  trim.traverse(o=>{if(o.material===lampWhite)lights.push(o);});
+  rig.glow=localGlow(rig.ext,lights);
+ }
+ finishBatches(rig,trim,body,!!opts.noCabin,s.oneDoor);
  if(opts.noCabin)return;
  const views=buildViewStatics(rig,trim,body);
+ rig.ext.add(rig.glow.mesh);
  const y=rig.desk.position.y,wy=rig.wheel.position.y;
  rig.setDriverView=active=>{
   views.setMode(active);

@@ -40,7 +40,8 @@ class Perf {
     this.sec = null; this.resetSecond(performance.now());
     this.last = null;
     this.res = { start: null, max: { geometries: 0, textures: 0, programs: 0, heapMiB: 0 }, cur: null };
-    this.categoriesOn = mode === 'detail';
+    // ?performance 啟用時預設開啟分類取樣，保留面板開關可手動關閉；未帶 ?performance 時不會載入本模組。
+    this.categoriesOn = true;
     this.cat = null; this.catFrame = false; this.catNext = 0; this.resetCategories();
     this.memoryEstimate = null;
     this.ui = null;

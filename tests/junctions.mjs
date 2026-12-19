@@ -20,7 +20,7 @@ import { EDGES, HALVES, BLOCKS, ISLANDS, NODES, curbLat, crosswalkReach, convexO
 import { buildMarkings, stopLayout, TURN_BOX_LINE, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from '../js/markings.js';
 import { readFileSync } from 'node:fs';
 // 關卡模組載入時會建立選單；這裡只要站的位置（公車站前後的紅線）
-const element = () => ({ dataset: {}, append() {} });
+const element = () => ({ dataset: {}, append() {}, addEventListener() {} });
 globalThis.document = { getElementById: element, createElement: element };
 const { LEVELS } = await import('../js/levels.js');
 

@@ -8,10 +8,11 @@
 // 場地用自己的一套座標（公尺；x 往東、z 往北；朝向 h = 0 朝北、π 朝南、π/2 朝東），整塊擺在離城市很遠的地方：
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
-import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, drawLed, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
-import { asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
+import { localGlow } from './lamp-glow.js';
+import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
+import { getTurf, asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
-import { MARK_LAYER, markOffset } from './markings.js';
+import { MARK_LAYER, markOffset, groundOffset } from './markings.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
 import { toast } from './ui.js';
 import { sfx } from './audio.js';
@@ -579,19 +580,24 @@ const coachRigs = [], COACH_PROTO = new Map();   // COACH_PROTO：每種顏色�
 // 車頭兩角超過紅綠燈停止線多少公尺（負的是還沒到）；只算停止線附近（沿線 4 公尺內），別的路段穿過這條線的延長線不算
 export function slPast(x, z, h) { const S = LAYOUT.SL; if (!S) return -99; const nx = Math.sin(S.hr), nz = Math.cos(S.hr), fx = Math.sin(h), fz = Math.cos(h); let m = -99; for (const lx of [-1.25, 1.25]) { const px = x + lx * fz + dims.zf * fx - S.p[0], pz = z - lx * fx + dims.zf * fz - S.p[1]; if (Math.abs(px * nz - pz * nx) < 4) m = Math.max(m, px * nx + pz * nz); } return m; }
 const lightCv = document.createElement('canvas'), lightTex = new THREE.CanvasTexture(lightCv); let lightShown = '';   // 紅綠燈旁邊的秒數
-const lampMats = LAMP_OFF.map((c) => basic(c));
+let signalGlow;
+const lampMats = LAMP_OFF.map((c) => ledFace(basic(c)));
 function buildSchoolScene() {
   // 地面：場地內是柏油，外面是草地
   // 草地與柏油只差 1 毫米，兩片又是幾百公尺的大三角形，手機的深度精度分不出上下，倒車畫面會整片閃綠色（#35）。
   // 草地先畫、不寫深度，之後畫的柏油一定蓋得住。深度由底下 20 公分的外圍地面寫（不然最後畫的天空會蓋掉草地）
   const ground = (x0, z0, x1, z1, color, y, order, depthWrite = true) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-PI / 2), lambert(color, { depthWrite }));
+    if (!depthWrite) {
+      groundUV(m.geometry, 7);
+      m.material.map = getTurf();
+    }
     m.renderOrder = order;
     m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
     group.add(m);
   };
   ground(-450, -400, 510, 600, 0x8a857a, -0.2, -3);   // 場地外面是偏灰的泥土／碎石色（使用者）
-  ground(BOUND.x0, BOUND.z0, BOUND.x1, BOUND.z1, 0x6f9d5b, 0, -2, false);   // 路面（車道、各項目）與下面兩塊例外之外，安全島跟白線以外都是草地（使用者）
+  ground(BOUND.x0, BOUND.z0, BOUND.x1, BOUND.z1, 0xffffff, 0, -2, false);   // 路面（車道、各項目）與下面兩塊例外之外，安全島跟白線以外都是草地（使用者）
 
   // 起點線（終點線）
   line(acrossA1(FINISH), 0.5);
@@ -996,11 +1002,11 @@ function buildSchoolScene() {
     if (bad) { ISSUES.push(`${id} ${x.toFixed(1)},${z.toFixed(1)}`); console.warn('駕訓班：線碰到安全島', id, x.toFixed(1), z.toFixed(1)); }
   }
 
-  const flat = (list, color, layer = MARK_LAYER.curb, map = null) => {
+  const flat = (list, color, layer = MARK_LAYER.curb, map = null, extra = null) => {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(list), 3));
     if (map) groundUV(geo);
-    const mat = basic(color, { map, side: THREE.DoubleSide, ...(layer == null ? {} : markOffset(layer)) });
+    const mat = basic(color, { map, side: THREE.DoubleSide, ...(layer == null ? {} : markOffset(layer)), ...extra });
     group.add(new THREE.Mesh(geo, map === asphalt ? roadMaterial(mat) : mat));
   };
   // 柏油路面：車道（跟邊線同一份座標）、曲線進退、曲巷、路口圓角、停車格、車庫、兩車道間的槽化線區
@@ -1087,15 +1093,17 @@ function buildSchoolScene() {
     }
     return ISSUES.filter((x) => x.startsWith('green'));
   };
-  // 柏油已高於地面。坡腳讓平面柏油使用實際深度，避免負偏移遮住斜坡上的白線。
-  flat(ASPHALT, 0x43474e, null, asphalt);
+  // 柏油改以正向偏移往後推，避免標線負偏移吃車，同時不遮住斜坡上的白線。
+  flat(ASPHALT, 0x43474e, null, asphalt, groundOffset());
   GREEN.length = 0;   // 緣石外面那一圈抬高的草地帶不畫了（使用者：草地不要凸出安全島；場地本來就是草地）
   flat(GREEN, 0x5f9e4c); flat(DECK, 0x9a9fa6); flat(GREY, 0x26282c); flat(WHITE, 0xe2e2e2, MARK_LAYER.white); flat(YELLOW, 0xf2c200, MARK_LAYER.curb); flat(BLACK, 0x050506, MARK_LAYER.bay);
 
   // 建物與擺設：圍牆、坡道旁的車棚（辦公室紅屋頂那棟 2026-12-01 使用者說不用留，拿掉）、停著的教練車、樹、紅綠燈、平交道標誌
-  const B = [], WALL = 0x8d9299, POST = 0x59636e;
-  const b = BOUND, w = b.x1 - b.x0, d = b.z1 - b.z0, cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
-  B.push([w, 1.6, 0.25, cx, 0.8, b.z0, WALL], [w, 1.6, 0.25, cx, 0.8, b.z1, WALL], [0.25, 1.6, d, b.x0, 0.8, cz, WALL], [0.25, 1.6, d, b.x1, 0.8, cz, WALL]);
+  const B = [], POST = 0x59636e;
+  const {x0,x1,z0,z1}=BOUND;
+  const edge=t=>[[x0+t,z0+t],[x1-t,z0+t],[x1-t,z1-t],[x0+t,z1-t]];
+  const wall=wallGeometry(edge(.125),edge(-.125),(x,z)=>[x,z]);
+  group.add(new THREE.Mesh(wall,lambert(0xffffff,{vertexColors:true})));
   B.push([3.6, 0.3, 30, XB2 + 5.6, 4.6, RAMP.up0 + 15, 0x9aa3ad]);   // 車棚：夾在坡道旁黃黑塊（外緣 XB2+3.55）與大客車（西緣 XA1−5.95）中間   // 坡道旁的車棚（位置跟著坡道車道 XB2 走；車道間距改過之後不能再壓到車道）                                                            // 坡道旁的車棚
   for (const px of [XB2 + 4.2, XB2 + 7.0]) for (const pz of [RAMP.up0 + 1, RAMP.up0 + 29]) B.push([0.3, 4.5, 0.3, px, 2.25, pz, POST]);   /* 車棚頂 z 從坡道起點起算 30 公尺，後面的柱子要在頂下面（原本在 dn1 - 1 = 起點 + 31，跑到外面去；使用者） */
   // 開的那台（南上）的左邊（中間空地、東邊車道西側）停一排三台大客車（使用者：停在開的那台的左側；照片能停兩輛以上）；停著的別台大客車：跟玩家開的那台教練車用同一個模型（長一模一樣、有透明車窗、座位、方向盤、踏板、後照鏡、門），只有顏色不同、沒有司機（使用者）
@@ -1123,7 +1131,7 @@ function buildSchoolScene() {
   }
   // 紅綠燈：立在停止線前方的右側（往北開，右邊是西邊），面向南邊開過來的車
   // 橫式的燈（照片：紅綠燈掛在路上方的橫桿上，三顆燈左右排，旁邊有秒數）：由駕駛看過去由左到右是紅、黃、綠
-  { const LA = 10, LY = 4.8, /* 燈箱中心高度（2026-12-02 試過降到 4.1：手機橫放時只往下 25 像素，還是在上方 HUD 後面；再低燈箱會比車頂低，改回 4.8） */ q0 = LPt(0, LA), cc = [...PIECES.jogB, ...PIECES.b2].find((p) => p[1] >= q0[1]) ?? q0, LPs0 = (u, a2) => { const q = LPt(u, a2); return [q[0] + (cc[0] - q0[0]), q[1]]; }, BC = LPs0(-1.7, LA), HA = Math.atan2(BC[0] - LP[0], BC[1] - LP[1]), LPs = (u, a2) => { const du = u + 1.7, da = a2 - LA; return [BC[0] + du * Math.cos(HA) + da * Math.sin(HA), BC[1] - du * Math.sin(HA) + da * Math.cos(HA)]; };   /* 2026-12-02 使用者：紅綠燈角度再調。燈箱位置不變，整組（桿、橫桿、燈面）轉成正對停止線中央（原本照左偏後的路面方向擺，從停止線看是斜的） */   // 燈桿位置：往前 17 公尺那一點的車道中心（左偏之後車道已經往東移，直接沿停止線方向延伸會落在白線上）
+  { const LA = 20, LY = 4.8, /* 往停止線後方移至 20 m，讓手機橫向停在停止線前仍能完整看見燈號與倒數秒數 */ q0 = LPt(0, LA), cc = [...PIECES.jogB, ...PIECES.b2].find((p) => p[1] >= q0[1]) ?? q0, LPs0 = (u, a2) => { const q = LPt(u, a2); return [q[0] + (cc[0] - q0[0]), q[1]]; }, BC = LPs0(-1.7, LA), HA = Math.atan2(BC[0] - LP[0], BC[1] - LP[1]), LPs = (u, a2) => { const du = u + 1.7, da = a2 - LA; return [BC[0] + du * Math.cos(HA) + da * Math.sin(HA), BC[1] - du * Math.sin(HA) + da * Math.cos(HA)]; };   /* 2026-12-02 使用者：紅綠燈角度再調。燈箱位置不變，整組（桿、橫桿、燈面）轉成正對停止線中央（原本照左偏後的路面方向擺，從停止線看是斜的） */   // 燈桿位置：往前 17 公尺那一點的車道中心（左偏之後車道已經往東移，直接沿停止線方向延伸會落在白線上）
     const [px, pz] = LPs(-4.6, LA); B.push([0.25, LY + 0.6, 0.25, px, (LY + 0.6) / 2, pz, POST, 0.12]);
     const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 4.7, 8).rotateZ(PI / 2), lambert(POST)), [ax, az] = LPs(-2.25, LA);   /* 橫桿從桿子（−4.6）到燈箱裡面（+0.1）；原本到 +0.4，比燈箱左端（+0.325）長，從燈箱穿出來（使用者 2026-12-01） */ arm.position.set(ax, LY + 0.5, az); arm.rotation.y = HA; group.add(arm);
     const box = new THREE.Mesh(boxGeo([[4.05, 1.35, 0.55, 0, 0, 0, HOUSING, 0.16]]), vcMat), [bx, bz] = LPs(-1.7, LA); box.position.set(bx, LY, bz); box.rotation.y = HA; group.add(box);
@@ -1134,8 +1142,10 @@ function buildSchoolScene() {
     lampMats.forEach((m, k) => { const l = new THREE.Mesh(disc, m); const [lx, lz] = LPs(-0.5 - k * 1.2, LA - 0.29); l.position.set(lx, LY, lz); l.rotation.y = HA + PI; group.add(l);
       { const b = new THREE.Mesh(bezel, bezelMat), [bx2, bz2] = LPs(-0.5 - k * 1.2, LA - 0.28); b.position.set(bx2, LY, bz2); b.rotation.y = HA + PI; group.add(b); }
       const v = new THREE.Mesh(hood, hoodMat), [vx, vz] = LPs(-0.5 - k * 1.2, LA); v.position.set(vx, LY, vz); v.rotation.y = HA; group.add(v); });
+    signalGlow=localGlow(group,group.children.filter(o=>lampMats.includes(o.material)));
+    group.add(signalGlow.mesh);
     lightCv.width = 128; lightCv.height = 128; lightTex.colorSpace = THREE.SRGBColorSpace; lightTex.anisotropy = 8;   // 2 倍解析度，數字才不會糊
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), new THREE.MeshBasicMaterial({ map: lightTex, transparent: true })), [sx, sz] = LPs(-1.7, LA - 0.292); sign.position.set(sx, LY, sz); sign.rotation.y = HA + PI; group.add(sign); }   // 秒數蓋在中間黃燈的燈面上（紅燈、綠燈時黃燈不亮，使用者）
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), basic(0xffffff, { map: lightTex, transparent: true })), [sx, sz] = LPs(-1.7, LA - 0.292); sign.position.set(sx, LY, sz); sign.rotation.y = HA + PI; group.add(sign); }   // 秒數蓋在中間黃燈的燈面上（紅燈、綠燈時黃燈不亮，使用者）
   // 平交道：兩側各一支交叉形標誌
   const board = lambert(0xf2f2f2);
   for (const [px, pz] of [[xA1(RAIL.stop) + Math.max(4.2, aR(RAIL.stop) + 1.2), RAIL.stop - 0.5]]) {   // 2026-12-01 使用者：安全島那一側（停大客車那邊）的平交道警示桿不用了，只留外側那根
@@ -1313,7 +1323,7 @@ export function schoolBlocked(wx, wz, h) {
   const fx = Math.sin(h), fz = Math.cos(h);
   for (const [lx, lz] of EDGE) {
     const x = wx - OX + lx * fz + lz * fx, z = wz - OZ - lx * fx + lz * fz;
-    if (x < BOUND.x0 + 0.2 || x > BOUND.x1 - 0.2 || z < BOUND.z0 + 0.2 || z > BOUND.z1 - 0.2) return true;
+    if (x < BOUND.x0 + 0.125 || x > BOUND.x1 - 0.125 || z < BOUND.z0 + 0.125 || z > BOUND.z1 - 0.125) return true;
   }
   // 緣石只擋輪胎：車身離地約 30 公分，緣石高 20 公分，車身是從上面懸空過去的
   for (const [lx, lz, r] of [[-0.98, 0, 0.3], [0.98, 0, 0.3], [-1.13, dims.wb, 0.17], [1.13, dims.wb, 0.17]]) {
@@ -1581,6 +1591,7 @@ export function updateSchool(dt) {
     if (key !== lightShown) { lightShown = key; const g = lightCv.getContext('2d'); g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, 64, 64); if (school.lightSec > 0) { g.fillStyle = '#' + LAMP_OFF[1].toString(16).padStart(6, '0'); g.beginPath(); g.arc(32, 32, 31, 0, 7); g.fill(); drawLedRound(g, String(school.lightSec), school.light === 'r' ? '#ff4030' : '#00e8a8'); } lightTex.needsUpdate = true; } }
   const on = 'ryg'.indexOf(school.light), ON = LAMP_ON, OFF = LAMP_OFF;
   lampMats.forEach((m, k) => m.color.setHex(k === on ? ON[k] : OFF[k]));
+  signalGlow?.sync();
 }
 
 // 目前這一項的名稱、目標位置（場地座標）與操作提示

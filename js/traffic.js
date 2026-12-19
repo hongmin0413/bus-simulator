@@ -4,10 +4,11 @@ import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
 import { HALVES, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft } from './roadnet.js';
 import { THREE, scene, UNIT, boxGeo, multiTintMat, mergeParts, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry, instanceGeometry } from './world.js';
 import { app, bg, bus } from './state.js';
-import { peds } from './peds.js';
+import { peds, curbHeight } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
 import { issuePlate, plateShader } from './vehicle-plates.js';
 import { vehicleModel, wheelRadius, coloredBody, scooterLamps, FRONT_RIGHT, REAR_LEFT, REAR_RIGHT } from './vehicle-model.js';
+import { instanceGlow } from './lamp-glow.js';
 import { vehicleShadeInst } from './scenery.js';
 
 export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長），公車碰撞判定會用到；parked = true 是違停車
@@ -147,7 +148,7 @@ function makeTrafficPass() {
     shade: makePool(instanceGeometry(shadowGeo), vehicleShadeInst, MAX_CARS),
     sedanGlass: makePool(instanceGeometry(sedanGlassGeo), glassDSInst, MAX_CARS, 2),
     truckGlass: makePool(instanceGeometry(truckGlassGeo), glassDSInst, MAX_CARS, 2),
-    lamp,
+    lamp, glow:instanceGlow(lamp,true),
   };
 }
 const trafficPasses = [makeTrafficPass(), makeTrafficPass()];
@@ -313,6 +314,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   flushPool(cur.shade, nShade, null, false, shadeMoved);
   flushPool(cur.truckGlass, nTruckGl, null, false, truckMoved);
   flushPool(cur.lamp, nLamp, null, true);
+  cur.glow.count=nLamp;
 }
 
 // 單獨測試用 buildMesh（保留給 tests/ 或主控台單獨建立一台車檢視）
@@ -947,7 +949,7 @@ function copyBody(dst, src) {
   dst.x = src.x; dst.z = src.z; dst.y = src.y; dst.fx = src.fx; dst.fz = src.fz; dst.parts = src.parts; dst.bounds = src.bounds;
   return dst;
 }
-const poleGap = (A, p) => postGap(A, p.wx ?? warp(p.x, p.z, warpTmp).x, p.wz ?? warpTmp.z, p.r);
+const poleGap = (A, p, limit = Infinity) => p.collision ? gap(A, p.collision, limit) : postGap(A, p.wx ?? warp(p.x, p.z, warpTmp).x, p.wz ?? warpTmp.z, p.r);
 
 let blocker = null, blockPed = null, lastGapWry = 0;
 function gapAt(c, x, z, h, previous = null, margin = 0) {
@@ -1000,7 +1002,7 @@ function gapAt(c, x, z, h, previous = null, margin = 0) {
       for (let k = 0; k < b.length; k++) {
         const p = b[k], dx = p.x - x, dz = p.z - z;
         if (dx * dx + dz * dz > pedR2) continue;
-        const B = roadBodyInto(pedBodyTmp, SHAPES.ped, p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir), Math.abs(p.s) > p.half ? 0.2 : 0);
+        const B = roadBodyInto(pedBodyTmp, SHAPES.ped, p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir), curbHeight(p, p.s));
         const d = gap(A, B, limit);
         if (d < limit && d < best && (!previous || (d < margin && d < gap(previous, B) - 1e-5))) { best = d; blocker = null; blockPed = p; }
       }
@@ -1024,7 +1026,7 @@ function gapAt(c, x, z, h, previous = null, margin = 0) {
         const p = b[k], dx = p.x - x, dz = p.z - z;
         const mr = cHalf + p.r + 1.0;
         if (dx * dx + dz * dz > mr * mr) continue;
-        const d = poleGap(A, p);
+        const d = poleGap(A, p, limit);
         if (d < limit && d < best && (!previous || (d < margin && d < poleGap(previous, p) - 1e-5))) { best = d; blocker = null; blockPed = null; }
       }
     }
@@ -1472,6 +1474,8 @@ function unjam() {
     for (let i = 0; i < near.length; i++) {
       const o = near[i];
       if (o === c) continue;
+      const dx = o.x - c.x, dz = o.z - c.z, mr = (c.len + o.len) * 0.55 + 1.4;
+      if (dx * dx + dz * dz > mr * mr) continue;
       if (gap(A, carBody(o), -0.15) < -0.15) { hit = o; break; }
     }
     if (!hit && busB && Math.abs(bg.x - c.x) < 16 && Math.abs(bg.z - c.z) < 16 && gap(A, busB, -0.15) < -0.15) hit = true;

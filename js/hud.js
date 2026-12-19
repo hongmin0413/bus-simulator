@@ -291,6 +291,12 @@ function ringInfo() {
 // 回總站走西向車道，在黃網線左轉進站。
 const nearDepot = () => Math.abs(bg.z - DEPOT.roadZ) < 16 && Math.abs(bg.x - DEPOT.xc) < 24;
 
+function showElapsed(seconds) {
+  const t = Math.floor(seconds);
+  text('stopTimer', '用時 ' + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
+  cls('stopTimer', 'late', false);
+}
+
 export function updateHud() {
   const sc = app.school ? schoolInfo() : null;
   const onDepotGround = !sc && DEPOT.contains(bus.x, bus.z);
@@ -304,20 +310,16 @@ export function updateHud() {
     setScore(Math.max(0, school.score) + ' 分');
     text('stopNo', `第 ${sc.n}/${sc.total} 項`);   // 上面寫第幾項／全部項目，下面只寫項目名稱（使用者：字才不會被切掉）
     text('stopName', sc.name);
-    const t = Math.floor(school.time);
-    text('stopTimer', '用時 ' + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
-    cls('stopTimer', 'late', false);
+    showElapsed(school.time);
   } else if (app.free) {   // 自由駕駛：沒有下一站、時限與終點
-    setScore(game.score + ' 分');
-    text('stopNo', '自由駕駛');
-    text('stopName', '不載客');
-    text('stopTimer', '');
-    cls('stopTimer', 'late', false);
+    text('stopNo', '');
+    text('stopName', '自由駕駛');
+    showElapsed(game.stats.time);
   } else if (game.final) {   // 最後一站下完客：回總站倒車入庫
     tx = DEPOT.cx - bg.x; tz = DEPOT.cz - bg.z;
     setScore(game.score + ' 分');
     text('stopNo', '終點');
-    text('stopName', '總站');
+    text('stopName', DEPOT.name);
     text('stopTimer', inDepot ? '倒車入庫' : '開回總站');   // 還沒開到總站前不提倒車入庫（使用者）
     cls('stopTimer', 'late', false);
   } else {

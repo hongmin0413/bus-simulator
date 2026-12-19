@@ -149,8 +149,14 @@ function place(p) {
   p.x = p.cx + p.ux * p.off + p.px * p.s;
   p.z = p.cz + p.uz * p.off + p.pz * p.s;
 }
+// 左右轉角退縮量不同。跨越路緣的半步內平滑移動重心，碰撞用同一高度。
+export function curbHeight(p, s) {
+  const edge = (s > 0 ? p.rightCurb : p.leftCurb) ?? p.half;
+  const t = Math.max(0, Math.min(1, (Math.abs(s) - edge + .28) / .56));
+  return .2 * t * t * (3 - 2 * t);
+}
 function syncPedWorld(p) {
-  p.wy = Math.abs(p.s) > p.half ? 0.2 : 0;   // 站在人行道上時高一階
+  p.wy = curbHeight(p, p.s);   // 站在人行道上時高一階
   warp(p.x, p.z, tmp);
   p.wx = tmp.x; p.wz = tmp.z;
   const ry = warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir));
@@ -182,8 +188,8 @@ function pedBlocked(p, ns) {
 function stepBlocked(p, ns, off) {
   const nx = p.cx + p.ux * off + p.px * ns, nz = p.cz + p.uz * off + p.pz * ns;
   const heading = Math.atan2(p.px * p.dir, p.pz * p.dir);
-  const A = roadBodyInto(pedBodyA, SHAPES.ped, nx, nz, heading, Math.abs(ns) > p.half ? 0.2 : 0);
-  const O = roadBodyInto(pedBodyO, SHAPES.ped, p.x, p.z, heading, Math.abs(p.s) > p.half ? 0.2 : 0);
+  const A = roadBodyInto(pedBodyA, SHAPES.ped, nx, nz, heading, curbHeight(p, ns));
+  const O = roadBodyInto(pedBodyO, SHAPES.ped, p.x, p.z, heading, curbHeight(p, p.s));
   if (!app.school && Math.abs(bg.x - nx) < 12 && Math.abs(bg.z - nz) < 12) {
     const B = busBody(), g = gap(A, B, 0.08);
     if (g < 0.08 && g < gap(O, B) - 1e-5) return true;
@@ -240,7 +246,7 @@ export function resetPeds(count, rng = 220) {
     for (let k = 0; k < 3; k++) { ra = curbLat(h, sc + h.xk * ra - off); rb = curbLat(h.rev, h.len - (sc - h.xk * rb) + off); }
     const half = Math.min(ra, rb), edge = Math.max(ra, rb) + 0.6;
     const p = {
-      arm, node: arm.node.id, half, edge,
+      arm, node: arm.node.id, half, edge, rightCurb: ra, leftCurb: rb,
       cx: C.x, cz: C.z, px: cross.x, pz: cross.z, ux: u.x, uz: u.z, off, offT: off, grp,
       s: side * edge, dir: -side, walking: false, yieldedTo: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
       wx: 0, wy: 0, wz: 0, ry: 0, cs: 1, sn: 0, sw: 0,

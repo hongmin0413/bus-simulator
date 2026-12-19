@@ -72,10 +72,11 @@ export function stopLayout(levels) {
 export const CURB_IN = 0.2;   // 紅、黃線中心離路緣（線寬 0.1，內緣離路緣 0.25，在 30 cm 內）
 export const CURB_W = 0.1;
 export const CURB_COLOR = { red: 0xc8372d, yellow: 0xe0b020 };
-// 標線深度分層（world.js、school.js 的材質用 polygonOffsetUnits = -2 × 層數）：疊在一起的兩種標線（停止線、白邊線壓到紅黃線，停靠區橫線壓到紅線，指向線、圖案壓到白線）
-// 高度一樣、深度偏移也一樣的話，遠近一動深度誤差就會輪流贏，看起來在閃（2026-12-09 使用者）；不同層就固定上層蓋過下層。tests/junctions.mjs 檢查
+// 標線深度分層（world.js、school.js 的材質用 polygonOffsetUnits = -層數，factor 維持 0 避免低視角把標線拉到車身前方）：
+// 柏油路面改用正向偏移 groundOffset 往後推，標線之間再依層數分出先後，兼顧不吃車與不閃爍。tests/junctions.mjs 檢查
 export const MARK_LAYER = { curb: 1, white: 2, bay: 3, decal: 4 };
-export const markOffset = (layer) => ({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 * layer });
+export const markOffset = (layer) => ({ polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -layer });
+export const groundOffset = () => ({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
 const JUNC_RED = 10, BUS_RED = 10, MIN_RUN = 6;   // MIN_RUN：紅線之間剩下不到 6 m 的黃線、白線一起畫成紅線，不留碎段
 const BASE = { L: 'red', M: 'yellow', S: 'white' };
 // 半邊 h 的路緣從 a 到 b 依序是哪種線：[[s0, s1, 'red' | 'yellow' | 'white'], ...]；停靠區、黃網線那幾段挖掉
@@ -134,9 +135,9 @@ export function buildMarkings(stops = []) {   // stops：stopLayout().phys，公
   const yellow = [], white = [], red = [], icons = [], fills = [], words = [];   // words：路面黃色「禁行機車」字樣 { x, z, h, len, wid }   // fills：實心白色三角形（指向線和機車待轉區）   // red：紅色路緣線（禁止臨時停車）
   let tag = 'other';
   const seg = (list, ax, az, bx, bz, wid, h) => { list.push(h ? { ax, az, bx, bz, wid, tag, h } : { ax, az, bx, bz, wid, tag }); };   // h：沿半邊畫的線記住是哪個半邊（測試用）
-  // 沿著半邊 h 從 s0 到 s1 的線（橫向位置 lat0 → lat1 線性變化），彎路切成 3 公尺小段
+  // 沿著半邊 h 從 s0 到 s1 的線（橫向位置 lat0 → lat1 線性變化），彎路切成 1.5 公尺小段
   const along = (list, h, s0, lat0, s1, lat1, wid) => {
-    const n = Math.max(1, Math.ceil(Math.abs(s1 - s0) / (h.edge.line.pts.length > 2 ? 3 : 8)));
+    const n = Math.max(1, Math.ceil(Math.abs(s1 - s0) / (h.edge.line.pts.length > 2 ? 1.5 : 8)));
     for (let k = 0; k < n; k++) {
       const a = h.P(s0 + (s1 - s0) * k / n, lat0 + (lat1 - lat0) * k / n), b = h.P(s0 + (s1 - s0) * (k + 1) / n, lat0 + (lat1 - lat0) * (k + 1) / n);
       seg(list, a.x, a.z, b.x, b.z, wid, h);
@@ -144,7 +145,7 @@ export function buildMarkings(stops = []) {   // stops：stopLayout().phys，公
   };
   // 禁止跨越線（雙黃線、雙白線）：跟畫出來的線同一組端點
   const restrict = (h, s0, s1, lat, reason) => {
-    const n = Math.max(1, Math.ceil((s1 - s0) / (h.edge.line.pts.length > 2 ? 3 : 1e9)));
+    const n = Math.max(1, Math.ceil((s1 - s0) / (h.edge.line.pts.length > 2 ? 2.5 : 1e9)));
     for (let k = 0; k < n; k++) { const a = h.P(s0 + (s1 - s0) * k / n, lat), b = h.P(s0 + (s1 - s0) * (k + 1) / n, lat); restrictedLine(a.x, a.z, b.x, b.z, reason); }
   };
   // 虛線：從 a 往 b，線段 4 公尺、間隔約 6 公尺（車道線規格）。間隔微調成剛好填滿：起點就是一段線；ends = true 時終點也剛好是線段結尾（兩端接停止線），否則終點留一個間隔再接白實線
@@ -432,10 +433,14 @@ export function buildMarkings(stops = []) {   // stops：stopLayout().phys，公
   for (const n of NODES) if (n.rb) {
     for (const c of n.corners) cornerLine(c.pts, 'red');   // 圓環外緣在路口裡面：紅線
     const circle = (r, dash) => {
-      const L = 2 * Math.PI * r, k = dash ? Math.round(L / 10) : Math.ceil(L / 3);
+      const L = 2 * Math.PI * r, k = dash ? Math.round(L / 10) : Math.ceil(L / 1.1);
       for (let i = 0; i < k; i++) {
         const a0 = i / k * Math.PI * 2, a1 = dash ? a0 + 4 / r : (i + 1) / k * Math.PI * 2;
-        seg(white, n.x + Math.cos(a0) * r, n.z + Math.sin(a0) * r, n.x + Math.cos(a1) * r, n.z + Math.sin(a1) * r, dash ? 0.14 : 0.12);
+        const steps = dash ? 3 : 1;
+        for (let j = 0; j < steps; j++) {
+          const a = a0 + (a1 - a0) * j / steps, b = a0 + (a1 - a0) * (j + 1) / steps;
+          seg(white, n.x + Math.cos(a) * r, n.z + Math.sin(a) * r, n.x + Math.cos(b) * r, n.z + Math.sin(b) * r, dash ? 0.14 : 0.12);
+        }
       }
     };
     circle(RB.bounds[0] - 0.1, false);
