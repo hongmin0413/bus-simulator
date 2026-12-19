@@ -8,7 +8,8 @@
 // 場地用自己的一套座標（公尺；x 往東、z 往北；朝向 h = 0 朝北、π 朝南、π/2 朝東），整塊擺在離城市很遠的地方：
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
-import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, ledFace, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
+import { localGlow } from './lamp-glow.js';
+import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
 import { turf, asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { MARK_LAYER, markOffset } from './markings.js';
@@ -579,6 +580,7 @@ const coachRigs = [], COACH_PROTO = new Map();   // COACH_PROTO：每種顏色�
 // 車頭兩角超過紅綠燈停止線多少公尺（負的是還沒到）；只算停止線附近（沿線 4 公尺內），別的路段穿過這條線的延長線不算
 export function slPast(x, z, h) { const S = LAYOUT.SL; if (!S) return -99; const nx = Math.sin(S.hr), nz = Math.cos(S.hr), fx = Math.sin(h), fz = Math.cos(h); let m = -99; for (const lx of [-1.25, 1.25]) { const px = x + lx * fz + dims.zf * fx - S.p[0], pz = z - lx * fx + dims.zf * fz - S.p[1]; if (Math.abs(px * nz - pz * nx) < 4) m = Math.max(m, px * nx + pz * nz); } return m; }
 const lightCv = document.createElement('canvas'), lightTex = new THREE.CanvasTexture(lightCv); let lightShown = '';   // 紅綠燈旁邊的秒數
+let signalGlow;
 const lampMats = LAMP_OFF.map((c) => ledFace(basic(c)));
 function buildSchoolScene() {
   // 地面：場地內是柏油，外面是草地
@@ -1097,17 +1099,11 @@ function buildSchoolScene() {
   flat(GREEN, 0x5f9e4c); flat(DECK, 0x9a9fa6); flat(GREY, 0x26282c); flat(WHITE, 0xe2e2e2, MARK_LAYER.white); flat(YELLOW, 0xf2c200, MARK_LAYER.curb); flat(BLACK, 0x050506, MARK_LAYER.bay);
 
   // 建物與擺設：圍牆、坡道旁的車棚（辦公室紅屋頂那棟 2026-12-01 使用者說不用留，拿掉）、停著的教練車、樹、紅綠燈、平交道標誌
-  const B = [], WALL = 0xc6c1b1, POST = 0x59636e;
-  const b = BOUND, w = b.x1 - b.x0, d = b.z1 - b.z0, cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
-  B.push([w, 1.6, 0.25, cx, 0.8, b.z0, WALL], [w, 1.6, 0.25, cx, 0.8, b.z1, WALL], [0.25, 1.6, d, b.x0, 0.8, cz, WALL], [0.25, 1.6, d, b.x1, 0.8, cz, WALL]);
-  // 抹灰外牆、深色防潮牆腳與壓頂，沿牆每跨一道分隔柱。
-  for (const side of [-1,1]) {
-    for (const [y,h] of [[.16,.32],[1.55,.1]]) {
-      B.push([w,h,.27,cx,y,cz+side*d/2,0x496363],[.27,h,d,cx+side*w/2,y,cz,0x496363]);
-    }
-    for (let i=1;i<Math.ceil(w/4);i++) B.push([.22,1.18,.29,b.x0+w*i/Math.ceil(w/4),.91,cz+side*d/2,0x938e82]);
-    for (let i=1;i<Math.ceil(d/4);i++) B.push([.29,1.18,.22,cx+side*w/2,.91,b.z0+d*i/Math.ceil(d/4),0x938e82]);
-  }
+  const B = [], POST = 0x59636e;
+  const {x0,x1,z0,z1}=BOUND;
+  const edge=t=>[[x0+t,z0+t],[x1-t,z0+t],[x1-t,z1-t],[x0+t,z1-t]];
+  const wall=wallGeometry(edge(.125),edge(-.125),(x,z)=>[x,z]);
+  group.add(new THREE.Mesh(wall,lambert(0xffffff,{vertexColors:true,side:THREE.DoubleSide})));
   B.push([3.6, 0.3, 30, XB2 + 5.6, 4.6, RAMP.up0 + 15, 0x9aa3ad]);   // 車棚：夾在坡道旁黃黑塊（外緣 XB2+3.55）與大客車（西緣 XA1−5.95）中間   // 坡道旁的車棚（位置跟著坡道車道 XB2 走；車道間距改過之後不能再壓到車道）                                                            // 坡道旁的車棚
   for (const px of [XB2 + 4.2, XB2 + 7.0]) for (const pz of [RAMP.up0 + 1, RAMP.up0 + 29]) B.push([0.3, 4.5, 0.3, px, 2.25, pz, POST]);   /* 車棚頂 z 從坡道起點起算 30 公尺，後面的柱子要在頂下面（原本在 dn1 - 1 = 起點 + 31，跑到外面去；使用者） */
   // 開的那台（南上）的左邊（中間空地、東邊車道西側）停一排三台大客車（使用者：停在開的那台的左側；照片能停兩輛以上）；停著的別台大客車：跟玩家開的那台教練車用同一個模型（長一模一樣、有透明車窗、座位、方向盤、踏板、後照鏡、門），只有顏色不同、沒有司機（使用者）
@@ -1146,6 +1142,8 @@ function buildSchoolScene() {
     lampMats.forEach((m, k) => { const l = new THREE.Mesh(disc, m); const [lx, lz] = LPs(-0.5 - k * 1.2, LA - 0.29); l.position.set(lx, LY, lz); l.rotation.y = HA + PI; group.add(l);
       { const b = new THREE.Mesh(bezel, bezelMat), [bx2, bz2] = LPs(-0.5 - k * 1.2, LA - 0.28); b.position.set(bx2, LY, bz2); b.rotation.y = HA + PI; group.add(b); }
       const v = new THREE.Mesh(hood, hoodMat), [vx, vz] = LPs(-0.5 - k * 1.2, LA); v.position.set(vx, LY, vz); v.rotation.y = HA; group.add(v); });
+    signalGlow=localGlow(group,group.children.filter(o=>lampMats.includes(o.material)));
+    group.add(signalGlow.mesh);
     lightCv.width = 128; lightCv.height = 128; lightTex.colorSpace = THREE.SRGBColorSpace; lightTex.anisotropy = 8;   // 2 倍解析度，數字才不會糊
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), basic(0xffffff, { map: lightTex, transparent: true })), [sx, sz] = LPs(-1.7, LA - 0.292); sign.position.set(sx, LY, sz); sign.rotation.y = HA + PI; group.add(sign); }   // 秒數蓋在中間黃燈的燈面上（紅燈、綠燈時黃燈不亮，使用者）
   // 平交道：兩側各一支交叉形標誌
@@ -1593,6 +1591,7 @@ export function updateSchool(dt) {
     if (key !== lightShown) { lightShown = key; const g = lightCv.getContext('2d'); g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, 64, 64); if (school.lightSec > 0) { g.fillStyle = '#' + LAMP_OFF[1].toString(16).padStart(6, '0'); g.beginPath(); g.arc(32, 32, 31, 0, 7); g.fill(); drawLedRound(g, String(school.lightSec), school.light === 'r' ? '#ff4030' : '#00e8a8'); } lightTex.needsUpdate = true; } }
   const on = 'ryg'.indexOf(school.light), ON = LAMP_ON, OFF = LAMP_OFF;
   lampMats.forEach((m, k) => m.color.setHex(k === on ? ON[k] : OFF[k]));
+  signalGlow?.sync();
 }
 
 // 目前這一項的名稱、目標位置（場地座標）與操作提示

@@ -447,6 +447,7 @@ export function syncBusMesh() {
     rig.doorLamp = bus.doors;
     rig.dashDoorMat.color.setHex(bus.doors ? 0x5dd787 : 0x687077);
   }
+  rig.glow.sync();
   setRoadBeams(bus, rig.zf);
   const { mesh: busMesh, ext, cabin, doorRoot, axles } = rig;
   // 坡道：前後軸所在的地面高度決定車身的高度與仰角

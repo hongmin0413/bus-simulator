@@ -1,15 +1,16 @@
 // 市區車內部局部座標，+Z 朝車頭，單位為公尺。座椅腳踏面與中央走道分開取樣。
 export const cabin = {
-  base: .565, half: .275, start: 1.48, slope: 1.5, run: 1.2, tread: .30,
+  base: .565, half: .275, start: 1.48, slope: 1.5, run: .16, tread: .54,
   rise: .15, step: .17, seatTop: .44, pad: .08,
-  // 平台前緣超過坐客鞋尖。第一排和第二排之間留給輪拱。
+  // 後輪軸在 z=0，第二排兩腳跨過軸心，雙人座共用水平輪拱蓋。
   rows: [
-    { z:.22, front:.84, height:.20, priority:true },
-    { z:-1.04, front:-.32, height:.35 },
-    { z:-1.865, front:-1.22, height:.49 },
-    { z:-2.69, front:-2.05, height:.49 }
+    { z:.81, front:1.425, height:.20, priority:true },
+    { z:-.457, front:.50, height:.52 },
+    { z:-1.31, front:-.71, height:.49 },
+    { z:-2.17, front:-1.56, height:.49 }
   ],
-  arch: { inner:.68, front:.51, rear:-.41, top:1.085 }
+  arch: { inner:.68, radius:.56, axleY:.50 },
+  shelf: { front:-2.54, height:1.01 }
 };
 const c=cabin;
 export const slopeEnd=c.start-c.slope, firstStep=slopeEnd-c.run, secondStep=firstStep-c.tread;

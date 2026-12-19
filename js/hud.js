@@ -199,12 +199,6 @@ function drawMap(nav) {
   // 總站：藍色方塊（最後一站下完客後變成黃點加白框，要回去）
   g.fillStyle = game.final ? '#ffd54a' : '#7fd4ff'; g.strokeStyle = game.final ? '#fff' : '#10141c'; g.lineWidth = 2;
   g.beginPath(); g.rect(depotPt[0] - 5.5, depotPt[1] - 5.5, 11, 11); g.fill(); g.stroke();
-  g.save();
-  g.font = 'bold 10px sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
-  g.strokeStyle = '#10141c'; g.lineWidth = 3;
-  g.strokeText(DEPOT.name, depotPt[0]-8, depotPt[1]+8);
-  g.fillText(DEPOT.name, depotPt[0]-8, depotPt[1]+8);
-  g.restore();
   const c = busCenter(), fx = Math.sin(bus.h), fz = Math.cos(bus.h), x = PAD + (c.x + 20) * K, z = PAD + (c.z + 20) * K;
   g.fillStyle = '#ff4d5e'; g.strokeStyle = '#000'; g.lineWidth = 1.6 * ARROW; g.lineJoin = 'round';   // 公車箭頭：紅色加黑邊（下一站是黃點加白框，黑邊才不會跟它混在一起）；縮小到原本的六成（使用者說太大）
   g.beginPath();
@@ -318,7 +312,6 @@ export function updateHud() {
     text('stopName', sc.name);
     showElapsed(school.time);
   } else if (app.free) {   // 自由駕駛：沒有下一站、時限與終點
-    setScore(game.score + ' 分');
     text('stopNo', '');
     text('stopName', '自由駕駛');
     showElapsed(game.stats.time);

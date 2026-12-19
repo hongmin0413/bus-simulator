@@ -1,6 +1,7 @@
 // 大客車鈑件、座艙、車門、燈具與鏡組。車頭朝 +Z，駕駛在 +X。
 import { THREE as T, mergeStatic } from './world.js';
 import { busShape, capsule, rect as collisionRect } from './collide.js';
+import { localGlow } from './lamp-glow.js';
 import { cabin, floorAt, slopeEnd, firstStep, secondStep } from './city-interior.js';
 const pi=Math.PI;
 const materials=new Map(),texCache=new Map(),sharedGeos=new Set();
@@ -935,13 +936,8 @@ function finishInterior(p,s,rig){
   // 市區車的坐墊及靠背共用包邊軟墊，原點保留在腳踏面。
   if(city){
    const base=cabin.seatTop-cabin.pad;
-   const support=Math.abs(x)>cabin.arch.inner && z===cabin.rows[0].z;
-   if(support){
-    box(g,0,base-.039,0,.28,.012,.25,0x434d55);
-   }else{
-    box(g,0,base/2,-.044,.16,base,.18,0x46515b);
-    box(g,0,.018,-.044,.23,.036,.23,0x343f47);
-   }
+   box(g,0,base/2,-.044,.16,base,.18,0x46515b);
+   box(g,0,.018,-.044,.23,.036,.23,0x343f47);
    box(g,0,base-.019,.017,.393,.038,.365,0x434d55);
    const pad=add(g,cushion(false,fabric),fabric,0,base+cabin.pad/2,.041);
    pad.rotation.x=-pi/2;
@@ -1000,8 +996,14 @@ function finishInterior(p,s,rig){
   for(let j=0;j<9;j++)for(const x of [-.937,-.49,.49,.937])seat(x,5.024-j*.911,j===8?1.766:1.5,0);
  }else{
   const {base,half,start,rows,arch}=cabin;
-  const rear=zr+.34, deck=0x676f76;
-  box(p,0,1.278,rear+.012,2.34,.45,.025,slate);
+  const rear=zr+.13, deck=0x676f76;
+  // 末排椅背後的機件罩，頂蓋留一圈收邊與兩個檢修拉手。
+  const {front,height}=cabin.shelf, depth=front-rear, center=(front+rear)/2;
+  const top=base+rows[3].height;
+  box(p,0,top+(height-.035)/2,center,2.32,height-.035,depth,slate);
+  box(p,0,top+height-.0175,center,2.33,.035,depth+.012,0x555b60);
+  box(p,0,top+height+.004,center,2.18,.008,depth-.09,deck);
+  for(const x of [-.75,.75])box(p,x,top+height+.011,center+.12,.13,.006,.025,0x343a40);
   // 把縱剖面沿車寬擠出，斜坡、階梯立面及底面為同一個封閉體。
   function profile(l,r,points,color){
    const shape=new T.Shape(points.map(([z,y])=>new T.Vector2(-z,y)));
@@ -1023,19 +1025,16 @@ function finishInterior(p,s,rig){
    slab(l,r,rows[0].front,start,base,.021,deck);
    // 輪拱上方接窗台，封板不伸進輪井。
    box(p,a*1.157,1.098,0,.032,.03,1.105,0xced3d3);
-   for(const [u,v,h] of [[-.553,arch.rear,base+rows[1].height],[arch.front,.553,base+rows[0].height]])
-    box(p,a*1.157,(h+arch.top)/2,(u+v)/2,.032,arch.top-h,v-u,0xced3d3);
    const [y1,y2,y3]=rows.map(row=>base+row.height);
-   // 內側平台與走道接合，外側在輪井上方留出圓弧淨空。
-   profile(a<0?-arch.inner:l,a<0?r:arch.inner,[[rear,.537],[rows[0].front,.537],
-     [rows[0].front,y1],[rows[1].front,y1],[rows[1].front,y2],[rows[2].front,y2],[rows[2].front,y3],[rear,y3]],slate);
-   // 輪拱內側的封板遮住走道與圓弧襯板間的空隙。
-   box(p,a*(arch.inner-.005),(.537+arch.top)/2,(arch.front+arch.rear)/2,.01,arch.top-.537,arch.front-arch.rear,slate);
+   const surface=[[rows[0].front,y1],[rows[1].front,y1],[rows[1].front,y2],
+     [rows[2].front,y2],[rows[2].front,y3],[rear,y3]];
+   // 內、外兩側共用同一個水平面，輪胎上方只挖掉平台底部的半圓。
+   profile(a<0?-arch.inner:l,a<0?r:arch.inner,[[rear,.537],[rows[0].front,.537],...surface],slate);
    const curve=[];
-   for(let i=0;i<=32;i++)curve.push([-.56*Math.cos(pi*i/32),.5+.56*Math.sin(pi*i/32)]);
-   profile(a<0?l:arch.inner,a<0?-arch.inner:r,[[rear,.537],[-.56,.5],...curve.slice(1,-1),[.56,.5],
-     [rows[0].front,.537],[rows[0].front,y1],[arch.front,y1],[arch.front,arch.top],
-     [arch.rear,arch.top],[arch.rear,y2],[rows[2].front,y2],[rows[2].front,y3],[rear,y3]],slate);
+   for(let i=0;i<=32;i++)curve.push([-arch.radius*Math.cos(pi*i/32),arch.axleY+arch.radius*Math.sin(pi*i/32)]);
+   profile(a<0?l:arch.inner,a<0?-arch.inner:r,[[rear,.537],...curve,[rows[0].front,.537],...surface],slate);
+   // 窗側輪井上緣的內襯，與兩側不同高度的地板銜接。
+   box(p,a*1.157,(y1+y2)/2,.528,.032,y2-y1,.056,0xced3d3);
   }
   for(const row of rows.slice().reverse()){
    const positions=row===rows.at(-1)?[-.92,-.46,0,.46,.92]:[-.946,-.516,.516,.946];
@@ -1655,9 +1654,16 @@ export function dressBus(rig,spec,opts){
   const inv=new T.Matrix4().copy(rig.mesh.matrixWorld).invert();
   rig.numbers=fleetNumbers(n.map(o=>({...o,m:new T.Matrix4().multiplyMatrices(inv,o.p.matrixWorld).multiply(new T.Matrix4().makeTranslation(o.x,o.y,o.z))})),s.plates);
  }
+ if(!opts.noCabin){
+  const lights=[];
+  body.traverse(o=>{if(o.isMesh&&rig.lampMats.includes(o.material))lights.push(o);});
+  trim.traverse(o=>{if(o.material===lampWhite)lights.push(o);});
+  rig.glow=localGlow(rig.ext,lights);
+ }
  finishBatches(rig,trim,body,!!opts.noCabin,s.oneDoor);
  if(opts.noCabin)return;
  const views=buildViewStatics(rig,trim,body);
+ rig.ext.add(rig.glow.mesh);
  const y=rig.desk.position.y,wy=rig.wheel.position.y;
  rig.setDriverView=active=>{
   views.setMode(active);

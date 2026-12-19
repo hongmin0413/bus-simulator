@@ -48,6 +48,7 @@ function loadLevel(n, background = false) {
   app.level = n;
   app.school = !!L.school;
   app.free = !!L.free;
+  $('stats').hidden = app.free;
   app.fsdEnabled = !!L.fsdEnabled;
   app.usedFsd = false;
   setBusModel(app.school);
@@ -196,7 +197,6 @@ function openMenu(mode, cont = false) {
   $('menuCard').classList.toggle('result', result && !app.school);
   $('menuTitle').textContent = !result ? '暫停' : !app.school ? `${LEVELS[app.level].name} · 完成一圈！` : school.score >= 70 ? '考驗及格' : '考驗不及格';
   $('mResume').hidden = result && !cont;   // 駕訓班低於 70 分先跳出的結算多一個「繼續」
-  $('mNext').hidden = !result || cont || app.school || app.level >= LEVELS.length - 1;   // 駕訓班結算不再接下一關（2026-12-18 #31）
   $('result').hidden = !result;
   syncFullscreenIcon();
   $('menu').hidden = false;
@@ -285,7 +285,6 @@ function showResult(cont = false) {
 
 $('pauseBtn').addEventListener('click', () => openMenu('pause'));
 $('mResume').addEventListener('click', closeMenu);
-$('mNext').addEventListener('click', () => startLevel(app.level + 1));
 $('mRestart').addEventListener('click', () => startLevel(app.level));
 // 從暫停選單去選關卡：遊戲維持暫停，選了才真的換；按取消就回到原本的選單，進度不變
 $('mLevels').addEventListener('click', () => {

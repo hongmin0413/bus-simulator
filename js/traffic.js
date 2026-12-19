@@ -8,6 +8,7 @@ import { peds, curbHeight } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
 import { issuePlate, plateShader } from './vehicle-plates.js';
 import { vehicleModel, wheelRadius, coloredBody, scooterLamps, FRONT_RIGHT, REAR_LEFT, REAR_RIGHT } from './vehicle-model.js';
+import { instanceGlow } from './lamp-glow.js';
 import { vehicleShadeInst } from './scenery.js';
 
 export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長），公車碰撞判定會用到；parked = true 是違停車
@@ -147,7 +148,7 @@ function makeTrafficPass() {
     shade: makePool(instanceGeometry(shadowGeo), vehicleShadeInst, MAX_CARS),
     sedanGlass: makePool(instanceGeometry(sedanGlassGeo), glassDSInst, MAX_CARS, 2),
     truckGlass: makePool(instanceGeometry(truckGlassGeo), glassDSInst, MAX_CARS, 2),
-    lamp,
+    lamp, glow:instanceGlow(lamp,true),
   };
 }
 const trafficPasses = [makeTrafficPass(), makeTrafficPass()];
@@ -313,6 +314,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   flushPool(cur.shade, nShade, null, false, shadeMoved);
   flushPool(cur.truckGlass, nTruckGl, null, false, truckMoved);
   flushPool(cur.lamp, nLamp, null, true);
+  cur.glow.count=nLamp;
 }
 
 // 單獨測試用 buildMesh（保留給 tests/ 或主控台單獨建立一台車檢視）

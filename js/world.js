@@ -6,6 +6,7 @@ import { app } from './state.js';
 import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from './markings.js';
 import { LEVELS } from './levels.js';
 import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy, foliage, branches } from './scenery.js';
+import { instanceGlow } from './lamp-glow.js';
 import { cityFacades } from './facades.js';
 
 export { THREE };
@@ -598,10 +599,56 @@ function warpPoly(pts, step = 7) {
   return out;
 }
 // 把外框擠成 20 公分高的平台（人行道、草地、分隔島），頂面在 y = 0.2
+// 內外兩圈共用接縫。牆腳、分隔柱、壓頂各只畫一次，避免低角度深度衝突。
+export function wallGeometry(inner,outer,project,depot=false) {
+  const pos=[], colors=[], rgb=new THREE.Color();
+  function quad(a,b,c,d,color) {
+    rgb.setHex(color);
+    for(const pt of [a,b,c,a,c,d]) {
+      pos.push(...pt);
+      colors.push(rgb.r,rgb.g,rgb.b);
+    }
+  }
+  const mix=([x,z],[u,v],t)=>[x+(u-x)*t,z+(v-z)*t];
+  const at=([x,z],y)=>[x,y,z];
+  for(let i=0;i<inner.length-(depot?1:0);i++) {
+    const j=(i+1)%inner.length;
+    const len=Math.hypot(inner[j][0]-inner[i][0],inner[j][1]-inner[i][1]);
+    if(len<.001)continue;
+    const solid=depot && DEPOT.walls[i].x>DEPOT.xc+5 && DEPOT.walls[i].z<DEPOT.z0+15;
+    const metal=depot&&!solid, height=depot?2.39:1.60;
+    const foot=depot ? .52 : .32, cap=height-.10;
+    const trim=metal?0x426953:solid?0x83867c:0x496363;
+    const panel=metal?0x79a58a:solid?0xaaa797:0xc6c1b1;
+    const line=metal?0x629175:solid?0x949183:0x938e82;
+    const count=Math.max(1,Math.round(len/(metal ? .19 : solid ? 2.4 : 4)));
+    const gap=Math.min(.28,(metal ? .045 : solid ? .16 : .22)*count/len);
+    const point=(ring,t)=>project(...mix(ring[i],ring[j],t));
+    for(let n=0;n<count;n++){
+      const t=n/count,u=(n+1)/count;
+      const a=point(inner,t),b=point(inner,u),c=point(outer,u),d=point(outer,t);
+      for(const [p,q] of [[a,b],[d,c]]) {
+        const bar=mix(p,q,gap);
+        const face=(v,w,lo,hi,col)=>quad(at(v,lo),at(v,hi),at(w,hi),at(w,lo),col);
+        face(p,q,0,foot,depot?0x918e80:trim);
+        face(p,bar,foot,cap,line);
+        face(bar,q,foot,cap,panel);
+        face(p,q,cap,height,trim);
+      }
+      quad(at(a,height),at(b,height),at(c,height),at(d,height),trim);
+    }
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  g.computeVertexNormals();
+  return g;
+}
+
 // 城市外圍的圍牆（2026-12-08 使用者：畫圍牆才知道開到哪裡會停）：公車車身超出外圈路緣 3.5 m 就擋住（bus.js curbPen），
-// 牆的內面就放在離路緣 3.6 m（城市外框四角斜接成尖角、海岸上的緩彎沿路緣），厚 0.3、高 1.8，整圈一個網格（一次繪製）
+// 牆的內面就放在離路緣 3.6 m（城市外框四角斜接成尖角、海岸上的緩彎沿路緣），厚 0.3、高 1.6，與駕訓班共用牆面分段
 function cityWallGeo() {
-  const R0 = 3.6, R1 = 3.9, H = 2.0, pts = OUTLINE.pts, n = pts.length, pos = [];
+  const R0 = 3.6, R1 = 3.9, pts = OUTLINE.pts, n = pts.length;
   const nrm = (i) => {   // 第 i 段（pts[i] → pts[i+1]）往城市外的法向量
     const p = pts[i], q = pts[(i + 1) % n], dx = q[0] - p[0], dz = q[1] - p[1], L = Math.hypot(dx, dz) || 1;
     let nx = dz / L, nz = -dx / L;
@@ -626,21 +673,8 @@ function cityWallGeo() {
     }
     return out;
   };
-  const A = ring(R0), B = ring(R1), w = {}, v = (P, y) => { warp(P[0], P[1], w); return [w.x, y, w.z]; };
-  const quad = (p, q, r, s) => pos.push(...p, ...q, ...r, ...p, ...r, ...s);
-  for (let i = 0; i < A.length; i++) {
-    const j = (i + 1) % A.length, m = Math.max(1, Math.ceil(Math.hypot(A[j][0] - A[i][0], A[j][1] - A[i][1]) / 6));   // 長的段切成 6 m 小段才跟著扭曲彎
-    for (let k = 0; k < m; k++) {
-      const f0 = k / m, f1 = (k + 1) / m, L = (P, Q, f) => [P[0] + (Q[0] - P[0]) * f, P[1] + (Q[1] - P[1]) * f];
-      const a0 = L(A[i], A[j], f0), a1 = L(A[i], A[j], f1), b0 = L(B[i], B[j], f0), b1 = L(B[i], B[j], f1);
-      quad(v(a0, 0), v(a0, H), v(a1, H), v(a1, 0));   // 內面（朝城市）
-      quad(v(b1, 0), v(b1, H), v(b0, H), v(b0, 0));   // 外面（牆腳到地面：海邊牆外就是水面，不能露縫）
-      quad(v(a0, H), v(b0, H), v(b1, H), v(a1, H));   // 牆頂
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
+  const A=ring(R0), B=ring(R1);
+  const g=wallGeometry(A,B,(x,z)=>{const p=warp(x,z);return [p.x,p.z];});
   const west = N.findIndex(([, nz]) => nz > 0.5), east = N.findLastIndex(([, nz]) => nz > 0.5) + 1;
   const shore = B.slice(B.findIndex((p) => p[2] === west), B.findLastIndex((p) => p[2] === east) + 1);
   return { geometry: g, outer: B, shore };
@@ -864,7 +898,7 @@ const groundSurfaces = [];
   const shore = perimeter.shore.map(([x, z]) => [x, z]);
   const sea = flat(warpPoly([[-700, shore[0][1]], ...shore, [limit, shore.at(-1)[1]], [limit, limit], [-700, limit]], 6), -0.03);
   scene.add(freezeStatic(seaSurface(sea)));
-  cityChunker.addGeo(perimeter.geometry, 0x9c988f, { doubleSide: true, splitTris: true });   // 雙面：牆面朝向不用管繞行方向
+  cityChunker.addGeo(perimeter.geometry, null, { doubleSide: true, splitTris: true });   // 雙面：牆面朝向不用管繞行方向
 
   // 沿用原本 6×12 窗戶的亂數量；增加立面樣式不會改變後面的街廓抽樣。
   const variations = Array.from({ length: 72 }, () => Math.floor(Math.random() * 256));
@@ -1064,27 +1098,19 @@ const groundSurfaces = [];
     for (let k = 0; k <= n; k++) { const x = xc + (k - n / 2) * bw; rseg(k === (n - 1) / 2 || k === (n + 1) / 2 ? yellow : white, x, z0 + A, x, z0 + D - 0.3, 0.16, 0.001); }
     rseg(white, xc - n * bw / 2, z0 + D - 0.35, xc + n * bw / 2, z0 + D - 0.35, 0.16, 0.001);
     // 參考光華巴士、大都會客運士林站：露天車坪、綠色浪板、混凝土牆與收合的伸縮門。
-    const pieces = new Map(), teal = 0x426953;
+    const pieces = new Map();
     const piece = (color,x,y,z,sx,sy,sz,angle=0) => {
       const [wx,wz] = DEPOT.w(x,z);
       if (!pieces.has(color)) pieces.set(color,[]);
       pieces.get(color).push({x:wx,y,z:wz,sx,sy,sz,ry:th+angle});
     };
-    for (const wall of DEPOT.walls) {
-      const {x,z,len,angle,nx,nz} = wall;
-      const rail = (color,y,height,width) => piece(color,x,y,z,len+.06,height,width,angle);
-      rail(0x918e80,.26,.52,.4);
-      const concrete = x>xc+5 && z<z0+15;
-      const height = concrete ? 1.88 : 2.35;
-      rail(concrete ? 0xaaa797 : 0x79a58a,(height+.52)/2,height-.52,.23);
-      rail(concrete ? 0x83867c : teal,height,.08,.32);
-      const count = Math.ceil(len/(concrete ? 2.4 : .19));
-      for (let i=0;i<count;i++) {
-        const t = (i/count-.5)*len;
-        piece(concrete ? 0x949183 : 0x629175,x-t*nz,(height+.52)/2,z+t*nx,
-          concrete ? .16 : .045,height-.52,concrete ? .33 : .27,angle);
-      }
-    }
+    // 轉彎處沿角平分線斜接，不再讓相鄰牆段的頂面互相覆蓋。
+    const edge=width=>DEPOT.outline.map(([x,z],i)=>{
+      const a=DEPOT.walls[Math.max(0,i-1)], b=DEPOT.walls[Math.min(i,DEPOT.walls.length-1)];
+      const f=width/(1+a.nx*b.nx+a.nz*b.nz);
+      return [x+(a.nx+b.nx)*f,z+(a.nz+b.nz)*f];
+    });
+    cityChunker.addGeo(wallGeometry(edge(.15),edge(-.15),DEPOT.w,true),null,{doubleSide:true});
     for (const sign of [-1,1]) {
       const x = xc + sign*(DEPOT.gateHalf+.2);
       piece(0x7e776d,x,1.24,DEPOT.wallZ,.4,2.48,.4);
@@ -1197,28 +1223,36 @@ const arrowSlots = {}, lampSets = {}, countSlots = {}, pedNumSlots = {}, pedManS
 const SIG_CELL = 128;   // 每格 64×64 的 2 倍解析度（128×128），與原 digitTex / manTex 解析度完全一致
 // 7 段式 LED 數字（真實的倒數秒數就是這種）：不亮的段用很淡的同色顯示，像真的 LED 面板。g 是 64×64 的畫布，數字置中
 const SEG7 = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg' };
-export function drawLedRound(g, text, color) { g.save(); g.translate(32, 32); g.scale(0.78, 0.78); g.translate(-32, -32); drawLed(g, text, color); g.restore(); }   // 圓形燈面裡放得下的縮小版
+// 64×64 燈面共用同一顆燈珠。圓面只縮排距、減少每段顆數，避免縮小燈珠。
+const LED_RADIUS = 1.47, LED_BLUR = 6;
+export function drawLedRound(g, text, color) { drawLed(g, text, color, true); }
 // 64×64 燈面。人物和倒數都直接畫燈珠，不再疊第二層網點。
 function dot(g,x,y,r) {
   g.moveTo(x+r,y);
   g.arc(x,y,r,0,2*Math.PI);
 }
-export function drawLed(g, text, color) {
+export function drawLed(g, text, color, round = false) {
   text = text.padStart(2,' ');
-  const pitch = 62 / text.length;
+  const cols = round ? 7 : 8, half = round ? 5 : 6;
+  const pitch = round ? 3.25 : 3.54;
   g.save();
-  g.fillStyle = color;
+  g.beginPath();
+  g.rect(0,0,64,64);
+  g.clip();
+  g.fillStyle = g.shadowColor = color;
   for (let i=0; i<text.length; i++) {
     const on = SEG7[text[i]] ?? '';
-    const cx = 1 + pitch*(i+.5);
-    // 每個直段兩欄六排，上下段之間留一排；橫段兩排六欄。
-    for (const [k,x,y] of [['a',0,-6],['g',0,0],['d',0,6],
-                            ['f',-4,-3.5],['b',4,-3.5],['e',-4,3.5],['c',4,3.5]]) {
-      g.globalAlpha = on.includes(k) ? 1 : .035;
+    const cx = 32 + (i-(text.length-1)/2)*(cols+1)*pitch;
+    const edge = cols/2-1;
+    for (const [k,x,y] of [['a',0,-half],['g',0,0],['d',0,half],
+                            ['f',-edge,-half/2],['b',edge,-half/2],['e',-edge,half/2],['c',edge,half/2]]) {
+      const lit = on.includes(k), n = x ? half : cols-4;
+      g.globalAlpha = lit ? 1 : .035;
+      g.shadowBlur = lit ? LED_BLUR : 0;
       g.beginPath();
-      for (let j=0;j<6;j++) for (const side of [-.5,.5]) {
-        const u = x + (x ? side : j-2.5), v = y + (x ? j-2.5 : side);
-        dot(g,cx + u*pitch*.073,32 + v*3.15,Math.min(1.04,pitch*.035));
+      for (let j=0; j<n; j++) for (const side of [-.5,.5]) {
+        const along = j-(n-1)/2;
+        dot(g,cx+(x+(x ? side : along))*pitch,32+(y+(x ? along : side))*pitch,LED_RADIUS);
       }
       g.fill();
     }
@@ -1384,9 +1418,11 @@ const stopRows = [
 function drawManAt(g, ox, oy, color, pose) {
   g.save();
   g.translate(ox,oy);
+  g.beginPath(); g.rect(0,0,64,64); g.clip();
   g.fillStyle = '#04080a';
   g.fillRect(0,0,64,64);
   g.fillStyle = color;
+  g.shadowColor=color; g.shadowBlur=LED_BLUR;
   const rows = pose ?? stopRows;
   const dx = pose ? 3.9 : 3.5, dy = pose ? 3.72 : 3.15;
   g.beginPath();
@@ -1394,7 +1430,7 @@ function drawManAt(g, ox, oy, color, pose) {
     const offset = !pose && row === 3 ? .5 : 0;
     const y = 32 + (row - (rows.length-1)/2)*dy;
     for (let col=0;col<dots.length;col++) {
-      if (dots[col] === '#') dot(g,32 + (col - (dots.length-1)/2 + offset)*dx,y,pose ? 1.47 : 1.26);
+      if (dots[col] === '#') dot(g,32 + (col - (dots.length-1)/2 + offset)*dx,y,LED_RADIUS);
     }
   }
   g.fill();
@@ -1644,6 +1680,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   const lampStart = circleItems.length;
   for (const id in lamps) { const [key, k] = id.split(':'); for (const it of lamps[id]) circleItems.push({ ...it, sx: (it.sx ?? 1) * 0.48, sy: (it.sy ?? 1) * 0.48, c: LAMP_OFF[+k], key, k: +k }); }
   const lampMesh = instanced(new THREE.CircleGeometry(1, 28), ledFace(basic(0xffffff)), circleItems, true);
+  instanceGlow(lampMesh);
   for (let i = lampStart; i < circleItems.length; i++) { const it = circleItems[i], set = lampSets[it.key] ||= []; (set[it.k] ||= []).push([lampMesh, i]); }
 
   // 各組紅燈倒數和三種箭頭共用圖集，箭頭依方向與時相分配著色槽。
@@ -1655,6 +1692,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       const cell = K + i;
       g.save(); g.translate((cell % sigTransCols) * 64 + 32, Math.floor(cell / sigTransCols) * 64 + 32);
       g.rotate({ S: 0, L: -Math.PI / 2, R: Math.PI / 2 }[kind]);
+      g.shadowColor='#fff'; g.shadowBlur=10;
       g.strokeStyle = '#fff'; g.lineWidth = 7; g.lineJoin = g.lineCap = 'round';
       g.beginPath(); g.moveTo(-19, 0); g.lineTo(0, -22); g.lineTo(19, 0);
       g.moveTo(0, -4); g.lineTo(0, 24); g.stroke();
