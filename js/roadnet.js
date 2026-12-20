@@ -2,6 +2,8 @@
 // 不依賴 DOM 與 three.js，node 測試可直接載入。規劃見 images/city.png 與 .agents/memory/reference-city-roads.md
 import { TYPES, EDGE, XWALK, STOP_LINE, MOTO_BOX, SINGLE_BACK, DEPOT, warp, coastZ, alleyX, DU, DR, ARC_R, ARC_END, ARC0, ARC_C, EAST_Z, D301 } from './config.js';
 
+import { GATE, hillAxis, turnAround, inHill, hillDistance } from './hill.js';
+
 const TAU = Math.PI * 2;
 const wrap2 = (a) => ((a % TAU) + TAU) % TAU;
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
@@ -32,7 +34,7 @@ const dense = (f, a, b, step) => { const o = [], n = Math.ceil((b - a) / step); 
 const ROADS = [
   ['V0', 'M', [[0, 0], [0, 600]], '西邊路'], ['V1', 'N', [[100, 0], [100, 600]], '中山路'], ['V2', 'S', dense((z) => [alleyX(z), z], 0, 492, 4), '老街巷'],
   ['V3', 'M', [[300, 0], [300, 600]], '民權路'], ['V4', 'S', [[427, 0], [427, 211]], '北安巷'], ['V5', 'N', [[509, 0], [509, coastZ(509)]], '建國路'], ['V6', 'M', [[600, 0], [600, 600]], '東邊路'],
-  ['H0', 'M', [[0, 0], [600, 0]], '北邊路'], ['H1', 'L', [[0, 100], [600, 100]], '北環大道'], ['H2', 'M', [[0, 211], [427, 211]], '成功路'], ['H3', 'M', [[0, 301], [D301, 301]], '中華路'],
+  ['H0', 'M', [[0, 0], [600, 0]], '北邊路'], ['H1', 'L', [[0, 100], [GATE, 100]], '北環大道'], ['H2', 'M', [[0, 211], [427, 211]], '成功路'], ['H3', 'M', [[0, 301], [D301, 301]], '中華路'],
   ['H4', 'S', [[0, 385], [300, 385]], '西平巷'], ['H5', 'L', [[0, 492], [600, 492]], '南興大道'], ['H6', 'M', [[0, 600], [300, 600]], '南邊路'], ['RV', 'M', dense((x) => [x, coastZ(x)], 300, 600, 4), '海濱路'],
   ['D', 'L', diagonal, '斜向大道'], ['E', 'M', [[509, EAST_Z], [600, EAST_Z]], '東興路'], ['R1', 'M', R1, '重劃區一路'], ['P1', 'M', P1, '重劃區二路'],
 ];
@@ -75,7 +77,7 @@ function projSeg(x, z, ax, az, bx, bz) {
   return [_psT, d2];
 }
 const _atTmp = { x: 0, z: 0, tx: 0, tz: 0 };
-class Line {
+export class Line {
   constructor(pts) {
     this.pts = pts; this.cum = [0];
     for (let k = 1; k < pts.length; k++) this.cum.push(this.cum[k - 1] + hyp(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
@@ -190,12 +192,17 @@ function nodeAt(x, z) {
 // ───────── 有向路段（半邊）─────────
 // 沿 dir 方向行駛的那半條路：P(s, lat) 是離起點 s 公尺、往行車方向右側 lat 公尺的點
 class Half {
-  constructor(e, dir) {
+  constructor(e, dir, list = HALVES) {
     this.edge = e; this.dir = dir; this.type = e.type; this.len = e.len; this.name = e.name;
     this.from = dir > 0 ? e.a : e.b; this.to = dir > 0 ? e.b : e.a;
-    this.id = HALVES.length; HALVES.push(this);
+    this.id = HALVES.length + (list === HALVES ? 0 : list.length); list.push(this);
   }
   P(s, lat = 0, out = {}) {
+    // 自強路起點仍有中央分隔島。車道中心隨島尾逐漸收回，中心線維持原位。
+    if (this.edge.code === 'ZQ' && lat) {
+      const d = this.dir > 0 ? s : this.len - s;
+      lat += Math.sign(lat) * 2.25 * Math.max(0, Math.min(1, (48-d)/9));
+    }
     if (this.dir > 0) return this.edge.line.at(s, lat, out);
     this.edge.line.at(this.len - s, -lat, out); out.tx = -out.tx; out.tz = -out.tz; return out;
   }
@@ -815,7 +822,8 @@ for (const e of EDGES) {
   const endGap = (n, arm) => n.rb ? arm.edgeT + XWALK + 3.5 + xBack(arm) :   // 圓環入口也有號誌與斑馬線，分隔島停在斑馬線外（以前伸進斑馬線）
      continuousMedian(n) && arm.opp?.edge.type.name === 'L' ? 0 : arm.edgeT + (n.xwalk ? XWALK + 3.5 + xBack(arm) : 2);
   const a0 = endGap(e.a, e.halves[0].armOut), b0 = e.len - endGap(e.b, e.halves[0].armIn);
-  const spans = [[a0, b0]];
+  // 北環大道東端路面在 GATE 改由山路鋪設，分隔島仍沿直線延伸到髮夾彎前。
+  const spans = [[a0, e.code === 'H1' && e.b.x === GATE ? 779-e.a.x : b0]];
   if (e.code === 'H1' && e.a.x < 1) {   // 總站出入口
     const [x0, x1] = DEPOT.island; spans.splice(0, 1, [a0, x0 - e.a.x], [x1 - e.a.x, b0]);
   }
@@ -924,6 +932,7 @@ for (const poly of [...SOLIDS.map((s) => s.pts), OUTLINE.pts]) for (let i = 0; i
     }
 }
 export function isSolid(x, z) {
+  if (inHill(x, z)) return hillDistance(x, z) > 0;
   const rdx = x - RB.x, rdz = z - RB.z;
   if (rdx * rdx + rdz * rdz < RB_SOLID_R2) return true;
   if (!inOutlineFast(x, z)) return true;
@@ -948,6 +957,8 @@ export function solidKind(x, z) {
   return null;
 }
 export function offRoad(x, z) {
+  if (x > GATE - 12 && x < GATE && Math.abs(z - 100) < 17) return Math.max(Math.abs(z - 100) - TYPES.L.half, 2 - Math.abs(z - 100));
+  if (inHill(x, z)) return hillDistance(x, z);
   let best = 144;
   const ci = Math.floor(x / CURB_CELL), cj = Math.floor(z / CURB_CELL);
   for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) {
@@ -978,6 +989,12 @@ for (const e of EDGES) {
 const qtmp = { s: 0, lat: 0, d2: 0, k: 0 }, ltmp = { x: 0, z: 0, tx: 0, tz: 0 };
 // 點 (x, z) 朝 h 行駛時在哪個半邊上：回傳 { half, s, lat }（lat 是離中線往右多遠）或 null。路口裡面可能落在好幾條路上，取離中線最近的
 export function locate(x, z, h, out = {}) {
+  if (inHill(x, z)) {
+    const q = hillRoad.line.project(x, z, -1, qtmp), p = hillRoad.line.at(q.s, 0, ltmp);
+    const dir = p.tx * Math.sin(h) + p.tz * Math.cos(h) >= 0 ? 1 : -1;
+    out.half = hillRoad.halves[dir > 0 ? 0 : 1]; out.s = dir > 0 ? q.s : hillRoad.len - q.s; out.lat = q.lat * dir;
+    return out;
+  }
   const b = laneBuckets.get(ck(Math.floor(x / LANE_CELL), Math.floor(z / LANE_CELL)));
   if (!b) return null;
   let best = Infinity, bestE = null, bestS = 0, bestLat = 0, bestDot = 0;
@@ -1041,7 +1058,7 @@ export function detour(start, goal) {
 
 // via：依序經過的路口（座標，取最近的路口）。兩個路口之間走最短的合法路徑。回傳依序的半邊
 export function routeHalves(via) {
-  const nodes = via.map(([x, z]) => nodeAtXZ(x, z)), out = [];
+  const nodes = via.map(([x, z]) => x === summit.x && z === summit.z ? summit : nodeAtXZ(x, z)), out = [];
   for (let k = 0; k + 1 < nodes.length; k++) {
     const from = nodes[k], to = nodes[k + 1], prev = out.at(-1) ?? null;
     const starts = from.arms.map((a) => a.out).filter((h) => !prev || prev.exits.some((x) => x.half === h));
@@ -1059,6 +1076,7 @@ export function rbExitNo(hin, hout) {
 }
 // 穿過路口的行車軌跡（道路平面座標點列）：從進口車道 offIn 的 sFrom，到出口車道 offOut 的 sTo
 export function junctionPath(hin, offIn, sFrom, hout, offOut, sTo, step = 2.5, ringBend = 0.3) {
+  if (hin.to.kind === 'hill') return turnAround.slice();
   let A = hin.P(sFrom, offIn), B = hout.P(sTo, offOut);
   const pts = [], n = hin.to;
   if (n.rb) {
@@ -1107,7 +1125,7 @@ export function junctionPath(hin, offIn, sFrom, hout, offOut, sTo, step = 2.5, r
   return pts;
 }
 
-export const ROAD_NAMES = Object.fromEntries(ROADS.map(([code, , , name]) => [code, name]));
+export const ROAD_NAMES = { ...Object.fromEntries(ROADS.map(([code, , , name]) => [code, name])), ZQ: '自強路' };
 export const findHalf = (code, fromXZ, toXZ) => {
   const a = nodeAtXZ(...fromXZ), b = nodeAtXZ(...toXZ);
   return HALVES.find((h) => h.edge.code === code && h.from === a && h.to === b) ?? null;
@@ -1216,6 +1234,8 @@ for (let i = 0; i < OUTLINE.pts.length; i++) {
     }
 }
 export function outsideCity(x, z) {
+  // 東側林地、山路由可見的樹木、護欄及設施擋車，不套用市區圍牆。
+  if (x>=607.4 && z>=-7.4 && z<=610.91) return 0;
   if (inOutlineFast(x, z)) return 0;
   let best = Infinity;
   const ci = Math.floor(x / 16), cj = Math.floor(z / 16);
@@ -1324,3 +1344,23 @@ export function lwaitPos(w, x, z, out = {}) {
   }
   return out;
 }
+
+// 山區的縱坡、非對稱寬路口和迴車圈另行鋪面，不進入平面街廓、隨機停車和行人產生器。
+const access = nodeAtXZ(GATE, 100), approach = access.arms[0].in;
+const summit = { x: 794, z: 212, id: NODES.length, arms: [], signal: false, kind: 'hill' };
+const hillLine = new Line(hillAxis);
+export const hillRoad = { id: EDGES.length, code: 'ZQ', name: '自強路', type: TYPES.S,
+  a: access, b: summit, line: hillLine, len: hillLine.len, halves: [] };
+for (const dir of [1, -1]) {
+  const h = new Half(hillRoad, dir, hillRoad.halves);
+  Object.assign(h, { sIn: 4, sOut: h.len - 4, leftRule: 'shr', xin: () => 0, xs: () => 0,
+    stopS: () => h.len - 4, stopBase: () => h.len - 4, exits: [] });
+}
+const [up, down] = hillRoad.halves;
+up.rev = down; down.rev = up;
+up.armOut = down.armIn = { node: access, edge: hillRoad, th: 0, in: down, out: up, u: { x: 1, z: 0 } };
+up.armIn = down.armOut = { node: summit, edge: hillRoad, th: Math.PI, in: up, out: down, u: { x: -1, z: 0 } };
+summit.arms.push(up.armIn);
+approach.exits.push({ half: up, turn: 'S' });
+up.exits.push({ half: down, turn: 'L' });
+down.exits.push({ half: approach.rev, turn: 'S' });

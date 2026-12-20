@@ -1,5 +1,6 @@
 // 公車模型與行駛物理
 import { dims, clamp, angDiff, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
+import { worldHillY } from './hill.js';
 import { isSolid, outsideCity, solidKind } from './roadnet.js';
 import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic } from './world.js';
 import { vehicleShade, vehicleShadeInst } from './scenery.js';
@@ -159,6 +160,7 @@ function tireHeight(x, z, heading, halfWidth) {
   }
   return nearest === 0.4 ? 0 : Math.sqrt(0.25 - nearest * nearest) - 0.3;
 }
+const roadContact = new Float64Array(4);
 const contactY = [0, 0, 0, 0];
 const curbL = { x: 0, z: 0 };
 function checkCurb(dt) {
@@ -219,7 +221,7 @@ function bodyHit(x, z, h) {
     if (Math.abs(cx - O.x) > 16 || Math.abs(cz - O.z) > 16) continue;
     const heading = school ? car.h : car.mesh.rotation.y;
     const center = car.kind === 'bus' ? (CITY.zr + CITY.zf) / 2 : 0;
-    const B = bodyInto(hitB, school ? S : SHAPES[car.kind], cx + Math.sin(heading) * center, cz + Math.cos(heading) * center, heading);
+    const B = bodyInto(hitB, school ? S : SHAPES[car.kind], cx + Math.sin(heading) * center, cz + Math.cos(heading) * center, heading, school ? 0 : car.elevation ?? 0);
     const g = gap(N, B, 0);
     if (g < 0 && worse(g, gap(O, B)) && (!carHit || cars.indexOf(car) < cars.indexOf(carHit))) carHit = car;
   }
@@ -316,7 +318,7 @@ export function updateBus(dt) {
   const load = loadFactor();
   const pedalBrake = brk * (1 - 0.55 * (1 - brk) ** 2);
   const brakeA = Math.min(6, pedalBrake * 7.2 * load) + (hand ? (Math.abs(bus.v) > 0.5 ? 3.5 * load : 8) : 0);
-  // 坡道：重力沿著車身方向的分量（上坡時往後拉）。城市是平的，只有駕訓班的坡道有
+  // 坡道：重力沿著車身方向的分量（上坡時往後拉），市區山路及駕訓班共用
   const grav = -9.81 * Math.sin(bus.pitch), drive = engA + grav;
   let a = drive;
   // 滾動阻力：大客車輪胎的滾動阻力係數約 0.008，加上軸承與傳動的損耗，約 0.09 m/s²（跟車重成正比，所以減速度不受載重影響）
@@ -491,24 +493,38 @@ export function syncBusMesh() {
   if (app.school) {
     const yr = groundY(bus.x - OX, bus.z - OZ), yf = groundY(bus.x - OX + Math.sin(bus.h) * dims.wb, bus.z - OZ + Math.cos(bus.h) * dims.wb);
     bus.y = yr; bus.pitch = Math.atan2(yf - yr, dims.wb);
-  } else bus.y = bus.pitch = 0;
+  } else if (bus.x > 639) {
+    const sn = Math.sin(bus.h), cs = Math.cos(bus.h);
+    for (let i=0; i<4; i++) {
+      const [l,d] = WHEELS[i];
+      roadContact[i] = worldHillY(bus.x + cs*l + sn*d, bus.z - sn*l + cs*d);
+    }
+    bus.y = (roadContact[0] + roadContact[1]) / 2;
+    bus.pitch = Math.atan2((roadContact[2] + roadContact[3]) / 2 - bus.y, dims.wb);
+  } else {
+    bus.y = bus.pitch = 0;
+    roadContact.fill(0);
+  }
   // 輪子壓上路緣（只有畫面）：照四個輪子底下的高度把車身抬高、前後仰、左右傾（不然輪子下緣陷進人行道裡；使用者）。WHEELS 順序：右後、左後、右前、左前
   const cy = app.school ? 0 : (wheelY[0] + wheelY[1]) / 2, cp = app.school ? 0 : Math.atan2((wheelY[2] + wheelY[3]) / 2 - cy, dims.wb), cr = app.school ? 0 : ((wheelY[0] + wheelY[2]) - (wheelY[1] + wheelY[3])) / 2 / 2.0;
   // 懸吊保留緩動，輪胎逐輪補回車身平均高度與接地點的落差。
   if (!app.school) {
     const frontY = (wheelY[2] + wheelY[3]) / 2;
     for (let k = 0; k < 4; k++) {
-      const lift = contactY[k] - (k < 2 ? cy : frontY) + WHEELS[k][0] * cr;
+      const axleY = (roadContact[k & 2] + roadContact[(k & 2) + 1]) / 2;
+      const lift = contactY[k] - (k < 2 ? cy : frontY) + WHEELS[k][0] * cr + roadContact[k] - axleY;
       if (rig.wheelUniforms) rig.wheelUniforms.uLift.value.setComponent(k, lift);
       else rig.wheels[k].position.y = 0.5 + lift;
     }
   }
-  bus.viewY = bus.y + cy; bus.viewPitch = bus.pitch + cp; bus.viewRoll = bus.roll + cr;
+  bus.viewY = bus.y + cy; bus.viewPitch = bus.pitch + cp;
+  const bank = app.school ? 0 : (roadContact[1] - roadContact[0] + roadContact[3] - roadContact[2]) / 3.96;
+  bus.viewRoll = bus.roll + cr + bank;
   busMesh.position.set(bus.x, bus.viewY, bus.z);
   busMesh.rotation.y = bus.h;
   busMesh.rotation.x = -bus.viewPitch - bus.drivePitch + bus.impact * 0.004;
   // 車身的加減速俯仰、轉彎側傾在懸吊上發生，車軸仍依地面坡度與路緣高度定位。
   axles.rotation.x = bus.drivePitch - bus.impact * 0.004;
   axles.rotation.z = bus.roll;
-  ext.rotation.z = cabin.rotation.z = doorRoot.rotation.z = -bus.roll - cr;   // 整個車身繞著地面的縱軸傾斜
+  ext.rotation.z = cabin.rotation.z = doorRoot.rotation.z = -bus.viewRoll;   // 整個車身繞著地面的縱軸傾斜
 }

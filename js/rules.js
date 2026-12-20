@@ -1,4 +1,5 @@
 // 交通違規與行車平順度判定：闖紅燈、超速、逆向、轉彎或變換車道沒打方向燈、進站出站沒打方向燈。全部用公車的道路平面座標（bg）與路網（roadnet.js）判斷
+import { nearHairpin } from './hill.js';
 import { checkWheelTrace, resetWheelTrace } from './road-markings.js';
 import { LIMIT_KMH, DEPOT, dims, STOP_LINE, EDGE, unwarp } from './config.js';
 import { locate, nodeNear, turnOf, laneAllows, leftGuide, guideSide, yieldsTo, ringComing, motoSide, lwaitPos } from './roadnet.js';
@@ -253,7 +254,7 @@ export function updateRules(dt) {
       addPoints(-50, '進總站未禮讓對向車'); depotEntryFined = true; break;
     }
   }
-  if (inLot || crossingGate) { lane = null; wrongT = 0; zone = null; return; }
+  if (inLot || crossingGate || nearHairpin(bg.x,bg.z) || (bg.x > 788 && bg.z > 180)) { lane = null; wrongT = 0; zone = null; return; }
   // 在路口範圍內：記下進來的半邊與車道，出路口時判斷轉彎方向燈與車道指定方向。大客車轉彎要甩很大，這一段不判逆向與變換車道
   const inside = nodeNear(bg.x, bg.z, NEAR);
   if (inside) {

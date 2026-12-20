@@ -1,4 +1,6 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在道路平面座標上沿路網（roadnet.js）移動，畫的時候才轉成世界座標
+import { hillY, worldHillY } from './hill.js';
+import { hillEntry, hillSeeds, hillTrack, hillPose, onHill, startHill, hillSpeed } from './hill-traffic.js';
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
 import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
 import { HALVES, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft } from './roadnet.js';
@@ -163,18 +165,32 @@ const cTmp = new THREE.Color(), trafficTints = new Map();
 const BRAKE_RGB = [1, 0x2a / 255, 0x1a / 255], BLINK_RGB = blinkLit.color.toArray(), BLINK_OFF = new THREE.Color(0x592100).toArray();
 let flashOn = false;
 
+// 已寫入水平朝向的車體、玻璃、陰影與車燈，一起繞車身中心傾斜。
+function tiltInstance(a, idx, c) {
+  const o=idx*16, cs=c.wcs, sn=c.wsn;
+  const cp=Math.cos(c.pitch), sp=Math.sin(c.pitch), cb=Math.cos(c.bank), sb=Math.sin(c.bank);
+  for (let j=0; j<=12; j+=4) {
+    const x=a[o+j]-(j===12?c.wx:0), z=a[o+j+2]-(j===12?c.wz:0), y=a[o+j+1];
+    const right=x*cs-z*sn, forward=x*sn+z*cs;
+    const r=right*cb-y*sb, up=right*sb+y*cb, f=forward*cp-up*sp;
+    a[o+j]=r*cs+f*sn+(j===12?c.wx:0);
+    a[o+j+1]=forward*sp+up*cp+(j===12?c.elevation:0);
+    a[o+j+2]=f*cs-r*sn+(j===12?c.wz:0);
+  }
+}
 function writeYawMat(arr, idx, wx, wz, cs, sn) {
   const o = idx * 16;
   // 用和 GPU 相同的 Float32 精度比較。整批車都沒移動時免重送矩陣。
-  if (arr[o] === Math.fround(cs) && arr[o + 8] === Math.fround(sn) &&
+  if (!arr[o + 13] && !arr[o + 9] && arr[o] === Math.fround(cs) && arr[o + 8] === Math.fround(sn) &&
       arr[o + 12] === Math.fround(wx) && arr[o + 14] === Math.fround(wz)) return false;
+  arr[o+1]=arr[o+4]=arr[o+6]=arr[o+9]=arr[o+13]=0; arr[o+5]=1;
   arr[o] = cs; arr[o + 2] = -sn; arr[o + 8] = sn; arr[o + 10] = cs;
   arr[o + 12] = wx; arr[o + 14] = wz;
   return true;
 }
 function writeShadeMat(arr, idx, wx, wz, cs, sn, sx, sz) {
   const o = idx * 16, m0 = Math.fround(cs * sx), m8 = Math.fround(sn * sz);
-  if (arr[o] === m0 && arr[o + 8] === m8 &&
+  if (arr[o+13] === Math.fround(.055) && !arr[o+9] && arr[o] === m0 && arr[o + 8] === m8 &&
       arr[o + 12] === Math.fround(wx) && arr[o + 14] === Math.fround(wz)) return false;
   arr[o] = m0; arr[o + 1] = 0; arr[o + 2] = -sn * sx; arr[o + 3] = 0;
   arr[o + 4] = 0; arr[o + 5] = 1; arr[o + 6] = 0; arr[o + 7] = 0;
@@ -258,7 +274,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     if (!c.instanced) continue;
     const wx = c.wx, wz = c.wz, dx = wx - cx, dz = wz - cz, d2 = dx * dx + dz * dz;
     if (d2 > farLim2) continue;
-    const cy = 1.0;
+    const cy = 1.0 + (c.elevation ?? 0);
     if (p0x * wx + p0y * cy + p0z * wz + p0c < 0 || p1x * wx + p1y * cy + p1z * wz + p1c < 0 ||
         p2x * wx + p2y * cy + p2z * wz + p2c < 0 || p3x * wx + p3y * cy + p3z * wz + p3c < 0 ||
         p4x * wx + p4y * cy + p4z * wz + p4c < 0 || p5x * wx + p5y * cy + p5z * wz + p5c < 0) continue;
@@ -295,6 +311,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     }
     if (c.kind === 'car' || c.kind === 'taxi') sedanMoved = writeYawMat(sgArr, nSedanGl++, wx, wz, cs, sn) || sedanMoved;
     else if (c.kind === 'truck') truckMoved = writeYawMat(tgArr, nTruckGl++, wx, wz, cs, sn) || truckMoved;
+    const startLamp=nLamp;
     const ls = LAMP_SPECS[c.kind];
     if (c.parked) nLamp = pushLamps(lArr, lCol, nLamp, ls.flash, wx, wz, cs, sn, fR, fG, fB);
     else {
@@ -303,6 +320,13 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
       if (ud.brake.visible) nLamp = pushLamps(lArr, lCol, nLamp, ls.brake, wx, wz, cs, sn, BRAKE_RGB[0], BRAKE_RGB[1], BRAKE_RGB[2]);
       if (ud.L.visible) nLamp = pushLamps(lArr, lCol, nLamp, ls.L, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
       if (ud.R.visible) nLamp = pushLamps(lArr, lCol, nLamp, ls.R, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
+    }
+    if (c.elevation || c.pitch || c.bank) {
+      tiltInstance(slot.mesh.instanceMatrix.array,idx,c); slot.moved=true;
+      tiltInstance(shArr,nShade-1,c); shadeMoved=true;
+      if (c.kind==='car'||c.kind==='taxi') { tiltInstance(sgArr,nSedanGl-1,c); sedanMoved=true; }
+      if (c.kind==='truck') { tiltInstance(tgArr,nTruckGl-1,c); truckMoved=true; }
+      for(let j=startLamp;j<nLamp;j++) tiltInstance(lArr,j,c);
     }
   }
   for (let i = 0; i < KIND_LIST.length; i++) {
@@ -436,14 +460,22 @@ function syncMesh(c, preWx, preWz, preWry, preWsn, preWcs) {
     const ry = warpH(c.x, c.z, c.h);
     c.wx = tmp.x; c.wz = tmp.z; c.wry = ry; c.wcs = Math.cos(ry); c.wsn = Math.sin(ry);
   }
-  c.mesh.position.x = c.wx; c.mesh.position.y = 0; c.mesh.position.z = c.wz;
+  c.elevation = hillY(c.x,c.z);
+  if (c.wx > 670) {
+    const d=c.len*.32;
+    const a=worldHillY(c.wx-c.wsn*d,c.wz-c.wcs*d), b=worldHillY(c.wx+c.wsn*d,c.wz+c.wcs*d);
+    c.elevation=(a+b)/2;
+    c.pitch=Math.atan2(b-a,2*d);
+    c.bank=Math.atan2(worldHillY(c.wx+c.wcs,c.wz-c.wsn)-worldHillY(c.wx-c.wcs,c.wz+c.wsn),2);
+  } else c.pitch=c.bank=0;
+  c.mesh.position.x = c.wx; c.mesh.position.y = c.elevation; c.mesh.position.z = c.wz;
   c.mesh.rotation.y = c.wry;
   // 同步快取車身世界碰撞姿態，carBody 下一步直接命中零重算
   if (c.kind !== 'bus') {
     let ct = c.contact;
     if (!ct) ct = c.contact = { x: NaN, z: NaN, h: NaN, body: {} };
     ct.x = c.x; ct.z = c.z; ct.h = c.h;
-    bodyIntoSC(ct.body, SHAPES[c.kind], c.wx, c.wz, c.wsn, c.wcs, 0);
+    bodyIntoSC(ct.body, SHAPES[c.kind], c.wx, c.wz, c.wsn, c.wcs, c.elevation);
   }
 }
 
@@ -545,8 +577,8 @@ function makeGrid(cellSize, pad, stride) {
     },
   };
 }
-const carGrid16 = makeGrid(16, 12, 64), carGrid32 = makeGrid(32, 6, 32);
-const pedGrid16 = makeGrid(16, 12, 64), walkPedGrid16 = makeGrid(16, 12, 64), poleGrid16 = makeGrid(16, 12, 64);
+const carGrid16 = makeGrid(16, 12, 72), carGrid32 = makeGrid(32, 6, 36);
+const pedGrid16 = makeGrid(16, 12, 64), walkPedGrid16 = makeGrid(16, 12, 64), poleGrid16 = makeGrid(16, 12, 72);
 let polesIndexed = false;
 function ensurePoleGrid() {
   if (polesIndexed) return;
@@ -851,7 +883,7 @@ export function spawnCar(kind = 'car', minDist = 45) {
 function spawnParked() {
   const kind = pick(['car', 'car', 'car', 'taxi', 'truck']), K = KINDS[kind];
   for (let tries = 0; tries < 60; tries++) {
-    const h = randomHalf((q) => q.type.n >= 2 && q.edge.line.pts.length === 2);
+    const h = randomHalf((q) => q.edge !== hillEntry.edge && q.type.n >= 2 && q.edge.line.pts.length === 2);
     if (!h) continue;
     const off = h.type.half - EDGE - 0.15 - K.w / 2, start = h.sIn + 26, end = h.stopS(false) - 22;
     if (end <= start) continue;
@@ -911,6 +943,7 @@ export function resetTraffic(level) {
     if (!spawnCar(kind)) pendingCars.push(kind);
   }
   for (let k = 0; k < level.scooters; k++) if (!spawnCar('scooter')) pendingCars.push('scooter');
+  if (level.cars > 0) hillSeeds.forEach((s,i) => spawnHillCar(s, i%2 && level.scooters ? 'scooter' : 'car'));
   refreshActive();
 }
 
@@ -924,11 +957,11 @@ export function busBody() {
   }
   return busBodyCache;
 }
-export function roadBodyInto(out, shape, x, z, h, y = 0) {
+export function roadBodyInto(out, shape, x, z, h, y = hillY(x,z)) {
   warp(x, z, warpTmp);
   return bodyInto(out, shape, warpTmp.x, warpTmp.z, warpH(x, z, h), y);
 }
-export function roadBody(shape, x, z, h, y = 0) {
+export function roadBody(shape, x, z, h, y = hillY(x,z)) {
   warp(x, z, warpTmp);
   return body(shape, warpTmp.x, warpTmp.z, warpH(x, z, h), y);
 }
@@ -961,7 +994,7 @@ function gapAt(c, x, z, h, previous = null, margin = 0) {
   } else {
     warp(x, z, warpTmp);
     lastGapWry = warpH(x, z, h);
-    A = bodyInto(nextBody, SHAPES[c.kind], warpTmp.x, warpTmp.z, lastGapWry);
+    A = bodyInto(nextBody, SHAPES[c.kind], warpTmp.x, warpTmp.z, lastGapWry, hillY(x,z));
   }
   const limit = previous ? margin : 0.2, cHalf = c.len * 0.55;
   let best = Infinity; blocker = null; blockPed = null;
@@ -1079,6 +1112,43 @@ export const trafficTrace = {
 export const STATS = { blocks: 0, crashes: 0, removed: 0, retries: 0, failures: 0, windowHolds: 0, deadHolds: 0,
   get pending() { return pendingCars.length; } };
 let actT = 0;
+function moveIndex(c) {
+  const k16 = carGrid16.keyOf(c.x, c.z), k32 = carGrid32.keyOf(c.x, c.z);
+  if (k16 !== c._k16) { carGrid16.remove(c, c._k16); c._k16 = carGrid16.add(c, k16); }
+  if (k32 !== c._k32) { carGrid32.remove(c, c._k32); c._k32 = carGrid32.add(c, k32); }
+}
+// 山路與市區共用實體、空間索引、碰撞回退與渲染池。
+function spawnHillCar(s, kind) {
+  const p = hillPose(s), K = KINDS[kind];
+  if (Math.hypot(p.x-bg.x,p.z-bg.z)<18) return;
+  const c = { id: ++carId, kind, w: K.w, len: K.len, acc: K.acc, pref: pick(SCOOTER_PREF),
+    x: p.x, z: p.z, h: p.h, v: 4, vmax: 7, phase: 0, still: 0, react: 0, lcT: 0, pk: -1,
+    hillS: s, mergeOffset: 0, hillPose: {}, ...makeInstProxy(kind) };
+  hillTrack(c); track(c); syncMesh(c); addTrafficCar(c);
+}
+function updateHillCar(c, dt) {
+  if (c.hillS == null) startHill(c);
+  const want = hillSpeed(c, bg, carsNear(c.x,c.z,26));
+  const v = Math.max(0,c.v + clamp(want-c.v,-6*dt,c.acc*dt));
+  const next = c.hillS + v*dt, p = hillPose(next,c.mergeOffset,c.hillPose);
+  c.mesh.userData.brake.visible = want < c.v || v < .2;
+  if (v && gapAt(c,p.x,p.z,p.h,carBody(c),.08) < .08) {
+    c.v=0; c.waiting=true; c.mesh.userData.brake.visible=true;
+    return;
+  }
+  c.v=v;
+  if (!v) return;
+  c.x=p.x; c.z=p.z; c.h=p.h; c.fx=Math.sin(p.h); c.fz=Math.cos(p.h);
+  c.hillS=next;
+  c.roll=((c.roll??0)+v*dt/wheelRadius[c.kind])%(2*Math.PI);
+  c.rollCos=Math.cos(c.roll); c.rollSin=Math.sin(c.roll);
+  const hill=hillTrack(c);
+  track(c);
+  if (!hill) targetExit(c);
+  moveIndex(c);
+  syncMesh(c);
+}
+
 export function updateCars(stepDt, farDt = stepDt, first = true) {
   if (first) {
     if (actT <= 0) { actT = 0.2; refreshActive(); }
@@ -1098,6 +1168,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     if (first) c.nearBus = Math.abs(c.x - bx) < 24 && Math.abs(c.z - bz) < 24;
     const dt = c.nearBus ? stepDt : farDt;
     if (!dt) continue;
+    if (onHill(c)) { updateHillCar(c,dt); continue; }
     const ud = c.mesh.userData;
     if (c.phase === 3) {
       const b = c.hf.turnBox, u = b?.u;
@@ -1424,9 +1495,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       c.traceBlock = null;
       c.traceMove = { from: [ox, oz, oh], to: [c.x, c.z, c.h], speed: c.v, phase: c.phase };
     }
-    const k16 = carGrid16.keyOf(c.x, c.z), k32 = carGrid32.keyOf(c.x, c.z);
-    if (k16 !== c._k16) { carGrid16.remove(c, c._k16); c._k16 = carGrid16.add(c, k16); }
-    if (k32 !== c._k32) { carGrid32.remove(c, c._k32); c._k32 = carGrid32.add(c, k32); }
+    moveIndex(c);
     if (oh !== c.h) { c.fx = nextFx; c.fz = nextFz; }
     if (ox !== c.x || oz !== c.z || oh !== c.h) {
       if (reusedWarp) syncMesh(c, nextBody.x, nextBody.z, lastGapWry, nextBody.fx, nextBody.fz);
@@ -1458,7 +1527,7 @@ function unjam() {
   const busB = app.school ? null : busBody();
   for (let ai = 0; ai < act.length; ai++) {
     const c = act[ai];
-    if (c.parked) continue;
+    if (c.parked || c.hillS != null) continue;
     c.stuckT = c.v < 0.2 && !c.waiting && c.phase !== 3 ? (c.stuckT || 0) + 0.5 : 0;
     if (c.stuckT > 14 && Math.hypot(c.x - bg.x, c.z - bg.z) > 30) bad.add(c);
     if (c.backAt && Math.hypot(c.x - c.backAt.x, c.z - c.backAt.z) > 8) c.backAt = null;

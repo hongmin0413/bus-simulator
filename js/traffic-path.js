@@ -85,6 +85,8 @@ const bestHandleCache = new Map();
 
 export function vehiclePath(car, out, off, sTo, preview = false) {
   const h = car.hf, s = preview ? car.ts0 : car.s;
+  // 北環大道延伸段保留原車道，山路半邊會自行加上分隔島寬度。
+  if (out.edge.code === 'ZQ' && out.dir > 0) off = car.off - h.type.median;
   const cacheKey = `${h.id}|${out.id}|${car.kind}|${car.turn}|${Math.round(car.off * 10)}|${Math.round(off * 10)}|${Math.round(sTo * 10)}`;
   if (preview) {
     const cached = previewPathCache.get(cacheKey);

@@ -1,7 +1,7 @@
 // 獨立遊戲分頁執行 (await import('./tests/scene.js')).run()
 import { DEPOT, dims, warp } from '../js/config.js';
 import { OBSTACLES, renderer, updateLights } from '../js/world.js';
-import { offRoad, HALVES, OUTLINE } from '../js/roadnet.js';
+import { offRoad, HALVES, OUTLINE, curbLat } from '../js/roadnet.js';
 import { SHAPES, body, busShape, gap } from '../js/collide.js';
 import { curbHeight } from '../js/peds.js';
 import { polesNear } from '../js/traffic.js';
@@ -120,13 +120,25 @@ export async function run() {
   app.paused = false;
   check(before === game.stats.time, '暫停仍計時');
   const markers = OBSTACLES.filter(o => o.name === '撞到行人號誌');
-  check(markers.length === HALVES.filter(h => h.to.signal).length * 2, '斑馬線兩端缺燈');
-  for (const h of HALVES.filter(h => h.to.signal)) {
-    check(markers.filter(o => o.crossing === h.id).length === 2, '同一條行穿線須有兩面燈');
+  const crossings=HALVES.filter(h=>h.to.signal && h.xwalk!=null);
+  check(markers.length === crossings.length*2, '行人燈與有號誌的斑馬線數量不符');
+  for (const h of crossings) {
+    const pair=markers.filter(o=>o.crossing===h.id);
+    for (const side of [-1,1]) {
+      const s=h.xwalk-1.5+h.xs(side*h.type.half);
+      const p=h.P(s,side>0 ? curbLat(h,s) : -curbLat(h.rev,h.len-s));
+      const end=warp(p.x,p.z);
+      const lamps=pair.filter(o=>side*h.project(o.x,o.z).lat>0);
+      check(lamps.length===1,'斑馬線每端各需一面燈 '+h.id);
+      const o=lamps[0];
+      check(Math.hypot(o.qx-end.x,o.qz-end.z)<7,'行人燈離斑馬線端點過遠 '+h.id);
+    }
+    check(Math.cos(pair[0].facing-pair[1].facing)<-.8,'行人燈未朝向對側 '+h.id);
   }
   for (const post of new Set(markers.map(o => o.post))) {
     const pair = markers.filter(o => o.post === post);
-    check(post && pair.length === 2, '路口每根桿應掛兩面行人燈');
+    check(post && pair.length<=2, '行人燈數量異常');
+    if (pair.length===1) continue;
     const [a,b] = pair;
     check(a.crossing !== b.crossing && Math.cos(a.facing-b.facing) < .99, '同桿燈面應對應不同方向的行穿線');
     check(Math.hypot(a.x-b.x,a.z-b.z) > a.r+b.r, '同桿燈箱重疊');

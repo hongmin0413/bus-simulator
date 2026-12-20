@@ -1,0 +1,349 @@
+// 自強路靜態場景。路面、護欄、標線皆按同一個高程函式逐點取樣。
+import * as THREE from '../lib/three.module.min.js';
+import { body, rect } from './collide.js';
+import { unwarp, warp } from './config.js';
+import { terrain, hillY, hillDistance, ridge, ridgeEnd, ridgeWidth, mouth, islandArc, stopEnd, upperStop, lowerStop, arc, LOOP, yellowEnd } from './hill.js';
+import { markOffset, MARK_LAYER } from './markings.js';
+import { registerHillLines } from './road-markings.js';
+
+export function plantForest(tree) {
+  let seed=12;
+  const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  // 近路緣第一排固定退縮，低枝避開通行淨空，使用一般行道樹的樹幹碰撞。
+  for (let x=622;x<739;x+=6) {
+    for (const z of [81.7,118.15]) tree(x,z,1.02+random()*.26,terrain(x,z)-.18);
+  }
+  // 東邊路邊界採疏密交錯的林帶，北、南兩端逐步縮窄。
+  for (let z=-4;z<608;z+=5.6) {
+    if (z>78 && z<122) continue;
+    const x=613.5+random()*1.6;
+    tree(x,z,1.08+random()*.3,-.14);
+  }
+  for (let i=619;i<895;i+=7) for (let j=-3;j<607;j+=7) {
+    const x=i+random()*4, z=j+random()*4;
+    if (x>forestEdge(z)-5 || (x<744 && z>76 && z<123) || (x>738 && x<793 && z>110 && z<129) ||
+        (x>750 && x<787 && z>210 && z<226) || hillDistance(x,z)<5.8) continue;
+    tree(x,z,1.12+random()*.86,terrain(x,z)-.4);
+  }
+  for(let i=0;i<5;i++) {
+    const x=743+i*4;
+    tree(x,119+i%2,1.15+random()*.4,hillY(x,119+i%2)-.12);
+  }
+}
+function forestEdge(z) {
+  const south=Math.max(0,Math.min(1,(z-264)/105));
+  return 895-225*south+9*Math.sin(z*.073)+6*Math.sin(z*.21);
+}
+
+export function buildHill(scene, asphalt, riderMap, obstacles) {
+  const white = 0xeeeae0, red = 0xd24436, yellow = 0xffbd29, grey = 0x8d989a;
+  const road = [], solid = [], paint = [], color = new THREE.Color();
+  const point = ([x,z], dy = 0) => {
+    const p = warp(x,z);
+    return [p.x, hillY(x,z) + dy, p.z];
+  };
+  const tri = (list, a,b,c, tint) => {
+    color.setHex(tint);
+    for (const p of [a,b,c]) list.push(...p,color.r,color.g,color.b);
+  };
+  function quad(list, a,b,c,d, tint) {
+    tri(list,a,b,c,tint); tri(list,a,c,d,tint);
+  }
+  const mix = (a,b,t) => a.map((v,i) => v + (b[i]-v)*t);
+  // 長邊細分，避免三角形在坡頂架空。
+  function paving(poly) {
+    function fill(a,b,c) {
+      if (Math.max(...[a,b,c].map(p => p[1])) - Math.min(...[a,b,c].map(p => p[1])) > 1.4 ||
+          Math.max(...[a,b,c].map(p => p[0])) - Math.min(...[a,b,c].map(p => p[0])) > 5) {
+        const u=mix(a,b,.5), v=mix(b,c,.5), w=mix(c,a,.5);
+        fill(a,u,w); fill(u,b,v); fill(w,v,c); fill(u,v,w);
+      } else tri(road,point(a),point(b),point(c),0x555960);
+    }
+    for (const [i,j,k] of THREE.ShapeUtils.triangulateShape(poly.map(p=>new THREE.Vector2(...p)),[])) fill(poly[i],poly[j],poly[k]);
+  }
+  function strip(path, width, tint, y=.025, list=paint) {
+    for (let k=1;k<path.length;k++) {
+      const a=path[k-1], b=path[k], dx=b[0]-a[0], dz=b[1]-a[1], l=Math.hypot(dx,dz);
+      if (l < .001) continue;
+      const n=Math.ceil(l/1.2);
+      const edge=(t,r)=>point([a[0]+dx*t-dz*r/l,a[1]+dz*t+dx*r/l],y);
+      for(let i=0;i<n;i++) quad(list,edge(i/n,width/2),edge(i/n,-width/2),edge((i+1)/n,-width/2),edge((i+1)/n,width/2),tint);
+    }
+  }
+  const line=(x,z,u,v,w=.15,t=white)=>strip([[x,z],[u,v]],w,t);
+  function face(a,b,top,bottom,tint) {
+    quad(solid,point(a,top),point(b,top),point(b,bottom),point(a,bottom),tint);
+  }
+  function mesh(list,mat,uv=false) {
+    const g=new THREE.BufferGeometry(), xyz=[], rgb=[], tex=[];
+    for(let i=0;i<list.length;i+=6) {
+      xyz.push(list[i],list[i+1],list[i+2]); rgb.push(list[i+3],list[i+4],list[i+5]);
+      if(uv) tex.push(list[i]/8,list[i+2]/8);
+    }
+    g.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));
+    g.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
+    if(uv) g.setAttribute('uv',new THREE.Float32BufferAttribute(tex,2));
+    const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,...mat}));
+    m.userData.perfCat='山坡路'; scene.add(m);
+  }
+
+  // 與平面道路重疊少量，補齊 warp 前後不同取樣密度的接縫。
+  paving(mouth.map(([x,z]) => [x === 740 ? 739.75 : x,z]));
+  // 用不規則林緣及頂點色銜接原有城外底色，避免在道路旁露出方形地塊。
+  const groundTint=new THREE.Color(0x547745), soil=new THREE.Color(0xa09a8e);
+  function forestVertex(z,k,start) {
+    const x=[start,forestEdge(z)-20,forestEdge(z)+26][k];
+    const p=warp(x,z);
+    const t=Math.max(0,Math.min(1,(z+40)/47,(616-z)/35));
+    const c=soil.clone().lerp(groundTint,k===2?0:t);
+    return [p.x,-.048,p.z,c.r,c.g,c.b];
+  }
+  for(let z=-40;z<616;z+=4) for(let k=0;k<2;k++) {
+    const start=z>=84 && z<116 ? 741 : 609;
+    const a=forestVertex(z,k,start), b=forestVertex(z+4,k,start), c=forestVertex(z+4,k+1,start), d=forestVertex(z,k+1,start);
+    solid.push(...a,...b,...c,...a,...c,...d);
+  }
+  // 與畫面共用世界端點和寬度。以分段碰撞體覆蓋斜坡兩端的高差。
+  function barrier(a,b,w,h,name) {
+    const dx=b[0]-a[0],dz=b[2]-a[2],len=Math.hypot(dx,dz);
+    if (len<.001) return;
+    const x=(a[0]+b[0])/2,z=(a[2]+b[2])/2;
+    const shape=rect(w,len/2+.01,0,Math.min(a[1],b[1])-.65,Math.max(a[1],b[1])+h);
+    obstacles.push({...unwarp(x,z),name,r:shape.reach,collision:body([shape],x,z,Math.atan2(dx,dz))});
+  }
+  // 折板的背面、斜面及上緣分色，端部封口。樁腳隨路基，站區繞到候車亭背後。
+  function beam(a,b,lo,hi,w,front,top) {
+    const dx=b[0]-a[0], dz=b[2]-a[2], len=Math.hypot(dx,dz);
+    if (len<.001) return;
+    const at=(p,r,h)=>[p[0]-r*dz/len,p[1]+h,p[2]+r*dx/len];
+    const ends=[a,b].map(p=>[at(p,-w,lo),at(p,w,lo),at(p,w,hi),at(p,-w,hi)]);
+    const [l,r]=ends;
+    for (let i=0;i<4;i++) {
+      const j=(i+1)%4;
+      quad(solid,l[i],r[i],r[j],l[j],i===2?top:front);
+    }
+    quad(solid,...l,front); quad(solid,...r,front);
+  }
+  function upright(p) {
+    const a=[p[0]-.065,p[1],p[2]], b=[p[0]+.065,p[1],p[2]];
+    beam(a,b,-.86,.91,.075,0x67757b,0xcbd2cd);
+    // 反光帽四側都超出立柱，避免兩端面共面閃爍。
+    beam([a[0]-.025,a[1],a[2]],[b[0]+.025,b[1],b[2]],.9,1.01,.105,0xf3ae34,0xffde89);
+  }
+  function rail(points) {
+    let post=0;
+    for (let i=1;i<points.length;i++) {
+      const a=points[i-1], b=points[i];
+      barrier(a,b,.11,1.01,'撞到護欄');
+      beam(a,b,.54,.71,.105,0x78858a,0xe3e9e8);
+      beam(a,b,.71,.88,.076,0xadb9bd,0xf0f3ef);
+      if (post<=0) {
+        upright(a);
+        post=3.2;
+      }
+      post-=Math.hypot(b[0]-a[0],b[2]-a[2]);
+    }
+    upright(points.at(-1));
+  }
+  // 石磚平台、路緣和矮籬沿同一個半圓收尾。逐排取高度，避免斜坡上留下三角裂隙。
+  const islandX=781.5, islandZ=120.825, radius=7.675;
+  for (let i=0;i<40;i++) {
+    const a=islandArc[i], b=islandArc[i+1];
+    const row=(p,t)=>point([740+(p[0]-740)*t,p[1]],.18);
+    for (let k=0;k<26;k++) quad(solid,row(a,k/26),row(b,k/26),row(b,(k+1)/26),row(a,(k+1)/26),
+      i<12 || k>14 ? (i+k)%2 ? 0x979487 : 0xa19e91 : 0x628048);
+    face(a,b,.18,-.4,0x858477);
+  }
+  for(const side of [-1,1]) {
+    const z=islandZ+side*radius;
+    for(let x=740;x<islandX;x++) face([x,z],[Math.min(islandX,x+1),z],.18,-.5,0x888378);
+  }
+  const rim=r=>arc(islandX,islandZ,r,-Math.PI/2,Math.PI,40);
+  strip(rim(radius+.16),.17,red);
+  line(740,112.99,islandX,112.99,.17,red);
+  line(780,128.66,islandX,128.66,.17,red);
+  const hedge=[...Array.from({length:17},(_,i)=>[765+i,115.7]),...rim(5.125),
+    ...Array.from({length:17},(_,i)=>[781-i,125.95])];
+  for(let i=1;i<hedge.length;i++) {
+    const a=point(hedge[i-1]), b=point(hedge[i]);
+    barrier(a,b,.48,1.1,'撞到矮籬');
+    beam(a,b,.16,.45,.48,i%3?0x716c5e:0x8f8574,0xa8a190);
+    beam(a,b,.44,1.04+.04*Math.sin(i),.41,i%2?0x53692a:0x61772f,0x90a843);
+  }
+  // 地標島西端接市區人行道與山坡。
+  for (let i=0;i<40;i++) face([740,islandArc[i][1]],[740,islandArc[i+1][1]],.18,-10,0x556f3d);
+  // 深色石柱、金色題字、雙層簷帽及鎏金頂飾。
+  const base=point([781.5,120.825]);
+  barrier([base[0]-1.2,base[1],base[2]],[base[0]+1.2,base[1],base[2]],1.2,8.5,'撞到地標');
+  function tier(y,w,h,tint,top=tint) {
+    const p=base.slice(),q=base.slice();
+    p[0]-=w/2; q[0]+=w/2;
+    beam(p,q,y,y+h,w/2,tint,top);
+  }
+  tier(-.32,2.4,1.32,0x56443e,0x897064);
+  tier(1,2.08,.45,0x38292a,0xbe9652);
+  tier(1.45,1.85,.14,0xb9914a);
+  tier(6.59,1.98,.23,0x392728,0xb9975c);
+  tier(6.82,2.28,.68,0x63463b);
+  tier(7.5,2.72,.25,0x352829,0x9c7c5a);
+  tier(7.75,2.42,.7,0x503936,0x896f58);
+  tier(8.45,1.31,.18,0xb18942);
+  // 屋頂坐像，以多面體組合金袍、冠帽、鬚髯和持書的手。
+  function ornament(x,y,z,w,h,d,tint) {
+    const center=[base[0]+x,base[1]+y,base[2]+z];
+    const ring=(i,v)=>[center[0]+w*Math.cos(i*Math.PI/4)*Math.cos(v),
+      center[1]+h*Math.sin(v),center[2]+d*Math.sin(i*Math.PI/4)*Math.cos(v)];
+    for(let i=0;i<8;i++) for(let k=-2;k<2;k++) {
+      const a=k*Math.PI/4,b=a+Math.PI/4;
+      quad(solid,ring(i,a),ring(i+1,a),ring(i+1,b),ring(i,b),k>0?tint+0x100c08:tint);
+    }
+  }
+  ornament(0,9.09,0,.48,.65,.52,0x266453);
+  for(const side of [-1,1]) {
+    ornament(.28,8.86,side*.32,.5,.28,.27,0xc28a37);
+    ornament(.04,9.34,side*.42,.37,.3,.25,0xe2b458);
+    ornament(.46,9.28,side*.44,.29,.16,.15,0xd8a444);
+    for(let k=0;k<4;k++) ornament(-.26,8.84+k*.21,side*.47,.36,.105,.14,0xc99435);
+  }
+  ornament(.08,9.72,0,.235,.27,.22,0xa94232);
+  ornament(.34,9.43,0,.13,.33,.17,0x382f27);
+  ornament(0,9.96,0,.3,.17,.28,0x275f4a);
+  ornament(-.13,10.11,0,.15,.12,.14,0x326957);
+  ornament(.67,9.47,-.44,.09,.24,.13,0x546e60);
+  function label(str) {
+    const cv=document.createElement('canvas'); cv.width=256; cv.height=800;
+    const g=cv.getContext('2d');
+    g.fillStyle='#553a32'; g.fillRect(0,0,256,800);
+    g.strokeStyle='#ba9152'; g.lineWidth=4; g.strokeRect(10,10,236,780);
+    g.font='bold 188px DFKai-SB, serif'; g.textAlign='center'; g.textBaseline='middle';
+    g.fillStyle='#ffda72'; g.shadowColor='#261408'; g.shadowBlur=6; g.shadowOffsetY=4;
+    [...str].forEach((v,i)=>g.fillText(v,128,108+i*193));
+    const map=new THREE.CanvasTexture(cv); map.colorSpace=THREE.SRGBColorSpace; return map;
+  }
+  function sign(geo,map) {
+    const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide,transparent:true,alphaTest:.3}));
+    m.userData.perfCat='山坡路'; scene.add(m); return m;
+  }
+  const tower=sign(new THREE.BoxGeometry(1.45,5,1.45),label('關聖帝君'));
+  tower.position.set(base[0],base[1]+4.09,base[2]);
+  tower.updateMatrixWorld(true);
+  function plaque(x,z,bottom,w,h,rows,bg,ink) {
+    const cv=document.createElement('canvas');
+    cv.width=Math.round(w*160); cv.height=Math.round(h*160);
+    const g=cv.getContext('2d');
+    g.fillStyle=bg; g.fillRect(0,0,cv.width,cv.height);
+    g.fillStyle=g.strokeStyle=ink; g.lineWidth=5; g.strokeRect(4,4,cv.width-8,cv.height-8);
+    const lineH=cv.height/rows.length;
+    g.font='bold '+Math.floor(lineH*.81)+'px DFKai-SB, serif';
+    g.textAlign='center'; g.textBaseline='middle';
+    rows.forEach((row,i)=>g.fillText(row,cv.width/2,(i+.5)*lineH,cv.width*.92));
+    const map=new THREE.CanvasTexture(cv); map.colorSpace=THREE.SRGBColorSpace;
+    const m=sign(new THREE.BoxGeometry(.058,h,w),map);
+    m.position.set(base[0]+x,base[1]+bottom+h/2,base[2]+z);
+    m.updateMatrixWorld(true);
+
+  }
+  plaque(1.16,0,6.85,2.14,.59,['殿 帝 聖'],'#50352c','#ffdb77');
+  function decal(x,z,dx,dz,w,l,map,u=1,v=1) {
+    const g=new THREE.PlaneGeometry(w,l,1,6), pos=g.attributes.position, uv=g.attributes.uv;
+    for(let i=0;i<pos.count;i++) {
+      const a=pos.getX(i),b=pos.getY(i);
+      pos.setXYZ(i,...point([x+dx*b-dz*a,z+dz*b+dx*a],.045));
+      uv.setXY(i,uv.getX(i)*u,1-(1-uv.getY(i))*v);
+    }
+    sign(g,map);
+  }
+  decal(802.5,lowerStop+2.1,0,-1,.9,2.5,riderMap,100/196,277/368);
+  for(const side of [-1,1]) {
+    const at=(s,d=0)=>ridge(s,side*(ridgeWidth(s)+d));
+    for(let s=0;s<ridgeEnd;s+=1) {
+      const t=Math.min(ridgeEnd,s+1), a=at(s), b=at(t);
+      quad(road,point(ridge(s)),point(a),point(b),point(ridge(t)),0x555960);
+      const stop=side===1 && s>202 && s<220;
+      const top=stop ? .2 : 0;
+      const far = r => {
+        const p=point(at(r,stop ? 6 : 5));
+        if (stop) p[1]=point(at(r))[1]+.2;
+        return p;
+      };
+      quad(solid,point(a,top),point(b,top),far(t),far(s),stop?0xaea99e:side===1?0x517143:0x566b39);
+      face(a,b,top,-22,0x62685c);
+      if (stop) {
+        face(at(s,6),at(t,6),.2,-2,0x89877e);
+        if (s===203) face(a,at(s,6),.2,-2,0x89877e);
+        if (s===219) face(b,at(t,6),.2,-2,0x89877e);
+      }
+      if(!stop && s<229) {
+        strip([at(s,-.11),at(t,-.11)],.15,red);
+      }
+    }
+    strip([ridge(0,side*.14),ridge(yellowEnd,side*.14)],.13,yellow);
+  }
+  registerHillLines(yellowEnd);
+  const inner=arc(LOOP.x,LOOP.z,17.5,0,2*Math.PI,100), outer=arc(LOOP.x,LOOP.z,26.5,0,2*Math.PI,100);
+  for(let i=1;i<outer.length;i++) {
+    quad(road,point(inner[i-1]),point(inner[i]),point(outer[i]),point(outer[i-1]),0x555960);
+    face(inner[i-1],inner[i],.18,-1,grey);
+    face(outer[i-1],outer[i],0,-22,0x4c633b);
+    tri(solid,point(inner[i-1],.18),point(inner[i],.18),point([822,212],.18),0x658747);
+  }
+  paving([[790,208.5],[804,201.22],[804,222.78],[790,215.5]]);
+  strip(inner,.18,yellow);
+  for(const sign of [-1,1]) {
+    for(let x=741;x<779;x+=6) for(const d of [5.75,9.25]) line(x,100+d*sign,x+3,100+d*sign);
+    line(800+sign*.14,lowerStop,800+sign*.14,upperStop,.13,yellow);
+    line(805+sign*.13,lowerStop,805+sign*.13,upperStop);
+  }
+  line(794,lowerStop,794,upperStop);
+  strip([[800,lowerStop],[805,lowerStop],[819,113.15]],.4,white);
+  line(800,lowerStop+4.2,805,lowerStop+4.2,.4);
+  strip([[800.4,lowerStop],[800.4,lowerStop-2.35],[804.6,lowerStop-2.35],[804.6,lowerStop]],.15,white);
+  line(...stopEnd,800,upperStop,.4);
+  for(let i=0;i<20;i++) {
+    const guide=t=>[780+20*(1-(1-t)**2),132-(132-upperStop)*t*t];
+    strip([guide(i/20),guide((i+.5)/20)],.16,white);
+  }
+  for(const [x,z,dir,side] of [[791,121,1,-1],[797,121,1,1],[802.5,123,-1,-1],[807.5,119,-1,1]]) {
+    const a=x-side*.8, b=z+dir*3.4;
+    line(a,z,a,b,.3);
+    strip(arc(a+side*.9,b,.9,side>0?Math.PI:0,-dir*side*Math.PI/2,10),.3,white);
+    const end=b+dir*.9;
+    tri(paint,point([x+side*.1,end-.55],.03),point([x+side*.1,end+.55],.03),point([x+side*1.3,end],.03),white);
+  }
+  // 路口外緣和短支路側面封到地表，避免從低處透視升高的柏油底板。
+  for (let i=3;i<mouth.length;i++) {
+    const a=mouth[i-1], b=mouth[i];
+    if (a[0]<790 || b[0]<790) continue;
+    const n=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1]));
+    for(let k=0;k<n;k++) face(mix(a,b,k/n),mix(a,b,(k+1)/n),0,-5,0x5a7043);
+  }
+  // 入口以外的短支路與道路盡頭。
+  for(const [a,b] of [[[803,149],[810,149]],[[837,86.85],[837,113.15]]]) {
+    for(let k=0;k<12;k++) {
+      const p=point(mix(a,b,k/12)), q=point(mix(a,b,(k+1)/12));
+      beam(p,q,-.04,1,.22,k%2?yellow:0x313332,grey);
+      barrier(p,q,.22,1,'撞到路障');
+    }
+  }
+  // 連續地形填到路床下方，側坡和站台端面封閉。
+  for(let x=645;x<897;x+=3) for(let z=117;z<267;z+=3) {
+    const ground=(u,v)=>{const p=warp(u,v);return [p.x,terrain(u,v),p.z];};
+    quad(solid,ground(x,z),ground(x+3,z),ground(x+3,z+3),ground(x,z+3),0x51733f);
+  }
+  const fence=[];
+  for(let s=0;s<=232;s++) {
+    const shift=Math.max(0,Math.min(1,(s-199)/4,(224-s)/4));
+    const p=point(ridge(s,ridgeWidth(s)+.45+5.1*shift));
+    p[1]=point(ridge(s))[1]+.2*shift;
+    fence.push(p);
+  }
+  fence.push(point([796,219.2]));
+  const angle=Math.PI-.27;
+  for(const p of arc(822,212,26.95,angle,-2*angle,128)) fence.push(point(p));
+  fence.push(point([796,204.8]),point([790,208.05]));
+  for(let x=789;x>=787;x--) fence.push(point([x,208.05]));
+  rail(fence);
+  mesh(road,{map:asphalt},true);
+  mesh(solid,{});
+  mesh(paint,markOffset(MARK_LAYER.white));
+}
