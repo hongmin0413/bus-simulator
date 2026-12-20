@@ -2,7 +2,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import { body, rect } from './collide.js';
 import { unwarp, warp } from './config.js';
-import { terrain, hillY, hillDistance, ridge, ridgeEnd, ridgeWidth, mouth, islandArc, stopEnd, upperStop, lowerStop, arc, LOOP, yellowEnd } from './hill.js';
+import { terrain, hillY, hillDistance, ridge, ridgeEnd, ridgeWidth, mouth, islandArc, islandEdge, hedge, crossing, crossLength, skew, guideDashes, upperStop, lowerStop, alleyEnd, outerStop, turnArrows, frontBox, divider, stopEnd, arc, LOOP, yellowEnd } from './hill.js';
 import { markOffset, MARK_LAYER } from './markings.js';
 import { registerHillLines } from './road-markings.js';
 
@@ -11,7 +11,10 @@ export function plantForest(tree) {
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
   // 近路緣第一排固定退縮，低枝避開通行淨空，使用一般行道樹的樹幹碰撞。
   for (let x=622;x<739;x+=6) {
-    for (const z of [81.7,118.15]) tree(x,z,1.02+random()*.26,terrain(x,z)-.18);
+    for (const z of [81.7,118.15]) {
+      if (z>100 && x>690) continue;
+      tree(x,z,1.02+random()*.26,terrain(x,z)-.18);
+    }
   }
   // 東邊路邊界採疏密交錯的林帶，北、南兩端逐步縮窄。
   for (let z=-4;z<608;z+=5.6) {
@@ -22,12 +25,8 @@ export function plantForest(tree) {
   for (let i=619;i<895;i+=7) for (let j=-3;j<607;j+=7) {
     const x=i+random()*4, z=j+random()*4;
     if (x>forestEdge(z)-5 || (x<744 && z>76 && z<123) || (x>738 && x<793 && z>110 && z<129) ||
-        (x>750 && x<787 && z>210 && z<226) || hillDistance(x,z)<5.8) continue;
+        (x>750 && x<787 && z>194 && z<226) || hillDistance(x,z)<5.8) continue;
     tree(x,z,1.12+random()*.86,terrain(x,z)-.4);
-  }
-  for(let i=0;i<5;i++) {
-    const x=743+i*4;
-    tree(x,119+i%2,1.15+random()*.4,hillY(x,119+i%2)-.12);
   }
 }
 function forestEdge(z) {
@@ -91,16 +90,16 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
   paving(mouth.map(([x,z]) => [x === 740 ? 739.75 : x,z]));
   // 用不規則林緣及頂點色銜接原有城外底色，避免在道路旁露出方形地塊。
   const groundTint=new THREE.Color(0x547745), soil=new THREE.Color(0xa09a8e);
-  function forestVertex(z,k,start) {
-    const x=[start,forestEdge(z)-20,forestEdge(z)+26][k];
+  function forestVertex(z,k) {
+    const x=[609,Math.min(741,forestEdge(z)-26),forestEdge(z)-20,forestEdge(z)+26][k];
     const p=warp(x,z);
     const t=Math.max(0,Math.min(1,(z+40)/47,(616-z)/35));
-    const c=soil.clone().lerp(groundTint,k===2?0:t);
+    const c=soil.clone().lerp(groundTint,k===3?0:t);
     return [p.x,-.048,p.z,c.r,c.g,c.b];
   }
-  for(let z=-40;z<616;z+=4) for(let k=0;k<2;k++) {
-    const start=z>=84 && z<116 ? 741 : 609;
-    const a=forestVertex(z,k,start), b=forestVertex(z+4,k,start), c=forestVertex(z+4,k+1,start), d=forestVertex(z,k+1,start);
+  for(let z=-40;z<616;z+=4) for(let k=0;k<3;k++) {
+    if(k===0 && z>=84 && z<116) continue;
+    const a=forestVertex(z,k), b=forestVertex(z+4,k), c=forestVertex(z+4,k+1), d=forestVertex(z,k+1);
     solid.push(...a,...b,...c,...a,...c,...d);
   }
   // 與畫面共用世界端點和寬度。以分段碰撞體覆蓋斜坡兩端的高差。
@@ -145,25 +144,28 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
     }
     upright(points.at(-1));
   }
-  // 石磚平台、路緣和矮籬沿同一個半圓收尾。逐排取高度，避免斜坡上留下三角裂隙。
-  const islandX=781.5, islandZ=120.825, radius=7.675;
-  for (let i=0;i<40;i++) {
-    const a=islandArc[i], b=islandArc[i+1];
-    const row=(p,t)=>point([740+(p[0]-740)*t,p[1]],.18);
-    for (let k=0;k<26;k++) quad(solid,row(a,k/26),row(b,k/26),row(b,(k+1)/26),row(a,(k+1)/26),
-      i<12 || k>14 ? (i+k)%2 ? 0x979487 : 0xa19e91 : 0x628048);
-    face(a,b,.18,-.4,0x858477);
+  // 地標後方逐列貼合彎道路緣，前端沿實際圓弧收口。
+  const tile=(i,k)=> (i+k)%2 ? 0x979487 : 0xa19e91;
+  const back=x=>ridge(780-x,ridgeWidth(780-x));
+  for(let x=740;x<780;x++) {
+    const row=(u,k)=>point(mix([u,113.15],back(u),k/16),.18);
+    for(let k=0;k<16;k++) quad(solid,row(x,k),row(x+1,k),row(x+1,k+1),row(x,k+1),
+      x>=777 || k<2 || k>=14 ? tile(x,k) : 0x628048);
+    face([x,113.15],[x+1,113.15],.18,-.5,0x888378);
+    face(back(x),back(x+1),.18,-.5,0x888378);
   }
-  for(const side of [-1,1]) {
-    const z=islandZ+side*radius;
-    for(let x=740;x<islandX;x++) face([x,z],[Math.min(islandX,x+1),z],.18,-.5,0x888378);
+  const cap=[[780,113.15],...islandArc];
+  for(let i=1;i<cap.length;i++) {
+    const row=(p,k)=>point(mix([780,120.825],p,k/12),.18);
+    const a=cap[i-1], b=cap[i];
+    for(let k=0;k<12;k++) quad(solid,row(a,k),row(b,k),row(b,k+1),row(a,k+1),tile(i,k));
+    face(a,b,.18,-.5,0x858477);
   }
-  const rim=r=>arc(islandX,islandZ,r,-Math.PI/2,Math.PI,40);
-  strip(rim(radius+.16),.17,red);
-  line(740,112.99,islandX,112.99,.17,red);
-  line(780,128.66,islandX,128.66,.17,red);
-  const hedge=[...Array.from({length:17},(_,i)=>[765+i,115.7]),...rim(5.125),
-    ...Array.from({length:17},(_,i)=>[781-i,125.95])];
+  strip([[740,112.99],...islandArc.map(([x,z],i)=>{
+    const a=islandEdge[Math.max(0,i-1)], b=islandEdge[i+1];
+    const dx=b[0]-a[0], dz=b[1]-a[1], r=.12/Math.hypot(dx,dz);
+    return [x+r*dz,z-r*dx];
+  })],.17,red);
   for(let i=1;i<hedge.length;i++) {
     const a=point(hedge[i-1]), b=point(hedge[i]);
     barrier(a,b,.48,1.1,'撞到矮籬');
@@ -171,9 +173,9 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
     beam(a,b,.44,1.04+.04*Math.sin(i),.41,i%2?0x53692a:0x61772f,0x90a843);
   }
   // 地標島西端接市區人行道與山坡。
-  for (let i=0;i<40;i++) face([740,islandArc[i][1]],[740,islandArc[i+1][1]],.18,-10,0x556f3d);
+  face([740,113.15],back(740),.18,-10,0x556f3d);
   // 深色石柱、金色題字、雙層簷帽及鎏金頂飾。
-  const base=point([781.5,120.825]);
+  const base=point([783.7,119.15]);
   barrier([base[0]-1.2,base[1],base[2]],[base[0]+1.2,base[1],base[2]],1.2,8.5,'撞到地標');
   function tier(y,w,h,tint,top=tint) {
     const p=base.slice(),q=base.slice();
@@ -253,7 +255,7 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
     }
     sign(g,map);
   }
-  decal(802.5,lowerStop+2.1,0,-1,.9,2.5,riderMap,100/196,277/368);
+  decal(...crossing(3.25,lowerStop(0)+2.97),Math.sin(skew),-Math.cos(skew),.9,2.5,riderMap,100/196,277/368);
   for(const side of [-1,1]) {
     const at=(s,d=0)=>ridge(s,side*(ridgeWidth(s)+d));
     for(let s=0;s<ridgeEnd;s+=1) {
@@ -262,10 +264,17 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
       const stop=side===1 && s>202 && s<220;
       const top=stop ? .2 : 0;
       const far = r => {
-        const p=point(at(r,stop ? 6 : 5));
+        const edge=at(r,stop ? 6 : 5);
+        // 兩路最接近處只剩窄綠帶，坡腳不可跨過民權路紅線。
+        if(side===1 && r<90) edge[1]=Math.max(113.15,edge[1]);
+        const p=point(edge);
         if (stop) p[1]=point(at(r))[1]+.2;
         return p;
       };
+      if(side===1 && s<40) {
+        strip([at(s,-.11),at(t,-.11)],.15,red);
+        continue;
+      }
       quad(solid,point(a,top),point(b,top),far(t),far(s),stop?0xaea99e:side===1?0x517143:0x566b39);
       face(a,b,top,-22,0x62685c);
       if (stop) {
@@ -277,7 +286,7 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
         strip([at(s,-.11),at(t,-.11)],.15,red);
       }
     }
-    strip([ridge(0,side*.14),ridge(yellowEnd,side*.14)],.13,yellow);
+    strip(Array.from({length:yellowEnd+1},(_,s)=>ridge(s,side*.14)),.13,yellow);
   }
   registerHillLines(yellowEnd);
   const inner=arc(LOOP.x,LOOP.z,17.5,0,2*Math.PI,100), outer=arc(LOOP.x,LOOP.z,26.5,0,2*Math.PI,100);
@@ -289,36 +298,41 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
   }
   paving([[790,208.5],[804,201.22],[804,222.78],[790,215.5]]);
   strip(inner,.18,yellow);
+  const delta=lowerStop(0);
   for(const sign of [-1,1]) {
     for(let x=741;x<779;x+=6) for(const d of [5.75,9.25]) line(x,100+d*sign,x+3,100+d*sign);
-    line(800+sign*.14,lowerStop,800+sign*.14,upperStop,.13,yellow);
-    line(805+sign*.13,lowerStop,805+sign*.13,upperStop);
+    line(...crossing(sign*.14,delta),...crossing(sign*.14,crossLength),.13,yellow);
+    line(...crossing(divider+sign*.17,2.2),...crossing(divider+sign*.17,18),.14);
   }
-  line(794,lowerStop,794,upperStop);
-  strip([[800,lowerStop],[805,lowerStop],[819,113.15]],.4,white);
-  line(800,lowerStop+4.2,805,lowerStop+4.2,.4);
-  strip([[800.4,lowerStop],[800.4,lowerStop-2.35],[804.6,lowerStop-2.35],[804.6,lowerStop]],.15,white);
-  line(...stopEnd,800,upperStop,.4);
-  for(let i=0;i<20;i++) {
-    const guide=t=>[780+20*(1-(1-t)**2),132-(132-upperStop)*t*t];
-    strip([guide(i/20),guide((i+.5)/20)],.16,white);
-  }
-  for(const [x,z,dir,side] of [[791,121,1,-1],[797,121,1,1],[802.5,123,-1,-1],[807.5,119,-1,1]]) {
+  const local = ([lat,s])=>crossing(lat,s);
+  line(...crossing(-6,delta-2),...crossing(-6,upperStop(-6)),.17);
+  line(...stopEnd,...crossing(0,crossLength),.4);
+  line(...crossing(0,delta),...crossing(6.33,lowerStop(6.33)),.4);
+  line(...crossing(6.67,outerStop(6.67)),...crossing(14.3,outerStop(14.3)),.4);
+  strip([[.52,.59],[.52,6.2],[5.96,5.98],[5.96,.37],[.52,.59]].map(([x,s])=>crossing(x,s+delta)),.18,white);
+  strip(frontBox,.15,white);
+  for(const dash of guideDashes) strip(dash,.16,white);
+  for(const [x,z,dir,side] of turnArrows) {
     const a=x-side*.8, b=z+dir*3.4;
-    line(a,z,a,b,.3);
-    strip(arc(a+side*.9,b,.9,side>0?Math.PI:0,-dir*side*Math.PI/2,10),.3,white);
+    line(...crossing(a,z),...crossing(a,b),.3);
+    // 內外弧共用每一截的頂點，避免短直線拼接時外側出現缺口。
+    const edge = r => arc(a+side*.9,b,r,side>0?Math.PI:0,-dir*side*Math.PI/2,16)
+      .map(p=>point(local(p),.025));
+    const inside=edge(.75), outside=edge(1.05);
+    for(let i=1;i<inside.length;i++)
+      quad(paint,inside[i-1],outside[i-1],outside[i],inside[i],white);
     const end=b+dir*.9;
-    tri(paint,point([x+side*.1,end-.55],.03),point([x+side*.1,end+.55],.03),point([x+side*1.3,end],.03),white);
+    tri(paint,point(crossing(x+side*.1,end-.55),.03),point(crossing(x+side*.1,end+.55),.03),point(crossing(x+side*1.3,end),.03),white);
   }
   // 路口外緣和短支路側面封到地表，避免從低處透視升高的柏油底板。
   for (let i=3;i<mouth.length;i++) {
     const a=mouth[i-1], b=mouth[i];
-    if (a[0]<790 || b[0]<790) continue;
+    if (a[0]===780 && b[0]===780) break;
     const n=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1]));
     for(let k=0;k<n;k++) face(mix(a,b,k/n),mix(a,b,(k+1)/n),0,-5,0x5a7043);
   }
   // 入口以外的短支路與道路盡頭。
-  for(const [a,b] of [[[803,149],[810,149]],[[837,86.85],[837,113.15]]]) {
+  for(const [a,b] of [alleyEnd,[mouth[2],mouth[3]]]) {
     for(let k=0;k<12;k++) {
       const p=point(mix(a,b,k/12)), q=point(mix(a,b,(k+1)/12));
       beam(p,q,-.04,1,.22,k%2?yellow:0x313332,grey);

@@ -1,14 +1,14 @@
 // 自強路車流：從北環大道外側接上山線，迴車後由下山線回到市區。
-import { ascent, descent, turnAround, GATE } from './hill.js';
+import { ascent, descent, turnAround, GATE, ridge, crossing } from './hill.js';
 import { Line, hillRoad, findHalf } from './roadnet.js';
 
 export const hillEntry = findHalf('H1',[600,100],[GATE,100]);
 const lead = 700, merge = GATE - lead;
 const circuit = new Line([[lead,111], ...ascent, ...turnAround.slice(1), ...descent.slice(1), [lead,91.5]]);
 const summit = circuit.cum[ascent.length + Math.floor(turnAround.length/2)];
-const holdDown = circuit.project(757,133.75).s;
+const holdDown = circuit.project(...ridge(23,-1.75)).s;
 const holdUp = circuit.project(772,111).s;
-const exit = circuit.project(805,117).s;
+const exit = circuit.project(...crossing(3.25,5)).s;
 
 export function hillPose(s, offset = 0, out = {}) {
   const t = Math.max(0, 1 - s/merge);
@@ -27,7 +27,7 @@ export const hillSeeds = [holdUp+23,holdUp+128,summit+36,holdDown-45,holdDown-11
 export function hillSpeed(c, bus, nearby) {
   const s=c.hillS, dx=bus.x-c.x, dz=bus.z-c.z;
   let space=Infinity;
-  if (bus.x>748 && bus.x<810 && bus.z>103 && bus.z<139) {
+  if (bus.x>748 && bus.x<816 && bus.z>103 && bus.z<139) {
     if (s<holdDown+1 && s>holdDown-42 && bus.z<132 && (bus.fx>0 || bus.fz>.25 || bus.x>763)) space=holdDown-s;
     if (s<holdUp+1 && s>holdUp-40 && bus.z>116 && bus.fx>0) space=holdUp-s;
   }

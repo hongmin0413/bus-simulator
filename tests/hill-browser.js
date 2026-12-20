@@ -1,6 +1,6 @@
 // 遊戲分頁執行 (await import('./tests/hill-browser.js')).check()。測完重載分頁。
 import { warp, rpmPerMs } from '../js/config.js';
-import { ascent, descent, turnAround, hillY } from '../js/hill.js';
+import { ridge, ascent, descent, turnAround, hillY } from '../js/hill.js';
 import { hillPose } from '../js/hill-traffic.js';
 import { placeBusAt, refreshGrid } from '../js/state.js';
 import { syncBusMesh } from '../js/bus.js';
@@ -25,7 +25,7 @@ function pavement() {
     const {x,z,h} = hillPose(i);
     for (const side of [-1,1]) {
       const u=x+side*Math.cos(h), v=z-side*Math.sin(h);
-      if (u<740 && v<119) continue;
+      if (u<740 && v<115.5) continue;
       const p=warp(u,v);
       ray.ray.origin.set(p.x,30,p.z);
       const r=ray.intersectObject(road)[0];
@@ -74,7 +74,8 @@ function uphill(s,gear) {
   resetTraffic({});
   setNextStop(5);
   s.game.onboard=Array(30).fill(6);
-  park(772,130.25,-Math.PI/2);
+  const [x,z]=ridge(8,1.75), [u,v]=ridge(9,1.75);
+  park(x,z,Math.atan2(u-x,v-z));
   s.step(1);
   const b=s.bus;
   b.hand=false;
@@ -82,7 +83,7 @@ function uphill(s,gear) {
   Object.assign(s.eng,{on:true,gear,rpm:b.v*rpmPerMs(gear)});
   s.input.gas=1;
   for(let i=0;i<800 && b.v>0 && s.bg.x>746;i++) {
-    const target=warp(s.bg.x-5,130.25);
+    const target=warp(...ridge(785-s.bg.x,1.75));
     const a=Math.atan2(target.x-b.x,target.z-b.z)-b.h;
     const angle=-Math.atan2(12*Math.sin(a),5);
     s.input.drag=Math.sign(angle)*Math.min(1,(Math.abs(angle)*(1+.045*b.v)/.85)**(1/1.15));
@@ -125,6 +126,7 @@ function collisions(s) {
     if (outsideCity(x,z)>3.6) throw Error('東邊路仍有隱形牆 '+[x,z]);
   }
   for(const [x,z,h,expected] of [
+    [820,150,52*Math.PI/180,'撞到路障'],
     [822,229,0,'撞到護欄'],[829,101,Math.PI/2,'撞到路障'],
     [770,210,0,'撞到候車亭'],[781,107,0,'撞到矮籬'],
     [770,210,Math.PI,null],
@@ -157,7 +159,7 @@ export function check() {
     s.app.paused=false;
     park(772,111);
     s.step(900);
-    const held=s.cars.find(c=>c.hillS!=null && Math.abs(c.x-757)<1 && Math.abs(c.z-133.75)<1 && c.v<.1);
+    const held=s.cars.find(c=>c.hillS!=null && Math.abs(c.x-757)<1 && Math.abs(c.z-ridge(23,-1.75)[1])<1 && c.v<.1);
     if (!held) throw Error('下山車未停讓');
     park(770,213.75);
     s.step(3);

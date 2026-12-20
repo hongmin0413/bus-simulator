@@ -957,8 +957,8 @@ export function solidKind(x, z) {
   return null;
 }
 export function offRoad(x, z) {
-  if (x > GATE - 12 && x < GATE && Math.abs(z - 100) < 17) return Math.max(Math.abs(z - 100) - TYPES.L.half, 2 - Math.abs(z - 100));
   if (inHill(x, z)) return hillDistance(x, z);
+  if (x > GATE - 12 && x < GATE && Math.abs(z - 100) < 17) return Math.max(Math.abs(z - 100) - TYPES.L.half, 2 - Math.abs(z - 100));
   let best = 144;
   const ci = Math.floor(x / CURB_CELL), cj = Math.floor(z / CURB_CELL);
   for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) {
@@ -990,6 +990,14 @@ const qtmp = { s: 0, lat: 0, d2: 0, k: 0 }, ltmp = { x: 0, z: 0, tx: 0, tz: 0 };
 // 點 (x, z) 朝 h 行駛時在哪個半邊上：回傳 { half, s, lat }（lat 是離中線往右多遠）或 null。路口裡面可能落在好幾條路上，取離中線最近的
 export function locate(x, z, h, out = {}) {
   if (inHill(x, z)) {
+    // 地標前兩路平行，民權路外車道可能離山路中線更近，依實體路緣分流。
+    if (x<=780 && z<=113.15) {
+      const east=Math.sin(h)>=0;
+      out.half=hillRoad.halves[east ? 0 : 1];
+      out.s=east ? x-GATE : hillRoad.len-(x-GATE);
+      out.lat=(z-100)*(east ? 1 : -1);
+      return out;
+    }
     const q = hillRoad.line.project(x, z, -1, qtmp), p = hillRoad.line.at(q.s, 0, ltmp);
     const dir = p.tx * Math.sin(h) + p.tz * Math.cos(h) >= 0 ? 1 : -1;
     out.half = hillRoad.halves[dir > 0 ? 0 : 1]; out.s = dir > 0 ? q.s : hillRoad.len - q.s; out.lat = q.lat * dir;

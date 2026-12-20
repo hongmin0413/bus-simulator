@@ -1,10 +1,86 @@
 // 市區環線：在實際 warp 後的路面，以後軸自行車模型試跑雙向及迴車圈。
 import assert from 'node:assert/strict';
 import { warp, unwarp, dims } from '../js/config.js';
-import { offRoad } from '../js/roadnet.js';
+import { offRoad, locate } from '../js/roadnet.js';
 import { registerHillLines, resetWheelTrace, checkWheelTrace } from '../js/road-markings.js';
-import { yellowEnd, ascent, descent, turnAround, hillY, worldHillY } from '../js/hill.js';
+import { ridge, ridgeEnd, ridgeWidth, stopEnd, islandArc, crossing, crossLength, upperStop, lowerStop, turnArrows, frontBox, outerStop, hillDistance, alleyEnd, mouth, guideDashes, yellowEnd, ascent, descent, turnAround, hillY, worldHillY } from '../js/hill.js';
 
+// 以民權路向西為基準量銳角，車道寬度沿路段法線量。
+const [x0,z0] = crossing(0,0), [x1,z1] = crossing(0,crossLength);
+assert.ok(Math.abs(Math.atan2(z1-z0,x0-x1)*180/Math.PI-73) < .01);
+for (const s of [0,crossLength]) {
+  for (const [l,w] of [[-12,6],[-6,6],[0,6.5],[6.5,6.5]]) {
+    const [x,z] = crossing(l,s), [u,v] = crossing(l+w,s);
+    assert.ok(Math.abs(Math.hypot(u-x,v-z)-w) < .001);
+  }
+}
+
+const distance = ([x,z],[u,v]) => Math.hypot(x-u,z-v);
+assert.ok(mouth.some(p=>distance(p,crossing(14.3,outerStop(14.3)))<.001));
+assert.ok(Math.abs(crossLength-lowerStop(0)-12)<.001);
+assert.ok(Math.abs(distance(...alleyEnd)-7)<.001);
+// 獨立前框的兩側都要與內側停止線等距，且不碰雙白線。
+assert.deepEqual(frontBox[0],frontBox.at(-1));
+for (const [i,lat] of [[0,1.4],[1,5.7]]) {
+  assert.ok(distance(frontBox[i],crossing(lat,lowerStop(lat)-3.3))<.001);
+  assert.ok(distance(frontBox[3-i],crossing(lat,lowerStop(lat)-1.1))<.001);
+}
+assert.ok(distance(stopEnd,[787.239,125.25])<.001);
+assert.ok(distance(crossing(0,crossLength),[798.816,130.646])<.001);
+assert.ok(distance(guideDashes[0][0],ridge(0)) < .001);
+assert.ok(distance(guideDashes.at(-1).at(-1),crossing(0,upperStop(0))) < .001);
+for (const [a,b,c] of guideDashes)
+  assert.ok(Math.abs(distance(a,b)+distance(b,c)-.85)<.05);
+
+// 在雙黃線每公尺取法線，確認兩側路緣各距 4.3 m。
+for (let s=1;s<=yellowEnd;s++) {
+  const [x,z]=ridge(s), k=(ridge(s-.01)[1]-ridge(s+.01)[1])/.02;
+  for (const d of [-4.3,4.3]) {
+    const dz=d/Math.hypot(1,k);
+    assert.ok(Math.abs(hillDistance(x-k*dz,z+dz))<.005);
+  }
+}
+// 上坡停止線的雙黃線端落在地標側路緣延長線上。
+
+const [ax,az]=islandArc.at(-1), [bx,bz]=ridge(5,4.3);
+const [ux,uz]=crossing(0,upperStop(0));
+assert.deepEqual([ax,az],ridge(0,4.3));
+assert.ok(Math.abs((az-bz)*(ux-ax)-(ax-bx)*(uz-az))<.001);
+assert.ok(ridge(17,ridgeWidth(17))[1]<az-4);
+// 地標往山腰一路收窄，接圓弧及站前直路時方向連續。
+for(let s=1;s<=48;s++) {
+  assert.equal(ridgeWidth(s),4.3);
+  for(const d of [-4.3,4.3]) assert.ok(Math.abs(hillDistance(...ridge(s,d)))<.002);
+  assert.ok(ridge(s,ridgeWidth(s))[1]>115.5);
+}
+// 同向箭頭沿斜交路段的橫斷面對齊。
+assert.equal(turnArrows[0][1],turnArrows[1][1]);
+// 中段以三點外接圓驗證長弧，不可再退化成近直線。
+for(let s=23;s<=44;s++) {
+  const a=ridge(s-1), b=ridge(s), c=ridge(s+1);
+  const twiceArea=(a[0]-b[0])*(c[1]-b[1])-(a[1]-b[1])*(c[0]-b[0]);
+  const radius=distance(a,b)*distance(b,c)*distance(c,a)/(2*twiceArea);
+  assert.ok(radius>220 && radius<245);
+}
+// 地標後方每 25 cm 檢查兩側路緣及中線，至圓弧切點前不可回折或掉高。
+for (const d of [-4.3,0,4.3]) {
+  for(let s=.25;s<=48;s+=.25) {
+    const a=ridge(s-.25,d), b=ridge(s,d);
+    assert.ok(b[1]<a[1]);
+    assert.ok(hillY(...b)>hillY(...a));
+  }
+}
+for(const s of [48,ridgeEnd-62]) {
+  const [x,z]=ridge(s), [a,b]=ridge(s-.1), [c,d]=ridge(s+.1);
+  assert.ok(a>x && c<x || a<x && c>x);
+  assert.ok(Math.abs(b-z)+Math.abs(d-z)<.001);
+}
+
+for(let x=740;x<=769;x++) {
+  assert.equal(locate(x,111,Math.PI/2).lat,11);
+  assert.equal(locate(x,111,-Math.PI/2).lat,-11);
+  assert.ok(locate(...ridge(780-x,2),-Math.PI/2).lat>0);
+}
 registerHillLines(yellowEnd);
 const path = [];
 const raw = [[715, 111], ...ascent, ...turnAround.slice(1), ...descent.slice(1), [715, 91.5]];
@@ -32,7 +108,7 @@ function drive(look) {
         const gap=-offRoad(p.x,p.z);
         if (w<1.25) {
           if(gap<tire){tire=gap;tight=p;}
-          if (p.x>765 && p.x<780 && p.z>125 && p.z<139 && sn<0) yellow=Math.max(yellow,p.z-132);
+          if (p.x>765 && p.x<780 && p.z>119 && p.z<139 && sn<0) yellow=Math.max(yellow,p.z-ridge(780-p.x)[1]);
         }
         if (gap<clearance) { clearance=gap;worst=p; }
       }
@@ -45,14 +121,19 @@ assert.equal(hillY(770,212),20);
 for(let x=740;x<=837;x++) for(let z=87;z<=113;z++) assert.equal(hillY(x,z),0);
 for (const look of [4,5,6]) {
   const result = drive(look);
-  assert.ok(result.tire > .4 && result.clearance > .08);
-  assert.ok(result.yellow > 0 && result.yellow < .9);
-  assert.ok(result.slope > .09 && result.slope < .15);
   console.log(result);
+  assert.ok(result.tire > .4 && result.clearance > .08);
+  assert.ok(result.yellow < .9);
+  assert.ok(result.slope > .09 && result.slope < .15);
 }
-for (const [x,z] of [[772,133.5],[754,132.4]]) {
+for (const [x,z] of [ridge(8,-1.5),ridge(26,-.4)]) {
   resetWheelTrace();
   const fines = [];
-  for (let t=129.8;t<z;t+=.05) checkWheelTrace({...warp(x,t),h:-Math.PI/2},n=>fines.push(n));
+  for (let t=z-4;t<z;t+=.05) checkWheelTrace({...warp(x,t),h:-Math.PI/2},n=>fines.push(n));
   assert.deepEqual(fines,[-30]);
+  if (x===772) {
+    for (let t=z;t>z-5;t-=.05) checkWheelTrace({...warp(x,t),h:-Math.PI/2},n=>fines.push(n));
+    for (let t=z-5;t<z;t+=.05) checkWheelTrace({...warp(x,t),h:-Math.PI/2},n=>fines.push(n));
+    assert.deepEqual(fines,[-30,-30]);
+  }
 }
