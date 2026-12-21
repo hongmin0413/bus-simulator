@@ -1,8 +1,19 @@
 // 自強路：道路平面座標（m）。路口、山腰與迴車圈共用同一份幾何、標高及車流路徑。
-import { unwarp } from './config.js';
+import { TYPES, unwarp } from './config.js';
 
-export const GATE = 740, TOP = 20;
-export const LOOP = { x: 822, z: 212, r: 22 };
+export const GATE = 740, TOP = 20, CITY_EAST = 895;
+export const eastRoad = { start:837, north:89.2, south:122.33, center:105.765 };
+export const eastMedian = { start:eastRoad.start, end:CITY_EAST-27, radius:TYPES.L.island };
+export const eastMedianOutline = [
+  ...arc(eastMedian.start+eastMedian.radius,eastRoad.center,eastMedian.radius,Math.PI/2,Math.PI,12),
+  ...arc(eastMedian.end-eastMedian.radius,eastRoad.center,eastMedian.radius,-Math.PI/2,Math.PI,12),
+];
+export function eastMedianGap(x,z) {
+  const {start,end,radius}=eastMedian;
+  return radius-Math.hypot(Math.max(start+radius-x,0,x-end+radius),z-eastRoad.center);
+}
+export const LOOP = { x: 822, z: 212, r: 22, inner:17.5, lawnY:TOP+.2 };
+export const inLoopLawn=(x,z)=>(x-LOOP.x)**2+(z-LOOP.z)**2<=LOOP.inner**2;
 const PI = Math.PI, bend = 40 * PI;
 export function arc(x, z, r, from, sweep, steps) {
   return Array.from({ length: steps + 1 }, (_, i) => {
@@ -103,8 +114,11 @@ const bottom=[808,145.65], top=step(bottom,0,-7);
 export const alleyEnd=[step(top,21),step(bottom,21)];
 const front=x=>crossing(x,outerStop(x));
 const east=x=>[x,end[1]+(x-end[0])*(end[1]-front(6.67)[1])/(end[0]-front(6.67)[0])];
+export const northCurb=[[GATE,86.85],[806,86.85],[eastRoad.start,eastRoad.north],[CITY_EAST,eastRoad.north]];
+export const walkBack=northCurb.slice(1).reverse().map(([x,z])=>[x,z-3.9]);
 export const mouth=[
-  [GATE,86.85],[806,86.85],[837,89.2],[837,122.33],
+  ...northCurb,
+  [CITY_EAST,eastRoad.south],[eastRoad.start,eastRoad.south],
   ...cubic([837,122.33],[831,122.05],east(827),east(824)).slice(1),east(821),
   ...cubic(east(821),east(818.6),[817.93,118.74],end).slice(1),
   ...cubic(end,[814.4,122.02],[812.8,127],bendPoint).slice(1),
@@ -112,6 +126,16 @@ export const mouth=[
   ...alleyEnd,
   ...cubic(bottom,step(bottom,-6),ridge(-14,-4.3),ridge(-7,-4.3)).slice(1),
   ridge(0,-4.3),...islandArc.slice().reverse(),[740,113.15]];
+// 保留停止線的軸線，兩端退到雙黃線外緣及地標紅線之前，含斜切的半線寬。
+const yellowClear=.14+.065;
+const upperInset=yellowClear+.2*Math.abs(upperStop(1)-upperStop(0))+.01;
+const lowerInset=yellowClear+.2*.04+.01;
+const stopLength=Math.hypot(tip[0]-stopEnd[0],tip[1]-stopEnd[1]);
+export const uphillStopLine=[
+  stopEnd.map((v,k)=>v+(tip[k]-v)*.48/stopLength),
+  crossing(-upperInset,upperStop(-upperInset)),
+];
+export const downhillStopLine=[crossing(lowerInset,lowerStop(lowerInset)),crossing(6.33,lowerStop(6.33))];
 // 沿弧長取樣，讓每段白虛線等長、首尾都接上雙黃線。
 function dashedGuide() {
   const distances = [0];
@@ -139,9 +163,10 @@ function axis(x, z) {
 function ramp(v, length) {
   return v <= 0 ? 0 : v >= length ? v - length / 2 : v * v / (2 * length);
 }
+const entryGrade = .105;
 function grade(s) {
-  return .10 * ramp(s, 10) - .05 * ramp(s - 45, 12) + .05 * ramp(s - 85, 12)
-    - .02 * ramp(s - 125, 12) - .08 * ramp(s - 188, 16);
+  return .087 * ramp(s, 10) - .037 * ramp(s - 45, 12) + .049 * ramp(s - 85, 12)
+    - .014 * ramp(s - 125, 12) - .085 * ramp(s - 192, 12);
 }
 const climb = grade(204);
 function pavementY(x, z) {
@@ -155,10 +180,11 @@ function pavementY(x, z) {
     const blend=Math.min(1,(792-x)/12);
     z+=blend*blend*(3-2*blend)*Math.max(0,127.7-edge)*Math.min(1,(z-113.15)/(edge-113.15));
   }
-  const start = .12 * (ramp(z - 113.15, 4) - ramp(z - 123.75, 4));
+  const start = entryGrade * (ramp(z - 113.15, 4) - ramp(z - 123.75, 4));
   const t=Math.max(0,Math.min(1,(z-116.9)/10.8));
-  const rise=(TOP - .12 * 10.6) * grade(station) / climb;
-  return start+rise*t*t*(3-2*t);
+  const rise=(TOP - entryGrade * 10.6) * grade(station) / climb;
+  const flat=Math.max(0,Math.min(1,(x-817)/7))*Math.max(0,Math.min(1,(136-z)/7));
+  return (start+rise*t*t*(3-2*t))*(1-flat);
 }
 // 從山腳到彎道外緣連續填坡。林木基部與地表取相同的坡面標高。
 export function terrain(x,z) {
@@ -179,9 +205,15 @@ export function terrain(x,z) {
 // 路緣外由同一份地形延續車輪接觸高度，避免一過山腰中點就跳到另一側路面。
 export function hillY(x,z) {
   if (z<=113.15 || x<646 || x>897 || z>=267) return 0;
-  const y=pavementY(x,z);
+  // 擋牆背後的坡腳接到同一條曲線，避免跨越市區判定線時抬車。
+  const foot=x>=710 && x<740 && z<=115.5;
+  const sample=foot ? 115.501 : z;
+  const y=pavementY(x,sample);
+  if (foot) return y*Math.max(0,1-hillDistance(x,sample)/5)*(z-113.15)/(sample-113.15);
   if (x>=740 && x<790 && z<129) return y;
-  if (x>=761 && x<=779 && z>=215 && z<221.5) return y;
+  if (x>=756 && x<=784 && z>=215 && z<=222) return y;
+  // 中島路床與環道同高，路緣的 20 cm 由 checkCurb 統一疊加。
+  if (inLoopLawn(x,z)) return TOP;
   const gap=hillDistance(x,z);
   if (gap<=0 && inHill(x,z)) return y;
   const ground=Math.max(0,terrain(x,z));
@@ -207,6 +239,8 @@ function mouthDistance(x, z) {
   return (inside ? -1 : 1) * Math.sqrt(d2);
 }
 export function hillDistance(x, z) {
+  if (x>=eastMedian.start-4 && Math.abs(z-eastRoad.center)<10)
+    return Math.max(eastMedianGap(x,z),mouthDistance(x,z));
   if (x >= GATE && x < 785 && Math.abs(z-100) < 10) {
     // 與北環大道實體分隔島相同，島尾以半徑 2 m 的圓弧收口。
     const median = 2-Math.hypot(Math.max(0,x-777),z-100);

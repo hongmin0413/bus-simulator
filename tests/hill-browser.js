@@ -1,13 +1,12 @@
 // 遊戲分頁執行 (await import('./tests/hill-browser.js')).check()。測完重載分頁。
-import { warp, rpmPerMs } from '../js/config.js';
-import { ridge, ascent, descent, turnAround, hillY } from '../js/hill.js';
+import { warp, unwarp, rpmPerMs } from '../js/config.js';
+import { hillDistance, ridge, ascent, descent, turnAround, hillY } from '../js/hill.js';
 import { hillPose } from '../js/hill-traffic.js';
-import { placeBusAt, refreshGrid } from '../js/state.js';
-import { syncBusMesh } from '../js/bus.js';
+import { input, placeBusAt, refreshGrid } from '../js/state.js';
+import { updateBus, syncBusMesh } from '../js/bus.js';
 import { setNextStop } from '../js/service.js';
-import { body, SHAPES, gap } from '../js/collide.js';
-import { outsideCity } from '../js/roadnet.js';
-import { resetTraffic, polesNear } from '../js/traffic.js';
+import { body, rect, SHAPES, gap } from '../js/collide.js';
+import { addTrafficCar, busBody, resetTraffic, polesNear } from '../js/traffic.js';
 import { THREE, scene, OBSTACLES } from '../js/world.js';
 
 function park(x,z,h=Math.PI/2) {
@@ -30,6 +29,7 @@ function pavement() {
       ray.ray.origin.set(p.x,30,p.z);
       const r=ray.intersectObject(road)[0];
       if (!r) throw Error('路面缺口 '+[u,v]);
+      if(Math.abs(r.point.y-hillY(u,v))>.015) throw Error('接地偏差 '+[u,v,r.point.y,hillY(u,v)]);
       error=Math.max(error,Math.abs(r.point.y-hillY(u,v)));
     }
   }
@@ -94,10 +94,10 @@ function uphill(s,gear) {
 }
 
 function trees(s) {
-  for (const side of [-1,1]) {
+  for (const [x,z,h] of [[670,91,Math.PI],[670,109,0],...[25,165,280,420,540].map(z=>[604,z,Math.PI/2])]) {
     s.loadLevel(3);
     resetTraffic({});
-    park(670,100+side*9,side===1 ? 0 : Math.PI);
+    park(x,z,h);
     s.bus.hand=false;
     s.step(1);
     for(let i=0;i<160;i++) {
@@ -105,7 +105,61 @@ function trees(s) {
       s.step(1);
       if (s.bus.v<1) break;
     }
-    if (!s.game.stats.penalties['撞到樹'] || s.game.stats.penalties['撞到圍牆']) throw Error('林帶碰撞錯誤');
+    if (!s.game.stats.penalties['撞到樹'] || s.game.stats.penalties['撞到圍牆']) throw Error('林帶碰撞錯誤 '+[x,z,s.bus.lastHit]);
+  }
+}
+
+// 在空曠的延伸段擺入靜止車輛，另測摩托車與轎車橫置時的碰撞。
+function vehicleContacts(s) {
+  const b=s.bus;
+  for(const kind of ['car','taxi','truck','scooter','bus']) for(const dir of [1,-1]) for(const cross of [false,true]) {
+    s.loadLevel(3);
+    resetTraffic({});
+    park(855,114);
+    const h=b.h+(cross ? Math.PI/2 : 0), center=busBody();
+    const x=center.x+dir*14*center.fx,z=center.z+dir*14*center.fz;
+    const target=body(SHAPES[kind],x,z,h);
+    const mid=kind==='bus'?2.7:0;
+    const position={x:x-mid*Math.sin(h),z:z-mid*Math.cos(h)};
+    addTrafficCar({kind,parked:true,active:true,...unwarp(position.x,position.z),h,mesh:{position,rotation:{y:h}}});
+    b.lastHit=null;b.hand=false;
+    for(let k=0;k<120 && !b.lastHit;k++) { b.v=dir*15;updateBus(1/60); }
+    const distance=gap(busBody(),target);
+    if (b.lastHit!==(kind==='scooter'?'碰撞機車':'碰撞車輛') || distance<-.001 || distance>.01)
+      throw Error('車輛接觸 '+[kind,dir,cross,b.lastHit,distance]);
+  }
+}
+
+function railContacts(s) {
+  const rails=OBSTACLES.filter(p=>p.name==='撞到護欄').map(p=>p.collision);
+  // 碰撞體沿長度兩端各多包 1 cm，還原橫梁端點核對所有接縫。
+  const end=(c,k)=>{
+    const d=k*(c.parts[0].hl-.01);
+    return [c.x+c.fx*d,c.z+c.fz*d];
+  };
+  for(let i=1;i<rails.length;i++) {
+    const [x,z]=end(rails[i-1],1), [u,v]=end(rails[i],-1);
+    if(Math.hypot(x-u,z-v)>.001) throw Error('護欄斷點 '+i);
+  }
+  // 只量低處車身與橫梁的平面間隙，排除高於護欄的鏡架。
+  const panels=rails.map(c=>body([rect(.105,c.parts[0].hl-.01,0,-2,25)],c.x,c.z,Math.atan2(c.fx,c.fz)));
+  const lower=SHAPES.bus.slice(0,SHAPES.bus.base);
+  for(const side of [1,-1]) {
+    const {x,z}=warp(...ridge(30,side*4.75));
+    const dist=c=>Math.hypot(c.x-x,c.z-z);
+    const c=rails.reduce((a,b)=>dist(a)<dist(b)?a:b);
+    if(!(dist(c)<1)) throw Error('缺少坡道護欄 '+side);
+    const h=Math.atan2(-c.fz,c.fx)+1.19, fx=Math.sin(h), fz=Math.cos(h);
+    s.loadLevel(3);
+    resetTraffic({});
+    const b=s.bus;
+    Object.assign(b,{x:c.x-fx*10.3+fz*1.28,z:c.z-fz*10.3-fx*1.28,h,hand:false,lastHit:null,v:0});
+    refreshGrid();
+    syncBusMesh();
+    for(let k=0;k<70 && !b.lastHit;k++) { b.v=2; s.step(1); }
+    const actor=body(lower,b.x+fx*2.7,b.z+fz*2.7,h,b.y);
+    const clearance=Math.min(...panels.map(p=>gap(actor,p)));
+    if(b.lastHit!=='撞到護欄'||Math.abs(clearance)>.015) throw Error('坡道護欄斜撞 '+[side,b.lastHit,clearance]);
   }
 }
 
@@ -114,6 +168,7 @@ function collisions(s) {
   for (const p of OBSTACLES) {
     if (p.x<=610) continue;
     if (!polesNear(p.x,p.z,2).includes(p)) throw Error('碰撞索引缺漏 '+p.name);
+    if (p.name==='撞到擋牆' && Math.abs(p.z-113.31)>.01) throw Error('擋牆偏離路緣 '+p.x);
     counts[p.name]=(counts[p.name]??0)+1;
     if (!p.collision) continue;
     const c=p.collision;
@@ -122,14 +177,14 @@ function collisions(s) {
       if (gap(actor,c)>=0) throw Error(kind+' 穿過 '+p.name);
     }
   }
-  for(let z=0;z<=600;z+=.5) for (let x=600;x<=615;x++) {
-    if (outsideCity(x,z)>3.6) throw Error('東邊路仍有隱形牆 '+[x,z]);
+  if (OBSTACLES.some(p=>p.name==='撞到圍牆' && p.x>607 && p.x<890 && p.z>=0 && p.z<=600)) {
+    throw Error('東邊路仍有隱形牆');
   }
   for(const [x,z,h,expected] of [
-    [820,150,52*Math.PI/180,'撞到路障'],
-    [822,229,0,'撞到護欄'],[829,101,Math.PI/2,'撞到路障'],
+    [728,105,0,'撞到擋牆'],[820,150,52*Math.PI/180,'撞到路障'],
+    [822,229,0,'撞到護欄'],[829,101,Math.PI/2,null],[887,101,Math.PI/2,'撞到圍牆'],
     [770,210,0,'撞到候車亭'],[781,107,0,'撞到矮籬'],
-    [770,210,Math.PI,null],
+    [770,212,Math.PI*.61,'撞到護欄'],
   ]) {
     s.loadLevel(3);
     resetTraffic({});
@@ -142,6 +197,36 @@ function collisions(s) {
     }
     if (s.bus.lastHit!==expected) throw Error([x,z,expected,s.bus.lastHit].join(' '));
   }
+  s.loadLevel(3);resetTraffic({});
+  park(829,114,Math.PI/2);
+  s.bus.lastHit=null;s.bus.hand=false;
+  for(let k=0;k<300&&!s.bus.lastHit;k++){s.bus.v=17;s.step(1);}
+  if(s.bus.lastHit!=='撞到圍牆') throw Error('北環大道東端 '+s.bus.lastHit);
+  // 東端開口用市區公車低速一把左迴轉，車身四角均須留在路面上。
+  park(875,115,Math.PI/2);
+  const b=s.bus;
+  b.hand=false;b.lastHit=null;
+  input.drag=-.81;b.steerFrac=input.drag;
+  const start=b.h;
+  try {
+    for(let i=0;i<750 && b.h-start<Math.PI;i++) {
+      b.v=3;updateBus(1/60);
+      if(b.lastHit)throw Error('東端迴轉 '+b.lastHit);
+      const c=busBody();
+      for(const l of [-1.29,1.29]) for(const d of [-6.15,6.15]) {
+        const p=unwarp(c.x+c.fx*d+c.fz*l,c.z+c.fz*d-c.fx*l);
+        if(hillDistance(p.x,p.z)>=0) throw Error('迴轉越界 '+[p.x,p.z]);
+      }
+    }
+    if(b.h-start<Math.PI)throw Error('未完成迴轉');
+  } finally { input.drag=null; }
+  const marker=OBSTACLES.find(p=>p.name==='撞到反光牌' && p.x>740 && p.z<110);
+  if(!marker) throw Error('分隔島缺反光牌');
+  s.loadLevel(3);resetTraffic({});
+  park(marker.x+8,marker.z,-Math.PI/2);
+  s.bus.lastHit=null;s.bus.hand=false;
+  for(let k=0;k<80&&!s.bus.lastHit;k++){s.bus.v=4;s.step(1);}
+  if(s.bus.lastHit!==marker.name) throw Error('反光牌穿模 '+s.bus.lastHit);
   return counts;
 }
 
@@ -150,6 +235,8 @@ export function check() {
   try {
     trees(s);
     const contacts=collisions(s);
+    vehicleContacts(s);
+    railContacts(s);
     const first=uphill(s,'1'), second=uphill(s,'2');
     if (first>746 || second>746) throw Error('檔位爬坡結果 '+[first,second]);
     const error=pavement(), peak=drive(s);

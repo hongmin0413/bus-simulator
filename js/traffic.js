@@ -523,10 +523,15 @@ export function enterRoad(c, hout, lane) {
   const hin = c.hf;
   c.lwH = null; c.lwHold = false;
   const outLane = Math.max(0, Math.min(lane, hout.type.n - 1)), offOut = laneOff(c, hout, outLane), sTo = Math.min(hout.sIn + 3, hout.len / 2);
-  c.path = vehiclePath(c, hout, offOut, sTo);
+  let path = vehiclePath(c, hout, offOut, sTo);
+  if (!path?.length) {
+    const q = hout.P(sTo, offOut, tmpP2);
+    path = [[q.x, q.z]];
+  }
+  c.path = path;
   c.turnDistance = 0; c.pi = 0; c.node = hin.to; c.phase = 1; c.hin = hin;
   c.hf = hout; c.lane = outLane; c.off = offOut; c.pk = -1;
-  const last = c.path.at(-1); c.tx = last[0]; c.tz = last[1];
+  const last = path.at(-1); c.tx = last[0]; c.tz = last[1];
 }
 
 // ── 扁平空間分桶（零配置）：16 m 細格供碰撞查詢、48 m 粗格供跟車與路口查詢 ──

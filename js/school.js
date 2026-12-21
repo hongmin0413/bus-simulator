@@ -12,7 +12,7 @@ import { localGlow } from './lamp-glow.js';
 import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
 import { getTurf, asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
-import { MARK_LAYER, markOffset, groundOffset } from './markings.js';
+import { MARK_LAYER, markOffset } from './markings.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
 import { toast } from './ui.js';
 import { sfx } from './audio.js';
@@ -1094,7 +1094,7 @@ function buildSchoolScene() {
     return ISSUES.filter((x) => x.startsWith('green'));
   };
   // 柏油改以正向偏移往後推，避免標線負偏移吃車，同時不遮住斜坡上的白線。
-  flat(ASPHALT, 0x43474e, null, asphalt, groundOffset());
+  flat(ASPHALT, 0x43474e, null, asphalt);
   GREEN.length = 0;   // 緣石外面那一圈抬高的草地帶不畫了（使用者：草地不要凸出安全島；場地本來就是草地）
   flat(GREEN, 0x5f9e4c); flat(DECK, 0x9a9fa6); flat(GREY, 0x26282c); flat(WHITE, 0xe2e2e2, MARK_LAYER.white); flat(YELLOW, 0xf2c200, MARK_LAYER.curb); flat(BLACK, 0x050506, MARK_LAYER.bay);
 

@@ -1,7 +1,7 @@
 // 獨立遊戲分頁執行 (await import('./tests/scene.js')).run()
 import { DEPOT, dims, warp } from '../js/config.js';
 import { OBSTACLES, renderer, updateLights } from '../js/world.js';
-import { offRoad, HALVES, OUTLINE, curbLat } from '../js/roadnet.js';
+import { offRoad, HALVES, curbLat } from '../js/roadnet.js';
 import { SHAPES, body, busShape, gap } from '../js/collide.js';
 import { curbHeight } from '../js/peds.js';
 import { polesNear } from '../js/traffic.js';
@@ -233,23 +233,29 @@ export async function run() {
       const w = DEPOT.walls.find((w) => side * w.nx > .6 && w.nz > .6);
       if (w) probeWall(`總站入口弧牆(${side > 0 ? '左' : '右'})`, w.x, w.z, w.nx, w.nz, side > 0 ? 0.4 : 0.3);
     }
-    // 市區外圍圍牆（R0 = 3.6）貼近與撞牆檢查：取西側外框直段
-    const westEdge = OUTLINE.pts.find(([px, pz], i) => {
-      const q = OUTLINE.pts[(i + 1) % OUTLINE.pts.length];
-      return px < 50 && Math.abs(px - q[0]) < 1 && Math.abs(pz - q[1]) > 40;
-    });
-    if (westEdge) {
-      const idx = OUTLINE.pts.indexOf(westEdge), q = OUTLINE.pts[(idx + 1) % OUTLINE.pts.length];
-      const mz = (westEdge[1] + q[1]) / 2, wallX = westEdge[0] - 3.6;
-      sim.loadLevel(1, true);
-      const pSafe = warp(wallX + dims.zf + 0.25, mz);
-      Object.assign(bus, { x: pSafe.x, z: pSafe.z, h: -Math.PI / 2, hand: false, v: 0.5, lastHit: null });
+    // 每面外牆選一段，沿牆面法向試車。東北角另用車尾倒車重現舊版斜距誤判。
+    const walls=OBSTACLES.filter(p=>p.name==='撞到圍牆');
+    for (const [label,x,z,reverse] of [
+      ['北',300,-11],['西',-11,260],['南',150,611],['海岸彎道',450,573],
+      ['東北角',608,-11,true],['林帶延伸段',650,-11,true],['東南端',604,613],['東牆',895,101],['新南牆',810,616],
+    ]) {
+      const dist=p=>Math.hypot(p.x-x,p.z-z);
+      const wall=walls.reduce((a,b)=>dist(a)<dist(b)?a:b);
+      check(dist(wall)<10,label+'找不到外牆');
+      const c=wall.collision, nx=c.fz, nz=-c.fx;
+      const sign=reverse?-1:1;
+      const reach=reverse?Math.max(...shape.map(p=>p.hl-p.lz))-dims.mid:frontReach;
+      sim.loadLevel(1,true);
+      const d=.15+reach+.25;
+      Object.assign(bus,{x:c.x-nx*d,z:c.z-nz*d,h:Math.atan2(nx*sign,nz*sign),hand:false,v:.5*sign,lastHit:null});
       refreshGrid();
       sim.step(6);
-      check(!bus.lastHit, '市區外牆留有安全間隙卻提前判定撞牆');
-      bus.v = 4;
-      sim.step(40);
-      check(bus.lastHit === '撞到圍牆', '市區外牆接觸未觸發撞牆');
+      check(!bus.lastHit,label+'外牆提早判撞');
+      for(let k=0;k<40 && !bus.lastHit;k++) { bus.v=sign*2; sim.step(1); }
+      check(bus.lastHit==='撞到圍牆',label+'外牆未擋車 '+bus.lastHit);
+      const actor=body(shape,bus.x+Math.sin(bus.h)*dims.mid,bus.z+Math.cos(bus.h)*dims.mid,bus.h);
+      const clearance=Math.min(...walls.map(p=>gap(actor,p.collision)));
+      check(Math.abs(clearance)<.01,label+'外牆停車間隙 '+clearance);
     }
   }
   // 由迴轉區倒車進入中央車格，確認不撞雨棚支柱、鄰車，並能完成回站。

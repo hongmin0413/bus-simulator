@@ -1,9 +1,10 @@
 // 市區環線：在實際 warp 後的路面，以後軸自行車模型試跑雙向及迴車圈。
 import assert from 'node:assert/strict';
 import { warp, unwarp, dims } from '../js/config.js';
-import { offRoad, locate } from '../js/roadnet.js';
+import { solidKind, offRoad, locate } from '../js/roadnet.js';
 import { registerHillLines, resetWheelTrace, checkWheelTrace } from '../js/road-markings.js';
-import { ridge, ridgeEnd, ridgeWidth, stopEnd, islandArc, crossing, crossLength, upperStop, lowerStop, turnArrows, frontBox, outerStop, hillDistance, alleyEnd, mouth, guideDashes, yellowEnd, ascent, descent, turnAround, hillY, worldHillY } from '../js/hill.js';
+import { plantForest } from '../js/hill-scene.js';
+import { inLoopLawn, LOOP, eastMedianGap, uphillStopLine, downhillStopLine, ridge, ridgeEnd, ridgeWidth, stopEnd, islandArc, crossing, crossLength, upperStop, lowerStop, turnArrows, frontBox, outerStop, hillDistance, alleyEnd, mouth, guideDashes, yellowEnd, ascent, descent, turnAround, hillY, worldHillY } from '../js/hill.js';
 
 // 以民權路向西為基準量銳角，車道寬度沿路段法線量。
 const [x0,z0] = crossing(0,0), [x1,z1] = crossing(0,crossLength);
@@ -117,14 +118,18 @@ function drive(look) {
   }
   throw Error('未回到北環大道');
 }
+// 繞過地標後的雙線段調緩，進站前收坡，站區仍維持水平。
+const exitGrade=(hillY(...ridge(45,2))-hillY(...ridge(10,2)))/35;
+assert.ok(exitGrade>.10 && exitGrade<.108);
 assert.equal(hillY(770,212),20);
-for(let x=740;x<=837;x++) for(let z=87;z<=113;z++) assert.equal(hillY(x,z),0);
+assert.ok(Math.abs(hillY(763,212)-20)<1e-9);
+for(let x=740;x<=895;x++) for(let z=87;z<=113;z++) assert.equal(hillY(x,z),0);
 for (const look of [4,5,6]) {
   const result = drive(look);
   console.log(result);
   assert.ok(result.tire > .4 && result.clearance > .08);
   assert.ok(result.yellow < .9);
-  assert.ok(result.slope > .09 && result.slope < .15);
+  assert.ok(result.slope > .09 && result.slope < .112);
 }
 for (const [x,z] of [ridge(8,-1.5),ridge(26,-.4)]) {
   resetWheelTrace();
@@ -137,3 +142,22 @@ for (const [x,z] of [ridge(8,-1.5),ridge(26,-.4)]) {
     assert.deepEqual(fines,[-30,-30]);
   }
 }
+for(let x=837;x<=895;x++) for(let z=90;z<=122;z++) {
+  assert.equal(hillY(x,z),0);
+  if(x<895) assert.equal(hillDistance(x,z)>0,eastMedianGap(x,z)>0);
+}
+for(let x=805;x<=839;x++) assert.equal(hillY(x,212),20);
+for(let x=757;x<=782;x++) for(let z=216;z<=221;z++)
+  assert.ok(Math.abs(hillY(x,z)-hillY(x,212))<1e-6);
+assert.equal(solidKind(850,106),'island');
+assert.ok(offRoad(850,106)>1 && offRoad(880,106)<-10);
+assert.ok(distance(uphillStopLine[0],stopEnd)>.45);
+assert.ok(distance(uphillStopLine[1],crossing(0,crossLength))>.23);
+assert.ok(distance(downhillStopLine[0],crossing(0,lowerStop(0)))>.22);
+let lawnTrees=0;
+plantForest((x,z,scale,y)=>{
+  if(!inLoopLawn(x,z)) return;
+  assert.equal(y,LOOP.lawnY);
+  lawnTrees++;
+});
+assert.ok(lawnTrees>0);

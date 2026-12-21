@@ -2,41 +2,46 @@
 import * as THREE from '../lib/three.module.min.js';
 import { body, rect } from './collide.js';
 import { unwarp, warp } from './config.js';
-import { terrain, hillY, hillDistance, ridge, ridgeEnd, ridgeWidth, mouth, islandArc, islandEdge, hedge, crossing, crossLength, skew, guideDashes, upperStop, lowerStop, alleyEnd, outerStop, turnArrows, frontBox, divider, stopEnd, arc, LOOP, yellowEnd } from './hill.js';
+import { terrain, hillY, hillDistance, ridge, ridgeEnd, ridgeWidth, mouth, northCurb, islandArc, islandEdge, hedge, crossing, crossLength, skew, guideDashes, upperStop, lowerStop, alleyEnd, outerStop, turnArrows, frontBox, divider, uphillStopLine, downhillStopLine, arc, LOOP, inLoopLawn, eastRoad, eastMedian, CITY_EAST, yellowEnd } from './hill.js';
 import { markOffset, MARK_LAYER } from './markings.js';
 import { registerHillLines } from './road-markings.js';
 
 export function plantForest(tree) {
   let seed=12;
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-  // 近路緣第一排固定退縮，低枝避開通行淨空，使用一般行道樹的樹幹碰撞。
-  for (let x=622;x<739;x+=6) {
-    for (const z of [81.7,118.15]) {
-      if (z>100 && x>690) continue;
-      tree(x,z,1.02+random()*.26,terrain(x,z)-.18);
+  // 臨路以真實樹幹擋車。相鄰樹心約 2.5 m，扣除樹幹後小於公車寬度。
+  function row(x,z,u,v) {
+    const n=Math.ceil(Math.hypot(u-x,v-z)/2.5);
+    for(let i=0;i<n;i++) {
+      const a=x+(u-x)*i/n, b=z+(v-z)*i/n;
+      tree(a,b,1.02+random()*.26,terrain(a,b)-.18);
     }
   }
-  // 東邊路邊界採疏密交錯的林帶，北、南兩端逐步縮窄。
-  for (let z=-4;z<608;z+=5.6) {
-    if (z>78 && z<122) continue;
-    const x=613.5+random()*1.6;
-    tree(x,z,1.08+random()*.3,-.14);
-  }
-  for (let i=619;i<895;i+=7) for (let j=-3;j<607;j+=7) {
+  row(614,-9,614,81.7);
+  row(614,81.7,CITY_EAST,81.7);
+  row(614,615,614,118.15);
+  row(614,118.15,709,118.15);
+  row(709,118.15,710,114);
+  row(833,127,CITY_EAST,127);
+  row(819,123,833,127);
+  row(819.8,125,830,151);
+  row(830,151,829,153);
+  row(780,135,798,142);
+  row(798,142,807,147.5);
+  row(807,147.5,823,160);
+  row(823,160,824.55,158.58);
+  for (let i=619;i<CITY_EAST-4;i+=7) for (let j=-3;j<607;j+=7) {
     const x=i+random()*4, z=j+random()*4;
-    if (x>forestEdge(z)-5 || (x<744 && z>76 && z<123) || (x>738 && x<793 && z>110 && z<129) ||
-        (x>750 && x<787 && z>194 && z<226) || hillDistance(x,z)<5.8) continue;
-    tree(x,z,1.12+random()*.86,terrain(x,z)-.4);
+    if (x>CITY_EAST-3 || (x<744 && z>76 && z<123) || (x>738 && x<793 && z>110 && z<129) ||
+        (x>750 && x<787 && z>194 && z<226) || (x>835 && z>76 && z<131) || hillDistance(x,z)<5.8) continue;
+    // 迴車圈中央是水平草坪，只有外側林地需要把樹根埋入坡面。
+    tree(x,z,1.12+random()*.86,inLoopLawn(x,z) ? LOOP.lawnY : terrain(x,z)-.4);
   }
-}
-function forestEdge(z) {
-  const south=Math.max(0,Math.min(1,(z-264)/105));
-  return 895-225*south+9*Math.sin(z*.073)+6*Math.sin(z*.21);
 }
 
 export function buildHill(scene, asphalt, riderMap, obstacles) {
   const white = 0xeeeae0, red = 0xd24436, yellow = 0xffbd29, grey = 0x8d989a;
-  const road = [], solid = [], paint = [], color = new THREE.Color();
+  const road = [], solid = [], paint = [], colorLines = [], color = new THREE.Color();
   const point = ([x,z], dy = 0) => {
     const p = warp(x,z);
     return [p.x, hillY(x,z) + dy, p.z];
@@ -66,7 +71,7 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
       if (l < .001) continue;
       const n=Math.ceil(l/1.2);
       const edge=(t,r)=>point([a[0]+dx*t-dz*r/l,a[1]+dz*t+dx*r/l],y);
-      for(let i=0;i<n;i++) quad(list,edge(i/n,width/2),edge(i/n,-width/2),edge((i+1)/n,-width/2),edge((i+1)/n,width/2),tint);
+      for(let i=0;i<n;i++) quad(list===paint && tint!==white ? colorLines : list,edge(i/n,width/2),edge(i/n,-width/2),edge((i+1)/n,-width/2),edge((i+1)/n,width/2),tint);
     }
   }
   const line=(x,z,u,v,w=.15,t=white)=>strip([[x,z],[u,v]],w,t);
@@ -87,28 +92,26 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
   }
 
   // 與平面道路重疊少量，補齊 warp 前後不同取樣密度的接縫。
-  paving(mouth.map(([x,z]) => [x === 740 ? 739.75 : x,z]));
-  // 用不規則林緣及頂點色銜接原有城外底色，避免在道路旁露出方形地塊。
-  const groundTint=new THREE.Color(0x547745), soil=new THREE.Color(0xa09a8e);
-  function forestVertex(z,k) {
-    const x=[609,Math.min(741,forestEdge(z)-26),forestEdge(z)-20,forestEdge(z)+26][k];
-    const p=warp(x,z);
-    const t=Math.max(0,Math.min(1,(z+40)/47,(616-z)/35));
-    const c=soil.clone().lerp(groundTint,k===3?0:t);
-    return [p.x,-.048,p.z,c.r,c.g,c.b];
+  paving(mouth.filter(([x])=>x<=eastRoad.start).map(([x,z]) => [x === 740 ? 739.75 : x,z]));
+  // 平路獨立鋪設，避免加長路段讓整個路口重切成大量細長三角形。
+  const {start,north,south,center}=eastRoad;
+  for(let x=start;x<CITY_EAST;x+=3) for(let z=north;z<south;z+=2) {
+    const u=Math.min(x+3,CITY_EAST),v=Math.min(z+2,south);
+    quad(road,point([x,z]),point([u,z]),point([u,v]),point([x,v]),0x555960);
   }
-  for(let z=-40;z<616;z+=4) for(let k=0;k<3;k++) {
-    if(k===0 && z>=84 && z<116) continue;
-    const a=forestVertex(z,k), b=forestVertex(z+4,k), c=forestVertex(z+4,k+1), d=forestVertex(z,k+1);
-    solid.push(...a,...b,...c,...a,...c,...d);
+  // 林地延伸至新外牆。避免底色蓋過北環大道與沿海道路。
+  for(let x=609;x<CITY_EAST;x+=12) for(let z=-11;z<616;z+=12) {
+    const u=Math.min(x+12,CITY_EAST),v=Math.min(z+12,616);
+    const vertex=(x,v)=>{const p=warp(x,v);return [p.x,-.048,p.z];};
+    quad(solid,vertex(x,z),vertex(u,z),vertex(u,v),vertex(x,v),0x547745);
   }
   // 與畫面共用世界端點和寬度。以分段碰撞體覆蓋斜坡兩端的高差。
-  function barrier(a,b,w,h,name) {
+  function barrier(a,b,w,h,name,rail=false) {
     const dx=b[0]-a[0],dz=b[2]-a[2],len=Math.hypot(dx,dz);
     if (len<.001) return;
     const x=(a[0]+b[0])/2,z=(a[2]+b[2])/2;
     const shape=rect(w,len/2+.01,0,Math.min(a[1],b[1])-.65,Math.max(a[1],b[1])+h);
-    obstacles.push({...unwarp(x,z),name,r:shape.reach,collision:body([shape],x,z,Math.atan2(dx,dz))});
+    obstacles.push({...unwarp(x,z),name,rail,r:shape.reach,collision:body([shape],x,z,Math.atan2(dx,dz))});
   }
   // 折板的背面、斜面及上緣分色，端部封口。樁腳隨路基，站區繞到候車亭背後。
   function beam(a,b,lo,hi,w,front,top) {
@@ -133,7 +136,7 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
     let post=0;
     for (let i=1;i<points.length;i++) {
       const a=points[i-1], b=points[i];
-      barrier(a,b,.11,1.01,'撞到護欄');
+      barrier(a,b,.11,1.01,'撞到護欄',true);
       beam(a,b,.54,.71,.105,0x78858a,0xe3e9e8);
       beam(a,b,.71,.88,.076,0xadb9bd,0xf0f3ef);
       if (post<=0) {
@@ -143,6 +146,14 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
       post-=Math.hypot(b[0]-a[0],b[2]-a[2]);
     }
     upright(points.at(-1));
+  }
+  // 山腳擋牆接上林帶與矮籬，避免前輪直接爬上數公尺高的路基。
+  const wallZ=113.31, wallHalf=.14;
+  for(let x=710;x<767;x++) {
+    const foot=u=>{const p=warp(u,wallZ);return [p.x,0,p.z];};
+    const a=foot(x), b=foot(x+1);
+    beam(a,b,-.4,1.05,wallHalf,0x868981,0xc2c3b9);
+    barrier(a,b,wallHalf,1.05,'撞到擋牆');
   }
   // 地標後方逐列貼合彎道路緣，前端沿實際圓弧收口。
   const tile=(i,k)=> (i+k)%2 ? 0x979487 : 0xa19e91;
@@ -264,11 +275,12 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
       const stop=side===1 && s>202 && s<220;
       const top=stop ? .2 : 0;
       const far = r => {
-        const edge=at(r,stop ? 6 : 5);
-        // 兩路最接近處只剩窄綠帶，坡腳不可跨過民權路紅線。
-        if(side===1 && r<90) edge[1]=Math.max(113.15,edge[1]);
+        const platform=side===1 && r>=198 && r<=225;
+        const edge=at(r,platform ? 6 : 5);
+        // 坡腳收在擋牆背面，保留 2 cm 交疊避免接縫。
+        if(side===1 && r<90) edge[1]=Math.max(wallZ+wallHalf-.02,edge[1]);
         const p=point(edge);
-        if (stop) p[1]=point(at(r))[1]+.2;
+        if (platform) p[1]=point(at(r))[1]+top;
         return p;
       };
       if(side===1 && s<40) {
@@ -289,12 +301,18 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
     strip(Array.from({length:yellowEnd+1},(_,s)=>ridge(s,side*.14)),.13,yellow);
   }
   registerHillLines(yellowEnd);
-  const inner=arc(LOOP.x,LOOP.z,17.5,0,2*Math.PI,100), outer=arc(LOOP.x,LOOP.z,26.5,0,2*Math.PI,100);
+  // 北環大道延伸段沿用主路的車道間距，白線止於島尾，留出迴轉空間。
+  strip(northCurb.map(([x,z])=>[x,z+.16]),.1,red);
+  for(const side of [-1,1]) {
+    line(start,center+side*13.15,eastMedian.end,center+side*13.15,.18);
+    for(let x=start;x+3<=eastMedian.end;x+=6) for(const d of [5.75,9.25])
+      line(x,center+side*d,x+3,center+side*d);
+  }
+  const inner=arc(LOOP.x,LOOP.z,LOOP.inner,0,2*Math.PI,100), outer=arc(LOOP.x,LOOP.z,26.5,0,2*Math.PI,100);
   for(let i=1;i<outer.length;i++) {
     quad(road,point(inner[i-1]),point(inner[i]),point(outer[i]),point(outer[i-1]),0x555960);
-    face(inner[i-1],inner[i],.18,-1,grey);
+    face(inner[i-1],inner[i],.2,-1,grey);
     face(outer[i-1],outer[i],0,-22,0x4c633b);
-    tri(solid,point(inner[i-1],.18),point(inner[i],.18),point([822,212],.18),0x658747);
   }
   paving([[790,208.5],[804,201.22],[804,222.78],[790,215.5]]);
   strip(inner,.18,yellow);
@@ -306,8 +324,8 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
   }
   const local = ([lat,s])=>crossing(lat,s);
   line(...crossing(-6,delta-2),...crossing(-6,upperStop(-6)),.17);
-  line(...stopEnd,...crossing(0,crossLength),.4);
-  line(...crossing(0,delta),...crossing(6.33,lowerStop(6.33)),.4);
+  line(...uphillStopLine[0],...uphillStopLine[1],.4);
+  line(...downhillStopLine[0],...downhillStopLine[1],.4);
   line(...crossing(6.67,outerStop(6.67)),...crossing(14.3,outerStop(14.3)),.4);
   strip([[.52,.59],[.52,6.2],[5.96,5.98],[5.96,.37],[.52,.59]].map(([x,s])=>crossing(x,s+delta)),.18,white);
   strip(frontBox,.15,white);
@@ -331,8 +349,9 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
     const n=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1]));
     for(let k=0;k<n;k++) face(mix(a,b,k/n),mix(a,b,(k+1)/n),0,-5,0x5a7043);
   }
-  // 入口以外的短支路與道路盡頭。
-  for(const [a,b] of [alleyEnd,[mouth[2],mouth[3]]]) {
+  // 只有 92 巷保留路障，北環大道直達東側圍牆。
+  {
+    const [a,b]=alleyEnd;
     for(let k=0;k<12;k++) {
       const p=point(mix(a,b,k/12)), q=point(mix(a,b,(k+1)/12));
       beam(p,q,-.04,1,.22,k%2?yellow:0x313332,grey);
@@ -355,9 +374,15 @@ export function buildHill(scene, asphalt, riderMap, obstacles) {
   const angle=Math.PI-.27;
   for(const p of arc(822,212,26.95,angle,-2*angle,128)) fence.push(point(p));
   fence.push(point([796,204.8]),point([790,208.05]));
-  for(let x=789;x>=787;x--) fence.push(point([x,208.05]));
+  // 從迴車圈沿山壁側接回路口，兩側護欄都止於 s=0。
+  for(let s=231;s>=0;s--) {
+    const p=point(ridge(s,-ridgeWidth(s)-.45));
+    p[1]=point(ridge(s))[1];
+    fence.push(p);
+  }
   rail(fence);
   mesh(road,{map:asphalt},true);
   mesh(solid,{});
+  mesh(colorLines,markOffset(MARK_LAYER.curb));
   mesh(paint,markOffset(MARK_LAYER.white));
 }

@@ -1,11 +1,11 @@
 // 場景、城市（道路、標線、街廓，路網在 roadnet.js）、紅綠燈與行人號誌、路線與站牌
 import * as THREE from '../lib/three.module.min.js';   // three 0.160.0 壓縮版（2026-12-04 換掉 1.2 MB 的未壓縮版，約 0.67 MB），直接放在版本庫裡，GitHub Pages 才載得到
 import { buildHill, plantForest } from './hill-scene.js';
-import { GATE, hillY } from './hill.js';
+import { GATE, hillY, CITY_EAST, northCurb, walkBack, LOOP, arc } from './hill.js';
 import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, unwarp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
 import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, ringPoints, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, arrowYellow, redLeftOf, walkLeftOf } from './roadnet.js';
 import { app } from './state.js';
-import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, groundOffset, bayLat, bayShift, depotShift } from './markings.js';
+import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from './markings.js';
 import { body as collideBody, rect as collideRect, capsule as collideCapsule } from './collide.js';
 import { LEVELS } from './levels.js';
 import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy, foliage, branches } from './scenery.js';
@@ -554,6 +554,10 @@ function noseMarker(x, z, fx, fz) {
   const W = warp(x, z), F = warp(x + fx, z + fz), ux = F.x - W.x, uz = F.z - W.z, ul = Math.hypot(ux, uz), f = [ux / ul, uz / ul], r = [f[1], -f[0]];   // r 取這個方向，四邊形照下面的順序正面才朝外、牌面朝 f
   // 桿子：圓柱（10 面）、每 0.3 公尺換色，一直伸到牌子中心後面、頂端加蓋，牌子像鎖在桿子上（2026-12-09 使用者：原本四面方柱、頂端沒蓋又停在牌子下緣，從上面看是空的）
   const cy = TOP + S * 0.9, N = 10, P = (k, yy) => { const t = k / N * Math.PI * 2, c = Math.cos(t) * R, sn = Math.sin(t) * R; return [W.x + f[0] * c + r[0] * sn, yy, W.z + f[1] * c + r[1] * sn]; };
+  OBSTACLES.push({x,z,r:S+.06,name:'撞到反光牌',collision:collideBody([
+    collideRect(R,R,R,.2,cy),
+    collideRect(S,.01,0,cy-S,cy+S,0,R+.012),
+  ],W.x,W.z,Math.atan2(f[0],f[1]))});
   for (let y = 0.2, k = 0; y < cy - 1e-6; y += 0.3, k++) {
     const y1 = Math.min(cy, y + 0.3), c = k % 2 ? CURB_BLACK : CURB_YELLOW;
     for (let i = 0; i < N; i++) q(P(i, y), P(i + 1, y), P(i + 1, y1), P(i, y1), c);
@@ -603,7 +607,8 @@ function warpPoly(pts, step = 7) {
 }
 // 把外框擠成 20 公分高的平台（人行道、草地、分隔島），頂面在 y = 0.2
 // 內外兩圈共用接縫。牆腳、分隔柱、壓頂各只畫一次，避免低角度深度衝突。
-export function wallGeometry(inner,outer,project,depot=false) {
+export function wallGeometry(inner,outer,project,kind='school') {
+  const city=kind==='city', depot=kind==='depot';
   const pos=[], colors=[], rgb=new THREE.Color();
   function quad(a,b,c,d,color) {
     rgb.setHex(color);
@@ -615,9 +620,8 @@ export function wallGeometry(inner,outer,project,depot=false) {
   const mix=([x,z],[u,v],t)=>[x+(u-x)*t,z+(v-z)*t];
   const at=([x,z],y)=>[x,y,z];
   const face=(v,w,lo,hi,col)=>quad(at(v,lo),at(v,hi),at(w,hi),at(w,lo),col);
-  for(let i=0;i<inner.length-(depot?1:0);i++) {
+  for(let i=0;i<inner.length-(depot||city?1:0);i++) {
     const j=(i+1)%inner.length;
-    if (!depot && inner[i][0] > 610.9 && inner[j][0] > 610.9) continue;
     const len=Math.hypot(inner[j][0]-inner[i][0],inner[j][1]-inner[i][1]);
     if(len<.001)continue;
     const solid=depot && DEPOT.walls[i].x>DEPOT.xc+5 && DEPOT.walls[i].z<DEPOT.z0+15;
@@ -629,10 +633,19 @@ export function wallGeometry(inner,outer,project,depot=false) {
     const count=Math.max(1,Math.round(len/(depot ? 2.4 : 4)));
     const gap=Math.min(.28,(metal ? .14 : solid ? .16 : .22)*count/len);
     const a0=project(...inner[i]), b0=project(...inner[j]), c0=project(...outer[j]), d0=project(...outer[i]);
+    if (city) {
+      // 碰撞體內面貼齊投影後的牆段，保留轉角並沿東側閉合。
+      const dx=b0[0]-a0[0], dz=b0[1]-a0[1], length=Math.hypot(dx,dz);
+      const offset=Math.sign(dz*(d0[0]-a0[0])-dx*(d0[1]-a0[1]))*.15/length;
+      const x=(a0[0]+b0[0])/2+dz*offset, z=(a0[1]+b0[1])/2-dx*offset;
+      const shape=collideRect(.15,length/2,0,0,height);
+      OBSTACLES.push({...unwarp(x,z),r:shape.reach,name:'撞到圍牆',
+        collision:collideBody([shape],x,z,Math.atan2(dx,dz))});
+    }
     const flip=(b0[1]-a0[1])*(d0[0]-a0[0])-(b0[0]-a0[0])*(d0[1]-a0[1])>0;
     const sides=flip?[[b0,a0],[d0,c0]]:[[a0,b0],[c0,d0]];
     for(const [p0,q0] of sides) {
-      face(p0,q0,0,foot,depot?0x918e80:trim);
+      face(p0,q0,city?-.08:0,foot,depot?0x918e80:trim);
       face(p0,q0,cap,height,trim);
       for(let n=0;n<count;n++) {
         const p=mix(p0,q0,n/count), q=mix(p0,q0,(n+1)/count), bar=mix(p,q,gap);
@@ -650,9 +663,8 @@ export function wallGeometry(inner,outer,project,depot=false) {
   return g;
 }
 
-// 城市外圍的圍牆（2026-12-08 使用者：畫圍牆才知道開到哪裡會停）：公車車身超出外圈路緣 3.5 m 就擋住（bus.js curbPen），
-// 牆的內面就放在離路緣 3.6 m（城市外框四角斜接成尖角、海岸上的緩彎沿路緣），厚 0.3、高 1.6，與駕訓班共用牆面分段
-function cityWallGeo() {
+// 城市外牆內面距路緣 3.6 m，厚 0.3 m、高 1.6 m。
+function cityWallPaths() {
   const R0 = 3.6, R1 = 3.9, pts = OUTLINE.pts, n = pts.length;
   const nrm = (i) => {   // 第 i 段（pts[i] → pts[i+1]）往城市外的法向量
     const p = pts[i], q = pts[(i + 1) % n], dx = q[0] - p[0], dz = q[1] - p[1], L = Math.hypot(dx, dz) || 1;
@@ -680,16 +692,35 @@ function cityWallGeo() {
   };
   const A=ring(R0), B=ring(R1);
   // 長牆與人行道沿同一條彎曲邊界取樣，避免跨街廓的直線切進車道。
-  const subdivide = ring => ring.flatMap((p,i) => {
-    const q=ring[(i+1)%ring.length], a=B[i], b=B[(i+1)%B.length];
+  const subdivide = (ring,ref) => ring.flatMap((p,i) => {
+    if(i===ring.length-1) return [p];
+    const q=ring[i+1], a=ref[i], b=ref[i+1];
     const n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/6));
     return Array.from({length:n},(_,k)=>[p[0]+(q[0]-p[0])*k/n,p[1]+(q[1]-p[1])*k/n]);
   });
-  const g=wallGeometry(subdivide(A),subdivide(B),(x,z)=>{const p=warp(x,z);return [p.x,p.z];});
+  // 保留原人行道外框，只有圍牆沿北、南兩端向東延伸，包住整片林地。
+  const north=pts.findIndex(([x,z])=>x>600 && z<0);
+  const closeWall = (ring,x) => {
+    const start=ring.findIndex(p=>p[2]===north);
+    const end=ring.findIndex(p=>p[0]>610.9 && p[1]>600);
+    const path=[...ring.slice(start),...ring.slice(0,end+1)];
+    const corner=[x,path[0][1]];
+    return [corner,...path,[x,path.at(-1)[1]],corner];
+  };
+  const inner=closeWall(A,CITY_EAST), outer=closeWall(B,CITY_EAST+R1-R0);
   const south = ([, nz], i) => nz > .5 && pts[i][1] > WORLD * .8;
   const west = N.findIndex(south), east = N.findLastIndex(south) + 1;
   const shore = B.slice(B.findIndex((p) => p[2] === west), B.findLastIndex((p) => p[2] === east) + 1);
-  return { geometry: g, outer: B, shore };
+  return { inner:subdivide(inner,outer), outside:subdivide(outer,outer), outer:B, shore };
+}
+const wallPaths=cityWallPaths();
+export const cityBoundary=wallPaths.inner;
+function cityWallGeo() {
+  const paths=wallPaths;
+  const geometry=wallGeometry(paths.inner,paths.outside,(x,z)=>{
+    const p=warp(x,z);return [p.x,p.z];
+  },'city');
+  return {geometry,outer:paths.outer,shore:paths.shore};
 }
 function slab(shape) {
   const g = new THREE.ExtrudeGeometry(shape, { depth: 0.2, bevelEnabled: false, curveSegments: 1 });
@@ -790,9 +821,9 @@ const STOP_LAYOUT = stopLayout(LEVELS);
 const CITY_CHUNK = 200;
 function makeChunkBuilder(chunkSize) {
   const chunks = new Map(), cTmp = new THREE.Color();
-  const clampCell = (v) => { const c = Math.floor(v / chunkSize); return c < 0 ? 0 : c > 2 ? 2 : c; };
+  const clampCell = (v,max) => Math.max(0,Math.min(max,Math.floor(v/chunkSize)));
   const bucket = (cx, cz) => {
-    const k = clampCell(cx) + ',' + clampCell(cz);
+    const k = clampCell(cx,4) + ',' + clampCell(cz,2);
     let b = chunks.get(k);
     if (!b) chunks.set(k, b = { pos: [], nor: [], col: [] });
     return b;
@@ -906,6 +937,7 @@ const groundSurfaces = [];
   const outer = new THREE.Shape(warpPoly([...openAtHill(perimeter.outer), ...openAtHill(OUTLINE.pts).reverse()], 6));
   // 水面與南側圍牆共用岸線，向東、西、南延展到鏡頭遠裁切面以外。
   const shore = perimeter.shore.map(([x, z]) => [x, z]);
+  shore.push([CITY_EAST+.3,shore.at(-1)[1]]);
   const sea = flat(warpPoly([[-700, shore[0][1]], ...shore, [limit, shore.at(-1)[1]], [limit, limit], [-700, limit]], 6), -0.03);
   scene.add(freezeStatic(seaSurface(sea)));
   cityChunker.addGeo(perimeter.geometry, null, { splitTris: true });
@@ -915,6 +947,9 @@ const groundSurfaces = [];
   const palette = [0xf2e3c9, 0xd9e4ec, 0xe8c9b0, 0xcfd8c0, 0xe6e6e6, 0xc9cfe0, 0xf0d6d6, 0xb9c7d1];
 
   const paved = [slab(outer)], parks = [], buildings = [], trunks = [], crowns = [];
+  // 延續北側人行道，與舊外框的斜接端共用頂點。
+  const join=perimeter.outer.find(([x,z])=>x>=GATE && z<100);
+  paved.push(slab(new THREE.Shape(warpPoly([...northCurb,...walkBack,join],3))));
   const tree = (x, z, s = rand(0.8, 1.4), ground = .2) => {
     const w = warp(x, z);
     OBSTACLES.push({ x, z, r: 0.25, tree: true, name: '撞到樹' });   // 樹幹也是障礙物（公車開上公園會撞到）；name：撞到時的訊息（2026-12-08 使用者：撞到樹、紅綠燈不該都寫撞到柱子）
@@ -931,7 +966,7 @@ const groundSurfaces = [];
     trunks.push({ x: w.x, y: (0.25 + cy) / 2, z: w.z, sx: 0.4, sy: cy - 0.25, sz: 0.4 });
     crowns.push({ x: w.x, y: cy, z: w.z, sx: 2.3 * s, sy: 1.9 * s, sz: 2.1 * s, ry: x + z, kind: crowns.length % 3 });
   };
-  const depotBlock = blockAt(DEPOT.xc, DEPOT.z0 + 5), parkBlock = blockAt(285, 570);   // 三角公園：斜向大道、民權路、南邊路圍起來的那塊
+  const depotBlock = blockAt(DEPOT.xc, DEPOT.z0 + 5), parkBlock = blockAt(285, 570);   // 海濱公園：斜向大道、民權路、南邊路圍起來的那塊
   const depotRect = { x0: DEPOT.xc - DEPOT.hw - 3, x1: DEPOT.xc + DEPOT.hw + 3, z0: DEPOT.z0 - 1, z1: DEPOT.z0 + DEPOT.D + 3 };
   for (const b of BLOCKS) {
     const isDepot = b === depotBlock, park = b === parkBlock || (!isDepot && b.area > 2500 && Math.random() < 0.13);
@@ -1061,11 +1096,13 @@ const groundSurfaces = [];
     const p = unwarp(...DEPOT.w(DEPOT.xc+4.36*i,DEPOT.z0+DEPOT.D+1.2));
     streetTree(p.x,p.z,1.29+.21*Math.sin(i*4));
   }
+  // 迴車圈與市區圓環共用草地材質、日照和底色。
+  parks.push(flat(warpPoly(arc(LOOP.x,LOOP.z,LOOP.inner,0,Math.PI*2,100)),LOOP.lawnY));
   plantForest(tree);
   const aoMap = groundShade(buildings, crowns, STOP_LAYOUT.phys, sun.position, renderer.capabilities.isWebGL2);
   for (const g of parks) bgParts.push([g, new THREE.Color(0x80af62)]);
   const ground = (parts, map, size) => {
-    const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true, ...(map === asphalt ? groundOffset() : {}) });
+    const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true });
     if (map === asphalt) roadMaterial(material);
     const geo = bakeDaylight(mergeColored(parts), hemi, sun);
     const m = new THREE.Mesh(indexGeometry(groundUV(geo, size, true)), material);
@@ -1088,10 +1125,10 @@ const groundSurfaces = [];
     cityChunker.addInstances(branches(),0x634733,crowns);
     const leaves = basic(0xffffff,{map:foliage,alphaTest:.38,vertexColors:true,side:THREE.DoubleSide});
     const templates = [0, 1, 2].map((k) => canopy(k));
-    const clampCell = (v) => { const c = Math.floor(v / CITY_CHUNK); return c < 0 ? 0 : c > 2 ? 2 : c; };
+    const clampCell = (v,max) => Math.max(0,Math.min(max,Math.floor(v/CITY_CHUNK)));
     const buckets = new Map();
     for (const it of crowns) {
-      const key = clampCell(it.x) + ',' + clampCell(it.z);
+      const key = clampCell(it.x,4) + ',' + clampCell(it.z,2);
       let b = buckets.get(key);
       if (!b) buckets.set(key, b = { pos: [], uv: [], col: [] });
       const tpl = templates[it.kind];
@@ -1152,7 +1189,7 @@ const groundSurfaces = [];
       const f=width/(1+a.nx*b.nx+a.nz*b.nz);
       return [x+(a.nx+b.nx)*f,z+(a.nz+b.nz)*f];
     });
-    cityChunker.addGeo(wallGeometry(edge(.15),edge(-.15),DEPOT.w,true),null);
+    cityChunker.addGeo(wallGeometry(edge(.15),edge(-.15),DEPOT.w,'depot'),null);
     for (const sign of [-1,1]) {
       const x = xc + sign*(DEPOT.gateHalf+.2);
       piece(0x7e776d,x,1.24,DEPOT.wallZ,.4,2.48,.4);

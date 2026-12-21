@@ -2,7 +2,7 @@
 // 不依賴 DOM 與 three.js，node 測試可直接載入。規劃見 images/city.png 與 .agents/memory/reference-city-roads.md
 import { TYPES, EDGE, XWALK, STOP_LINE, MOTO_BOX, SINGLE_BACK, DEPOT, warp, coastZ, alleyX, DU, DR, ARC_R, ARC_END, ARC0, ARC_C, EAST_Z, D301 } from './config.js';
 
-import { GATE, hillAxis, turnAround, inHill, hillDistance } from './hill.js';
+import { eastMedian, eastRoad, eastMedianOutline, GATE, hillAxis, turnAround, inHill, hillDistance } from './hill.js';
 
 const TAU = Math.PI * 2;
 const wrap2 = (a) => ((a % TAU) + TAU) % TAU;
@@ -612,7 +612,7 @@ for (const e of EDGES) {
     h.ext.s0 = Math.max(h.ext.s0, s0); h.ext.s1 = h.ext.s0 + EXT_TAPER;
   }
 }
-// 斜向大道彎道那段（中華路口與建國路口之間）用內側車道左轉，不另設延伸車道，避免海濱公園站出站後要跨三條線。
+// 斜向大道彎道那段（中華路口與建國路口之間）用內側車道左轉，不另設延伸車道，避免中華民權路口站出站後要跨三條線。
 for (const h of HALVES) if (h.ext && h.from.kind === 'ext' && h.edge.name === '斜向大道') { h.ext = null; h.leftRule = 'ded'; }
 // 從這個半邊開到路口後可以往哪些半邊走：不迴轉；連續分隔島（無號誌路口大道穿過）擋住穿越；銳角急彎（超過 115 度的右轉）不開放
 for (const h of HALVES) {
@@ -856,6 +856,14 @@ for (const e of EDGES) {
     const poly = [...L.map((p) => [p.x, p.z]), ...(nose1 ? cap(sb, 1, 1) : []), ...R.reverse().map((p) => [p.x, p.z]), ...(nose0 ? cap(sa, -1, -1) : [])];
     ISLANDS.push({ edge: e, s0, s1, right, left, poly, nose0, nose1 });
   }
+}
+
+// 北環大道盡頭只供玩家折返，不新增穿越東牆的車流路段。
+{
+  const {start,end}=eastMedian, z=eastRoad.center;
+  const line=new Line([[start,z],[end,z]]);
+  ISLANDS.push({edge:{code:'H1',type:TYPES.L,line,halves:[]},s0:0,s1:line.len,
+    right:()=>eastMedian.radius,left:()=>eastMedian.radius,poly:eastMedianOutline,nose0:true,nose1:true});
 }
 
 // ───────── 街廓 ─────────
@@ -1232,27 +1240,6 @@ turnBoxSweeps.clear();   // 路口建好後釋放格位掃掠資料。
 // 號誌鍵：同一類時相、同一組的燈一起變
 // 同一組燈號的路口共用材質：n0 第 0 組跟 n1 第 1 組時相完全相同（錯開半週期等於兩組互換），合成同一組，倒數數字、小人貼圖少畫幾次（9 組 → 7 組）
 export const signalKey = (h) => h.to.cls === 'n0' || h.to.cls === 'n1' ? 'n' + ((h.to.cls === 'n1' ? 1 : 0) ^ h.armIn.group) : h.to.cls + h.armIn.group;
-// 點在城市外框（外圈道路的外側路緣、海濱路的海岸路緣）外面多遠；在裡面回傳 0
-const outlineBuckets = new Map();
-for (let i = 0; i < OUTLINE.pts.length; i++) {
-  const p = OUTLINE.pts[i], q = OUTLINE.pts[(i + 1) % OUTLINE.pts.length], seg = [p[0], p[1], q[0], q[1]];
-  for (let x = Math.floor((Math.min(p[0], q[0]) - 8) / 16); x <= Math.floor((Math.max(p[0], q[0]) + 8) / 16); x++)
-    for (let z = Math.floor((Math.min(p[1], q[1]) - 8) / 16); z <= Math.floor((Math.max(p[1], q[1]) + 8) / 16); z++) {
-      const key = ck(x, z); let b = outlineBuckets.get(key); if (!b) outlineBuckets.set(key, b = []); b.push(seg);
-    }
-}
-export function outsideCity(x, z) {
-  // 東側林地、山路由可見的樹木、護欄及設施擋車，不套用市區圍牆。
-  if (x>=607.4 && z>=-7.4 && z<=610.91) return 0;
-  if (inOutlineFast(x, z)) return 0;
-  let best = Infinity;
-  const ci = Math.floor(x / 16), cj = Math.floor(z / 16);
-  for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) {
-    const b = outlineBuckets.get(ck(i, j)); if (!b) continue;
-    for (let k = 0; k < b.length; k++) { const s = b[k], d2 = projSegD2(x, z, s[0], s[1], s[2], s[3]); if (d2 < best) best = d2; }
-  }
-  return best === Infinity ? 99 : Math.sqrt(best);
-}
 // 小路停止線退縮（#11 追蹤項 11）：大客車（軸距 6、前懸 2.7、後懸 3.3、寬 2.5、時速 15 km 時最大轉角 0.72）從路口其他進口沿車道中心線純追蹤開進這條小路，
 // 車身（四角與兩側中段）壓到停在小路進口車道中央的小客車位置離路口邊緣最遠的距離，再留 1 m。停在停止線的車就不會被轉進來的公車擦到。
 // 沒有車會轉進來的小路（單行等）照原本的 0.8 m。結果寫在 h.back（公尺，離路口邊緣）

@@ -66,7 +66,7 @@ async function runCheck() {
   let indep = 0, indepTris = 0, renders = 0;
   const render = renderer.render;
   renderer.render = function (...a) { const r = render.apply(this, a); indep += renderer.info.render.calls; indepTris += renderer.info.render.triangles; renders++; return r; };
-  await T.level(4);
+  await T.level(3);
   let mismatch = 0, frames = 0;
   const perFrame = { mirrorsPerFrame: {} };   // 一格拍幾面鏡子 → 格數
   const drive = async (n, each) => T.frames(n, (i) => { each?.(i); indep = indepTris = renders = 0; }).then(() => {});
@@ -106,7 +106,7 @@ async function runCheck() {
   sim.closeMenu();
   await verify(30);
   // 4. 換關
-  await T.level(2);
+  await T.level(1);
   await verify(120, () => sim.hold(3));
   await T.wait(300);
   await drive(20);
@@ -141,14 +141,18 @@ async function offCheck() {
   };
 }
 
-// 基準場景：L4 第 4 關駕駛座開一段（開局記下前 12 台行駛中車輛，每 150 格把公車放到其中一台後方 20 m、10 m/s）；L4ext 車外視角；L4rev 倒車；L2、L3 其他市區關；L1 駕訓班起點
+// 基準場景：L4 第 4 關駕駛座開一段（開局記下前 12 台行駛中車輛，每 150 格把公車放到其中一台後方 20 m、10 m/s）；L4hill 自強路定點；L4ext 車外視角；L4rev 倒車；L2、L3 其他市區關；L1 駕訓班起點
 async function benchScene(name, frames) {
   await T.modules();
-  const sim = window.__sim, P = window.__perf, n = { L4: 3, L4ext: 3, L4rev: 3, L2: 1, L3: 2, L1: 0 }[name];
+  const sim = window.__sim, P = window.__perf, n = { L4: 3, L4hill: 3, L4ext: 3, L4rev: 3, L2: 1, L3: 2, L1: 0 }[name];
   await T.level(n);
   const spots = sim.cars.filter((c) => !c.parked).slice(0, 12).map((c) => ({ x: c.x, z: c.z, h: c.h }));
   if (name === 'L4ext') sim.app.camMode = 1;
   const drive = (i) => {
+    if (name === 'L4hill') {
+      if (!i) { T.state.placeBusAt(756,120.2,-1.70); sim.bus.hand=true; }
+      return;
+    }
     if (name === 'L1') return;
     if (name === 'L4rev') { if (i === 0) { T.engine.setGear('R'); sim.bus.hand = false; } return; }
     if (i % 150 === 0 && spots.length) {
@@ -338,7 +342,7 @@ async function main() {
       try { r = await call(game, runCheck); } finally { await game.close(); }
       expect('每格 draws／三角形／render 次數與獨立計數一致', r.drawsMatch.mismatch === 0 && r.drawsMatch.frames > 0, r.drawsMatch);
       expect('駕駛時每格只輪拍一面鏡子（進關第一格全部 dirty 補拍不算）', Object.keys(r.drawsMatch.mirrorsPerFrame).every((k) => +k <= 1), r.drawsMatch.mirrorsPerFrame);
-      const drive4 = r.segments.find((s) => s.key === 'drive|L4|1x'), pause = r.segments.find((s) => s.key.startsWith('pause'));
+      const drive4 = r.segments.find((s) => s.key === 'drive|L3-2|1x'), pause = r.segments.find((s) => s.key.startsWith('pause'));
       expect('倒車畫面有拍、有更新次數', drive4 && drive4.passes.monitor !== 'inactive' && drive4.mirrors.monitor > 30, drive4?.mirrors);
       expect('左右鏡各約 2/5 格、圓鏡 1/5 格', drive4 && drive4.mirrors.mirL > drive4.mirrors.mirC * 1.5 && drive4.mirrors.mirR > drive4.mirrors.mirC * 1.5, drive4?.mirrors);
       const pb = r.pauseDirty.before, pa = r.pauseDirty.after, cnt = (x, id) => (x?.[id] === 'inactive' || !x ? 0 : x[id].renders);

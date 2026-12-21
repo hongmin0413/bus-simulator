@@ -1,7 +1,7 @@
 // 公車模型與行駛物理
 import { dims, clamp, angDiff, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
 import { worldHillY } from './hill.js';
-import { isSolid, outsideCity, solidKind } from './roadnet.js';
+import { isSolid, solidKind } from './roadnet.js';
 import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic } from './world.js';
 import { vehicleShade, vehicleShadeInst } from './scenery.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
@@ -11,7 +11,7 @@ import { addPoints } from './ui.js';
 import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
 import { peds, curbHeight } from './peds.js';
-import { SHAPES, busShape, body, bodyInto, gap, postGap } from './collide.js';
+import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
 import { updateRules, updateComfort, checkDoors } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES } from './school.js';
 import { setRoadBeams } from './scenery.js';
@@ -92,20 +92,6 @@ export function setBusModel(school) {
 // 車身上用來判斷是否超出市區外牆的取樣點 [左右, 前後]
 const WHEELS = [[-0.95, 0], [0.95, 0], [-1.03, 6], [1.03, 6]];   /* 2026-12-01 輪距照真實大客車：後輪雙胎中心 ±0.95、前輪 ±1.03（原本 ±1.15 太寬） */   // 後軸與前軸的四個輪子 [左右, 前後]（軸距 6）
 const tmp = {};
-// 累計車身取樣點超出市區外圍的深度。輪子壓上路緣由 checkCurb 處理，總站圍牆另用車身輪廓判定。
-// 2026-12-03 使用者：不小心卡在人行道時應該還能前進或後退——以前只要有一點壓出去就整個不能動（只能被彈回），
-// 現在跟撞車一樣：只有「移過去之後壓得比現在更深」才擋，沿著路緣或往外開都可以
-function curbPen(x, z, h) {
-  const fx = Math.sin(h), fz = Math.cos(h);
-  let pen = 0;
-  for (const lz of [dims.zr, dims.mid, dims.zf]) for (const lx of [-1.25, 1.25]) {
-    const wx = x + lx * fz + lz * fx, wz = z - lx * fx + lz * fz;
-    if (DEPOT.contains(wx, wz, 0.5)) continue;   // 總站範圍（世界座標）
-    unwarp(wx, wz, tmp);   // 市區外圍牆內面在離外圈路緣 3.6 m（world.js cityWallGeo R0 = 3.6）
-    pen += Math.max(0, outsideCity(tmp.x, tmp.z) - 3.6);
-  }
-  return pen;
-}
 const depotWalls = [
   ...DEPOT.walls.map(({x,z,len,angle}) => body({hw:len/2, hl:.15, r:0, y0:0, y1:2.39}, x,z,angle)),
   ...[-1, 1].map((sign) => body({hw:.2, hl:.2, r:0, y0:0, y1:2.5}, DEPOT.xc + sign * (DEPOT.gateHalf + .2), DEPOT.wallZ, 0)),
@@ -121,7 +107,6 @@ function depotWallHit(x, z, h) {
   const prev = at(depotPrev, bus.x, bus.z, bus.h);
   return depotWalls.some((wall) => { const g = gap(next, wall); return g < 0 && g < gap(prev, wall) - 1e-5; });
 }
-const blocked = (x, z, h) => { const p = curbPen(x, z, h); return p > 1e-4 && p > curbPen(bus.x, bus.z, bus.h) + 1e-4; };
 // 輪子壓上路緣：路緣石只有約 20 公分高，大客車的輪子爬得上去，真實不會被擋住，但算違規（2026-12-03 使用者：照真實改）。
 // 以前輪子中心要在路緣內 0.15 公尺，超過就跟撞牆一樣擋住，右轉的起轉時機只有幾公尺能過、轉進巷道幾乎轉不過去。
 // 現在輪子中心越過路緣線（輪胎有一半在路緣上）就算壓上：頓一下、扣分（每次壓上只扣一次，四輪都回到路面 1 秒後才重新算）。總站裡面不算
@@ -208,6 +193,13 @@ function syncBldGrid() {
   }
   bldIndexed = BUILDINGS.length;
 }
+// 坡道上的矮車與護欄按接觸處的車身標高計算，避免下坡時車頭沿用後軸高度。
+const slopePose = {};
+function slopeGap(actor, rail, limit) {
+  const along=(rail.x-actor.x)*actor.fx+(rail.z-actor.z)*actor.fz;
+  const y=actor.y+clamp(dims.mid+along,dims.zr,dims.zf)*Math.tan(bus.pitch);
+  return gap(bodyIntoSC(slopePose,actor.parts,actor.x,actor.z,actor.fx,actor.fz,y),rail,limit);
+}
 function bodyHit(x, z, h) {
   const worse = (g, g0) => g < 0 && (g0 >= 0 || g < g0 - 1e-5);
   const S = busShape(dims.zr, dims.zf);
@@ -222,16 +214,18 @@ function bodyHit(x, z, h) {
     const heading = school ? car.h : car.mesh.rotation.y;
     const center = car.kind === 'bus' ? (CITY.zr + CITY.zf) / 2 : 0;
     const B = bodyInto(hitB, school ? S : SHAPES[car.kind], cx + Math.sin(heading) * center, cz + Math.cos(heading) * center, heading, school ? 0 : car.elevation ?? 0);
-    const g = gap(N, B, 0);
-    if (g < 0 && worse(g, gap(O, B)) && (!carHit || cars.indexOf(car) < cars.indexOf(carHit))) carHit = car;
+    const distance = !school && bus.pitch ? slopeGap : gap;
+    const g = distance(N, B, 0);
+    if (g < 0 && worse(g, distance(O, B)) && (!carHit || cars.indexOf(car) < cars.indexOf(carHit))) carHit = car;
   }
   if (carHit) return { text: carHit.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car: carHit };
-  const nearPoles = polesNear(bg.x, bg.z, 10);
+  const nearPoles = polesNear(bg.x, bg.z, 14);
   for (let i = 0; i < nearPoles.length; i++) {
     const p = nearPoles[i];
     if (p.collision) {
-      const g = gap(N, p.collision, 0);
-      if (g < 0 && worse(g, gap(O, p.collision))) return { text: p.name ?? '撞到柱子' };
+      const distance = p.rail && bus.pitch ? slopeGap : gap;
+      const g = distance(N, p.collision, 0);
+      if (g < 0 && worse(g, distance(O, p.collision))) return { text: p.name ?? '撞到柱子' };
     } else {
       const wx = p.wx ?? warp(p.x, p.z, tmpG).x, wz = p.wz ?? tmpG.z, g = postGap(N, wx, wz, p.r);
       if (g < 0 && worse(g, postGap(O, wx, wz, p.r))) return { text: p.name ?? '撞到柱子' };
@@ -352,10 +346,10 @@ export function updateBus(dt) {
   const moving = Math.abs(bus.v) > 1e-5;
   let hit = null, wall = false, safeX = bus.x, safeZ = bus.z, safeH = bus.h;
   if (moving) {
-    const steps = app.school ? 1 : Math.ceil(Math.max(Math.hypot(nx - bus.x, nz - bus.z), Math.abs(nh - bus.h) * dims.zf) / 0.19);
+    const steps = Math.max(1, Math.ceil((Math.hypot(nx - bus.x, nz - bus.z) + Math.abs(nh - bus.h) * (dims.zf + 1)) / 0.15));
     const tryPose = (t) => {
       const x = bus.x + (nx - bus.x) * t, z = bus.z + (nz - bus.z) * t, h = bus.h + (nh - bus.h) * t;
-      const nextWall = app.school ? schoolBlocked(x, z, h) : blocked(x, z, h) || depotWallHit(x, z, h);
+      const nextWall = app.school ? schoolBlocked(x, z, h) : depotWallHit(x, z, h);
       const nextHit = nextWall ? null : bodyHit(x, z, h);
       if (nextWall || nextHit) { wall = nextWall; hit = nextHit; return false; }
       safeX = x; safeZ = z; safeH = h;

@@ -12,7 +12,7 @@ const shops = [
 ];
 const market = /市場|夜市/;
 const terminal = /車站|捷運|轉運/;
-const office = /園區|百貨|大學城/;
+const office = /園區|百貨/;
 const landmarkColor = name => market.test(name) ? '#ab3529' : terminal.test(name) ? '#14598a'
   : office.test(name) ? '#205869' : /醫院/.test(name) ? '#137974' : '#555155';
 
@@ -156,6 +156,7 @@ function entrance(g, i, name, color) {
 function landmarks(buildings, stops) {
   const found = new Map();
   stops.forEach(({ half, s, name }, i) => {
+    if (name.endsWith('路口')) return;   // 路口站名只標在站牌，避免當成店招。
     const p = half.P(s, half.type.half + 4), w = warp(p.x, p.z), ry = warpH(p.x, p.z, Math.atan2(p.tx, p.tz));
     let best = null, dist = 34;
     for (const b of buildings) {

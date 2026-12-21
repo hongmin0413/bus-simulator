@@ -67,7 +67,7 @@ export function buildBus(spec, opts = {}) {
     for (const [wz, R, lx] of WHEELS) {
       const z0 = Math.max(a, wz - R), z1 = Math.min(b, wz + R); if (z1 <= z0) continue;
       solid(sx, cur, z0, YBOT, YTOP);
-      const arcN = opts.noCabin ? 16 : 56, halfN = arcN / 2;
+      const arcN = 56, halfN = arcN / 2;
       const yt = AY + R, cl = (z) => Math.max(z0, Math.min(z1, z));
       for (const [b0, b1, col, outer] of bandsY) {
         const lo = Math.max(b0, YBOT), hi = Math.min(b1, yt);
@@ -186,7 +186,7 @@ export function buildBus(spec, opts = {}) {
   // 前門在前輪前方（前懸），中門在兩軸之間
   const doorRoot = new THREE.Group(); mesh.add(doorRoot);
 
-  const wheelGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.32, opts.noCabin ? 16 : 40);
+  const wheelGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.32, 40);
   wheelGeo.rotateZ(Math.PI / 2);
   const tyre = lambert(0x17181a);
   // 輪胎略凸出車身，加上淺色輪圈與深色輪拱，後照鏡裡才認得出前後輪。後軸是雙輪，所以比較寬

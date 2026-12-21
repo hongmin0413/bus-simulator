@@ -109,6 +109,13 @@ export function vehiclePath(car, out, off, sTo, preview = false) {
   const den = fx * q.tz - fz * q.tx;
   const i = (dx * q.tz - dz * q.tx) / den, j = (fx * dz - fz * dx) / den;
   const bend = Math.abs(den) > 0.2 && i > 0 && j > 0 && Math.max(i, j) < length * 1.5;
+  // 直線通過或由待轉區出發（phase === 3）不需試多組控制點，直接生成並避開 bestHandleCache 的 hint 跳過問題。
+  if (!bend || car.phase === 3) {
+    const [l, r] = bend ? [0.64 * i, 0.64 * j] : [length / 3, length / 3];
+    const path = cubicPath(a, [a[0] + fx * l, a[1] + fz * l], [q.x - q.tx * r, q.z - q.tz * r], d);
+    if (preview) previewPathCache.set(cacheKey, path);
+    return path;
+  }
   let best, score = Infinity, bestIdx = -1;
   const buildRightArc = () => {
     const cut = Math.min(i, j, 4.6);
@@ -119,19 +126,19 @@ export function vehiclePath(car, out, off, sTo, preview = false) {
     return [b, ...arc, d];
   };
   // 窄巷右轉有時要先留出車尾空間，再提前對正出口。控制點距離以公尺計。
-  const handles = bend ? [
+  const handles = [
     [0.64 * i, 0.64 * j], [1, 6], [1, 7], [1, 8], [1, 9], [1, 10], [1, 11], [1, 12],
     [i * 0.48, j * 0.78], [i * 0.78, j * 0.48], [i * 0.88, j * 0.88], [i, j], [1.16 * i, 1.16 * j],
-  ] : [[length / 3, length / 3]];
+  ];
   const hint = bestHandleCache.get(cacheKey);
-  const tryRight = bend && car.turn === 'R' && car.phase !== 3;
+  const tryRight = car.turn === 'R';
   // 先嘗試上次命中的控制點索引，絕大多數情況一次零違規即回傳。
   if (hint === -2 && tryRight) {
     const path = buildRightArc();
     score = incursions(car, a, path, h, out, off);
     best = path; bestIdx = -2;
     if (!score) { if (preview) previewPathCache.set(cacheKey, path); return path; }
-  } else if (hint >= 0 && hint < handles.length && bend && car.phase !== 3) {
+  } else if (hint >= 0 && hint < handles.length) {
     const [l, r] = handles[hint];
     const path = cubicPath(a, [a[0] + fx * l, a[1] + fz * l], [q.x - q.tx * r, q.z - q.tz * r], d);
     score = incursions(car, a, path, h, out, off);
@@ -149,7 +156,6 @@ export function vehiclePath(car, out, off, sTo, preview = false) {
     if (hi === hint) continue;
     const [l, r] = handles[hi];
     const path = cubicPath(a, [a[0] + fx * l, a[1] + fz * l], [q.x - q.tx * r, q.z - q.tz * r], d);
-    if (!bend || car.phase === 3) { if (preview) previewPathCache.set(cacheKey, path); return path; }
     const n = incursions(car, a, path, h, out, off, score);
     if (!n) { bestHandleCache.set(cacheKey, hi); if (preview) previewPathCache.set(cacheKey, path); return path; }
     if (!best || n < score) { best = path; score = n; bestIdx = hi; }

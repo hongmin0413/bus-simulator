@@ -1,7 +1,8 @@
 // 儀表、提示文字與小地圖
 import { WORLD, LIMIT_KMH, CLUTCH_BITE, warp, clamp, $ } from './config.js';
 import { EDGES, RB, detour, locate, turnOf, rbExitNo, junctionPath } from './roadnet.js';
-import { stops, route as busRoute, roundRect } from './world.js';
+import { hillAxis, turnAround, CITY_EAST, alleyEnd, crossing } from './hill.js';
+import { cityBoundary, stops, route as busRoute, roundRect } from './world.js';
 import { bus, bg, eng, game, zone, input, busCenter } from './state.js';
 import { dims, DEPOT, angDiff } from './config.js';
 import { lampOn } from './signals.js';
@@ -74,8 +75,10 @@ buildGauge('tach', 'tachNeedle', TACH_MAX, 250, 500, (v) => v / 100, [[1000, 170
 // 道路、路線、站牌不會變，先畫在另一張畫布上，每次只要貼上去再畫會動的東西
 const mapCtx = $('map').getContext('2d'), S = 200, PAD = 14;
 const base = document.createElement('canvas');
-base.width = base.height = S;
+base.height = S;
 const K = (S - PAD * 2) / (WORLD + 40), tmp = {};
+// 保持兩軸同一比例，向東多留迴車圈和車頭箭頭的空間。
+const cityWidth = S + Math.ceil((CITY_EAST - WORLD) * K);
 const route = [], routeGrid = [];   // 路線的取樣點：小地圖座標、道路平面座標 { x, z, leg, s, tx, tz }（兩個陣列一一對應）
 let stopPts = [], depotPt = [0, 0], depotRoadPt = [0, 0], lastStopIdx = 0;
 // 公車在路線上的哪個取樣點：方向要跟公車一致（同一條路來回都經過時才不會抓到對向那段）
@@ -103,10 +106,11 @@ function line(g, ax, az, bx, bz) {
 // 駕訓班的小地圖：場地座標 → 畫布位置（場地是長條形，整個放進去）
 const SK = (S - 16) / (BOUND.z1 - BOUND.z0), SP = (x, z) => [S / 2 + (x - (BOUND.x0 + BOUND.x1) / 2) * SK, 8 + (z - BOUND.z0) * SK];
 function drawBase() {
+  const width = app.school ? S : cityWidth;
+  base.width = mapCtx.canvas.width = width;
   const g = base.getContext('2d');
-  g.clearRect(0, 0, S, S);
   g.fillStyle = 'rgba(14,20,30,.78)';
-  roundRect(g, 0, 0, S, S, 14); g.fill();
+  roundRect(g, 0, 0, width, S, 14); g.fill();
   if (app.school) {
     g.fillStyle = '#39404c';
     g.fillRect(...SP(BOUND.x0, BOUND.z0), (BOUND.x1 - BOUND.x0) * SK, (BOUND.z1 - BOUND.z0) * SK);
@@ -117,11 +121,17 @@ function drawBase() {
     g.stroke();
     return;
   }
+  g.strokeStyle = '#85a79c'; g.lineWidth = 1.6;
+  g.beginPath(); path(g, cityBoundary); g.stroke();
   g.strokeStyle = '#5a6272'; g.lineCap = 'round'; g.lineJoin = 'round';
   for (const e of EDGES) {
     g.lineWidth = Math.max(2, e.type.half * 2 * K);
     g.beginPath(); path(g, e.line.pts); g.stroke();
   }
+  // 山路與迴車圈是額外路段，未收在 EDGES。
+  g.lineWidth = 2.5;
+  g.beginPath(); line(g, 780, 100, CITY_EAST, 105); path(g, hillAxis); path(g, turnAround);
+  line(g, ...crossing(0, 16), ...alleyEnd[0]); g.stroke();
   // 路線不畫在底圖上（顏色會隨進度變），只先算好路線上每個取樣點在小地圖的位置。圓環那段照實際繞的弧線
   route.length = 0; routeGrid.length = 0;
   const hs = busRoute.halves;
@@ -129,7 +139,7 @@ function drawBase() {
     const lat = h.type.half / 2;
     for (let s = 0; s < h.len; s += 8) { const p = h.P(s, lat); routeGrid.push({ x: p.x, z: p.z, leg, s, tx: p.tx, tz: p.tz }); }
     const next = hs[leg + 1];
-    if (next && h.to.rb) for (const [x, z] of junctionPath(h, lat, h.len - 1, next, next.type.half / 2, 1)) routeGrid.push({ x, z, leg, s: h.len, tx: 0, tz: 0 });
+    if (next && (h.to.rb || h.to.kind === 'hill')) for (const [x, z] of junctionPath(h, lat, h.len - 1, next, next.type.half / 2, 1)) routeGrid.push({ x, z, leg, s: h.len, tx: 0, tz: 0 });
   });
   for (const p of routeGrid) route.push(P(p.x, p.z));
   stopPts = stops.map((s) => P(s.x, s.z));
@@ -147,7 +157,7 @@ function strokeRouteRange(g, k0, k1, color) {
 const ARROW = 1.45;   // 小地圖上公車箭頭的放大倍率（使用者：看不清楚；畫布固定尺寸，各螢幕一起等比放大）
 function drawMap(nav) {
   const g = mapCtx;
-  g.clearRect(0, 0, S, S);
+  g.clearRect(0, 0, base.width, S);
   g.drawImage(base, 0, 0);
   if (app.school) {
     // 公車（下一個項目的黃點不顯示，使用者說不用）
