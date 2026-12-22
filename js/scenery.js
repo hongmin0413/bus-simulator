@@ -253,6 +253,9 @@ export function groundShade(buildings, crowns, stops, sun, redOnly) {
     for (const { x, z, ry, sx, sz } of buildings) {
       g.save(); g.translate(x, z); g.rotate(-ry); g.strokeRect(-sx / 2, -sz / 2, sx, sz); g.restore();
     }
+    // 圖外的地面會一直取邊緣像素。四邊留白，樹影才不會拉成長條蓋到東側道路。
+    g.globalCompositeOperation = 'source-over';
+    g.strokeStyle = '#fff'; g.lineWidth = 12; g.strokeRect(-PAD, -PAD, WIDTH, WIDTH);
   });
   tex.colorSpace = THREE.NoColorSpace; tex.channel = 1;
   if (redOnly) tex.format = THREE.RedFormat;   // WebGL 2：陰影只讀 R，896² 含 mipmap 約 1 MiB

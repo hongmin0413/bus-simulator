@@ -950,12 +950,12 @@ const groundSurfaces = [];
   // 延續北側人行道，與舊外框的斜接端共用頂點。
   const join=perimeter.outer.find(([x,z])=>x>=GATE && z<100);
   paved.push(slab(new THREE.Shape(warpPoly([...northCurb,...walkBack,join],3))));
-  const tree = (x, z, s = rand(0.8, 1.4), ground = .2) => {
+  const tree = (x, z, s = rand(0.8, 1.4), ground = .2, twigs = true) => {
     const w = warp(x, z);
     OBSTACLES.push({ x, z, r: 0.25, tree: true, name: '撞到樹' });   // 樹幹也是障礙物（公車開上公園會撞到）；name：撞到時的訊息（2026-12-08 使用者：撞到樹、紅綠燈不該都寫撞到柱子）
     trunks.push({ x: w.x, y: ground + 1.5 * s, z: w.z, sx: 0.5, sy: 3 * s, sz: 0.5 });
     const kind = crowns.length % 3;
-    crowns.push({ x: w.x, y: ground + 4.4 * s, z: w.z, sx: [2.5, 2, 2.8][kind] * s, sy: [2.2, 2.6, 1.9][kind] * s, sz: 2.3 * s, ry: x + z, kind });
+    crowns.push({ x: w.x, y: ground + 4.4 * s, z: w.z, sx: [2.5, 2, 2.8][kind] * s, sy: [2.2, 2.6, 1.9][kind] * s, sz: 2.3 * s, ry: x + z, kind, twigs });
   };
   // 分隔島的闊葉行道樹：細樹幹、分層樹冠。樹冠底修剪到離地 4.6 m（道路淨高；2026-12-08 使用者：樹葉跟大客車融在一起——以前冠底只有 2.6 m，
   // 樹冠伸出島外的部分會插進高約 3.5 m（含車頂冷氣）的公車，左轉車頭掃過島頭時也會）
@@ -1122,7 +1122,7 @@ const groundSurfaces = [];
   tagNew('建築');
   if (trunks.length) {
     cityChunker.addInstances(TRUNK, 0x70533f, trunks, { dispose: false });
-    cityChunker.addInstances(branches(),0x634733,crowns);
+    cityChunker.addInstances(branches(),0x634733,crowns.filter(c=>c.twigs!==false));
     const leaves = basic(0xffffff,{map:foliage,alphaTest:.38,vertexColors:true,side:THREE.DoubleSide});
     const templates = [0, 1, 2].map((k) => canopy(k));
     const clampCell = (v,max) => Math.max(0,Math.min(max,Math.floor(v/CITY_CHUNK)));
@@ -1283,7 +1283,7 @@ const groundSurfaces = [];
     g.fillStyle = '#dddddd'; g.fillRect(...ATLAS.solid);   // 指向線和待轉區共用白色標線色
   }, 2);
   {
-    buildHill(scene, asphalt, atlas, OBSTACLES);
+    buildHill(scene, asphalt, atlas, OBSTACLES, (g, m) => { bakeDaylight(g, hemi, sun); roadMaterial(m); });
     const pos = [], uv = [], rect = ([px, py, w, h]) => [px / ATLAS.w, (px + w) / ATLAS.w, 1 - (py + h) / ATLAS.h, 1 - py / ATLAS.h];
     const [s0, s1, t0, t1] = rect(ATLAS.solid), su = (s0 + s1) / 2, sv = (t0 + t1) / 2;
     for (let k = 0; k < fillPos.length; k += 3) { pos.push(fillPos[k], fillPos[k + 1], fillPos[k + 2]); uv.push(su, sv); }
@@ -1803,7 +1803,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     }
   }
   // 燈頭、行人號誌外殼、遮陽罩與桿件全併入 200 m 城市靜態分塊（省 8+ 次繪製，並使後照鏡可裁切視野外號誌）
-  const rb = (w2, h2, d2, r) => boxGeo([[w2, h2, d2, 0, 0, 0, HOUSING, r]]);
+  const rb = (w2, h2, d2, r, detail) => boxGeo([[w2, h2, d2, 0, 0, 0, HOUSING, r]], detail);
   cityChunker.addInstances(new THREE.CylinderGeometry(0.14, 0.17, 6.6, 10), 0x4a4f57, poles);
   cityChunker.addInstances(new THREE.CylinderGeometry(0.1, 0.1, 1, 8).rotateZ(Math.PI / 2), 0x4a4f57, arms);
   cityChunker.addInstances(new THREE.CylinderGeometry(.045,.045,1,8).rotateZ(Math.PI/2), HOUSING, brackets);
@@ -1811,8 +1811,14 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   cityChunker.addInstances(rb(4.05, 1.35, 0.55, 0.16), null, heads);
   // 帽簷：圓弧狀（半圓筒，罩住燈面的上半與兩側，約 220 度），往車子來的方向（-z）伸出 0.55 公尺
   cityChunker.addInstances(new THREE.CylinderGeometry(0.56, 0.56, 0.55, 20, 1, true, Math.PI - 1.92, 3.84).rotateX(Math.PI / 2).translate(0, 0, -0.55), HOUSING, visors, { doubleSide: true });
-  cityChunker.addInstances(rb(0.62, 1.25, 0.3, 0.06), null, pedBox);
-  cityChunker.addInstances(hoodGeo(0.6, 0.57, 0.15), HOUSING, pedHoods);
+  cityChunker.addInstances(rb(0.62, 1.25, 0.3, 0.06, 1), null, pedBox);   // 圓角只有 6 公分，切一段就夠
+  {
+    // 罩子根部插在外殼裡，那一端的端面看不到，不畫
+    const hood = hoodGeo(0.6, 0.57, 0.15), P = hood.attributes.position, idx = [];
+    for (let i = 0; i < P.count; i += 3) if (Math.max(P.getZ(i), P.getZ(i + 1), P.getZ(i + 2)) > 1e-6) idx.push(i, i + 1, i + 2);
+    hood.clearGroups(); hood.setIndex(idx);
+    cityChunker.addInstances(hood, HOUSING, pedHoods);
+  }
   cityChunks = [...cityChunker.flush(), ...canopyChunks];
   tagNew('城市分塊');   // 同一網格含植栽、分隔島、牆面、燈桿及燈殼。
 

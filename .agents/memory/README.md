@@ -2,6 +2,8 @@
 
 最後整理時間：2026-12-18 17:28（只有做「更新各檔現況、整理 worklog」這類整理時才更新，單一檔案的修改時間看檔案本身）
 
+**讀 GitHub Issue 前**：先讀 [feedback-user-preferences.md](feedback-user-preferences.md) 的「GitHub Issues」段，照裡面的公開 API 讀取，不需要 `gh` 或登入。
+
 | 名稱 | 內容 | md 指向 |
 |---|---|---|
 | worklog | 工作日誌（舊到新，同日合併，列點） | [worklog.md](worklog.md) |

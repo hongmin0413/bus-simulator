@@ -9,7 +9,7 @@
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
 import { localGlow } from './lamp-glow.js';
-import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
+import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV, roundRect } from './world.js';
 import { getTurf, asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { MARK_LAYER, markOffset } from './markings.js';
@@ -1178,26 +1178,38 @@ const TARGET = [W(S.x0, S.z), [PARK.x0 + 2, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx,
   const LABEL = [[37.31, 29.79], [24.6, -21.8], [24.6, -42.95], [24.6, -68.35], null, null, [10.48, -83.1], [10.48, -13.0], [14.48, 21.78], [16.99, 59.0], null, [45.7, 95.71], [44.68, 66.05], [44.23, 52.96]];
   // 項目牌：照真實場地，路邊立一支桿子掛項目名稱的牌子（2026-12-07 使用者：以前是浮在空中的看板，改成立牌）。
   // 牌面跟這一段車道垂直（面向開過來的車，兩面都有字），全部項目共用一張貼圖、牌面與桿子各併成一個網格。
-  const shownK = ITEMS.map((_, k) => k).filter((k) => !NOSHOW.has(k)), BW = 256, BH = 64, cv = document.createElement('canvas');
+  const shownK = ITEMS.map((_, k) => k).filter((k) => !NOSHOW.has(k)), BW = 512, BH = 128, cv = document.createElement('canvas');
   cv.width = BW; cv.height = BH * shownK.length;
   const g = cv.getContext('2d');
   g.textAlign = 'center'; g.textBaseline = 'middle';
   const faces = [], poles = [];
   shownK.forEach((k, i) => {
     const y0 = i * BH;
-    g.fillStyle = '#1d4f91'; g.fillRect(0, y0, BW, BH);
-    g.strokeStyle = '#fff'; g.lineWidth = 3; g.strokeRect(4, y0 + 4, BW - 8, BH - 8);
-    g.fillStyle = '#fff'; g.font = 'bold 34px "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif';
-    g.fillText(`${shown(k)} ${ITEMS[k]}`, BW / 2, y0 + BH / 2 + 2, BW - 24);
+    // 牌面全用貼圖畫：左邊黃底編號、右邊藍底項目名稱，外圈圓角白框
+    const font = (px) => `bold ${px}px "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif`, mid = y0 + BH / 2, NW = 116;
+    g.fillStyle = '#0b2747'; roundRect(g, 0, y0, BW, BH, 23); g.fill();   // 四個角留透明，用 alphaTest 裁掉，外圈也是圓角
+    g.save();
+    roundRect(g, 7, y0 + 7, BW - 14, BH - 14, 16); g.clip();
+    const blue = g.createLinearGradient(0, y0, 0, y0 + BH);
+    blue.addColorStop(0, '#1c5590'); blue.addColorStop(1, '#103a68');
+    g.fillStyle = blue; g.fillRect(0, y0, BW, BH);
+    g.fillStyle = '#ffb91d'; g.fillRect(0, y0, NW, BH);
+    g.fillStyle = '#fff'; g.fillRect(NW, y0, 5, BH);
+    g.restore();
+    g.strokeStyle = '#fff'; g.lineWidth = 5; roundRect(g, 7, y0 + 7, BW - 14, BH - 14, 16); g.stroke();
+    g.fillStyle = '#0b2747'; g.font = font(78); g.fillText(shown(k), (NW + 9) / 2, mid + 4, NW - 28);
+    g.fillStyle = '#fff'; g.font = font(68); g.fillText(ITEMS[k], (NW + 5 + BW - 9) / 2, mid + 4, BW - NW - 40);
     const [x, z] = LABEL[k], y = groundY(x, z);
     const near = CENTER.reduce((b, p) => (Math.hypot(p[0] - x, p[1] - z) < Math.hypot(b[0] - x, b[1] - z) ? p : b));   // 立牌旁邊那段車道的方向：牌面朝開過來的車（2026-12-07 使用者）
-    faces.push({ c: [x, y + 2.3, z], n: [Math.sin(near[2]), Math.cos(near[2])], w: 1.8, h: 0.45, uv: pxUV(0, y0, BW, y0 + BH, BW, cv.height) });
+    // 牌寬 2.4：半寬 1.2，離安全島邊或白線還有 0.4 m，不會伸到車道上；下緣維持 2.075，桿子不用改
+    faces.push({ c: [x, y + 2.375, z], n: [Math.sin(near[2]), Math.cos(near[2])], w: 2.4, h: 0.6, uv: pxUV(0, y0, BW, y0 + BH, BW, cv.height) });
     poles.push([0.08, 2.075, 0.08, x, y + 1.0375, z, 0x8a9096]);   // 桿子頂到牌子下緣：以前桿子伸進兩面牌面中間，桿子是方的、牌面斜放時桿子的角從牌面穿出一條細黑條（2026-12-07 使用者截圖）
     SIGNS.push([x, z, k]);
   });
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
-  group.add(new THREE.Mesh(boardGeo(faces, 0.01), basic(0xffffff, { map: tex })), new THREE.Mesh(boxGeo(poles), vcMat));
+  tex.anisotropy = 4;   // 斜看時字不糊
+  group.add(new THREE.Mesh(boardGeo(faces, 0.01), basic(0xffffff, { map: tex, alphaTest: 0.5 })), new THREE.Mesh(boxGeo(poles), vcMat));
 }
 // 立牌離安全島邊或路面白線的距離檢查（規則見上面 LABEL）：差超過 0.1 m 或站到柏油上就記到 ISSUES
 const SIGN_KIND = { 0: 'c', 1: 'c', 2: 'c', 3: 'c', 9: 'c' };
@@ -1284,7 +1296,7 @@ function advance() {
   school.cur++;
   if (school.cur === HIDDEN) school.cur++;
   st.rev = 0; st.parked = false; st.rin = false; st.dbg = undefined; st.itemT = app.time;
-  if (school.cur < ITEMS.length && !NOSHOW.has(prev)) { const v = vis(school.cur); toast(`下一項：${shown(v)} ${ITEMS[v]}`); }
+  if (school.cur < ITEMS.length && !NOSHOW.has(prev)) { const v = vis(school.cur); toast(`下一項：${ITEMS[v]}`); }
 }
 function finish() {
   school.done = true;

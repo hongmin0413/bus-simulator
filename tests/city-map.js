@@ -117,6 +117,10 @@ function overview(g,image) {
   g.fillStyle='#fff';g.beginPath();g.roundRect(546,732,29,104,3);g.fill();
   g.fillStyle='#111';
   [...'重劃區二路'].forEach((ch,i)=>g.fillText(ch,560,744+i*20));
+  // 東邊路牌跨過森林邊界，重新排字以免右側被裁掉。
+  g.fillStyle='#fff';g.beginPath();g.roundRect(803,443,29,66,3);g.fill();
+  g.fillStyle='#111';
+  [...'東邊路'].forEach((ch,i)=>g.fillText(ch,817.5,457+i*19));
   // 北環大道東端原為三岔路，延伸後雙向改為五燈。
   g.fillStyle='#48494d';g.fillRect(778,211,46,28);
   g.fillStyle='#818075';g.fillRect(823,191,5,16);

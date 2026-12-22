@@ -8,6 +8,8 @@
 - 使用者希望優先用獨立無頭 Chrome，不操作遊玩分頁。一般回歸測試用 Node 內建的 WebSocket 走 CDP：自己以 `--headless=new --remote-debugging-port --user-data-dir=<暫存資料夾>` 開一個 Chrome，`Runtime.evaluate` 執行測試、`Page.captureScreenshot` 截圖。腳本放工作階段暫存區，不提交。
 - 改前改後比畫面：城市是 Math.random 隨機產生的，要先用 `Page.addScriptToEvaluateOnNewDocument` 換成固定種子的亂數，兩邊的建築才會一樣（車流仍會不同）。原版用 `git worktree add --detach <暫存路徑> HEAD`，在那裡以 `PORT=8775 HTTPS_PORT=8776 node server.js` 開，測完關掉並 `git worktree remove`。
 - 瀏覽器回歸共用 `tests/helpers.js` 的 `seeded`、`tick`。`startLevel` 不重設 `app.time`，測號誌要指定起始秒數。手工車輛設好半邊、車道、偏移和車長後呼叫 `stopTargets`，讓斜停止線的 `ts`、`ts0` 和目標座標一致。測試支道車硬闖要直接 `enterRoad`，車流已無 `yieldT` 逾時放行。
+- 測試不要寫死 `HALVES` 編號，新增道路會位移（#12 後 132、144 變成 134、146），改用道路代碼加起訖路口尋找。有車流的關卡另有 5 台山路車（`hillS`），不參與 `unjam`，算車數時要排除。
+- `tests/routes.js` 的 `leg(3, 6, 7)` 沿道路中心偏移開下山，會跨雙黃線一次，黃燈判斷也可能搖擺而闖紅燈，屬於測試駕駛的限制。驗證山路要沿 `hill.js` 的 `ascent`、`descent` 開。
 - 開發模式：使用者的 8765 通常不是開發模式（沒有 `__DEBUG__`）。不要動它，另外用 `NODE_ENV=development PORT=8785 HTTPS_PORT=8786 node server.js` 開一個，測完關掉。`__DEBUG__.fps` 在自動化分頁永遠約 1（rAF 每秒約 1.5 格），不能當流暢度；位置與物件數可信。
 - 第一視角畫面是否跟車內同步：把車內頂點用 `camera` 投影到螢幕，比較不同姿態（路上、單側上人行道、前或後輪上去）下的像素位移；鏡頭若真的固定在車內，位移應為 0。
 - 模擬手機瀏海／挖孔的安全區：Playwright 開 CDP session，`Emulation.setSafeAreaInsetsOverride({ insets: { left: 32, right: 0, top: 0, bottom: 0 } })`，`env(safe-area-inset-*)` 就會生效；測完送空的 insets 還原。
@@ -118,3 +120,5 @@
 - 遠景車模零件能不能拿掉：在瀏覽器 fetch `js/vehicle-model.js` 原始碼，把 three 改成絕對網址、尾端加 `export { Surface }`，用 Blob URL 載入；包住 Surface 的繪製方法，依呼叫行號略過某一件，再用 `coloredBody` 上色、MSAA 渲染目標在 LOD 切換距離（`traffic.js` 的 `LOD_D2`）多角度畫、逐像素比對。2026-12-18 結論：可省的面數不到 5%，不值得改。
 - 關卡索引（2026-12-18 #31 起）：0 駕訓班、1 自由駕駛、2 新手練習（3-1）、3 市區環線（3-2）、4 下班尖峰（3-3）。測試腳本的「第 4 關」現在是索引 4。
 - #32 場景回歸在獨立分頁執行 `(await import('./tests/scene.js')).run()`，會切換五關並檢查駕訓班配置、總站進出口、行人號誌淨空與碰撞索引、跨路緣高度、自由駕駛計時及著色器。關卡選單的 Node 測試替身需要提供 addEventListener。
+- 減面不可只憑「取樣從未看到」刪面，三分之一視點組之間的結果就差很多。先用幾何條件判定看不到，再以同種子、同鏡頭的新舊版逐像素比對，加跑舊對舊確認雜訊為零。車外鏡頭最遠 34 m、俯角最大 1.35，取樣要涵蓋。
+- `hill-scene.js` 會被 Node 測試（hill.mjs）載入，不可 import 一載入就用 `document` 的模組（如 `scenery.js`），需要的函式由 `world.js` 傳入。
