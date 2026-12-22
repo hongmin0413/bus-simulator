@@ -21,6 +21,7 @@ let lane = null;        // 目前在第幾個車道（由內往外，-1 = 左轉
 let lastLane = null;    // 進路口前最後在的車道（判斷車道指定方向）
 const sigT = { L: -99, R: -99 };   // 左、右方向燈最後一次亮著的時間
 let wasInLot = true;    // 上一格是不是在總站裡（開場在總站裡；出去時要檢查方向燈）
+let pausedT = -99, laneHalf = null;   // 上次幾乎停下的時間；上一格所在的半邊道路，用來認出在路段中間迴轉
 let doorFined = false;  // 這次開門已經因為開著門行駛扣過錢（關門後重置）
 let departT = null;     // 在站牌乘客上下車完的時間；之後起步時要檢查有沒有打左燈。不在等起步時為 null
 
@@ -49,7 +50,7 @@ export function resetRules() {
   resetWheelTrace();
   depotEntryFined = boxFined = false; boxStopped = 0;
   hardT = 0; comfortCool = 0; prevV = 0; prevA = 0;
-  approach = junction = redPending = lw = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; lastLane = null; departT = null; wasInLot = true; doorFined = false;
+  approach = junction = redPending = lw = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; lastLane = null; departT = null; wasInLot = true; doorFined = false; pausedT = -99; laneHalf = null;
   sigT.L = sigT.R = -99;
 }
 
@@ -182,11 +183,16 @@ function checkYield(n, h) {
   }
 }
 
+// 迴車前應暫停並看清來往車輛（道路交通安全規則第 106 條）。大客車可以迴轉，只有聯結車禁止。
+// 放寬：進路口前 10 秒到迴轉完成之間，曾經慢到時速 3 公里以下就算有暫停，等紅燈、等對向空檔都算
+function checkPause(since) { if (pausedT < since) addPoints(-20, '迴轉前未暫停'); }
+
 export function updateRules(dt) {
   checkWheelTrace(bus, addPoints);
   const t = app.time, kmh = Math.abs(bus.v) * 3.6;
   if (bus.signal && !bus.hazard) sigT[bus.signal] = t;   // 開著雙黃燈時別人看不出方向燈，不算
   laneCool -= dt;
+  if (Math.abs(bus.v) < 0.85) pausedT = t;
   // 出站起步：車子動起來的時候，從乘客上下車完前 3 秒到現在都沒打過左燈就扣分
   if (departT !== null && bus.v > 1) {
     if (sigT.L < departT - 3) addPoints(-20, missName('出站', 'L', departT - 3));
@@ -254,13 +260,13 @@ export function updateRules(dt) {
       addPoints(-50, '進總站未禮讓對向車'); depotEntryFined = true; break;
     }
   }
-  if (inLot || crossingGate || nearHairpin(bg.x,bg.z) || (bg.x > 788 && bg.z > 180)) { lane = null; wrongT = 0; zone = null; return; }
+  if (inLot || crossingGate || nearHairpin(bg.x,bg.z) || (bg.x > 788 && bg.z > 180)) { lane = laneHalf = null; wrongT = 0; zone = null; return; }   // 繞迴車圈回來不是迴轉
   // 在路口範圍內：記下進來的半邊與車道，出路口時判斷轉彎方向燈與車道指定方向。大客車轉彎要甩很大，這一段不判逆向與變換車道
   const inside = nodeNear(bg.x, bg.z, NEAR);
   if (inside) {
     if (!zone || zone.n !== inside) zone = { n: inside, h: inHalf?.to === inside ? inHalf : null, lane: lastLane, t, cut: false };
     const g = zone.h && !zone.cut && bus.v > 0.3 ? leftGuide(zone.h) : null;
-    if (g && (guideSide(g, nose[0]) < -CUT_TOL || guideSide(g, nose[1]) < -CUT_TOL || guideSide(g, nose[2]) < -CUT_TOL)) { addPoints(-30, '左轉未至路口中心'); zone.cut = true; }
+    if (g && (guideSide(g, nose[0]) < -CUT_TOL || guideSide(g, nose[1]) < -CUT_TOL || guideSide(g, nose[2]) < -CUT_TOL)) zone.cut = true;   // 出路口才扣：迴轉不必繞過路口中心
     lane = null; wrongT = 0;
     return;
   }
@@ -269,17 +275,24 @@ export function updateRules(dt) {
   // 剛離開路口：跟進路口時的半邊比（車道指定方向只判保護左轉路口，跟以前一樣），轉了彎卻沒打方向燈就扣分（進路口前 4 秒內打過就算）。圓環出入不判方向燈
   if (zone) {
     if (zone.h && at.half.from === zone.n && !zone.n.rb) {
-      const turn = turnOf(zone.h, at.half);
+      const back = at.half === zone.h.rev, turn = back ? 'L' : turnOf(zone.h, at.half);   // 迴轉看左轉的燈號與車道
+      if (zone.cut && turn === 'L' && !back) addPoints(-30, '左轉未至路口中心');
       if (redPending?.h === zone.h && (turn === 'L' ? redPending.arrow : redPending.circle)) addPoints(-100, '闖紅燈');
       if (zone.h.leftRule !== 'shr' && zone.lane !== null && zone.lane !== undefined && !laneAllows(zone.h, zone.lane, turn)) addPoints(-40, '未依車道指定方向行駛');
-      if (turn !== 'S' && bus.v > 0.5 && sigT[turn] < zone.t - 4) addPoints(-30, missName(turn === 'L' ? '左轉' : '右轉', turn, zone.t - 4));
+      if (turn !== 'S' && bus.v > 0.5 && sigT[turn] < zone.t - 4) addPoints(-30, missName(back ? '迴轉' : turn === 'L' ? '左轉' : '右轉', turn, zone.t - 4));
+      if (back) checkPause(zone.t - 10);
     }
-    zone = null; lastLane = null; redPending = null;
+    zone = null; lastLane = null; redPending = null; laneHalf = null;
   }
   if (!aligned || bus.v < 1.5) { wrongT = 0; return; }
 
   // 離中線多遠（右側為正）與所在車道（-1 是左轉延伸車道，-2 是壓到對向）
   const h = at.half, road = h.type, lat = at.lat;
+  if (laneHalf && h === laneHalf.rev && lat > 0) {   // 路段中間迴轉完成。跨雙黃實線由輪胎軌跡另外扣
+    if (sigT.L < t - 15) addPoints(-30, missName('迴轉', 'L', t - 15));
+    checkPause(t - 30); lane = null;
+  }
+  laneHalf = h;
   const laneAt = (v) => {
     if (v < (h.ext && at.s > h.ext.s1 ? h.ext.lo : 0)) return -2;
     if (v < road.bounds[0]) return h.ext && at.s > h.ext.s0 && v > h.ext.lo ? -1 : 0;

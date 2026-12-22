@@ -5,12 +5,14 @@
 // boxRun(秒數, 種子, 每步幾格)：機車待轉區。尖峰關卡固定種子跑一段時間，每 0.5 秒看所有在待轉區的機車：停好後要面向第二段方向、在格位上、同一格不能兩台；
 //   騎進去的路上不可重疊別台機車；記錄每個待轉區同時最多幾台、滿區時有沒有在停止線前等、擦撞次數
 // boxForced(台數, 半邊 id, 每步幾格)：同一個待轉區硬塞好幾台機車
+// uTurnAll()：大客車路口迴轉的扣分判定
 import { resetTraffic, addTrafficCar, act, buildMesh, stopTargets, STATS } from '../js/traffic.js';
 import { resetPeds } from '../js/peds.js';
 import { placeBusAt } from '../js/state.js';
-import { HALVES, laneCenter, junctionPath, lwaitPos } from '../js/roadnet.js';
+import { HALVES, laneCenter, junctionPath, lwaitPos, protectedLeft } from '../js/roadnet.js';
 import { scene, lightFor } from '../js/world.js';
 import { dims, angDiff } from '../js/config.js';
+import { resetRules } from '../js/rules.js';
 import { resetBusContacts } from '../js/bus.js';
 import { tick, seeded } from './helpers.js';
 
@@ -203,6 +205,60 @@ export async function boxForced(n = 6, halfId = null, frames = 1, hook = null) {
   const d = (k) => STATS[k] - (st0[k] || 0);
   return { half: h.id, node: h.to.id, slots: h.turnBox.slots.length, seconds: +(t * frames / 60).toFixed(1), order: list.map((c) => log.get(c) ? `${log.get(c).row}-${log.get(c).col} 誤差${(log.get(c).err ?? 0).toFixed(1)}° 停${log.get(c).out ? (log.get(c).out - log.get(c).t).toFixed(1) : '-'}s` : '沒進格位'), waitedFull: waited.size, crashes: d('crashes'), removed: d('removed') };
 }
+// 大客車在路口迴轉。mode：'legal' 先停再打左燈迴轉（不扣分）；'noSignal' 沒打方向燈；'noStop' 沒有暫停；'cut' 一般左轉切西瓜（仍要扣「左轉未至路口中心」）
+export async function uTurnDrive(mode, halfId = null) {
+  const sim = window.__sim;
+  await sim.startLevel(4);
+  resetTraffic({ cars: 0, scooters: 0, parked: 0, range: 1000 }); resetPeds(0);
+  const h = halfId === null ? HALVES.find((q) => q.signal && !q.to.rb && (mode === 'cut' ? q.type.n === 2 : q.type.n >= 3) && q.len > 70 && !protectedLeft(q) && q.exits.some((e) => e.turn === 'L')) : HALVES.find((q) => q.id === halfId);
+  const off = laneCenter(h, 0), out = laneCenter(h.rev, h.rev.type.n - 1), u = h.armIn.u, pts = [], n = h.to;
+  for (let s = h.sOut - 60; s < h.sOut - 2; s += 2) { const P = h.P(s, off); pts.push([P.x, P.z]); }
+  const right = { x: u.z, z: -u.x }, sign = right.x * -h.P(h.sOut, 0).tz + right.z * h.P(h.sOut, 0).tx > 0 ? 1 : -1;
+  // a：離路口中心多遠（進口方向為正），r：開進路口時的右手邊
+  const place = (a, r) => pts.push([n.x + u.x * a + right.x * r * sign, n.z + u.z * a + right.z * r * sign]);
+  if (mode === 'cut') {
+    const e = h.exits.find((x) => x.turn === 'L').half, A = h.P(h.sOut - 10, off), B = e.P(e.sIn + 8, laneCenter(e, 0));
+    pts.length -= 5;
+    for (let k = 1; k <= 20; k++) pts.push([A.x + (B.x - A.x) * k / 20, A.z + (B.z - A.z) * k / 20]);
+    for (let s = e.sIn + 10; s < e.sIn + 40; s += 2) { const P = e.P(s, laneCenter(e, 0)); pts.push([P.x, P.z]); }
+  } else {
+    const R = (off + out) / 2, mid = (off - out) / 2, a0 = 2;
+    place(a0 + 6, off); place(a0 + 3, off);
+    for (let k = 0; k <= 16; k++) { const q = Math.PI * k / 16; place(a0 - Math.sin(q) * R, mid + Math.cos(q) * R); }
+    for (let s = h.rev.sIn + 2; s < h.rev.sIn + 45; s += 2) { const P = h.rev.P(s, out); pts.push([P.x, P.z]); }
+  }
+  placeBusAt(pts[0][0], pts[0][1], Math.atan2(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1])); resetBusContacts(); resetRules();
+  Object.assign(sim.bus, { v: 0, hand: false, signal: mode === 'noSignal' ? null : 'L', gear: 'D', doors: false }); sim.eng.on = true;
+  toGreen(sim, h, -6);
+  sim.game.stats.penalties = {};
+  const bg = sim.bg;
+  let k = 0, v = mode === 'noStop' ? 4 : 0, steps = 0, held = 0;
+  if (mode === 'noStop') { sim.bus.v = v; sim.step(1); sim.app.time += 0.01; }
+  for (; steps < 60 * 80 && k < pts.length - 3; steps++) {
+    let best = k, bd = 1e9;
+    for (let j = k; j < Math.min(pts.length, k + 12); j++) { const d = Math.hypot(pts[j][0] - bg.x, pts[j][1] - bg.z); if (d < bd) { bd = d; best = j; } }
+    k = best;
+    let j = k; while (j + 1 < pts.length && Math.hypot(pts[j][0] - bg.x, pts[j][1] - bg.z) < 4.5) j++;
+    sim.input.drag = Math.max(-1, Math.min(1, -angDiff(Math.atan2(pts[j][0] - bg.x, pts[j][1] - bg.z), Math.atan2(bg.fx, bg.fz)) * 3));
+    const nose = h.sOut - h.stopS(false), P = h.P(h.sOut, off), ahead = (P.x - bg.x) * bg.fx + (P.z - bg.z) * bg.fz - (dims.zf - dims.mid) - nose;
+    let target = 2.6;
+    if (mode !== 'noStop' && mode !== 'cut' && !held && ahead > -1 && ahead < 12) target = Math.sqrt(Math.max(0, 2 * (ahead - 0.6)));   // 停止線前停一下
+    if (!held && sim.bus.v < 0.1 && ahead < 2 && ahead > -1) held = steps;
+    if (held && lightFor(h) !== 'g' && ahead > -1) target = 0;
+    v += Math.max(-2.5 / 60, Math.min(1.2 / 60, target - v)); sim.bus.v = v;
+    sim.step(1);
+    if (steps % 300 === 0) await tick();
+  }
+  return { mode, half: h.id, arrived: k >= pts.length - 3, penalties: Object.keys(sim.game.stats.penalties).join('、') || '無' };
+}
+export async function uTurnAll() {
+  const want = { legal: '無', noSignal: '迴轉未打方向燈', noStop: '迴轉前未暫停', cut: '左轉未至路口中心' }, out = [];
+  for (const mode in want) {
+    const r = await uTurnDrive(mode); out.push(r);
+    if (!r.arrived || (mode === 'legal' ? r.penalties !== '無' : !r.penalties.includes(want[mode])) || mode !== 'cut' && r.penalties.includes('左轉未至')) throw Error('迴轉判定不符 ' + JSON.stringify(out));
+  }
+  return out;
+}
 export async function all() {
-  return { lwait: await lwaitAll(), box: await boxRun(240, 11), boxLowFps: await boxRun(240, 11, 6), forced: await boxForced(8), forcedLowFps: await boxForced(8, null, 6) };
+  return { uTurn: await uTurnAll(), lwait: await lwaitAll(), box: await boxRun(240, 11), boxLowFps: await boxRun(240, 11, 6), forced: await boxForced(8), forcedLowFps: await boxForced(8, null, 6) };
 }
