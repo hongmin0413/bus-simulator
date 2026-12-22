@@ -80,7 +80,8 @@
   - `--runs=2`、`--scenes=L4,L2`、`--frames=360`、`--out=檔名`
   - `--mode=detail`：多一份分類表（哪一類物件畫了幾次、幾個三角形）
   - `--ab=參數`：同一版本交錯比較原網址與加上其他網址參數的成本
-  - `--cpu=1,4`：在 CPU 放慢 1 倍、4 倍下各跑一次，模擬手機算得比較慢
+  - `--cpu=1,2,4`：在 CPU 放慢 1、2、4 倍下各跑一次，模擬手機算得比較慢。驗收固定三種都跑
+  - 預設場景含 L4（3-2 市區）、L4hill（3-2 自強路斜坡）、L5（3-3 尖峰）、L1（駕訓班）
   - `--isolate`：three.js 建物件用另一組亂數，改模型前後車流照樣相同，比較繪製次數用（會拖慢 CPU 計時，不要拿來比 CPU）
 - `node tests/perf-diagnostics.cjs calibrate <手機的基準 ms>`：手機先開 `tests/cpu-bench.html` 按「開始」得到一個數字，電腦用它找出要放慢幾倍才接近這支手機，之後 `bench --cpu=1,<倍數>` 比較改前改後。
 - `node tests/perf-diagnostics.cjs overhead`：比較未開／精簡／詳細三種模式的診斷本身成本。

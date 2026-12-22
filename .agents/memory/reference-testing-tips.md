@@ -126,3 +126,5 @@
 - 圓環內的車流多半走內圈，要測外圈衝突需直接把車擺在 `RB.lanes[1]` 弧線上。
 - 固定物碰撞：`tests/collisions.js` 的 `city()`、`school()` 把大客車從八個方向慢慢推向每一類固定物，要擋得住且間隙在 3 公分內。自強路山坡由 `hill-browser.js` 的 `check()` 檢查（要計入車身俯仰）。`startLevel` 要 `await`，不然還是上一關的車。新增路邊物件時要一併加碰撞體，市區放 `OBSTACLES`，駕訓班用 `school.js` 的 `solid()`。樹葉與分隔島灌木是軟的，刻意不擋車。
 - 闖紅燈與紅燈右轉的扣分：`tests/turn-areas.js` 的 `redAll()`。
+- 占用內側車道、壅塞仍駛入路口與速限：`tests/turn-areas.js` 的 `laneLawAll()`。
+- 效能對照 main 前，先確認兩版同一座標畫的是同一個東西。main 沒有自強路，山坡座標是空地，斜坡只能跟同分支的修改前比（2026-12-22 誤拿空地比過一次）。

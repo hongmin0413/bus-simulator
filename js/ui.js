@@ -16,7 +16,8 @@ export const FINE = {
   red: -100, yieldPed: -100,                                    // 第 53 條第 1 項 1800～5400 元；第 44 條第 2 項 1200～6000 元
   wrongWay: -60, yield: -50, doorOpen: -50,                     // 罰鍰不高，但容易出事
   redRight: -40,                                                // 第 53 條第 2 項，紅燈右轉 600～1800 元
-  stopLine: -30, lwaitFull: -30, boxStop: -30,    // 不遵守標線、號誌，第 60 條 900～1800 元
+  stopLine: -30, lwaitFull: -30, boxStop: -30,                  // 不遵守標線、號誌，第 60 條 900～1800 元
+  innerLane: -30, boxJam: -30,                                  // 第 45 條第 1 項第 4 款 600～1800 元；第 58 條第 3 款 600～1200 元
   line: -30, laneUse: -30, cutCorner: -30, speeding: -30,       // 第 48、49、40 條
   signal: -30, earlyLeave: -30,                                 // 第 42 條 1200～3600 元
   stationSignal: -20, uTurnPause: -20, lwaitTail: -20, curb: -20,   // 大客車放寬

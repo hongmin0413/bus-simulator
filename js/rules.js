@@ -1,8 +1,8 @@
 // 交通違規與行車平順度判定：闖紅燈、超速、逆向、轉彎或變換車道沒打方向燈、進站出站沒打方向燈。全部用公車的道路平面座標（bg）與路網（roadnet.js）判斷
-import { nearHairpin } from './hill.js';
+import { nearHairpin, ridge, yellowEnd } from './hill.js';
 import { checkWheelTrace, resetWheelTrace } from './road-markings.js';
 import { LIMIT_KMH, DEPOT, dims, STOP_LINE, EDGE, unwarp } from './config.js';
-import { locate, nodeNear, turnOf, laneAllows, leftGuide, guideSide, yieldsTo, ringComing, motoSide, lwaitPos } from './roadnet.js';
+import { locate, nodeNear, turnOf, laneAllows, leftGuide, guideSide, yieldsTo, ringComing, motoSide, lwaitPos, hillRoad } from './roadnet.js';
 const hypot2 = (o, h) => { const E = h.P(h.sOut, 0); return Math.hypot(o.x - E.x, o.z - E.z); };
 import { lightFor } from './world.js';
 import { bus, bg, app, game } from './state.js';
@@ -21,6 +21,8 @@ let lane = null;        // 目前在第幾個車道（由內往外，-1 = 左轉
 let lastLane = null;    // 進路口前最後在的車道（判斷車道指定方向）
 const sigT = { L: -99, R: -99 };   // 左、右方向燈最後一次亮著的時間
 let wasInLot = true;    // 上一格是不是在總站裡（開場在總站裡；出去時要檢查方向燈）
+let innerT = 0;         // 在三車道以上道路的最內側車道連續開了多久
+let jam = null;         // 綠燈進號誌路口時記下的壅塞出口車道：{ h, arrow, full, redT }
 let pausedT = -99, laneHalf = null;   // 上次幾乎停下的時間；上一格所在的半邊道路，用來認出在路段中間迴轉
 let doorFined = false;  // 這次開門已經因為開著門行駛扣過錢（關門後重置）
 let departT = null;     // 在站牌乘客上下車完的時間；之後起步時要檢查有沒有打左燈。不在等起步時為 null
@@ -50,7 +52,7 @@ export function resetRules() {
   resetWheelTrace();
   depotEntryFined = boxFined = false; boxStopped = 0;
   hardT = 0; comfortCool = 0; prevV = 0; prevA = 0;
-  approach = junction = redPending = lw = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; lastLane = null; departT = null; wasInLot = true; doorFined = false; pausedT = -99; laneHalf = null;
+  approach = junction = redPending = lw = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; lastLane = null; departT = null; wasInLot = true; doorFined = false; pausedT = -99; laneHalf = null; innerT = 0; jam = null; limitKmh = LIMIT_KMH;
   sigT.L = sigT.R = -99;
 }
 
@@ -114,6 +116,7 @@ function checkApproach(h) {
       lw = { h, ran: false, tail: false };
     } else if (circle === arrow && !(red && bus.signal === 'R')) { if (red) addPoints(FINE.red, '闖紅燈'); }   // 打右燈的等出路口，確定是紅燈右轉才從輕
     else redPending = { h, circle, arrow };
+    if (!red) enterJam(h, leftLane(h, mid.lat));
     approach.ran = true;
   }
 }
@@ -187,6 +190,42 @@ function checkYield(n, h) {
   }
 }
 
+// 速限（道路交通安全規則第 93 條）：市區 50。沒畫車道線、行車分向線、分向限制線的路 30，全圖只有自強路雙黃線以上的山腰與迴車圈。
+// 巷道畫了黃虛線（行車分向線），照規定仍是 50
+const UNMARKED = hillRoad.line.project(...ridge(yellowEnd)).s, UNMARKED_KMH = 30;
+export let limitKmh = LIMIT_KMH;
+const limitAt = (at) => at?.half.edge === hillRoad && (at.half === hillRoad.halves[0] ? at.s : hillRoad.len - at.s) > UNMARKED ? UNMARKED_KMH : LIMIT_KMH;
+
+// 大型車在同向三車道以上的路，除了準備左轉不能開內側車道（第 98 條）。放寬：10 秒內不算，左轉、迴轉、圓環前與準備左轉進總站也不算
+function checkInner() { if (innerT > 10) addPoints(FINE.innerLane, '大型車占用內側車道'); innerT = 0; }
+
+// 前方壅塞仍駛入路口（第 102 條第 1 項第 13 款）：進路口時出口車道已經排滿、停在裡面，變紅燈 3 秒後車尾還沒離開路口才扣。
+// 放寬：進去時出口還有空位、之後才被別人插進來堵住的不算；等對向空檔的左轉車前面沒有停著的車，也不算
+function enterJam(h, arrow) {
+  jam = { h, arrow, full: [], redT: 0 };
+  const near = carsNear(h.to.x, h.to.z, h.to.radius + 25), need = dims.zf - dims.zr + 1;
+  for (let i = 0; i < near.length; i++) {
+    const o = near[i];
+    if (o.parked || !o.active || o.kind === 'scooter' || o.v > 2 || o.hf.from !== h.to) continue;
+    if (o.phase === 1 || o.phase === 0 && o.s - o.len / 2 < o.hf.sIn + need) jam.full.push([o.hf, o.lane]);
+  }
+  if (!jam.full.length) jam = null;
+}
+function checkJam(dt) {
+  const { h, arrow, full } = jam;
+  jam.redT = lightFor(h, arrow) === 'r' ? jam.redT + dt : 0;
+  if (jam.redT < 3 || bus.v > 0.5) return;
+  const p = nose[1], near = carsNear(p.x, p.z, 10);
+  for (let i = 0; i < near.length; i++) {
+    const o = near[i], dx = o.x - p.x, dz = o.z - p.z, ahead = dx * bg.fx + dz * bg.fz;
+    if (o.parked || o.v > 0.5 || ahead < 0 || ahead - o.len / 2 > 5 || Math.abs(dx * bg.fz - dz * bg.fx) > 2) continue;
+    if (!full.some(([half, k]) => half === o.hf && k === o.lane)) continue;
+    unwarp(bus.x + Math.sin(bus.h) * dims.zr, bus.z + Math.cos(bus.h) * dims.zr, tailP);
+    if (o.hf.project(tailP.x, tailP.z, -1, q).s < o.hf.sIn - 0.5) addPoints(FINE.boxJam, '路口壅塞仍駛入');
+    jam = null; return;
+  }
+}
+
 // 迴車前應暫停並看清來往車輛（道路交通安全規則第 106 條）。大客車可以迴轉，只有聯結車禁止。
 // 放寬：進路口前 10 秒到迴轉完成之間，曾經慢到時速 3 公里以下就算有暫停，等紅燈、等對向空檔都算
 function checkPause(since) { if (pausedT < since) addPoints(FINE.uTurnPause, '迴轉前未暫停'); }
@@ -219,10 +258,13 @@ export function updateRules(dt) {
       else approach = null;
       checkYield(node, inHalf);
     }
-  } else { junction = null; approach = null; lw = null; }
+    if (jam && jam.h.to !== node) jam = null;
+    if (jam) checkJam(dt);
+  } else { junction = null; approach = null; lw = null; jam = null; }
 
   // 超速
-  speedingT = kmh > LIMIT_KMH + 6 ? speedingT + dt : 0;
+  limitKmh = limitAt(at);
+  speedingT = kmh > limitKmh + 6 ? speedingT + dt : 0;
   if (speedingT > 2) { addPoints(FINE.speeding, '超速'); speedingT = -8; }   // 一直超速，每 10 秒再扣一次
 
   // 總站圍牆內與穿越黃網線時不用判換車道、逆向或雙黃線。
@@ -264,7 +306,7 @@ export function updateRules(dt) {
       addPoints(FINE.yield, '進總站未禮讓對向車'); depotEntryFined = true; break;
     }
   }
-  if (inLot || crossingGate || nearHairpin(bg.x,bg.z) || (bg.x > 788 && bg.z > 180)) { lane = laneHalf = null; wrongT = 0; zone = null; return; }   // 繞迴車圈回來不是迴轉
+  if (inLot || crossingGate || nearHairpin(bg.x,bg.z) || (bg.x > 788 && bg.z > 180)) { lane = laneHalf = null; wrongT = innerT = 0; zone = null; return; }   // 繞迴車圈回來不是迴轉
   // 在路口範圍內：記下進來的半邊與車道，出路口時判斷轉彎方向燈與車道指定方向。大客車轉彎要甩很大，這一段不判逆向與變換車道
   const inside = nodeNear(bg.x, bg.z, NEAR);
   if (inside) {
@@ -282,10 +324,13 @@ export function updateRules(dt) {
       const back = at.half === zone.h.rev, turn = back ? 'L' : turnOf(zone.h, at.half);   // 迴轉看左轉的燈號與車道
       if (zone.cut && turn === 'L' && !back) addPoints(FINE.cutCorner, '左轉未至路口中心');
       if (redPending?.h === zone.h && (turn === 'L' ? redPending.arrow : redPending.circle)) addPoints(turn === 'R' ? FINE.redRight : FINE.red, turn === 'R' ? '紅燈右轉' : '闖紅燈');
-      if (zone.h.leftRule !== 'shr' && zone.lane !== null && zone.lane !== undefined && !laneAllows(zone.h, zone.lane, turn)) addPoints(FINE.laneUse, '未依車道指定方向行駛');
+      if (zone.h.leftRule !== 'shr' && zone.lane !== null && zone.lane !== undefined && !laneAllows(zone.h, zone.lane, turn)) { addPoints(FINE.laneUse, '未依車道指定方向行駛'); innerT = 0; }
+      if (turn !== 'S') innerT = 0;
+      else if (innerT > 10) checkInner();
       if (turn !== 'S' && bus.v > 0.5 && sigT[turn] < zone.t - 4) addPoints(FINE.signal, missName(back ? '迴轉' : turn === 'L' ? '左轉' : '右轉', turn, zone.t - 4));
       if (back) checkPause(zone.t - 10);
     }
+    else innerT = 0;
     zone = null; lastLane = null; redPending = null; laneHalf = null;
   }
   if (!aligned || bus.v < 1.5) { wrongT = 0; return; }
@@ -294,7 +339,7 @@ export function updateRules(dt) {
   const h = at.half, road = h.type, lat = at.lat;
   if (laneHalf && h === laneHalf.rev && lat > 0) {   // 路段中間迴轉完成。跨雙黃實線由輪胎軌跡另外扣
     if (sigT.L < t - 15) addPoints(FINE.signal, missName('迴轉', 'L', t - 15));
-    checkPause(t - 30); lane = null;
+    checkPause(t - 30); lane = null; innerT = 0;
   }
   laneHalf = h;
   const laneAt = (v) => {
@@ -315,6 +360,8 @@ export function updateRules(dt) {
     if (t - sigT[side] > 3) { addPoints(FINE.signal, missName('變換車道', side, t - 3)); laneCool = 3; }
   }
   lane = now; lastLane = now;
+  if (now > 0) checkInner();
+  else if (now === 0 && road.n >= 3 && !h.to.rb && !(game.final && Math.abs(bg.x - DEPOT.xc) < 250 && Math.abs(bg.z - DEPOT.roadZ) < 20)) innerT += dt;
 
   // 逆向：車身中心越過中線超過 0.5 公尺、持續 2 秒（大客車 12 公尺長，轉彎、閃違停車時車身會短暫壓線，不算；2026-12-07 使用者：大客車的判定要寬鬆一點）
   if (lat < -0.5) {

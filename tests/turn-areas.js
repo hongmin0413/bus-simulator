@@ -7,11 +7,12 @@
 // boxForced(台數, 半邊 id, 每步幾格)：同一個待轉區硬塞好幾台機車
 // uTurnAll()：大客車路口迴轉的扣分判定
 // redAll()：紅燈右轉與闖紅燈分開扣分
+// laneLawAll()：大型車占用內側車道、壅塞仍駛入路口、無標線道路速限 30
 // leftGap(進口數)：圓形綠燈的左轉車開到路口中間等對向空檔
 import { resetTraffic, addTrafficCar, act, buildMesh, stopTargets, carBody, STATS } from '../js/traffic.js';
 import { resetPeds } from '../js/peds.js';
 import { placeBusAt } from '../js/state.js';
-import { HALVES, laneCenter, junctionPath, lwaitPos, protectedLeft } from '../js/roadnet.js';
+import { HALVES, laneCenter, junctionPath, lwaitPos, protectedLeft, hillRoad } from '../js/roadnet.js';
 import { scene, lightFor } from '../js/world.js';
 import { dims, angDiff } from '../js/config.js';
 import { gap } from '../js/collide.js';
@@ -338,6 +339,94 @@ export async function redAll() {
   if (out.some((r, i) => !r.arrived || r.penalties.includes('紅燈右轉40') !== (i === 0) || r.penalties.includes('闖紅燈100') === (i === 0) || /越過停止線|停等區/.test(r.penalties))) throw Error(JSON.stringify(out));
   return out;
 }
+// 沿 h 的第 lane 條車道從離路口 back 公尺開始，朝 turn 方向開過路口；each 每格呼叫。回傳扣分
+async function lawDrive(h, turn, lane, back, speed, signal, each = null, outLane = lane, light = 'g', run = 45) {
+  const sim = window.__sim, bg = sim.bg, e = h.exits.find((x) => x.turn === turn).half, off = laneCenter(h, lane), out = laneCenter(e, Math.min(outLane, e.type.n - 1)), pts = [];
+  for (let s = h.sOut - back; s < h.sOut; s += 2) { const P = h.P(s, off); pts.push([P.x, P.z]); }
+  pts.push(...junctionPath(h, off, h.sOut, e, out, e.sIn + 3).slice(1));
+  for (let s = e.sIn + 5; s < e.sIn + run; s += 2) { const P = e.P(s, out); pts.push([P.x, P.z]); }
+  placeBusAt(pts[0][0], pts[0][1], Math.atan2(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1])); resetBusContacts(); resetRules();
+  Object.assign(sim.bus, { hand: false, signal, doors: false }); sim.eng.on = true;
+  if (h.signal) {   // 照開到路口要多久，把號誌調到車到的時候剛轉綠
+    const left = turn === 'L' && protectedLeft(h);
+    let time = 0; while (lightFor(h, left) === light) time = sim.app.time = time + 0.1;
+    while (lightFor(h, left) !== light) time = sim.app.time = time + 0.1;
+    sim.app.time = time + 1 - Math.max(0, back - 5) / speed;
+  }
+  sim.game.stats.penalties = {};
+  let k = 0, steps = 0;
+  for (; steps < 4200 && k < pts.length - 3; steps++) {
+    while (k < pts.length - 1 && Math.hypot(pts[k][0] - bg.x, pts[k][1] - bg.z) < 5) k++;
+    sim.input.drag = Math.max(-1, Math.min(1, -angDiff(Math.atan2(pts[k][0] - bg.x, pts[k][1] - bg.z), Math.atan2(bg.fx, bg.fz)) * 3));
+    sim.bus.v = speed; sim.bus.signal = signal;
+    if (each?.(steps, pts, k) === false) break;
+    sim.step(1);
+    if (steps % 300 === 0) await tick();
+  }
+  return { arrived: k >= pts.length - 3, penalties: Object.keys(sim.game.stats.penalties).join('、') || '無' };
+}
+export async function innerLane() {
+  const sim = window.__sim, out = [];
+  await sim.startLevel(4);
+  resetTraffic({ cars: 0, scooters: 0, parked: 0, range: 1000 }); resetPeds(0);
+  const h = HALVES.find((q) => q.type.n === 3 && q.signal && q.leftRule === 'ext' && q.len > 180 && q.exits.some((e) => e.turn === 'S' && e.half.type.n === 3) && q.exits.some((e) => e.turn === 'L'));
+  for (const [turn, lane, want] of [['S', 0, true], ['S', 1, false], ['S', 2, false]]) {
+    const r = { turn, lane, ...await lawDrive(h, turn, lane, Math.min(h.sOut - h.sIn - 12, 165), 11, null) }; out.push(r);
+    if (!r.arrived || r.penalties.includes('占用內側') !== want) throw Error('內側車道判定不符 ' + JSON.stringify(out));
+  }
+  const d = HALVES.find((q) => q.type.n === 3 && q.signal && q.leftRule === 'ded' && q.len > 90 && q.exits.some((e) => e.turn === 'L'));
+  const r = { turn: 'L', lane: 0, ...await lawDrive(d, 'L', 0, Math.min(d.sOut - d.sIn - 12, 110), 5, 'L') }; out.push(r);
+  if (!r.arrived || r.penalties.includes('占用內側')) throw Error('準備左轉不該扣內側車道 ' + JSON.stringify(out));
+  return out;
+}
+// jammed：進路口時出口已經排滿；late：進路口時出口是空的，進去後才被堵住（不扣）
+export async function boxJam() {
+  const sim = window.__sim, out = [];
+  for (const mode of ['jammed', 'late']) {
+    await sim.startLevel(4);
+    resetTraffic({ cars: 0, scooters: 0, parked: 0, range: 1000 }); resetPeds(0);
+    const h = HALVES.find((q) => q.signal && !q.to.rb && q.type.n === 2 && q.len > 70 && !protectedLeft(q) && q.exits.some((e) => e.turn === 'S'));
+    const e = h.exits.find((x) => x.turn === 'S').half, off = laneCenter(e, 1), queue = [];
+    const fill = () => { for (let k = 0; k < 3; k++) {
+      const s = e.sIn + 4 + k * 6, P = e.P(s, off);
+      const c = { id: 92000 + k, kind: 'car', w: 1.9, len: 4.3, acc: 2.6, pref: 'mid', lane: 1, still: 0, react: 0, lcT: 0, x: P.x, z: P.z, h: Math.atan2(P.tx, P.tz), v: 0, vmax: 0, hf: e, s, lat: off, off, mesh: buildMesh('car') };
+      stopTargets(c); Object.assign(c, { phase: 0, path: null, next: e.exits[0].half, turn: null, twoStage: false, wantLane: 1, changeAt: 40, active: true, pk: -1 });
+      scene.add(c.mesh); addTrafficCar(c); act.push(c); queue.push(c);
+    } };
+    if (mode === 'jammed') fill();
+    let stopped = 0;
+    const r = await lawDrive(h, 'S', 1, 40, 5, null, () => {
+      const fwd = (sim.bg.x - h.P(h.sOut, off).x) * h.P(h.sOut).tx + (sim.bg.z - h.P(h.sOut, off).z) * h.P(h.sOut).tz;
+      if (!queue.length && fwd > 1) fill();
+      if (!queue.length) return;
+      const nose = e.project(sim.bg.x + sim.bg.fx * (dims.zf - dims.mid), sim.bg.z + sim.bg.fz * (dims.zf - dims.mid), -1, {}).s, room = queue[0].s - 2.15 - nose;
+      if (room < 2.5) { sim.bus.v = 0; stopped++; }
+      if (stopped > 60 * 40) return false;
+    });
+    out.push({ mode, half: h.id, stopped: +(stopped / 60).toFixed(1), cars: queue.filter((c) => sim.cars.includes(c)).length, penalties: r.penalties });
+    if (r.penalties.includes('路口壅塞') !== (mode === 'jammed')) throw Error('壅塞駛入判定不符 ' + JSON.stringify(out));
+  }
+  return out;
+}
+export async function speedLimit() {
+  const sim = window.__sim, out = [];
+  await sim.startLevel(3);
+  resetTraffic({ cars: 0, scooters: 0, parked: 0, range: 1000 }); resetPeds(0);
+  const alley = HALVES.find((q) => q.type.n === 1 && q.edge.code === 'H4' && q.len > 60), up = hillRoad.halves[0], L = hillRoad.len;
+  for (const [name, h, s, kmh, want] of [['巷道 50', alley, 25, 50, false], ['巷道 60', alley, 25, 60, true], ['山腰 34', up, L - 60, 34, false], ['山腰 45', up, L - 60, 45, true], ['山腰下山 45', hillRoad.halves[1], 30, 45, true], ['雙黃線段 45', up, 20, 45, false]]) {
+    const P = h.P(s, h.type.lanes[0]);
+    placeBusAt(P.x, P.z, Math.atan2(P.tx, P.tz)); resetBusContacts(); resetRules(); sim.game.stats.penalties = {};
+    Object.assign(sim.bus, { hand: false, doors: false }); sim.eng.on = true;
+    const { x, y, z, h: head } = sim.bus;
+    for (let i = 0; i < 180; i++) { Object.assign(sim.bus, { x, y, z, h: head, v: kmh / 3.6 }); sim.step(1); }   // 每格放回原位，只看速限
+    const got = Object.keys(sim.game.stats.penalties).includes('超速');
+    out.push({ name, got });
+    if (got !== want) throw Error('速限判定不符 ' + JSON.stringify(out));
+    await tick();
+  }
+  return out;
+}
+export const laneLawAll = async () => ({ inner: await innerLane(), jam: await boxJam(), speed: await speedLimit() });
 export async function all() {
-  return { uTurn: await uTurnAll(), red: await redAll(), leftGap: await leftGap(), lwait: await lwaitAll(), box: await boxRun(240, 11), boxLowFps: await boxRun(240, 11, 6), forced: await boxForced(8), forcedLowFps: await boxForced(8, null, 6) };
+  return { uTurn: await uTurnAll(), red: await redAll(), law: await laneLawAll(), leftGap: await leftGap(), lwait: await lwaitAll(), box: await boxRun(240, 11), boxLowFps: await boxRun(240, 11, 6), forced: await boxForced(8), forcedLowFps: await boxForced(8, null, 6) };
 }

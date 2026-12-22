@@ -1,7 +1,7 @@
 // Node（需內建 WebSocket）：效能診斷（?performance）的整合測試、基準、電腦模擬手機與診斷自身開銷。遊戲伺服器要先開著；CDP 埠連不上就自己開無頭 Chrome，測完關掉。
 // 所有模式都用手機橫放 844×390、像素比 2（遊戲上限 1.5）、種子 1614 的亂數，攔下 rAF 由腳本推進。使用說明見 tests/performance.md。
 //   node tests/perf-diagnostics.cjs check                         真實遊戲迴圈整合測試：每格 draws 與 renderer.info 獨立計數一致、倒車／暫停補拍／換關／記錄匯出、GPU query 不重疊不洩漏、未開診斷時不載入不建 query
-//   node tests/perf-diagnostics.cjs bench [--runs=2] [--mode=compact|detail] [--scenes=L4,L4ext,L4rev,L2,L3,L1] [--frames=360] [--out=檔案.json]
+//   node tests/perf-diagnostics.cjs bench [--runs=2] [--mode=compact|detail] [--scenes=L4,L4hill,L5,L4ext,L4rev,L2,L3,L1] [--frames=360] [--out=檔案.json]
 //                                                                  基準：各場景的 CPU 工作分段、GPU 整格與各鏡頭、draws／三角形、鏡面更新次數、資源數（--mode=detail 另含分類）
 //     --cpu=1,4：每個場景在各 CPU 放慢倍數下各跑一次（Chrome 的 CPU 節流，模擬手機算得慢），結果標 cpuRate 與該倍數下的 CPU 基準 cpuBenchMs
 //     --isolate：three.js 建物件用的亂數（generateUUID）另用一組，改模型多建或少建幾何體時車流照樣相同，比改前改後的 draws 用（每次取亂數要看呼叫堆疊，會拖慢 CPU 計時）
@@ -141,10 +141,10 @@ async function offCheck() {
   };
 }
 
-// 基準場景：L4 第 4 關駕駛座開一段（開局記下前 12 台行駛中車輛，每 150 格把公車放到其中一台後方 20 m、10 m/s）；L4hill 自強路定點；L4ext 車外視角；L4rev 倒車；L2、L3 其他市區關；L1 駕訓班起點
+// 基準場景：L4 第 4 關駕駛座開一段（開局記下前 12 台行駛中車輛，每 150 格把公車放到其中一台後方 20 m、10 m/s）；L4hill 自強路定點；L4ext 車外視角；L4rev 倒車；L5 下班尖峰（3-3）；L2、L3 其他市區關；L1 駕訓班起點
 async function benchScene(name, frames) {
   await T.modules();
-  const sim = window.__sim, P = window.__perf, n = { L4: 3, L4hill: 3, L4ext: 3, L4rev: 3, L2: 1, L3: 2, L1: 0 }[name];
+  const sim = window.__sim, P = window.__perf, n = { L4: 3, L4hill: 3, L4ext: 3, L4rev: 3, L5: 4, L2: 1, L3: 2, L1: 0 }[name];
   await T.level(n);
   const spots = sim.cars.filter((c) => !c.parked).slice(0, 12).map((c) => ({ x: c.x, z: c.z, h: c.h }));
   if (name === 'L4ext') sim.app.camMode = 1;
@@ -441,7 +441,7 @@ async function main() {
       }
     } else if (mode === 'bench') {
       const runs = Number(opt('runs', 2)), m = opt('mode', 'compact'), frames = Number(opt('frames', 360));
-      const scenes = opt('scenes', 'L4,L4ext,L4rev,L2,L3,L1').split(',');
+      const scenes = opt('scenes', 'L4,L4hill,L5,L4ext,L4rev,L2,L3,L1').split(',');
       const results = [];
       const variants = ['', ...(opt('ab') ? opt('ab').split(',') : [])], rates = opt('cpu') ? opt('cpu').split(',').map(Number) : [null], isolate = args.includes('--isolate');
       for (let run = 1; run <= runs; run++) for (const scene of scenes) for (const variant of (run % 2 ? variants : [...variants].reverse())) for (const rate of rates) {

@@ -6,7 +6,7 @@ import { cityBoundary, stops, route as busRoute, roundRect } from './world.js';
 import { bus, bg, eng, game, zone, input, busCenter } from './state.js';
 import { dims, DEPOT, angDiff } from './config.js';
 import { lampOn } from './signals.js';
-import { waitingDepart, signalOn } from './rules.js';
+import { waitingDepart, signalOn, limitKmh } from './rules.js';
 import { app } from './state.js';
 import { school, schoolInfo, ROUTE, BOUND, OX, OZ } from './school.js';
 
@@ -54,10 +54,12 @@ function buildGauge(svgId, needleId, max, minor, major, label, zones) {
     for (const k in attrs) e.setAttribute(k, attrs[k]);
     if (txt !== undefined) e.textContent = txt;
     svg.insertBefore(e, $(needleId));
+    return e;
   };
+  const band = (v0, v1) => { const [x0, y0] = pt(v0, R), [x1, y1] = pt(v1, R); return `M${x0.toFixed(1)} ${y0.toFixed(1)}A${R} ${R} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; };
+  let last;
   for (const [v0, v1, color] of [[0, max, '#2b3542'], ...zones]) {
-    const [x0, y0] = pt(v0, R), [x1, y1] = pt(v1, R);
-    add('path', { d: `M${x0.toFixed(1)} ${y0.toFixed(1)}A${R} ${R} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`, stroke: color, 'stroke-width': 5, fill: 'none' });
+    last = add('path', { d: band(v0, v1), stroke: color, 'stroke-width': 5, fill: 'none' });
   }
   for (let v = 0; v <= max; v += minor) {
     const big = v % major === 0, [x0, y0] = pt(v, R + 2.5), [x1, y1] = pt(v, R - (big ? 8 : 5));
@@ -67,8 +69,10 @@ function buildGauge(svgId, needleId, max, minor, major, label, zones) {
       add('text', { x: tx.toFixed(1), y: (ty + 3).toFixed(1), 'text-anchor': 'middle', 'font-size': 8.5, fill: '#dfe6ee', 'font-weight': 700 }, label(v));
     }
   }
+  return (from) => last.setAttribute('d', band(from, max));   // 改紅色區的起點
 }
-buildGauge('speedo', 'speedNeedle', SPEED_MAX, 10, 20, (v) => v, [[LIMIT_KMH, SPEED_MAX, '#d43c3c']]);
+let bandFrom = LIMIT_KMH;
+const speedBand = buildGauge('speedo', 'speedNeedle', SPEED_MAX, 10, 20, (v) => v, [[LIMIT_KMH, SPEED_MAX, '#d43c3c']]);
 buildGauge('tach', 'tachNeedle', TACH_MAX, 250, 500, (v) => v / 100, [[1000, 1700, '#2f9e63'], [2400, TACH_MAX, '#d43c3c']]);
 
 // ───────── 小地圖 ─────────
@@ -342,9 +346,10 @@ export function updateHud() {
     cls('stopTimer', 'late', late);
   }
   text('kmh', kmh);
-  cls('kmh', 'over', kmh > LIMIT_KMH);
+  if (bandFrom !== limitKmh) speedBand(bandFrom = limitKmh);   // 進出速限 30 的山路時，時速表紅色區跟著變
+  cls('kmh', 'over', kmh > limitKmh);
   style('speedNeedle', 'transform', `rotate(${Math.round(clamp(Math.abs(bus.v) * 3.6 / SPEED_MAX, 0, 1) * 180 - 90)}deg)`);
-  cls('speedNeedle', 'red', kmh > LIMIT_KMH);
+  cls('speedNeedle', 'red', kmh > limitKmh);
   text('gearTxt', eng.gear);
   cls('gearBox', 'off', !eng.on);
   style('tachNeedle', 'transform', `rotate(${Math.round(clamp(eng.rpm / TACH_MAX, 0, 1) * 180 - 90)}deg)`);
