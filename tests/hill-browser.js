@@ -262,3 +262,60 @@ export function check() {
     s.app.paused=true;
   }
 }
+
+// 找破洞：沿自強路上下行、迴車圈與山腳，用第一視角和車外四個方向看山坡路。
+// 路面或坡面朝下的面只有從裂縫或懸空處才看得到，看到就塗成洋紅色並計數。跑完要重新整理頁面。
+export async function holes(from=0, to=Infinity) {
+  const [state,view,world,hill,busModule,{warp}]=await Promise.all(['state','view','world','hill','bus','config'].map(n=>import(`../js/${n}.js`)));
+  const sim=window.__sim, {scene,renderer,camera}=world, statue=warp(783.7,119.15);
+  await sim.startLevel(3);
+  scene.traverse(m=>{
+    if (!m.isMesh || m.userData.perfCat!=='山坡路' || m.material.userData.holes) return;
+    const material=m.material, compile=material.onBeforeCompile, key=material.customProgramCacheKey();
+    material.userData.holes=true;
+    // 護欄橫桿的底面本來就會從下方看到，所以護欄那個網格只看傾斜的面；地標雕像也排除
+    const down=material.map ? 'n.y<-.35' : 'n.y<-.2 && n.y>-.97';
+    material.onBeforeCompile=function(shader,r) {
+      compile.call(this,shader,r);
+      shader.vertexShader=shader.vertexShader.replace('void main() {','varying vec3 vAt;\nvoid main() {').replace('#include <project_vertex>','#include <project_vertex>\nvAt=(modelMatrix*vec4(transformed,1.)).xyz;');
+      shader.fragmentShader=shader.fragmentShader.replace('void main() {','varying vec3 vAt;\nvoid main() {').replace(/}\s*$/,`
+        vec3 n=normalize(cross(dFdx(vAt),dFdy(vAt)));
+        if (dot(n,cameraPosition-vAt)<0.) n=-n;
+        if (${down} && distance(vAt.xz,vec2(${statue.x.toFixed(2)},${statue.z.toFixed(2)}))>3.) gl_FragColor=vec4(1.,0.,1.,1.);}`);
+    };
+    material.customProgramCacheKey=()=>'holes'+!!material.map+key;
+    material.needsUpdate=true;
+  });
+  const spots=[];
+  for (let x=700;x<800;x+=6) spots.push([x,110,1.57],[x,106,1.57],[x,92,-1.57]);
+  for (let s=0;s<hill.ridgeEnd-4;s+=5) for (const d of [1,-1]) {
+    const a=hill.ridge(s,d*2.2), b=hill.ridge(s+1,d*2.2);
+    spots.push([...a,Math.atan2((b[0]-a[0])*d,(b[1]-a[1])*d)]);
+  }
+  for (let a=0;a<6.28;a+=.5) spots.push([822+22*Math.cos(a),212+22*Math.sin(a),-a]);
+  const canvas=document.createElement('canvas'); canvas.width=683; canvas.height=384;
+  const g=canvas.getContext('2d',{willReadFrequently:true}), bad=[], last=Math.min(to,spots.length);
+  for (let i=from;i<last;i++) {
+    state.placeBusAt(...spots[i]);
+    const {bus}=sim;
+    bus.v=0; bus.hand=true; bus.y=hill.worldHillY(bus.x,bus.z);
+    busModule.syncBusMesh();
+    for (let k=0;k<5;k++) {
+      sim.app.camMode=0;
+      if (k) {   // 先切回駕駛座再切車外，鏡頭才會直接到位
+        view.render(.016);
+        Object.assign(sim.app.orbit,{yaw:k*1.57-.8,pitch:k%2 ? .12 : .45,dist:14}); sim.app.camMode=1;
+      }
+      view.render(.016); view.render(.016);
+      const {x,y,z}=camera.position;
+      if (y<hill.worldHillY(x,z)+1) continue;   // 車外鏡頭鑽進坡裡
+      g.drawImage(renderer.domElement,0,0,683,384);
+      const d=g.getImageData(0,0,683,384).data;
+      let count=0;
+      for (let j=0;j<d.length;j+=4) if (d[j]>200 && d[j+1]<70 && d[j+2]>200) count++;
+      if (count>12) bad.push([...spots[i].slice(0,2).map(Math.round),k ? '車外'+k : '第一視角',count]);
+    }
+  }
+  if (bad.length) throw Error(`看得到底面 ${bad.length} 處：${JSON.stringify(bad)}`);
+  return {spots:last-from};
+}

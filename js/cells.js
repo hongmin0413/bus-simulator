@@ -9,14 +9,15 @@ let multi, multiEpoch = -1;
 const SIZE = 48, squareOf = new Map(), squares = [];
 let squareBox = null, seen = null;
 // 每個鏡頭繪製前呼叫一次。整批都在視野外的網格直接不畫；all：首次全部送出，讓顯示卡先收好資料。
-export function prepareCells(frustum, all) {
+// school：駕訓班與市區不會同時出現，只裁切目前這一邊的網格。
+export function prepareCells(frustum, all, school = false) {
   for (let i = 0; i < 6; i++) {
     const p = frustum.planes[i], n = p.normal;
     planes.set([n.x, n.y, n.z, Math.abs(n.x), Math.abs(n.y), Math.abs(n.z), p.constant + 0.05], i * 7);   // 留 5 公分給浮點誤差
   }
   if (!squareBox) { squareBox = centered(Float64Array.from(squares.flat())); seen = new Uint8Array(squares.length); }
-  for (let i = 0; i < seen.length; i++) seen[i] = outside(squareBox, i * 6) ? 0 : 1;
-  for (let i = 0; i < tracked.length; i++) tracked[i].mesh.visible = tracked[i].cull() || all;
+  for (let i = 0; i < seen.length; i++) seen[i] = classify(squareBox, i * 6);
+  for (let i = 0; i < tracked.length; i++) if (tracked[i].school === school) tracked[i].mesh.visible = tracked[i].cull() || all;
 }
 // 包圍盒從最小、最大值換成中心與半邊長，判斷視野時不必分正負
 function centered(box) {
@@ -30,6 +31,17 @@ function outside(box, o) {
   const x = box[o], y = box[o + 1], z = box[o + 2], w = box[o + 3], h = box[o + 4], l = box[o + 5], q = planes;
   for (let p = 0; p < 42; p += 7) if (q[p] * x + q[p + 1] * y + q[p + 2] * z + q[p + 3] * w + q[p + 4] * h + q[p + 5] * l + q[p + 6] < 0) return true;
   return false;
+}
+// 0 整格在視野外、1 跨在邊上、2 整格在視野內（裡面的東西不必再細查）
+function classify(box, o) {
+  const x = box[o], y = box[o + 1], z = box[o + 2], w = box[o + 3], h = box[o + 4], l = box[o + 5], q = planes;
+  let state = 2;
+  for (let p = 0; p < 42; p += 7) {
+    const d = q[p] * x + q[p + 1] * y + q[p + 2] * z + q[p + 6], r = q[p + 3] * w + q[p + 4] * h + q[p + 5] * l;
+    if (d + r < 0) return 0;
+    if (d - r < 0) state = 1;
+  }
+  return state;
 }
 function addToSquare(key, box, o) {
   let id = squareOf.get(key);
@@ -77,17 +89,20 @@ function regroup(g) {
   return { n, start, count, box, ids };
 }
 // 網格必須固定不動（座標就是世界座標）。首次繪製後 array 會清空，之後不能再讀頂點。
-export function cellCull(mesh) {
+// school：駕訓班離開時會釋放顯示卡資料、下次再上傳，所以頂點要留在主記憶體。
+export function cellCull(mesh, school = false) {
   const g = mesh.geometry;
   if (g.groups.length) return mesh;
   const { n, start, count, box, ids } = regroup(g);
-  parkAfterUpload(packGeometry(g));
+  packGeometry(g);
+  if (!school) parkAfterUpload(g);
   const starts = new Int32Array(n), counts = new Int32Array(n), offsets = new Int32Array(n), bytes = g.index.array.BYTES_PER_ELEMENT;
   let runs = 0;
   const cull = () => {
     runs = 0;
     for (let i = 0; i < n; i++) {
-      if (!seen[ids[i]] || outside(box, i * 6)) continue;
+      const s = seen[ids[i]];
+      if (s === 0 || s === 1 && outside(box, i * 6)) continue;
       const end = runs ? starts[runs - 1] + counts[runs - 1] : 0;
       if (runs && start[i] - end <= GAP) counts[runs - 1] = start[i] + count[i] - starts[runs - 1];
       else { starts[runs] = start[i]; counts[runs++] = count[i]; }
@@ -95,7 +110,7 @@ export function cellCull(mesh) {
     g.setDrawRange(runs ? starts[0] : 0, runs ? counts[0] : 0);
     return runs > 0;
   };
-  tracked.push({ mesh, cull });
+  tracked.push({ mesh, cull, school });
   // 第一段由 Three.js 畫。其餘沿用同一組著色器與頂點設定，一次送出。
   mesh.onAfterRender = (renderer) => {
     if (runs < 2) return;
@@ -129,6 +144,6 @@ export function trackInstances(mesh) {
     for (let i = 0; i < ids.length; i++) if (seen[ids[i]] && !outside(box, i * 6)) { last = i * 6; return true; }
     return false;
   };
-  tracked.push({ mesh, cull });
+  tracked.push({ mesh, cull, school: false });
   return mesh;
 }

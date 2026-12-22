@@ -2,7 +2,7 @@
 import { dims, clamp, angDiff, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
 import { worldHillY } from './hill.js';
 import { isSolid, solidKind } from './roadnet.js';
-import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic, fixGlassSides } from './world.js';
+import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic, fixGlassSides, instanceGeometry } from './world.js';
 import { vehicleShade, vehicleShadeInst } from './scenery.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
@@ -32,7 +32,7 @@ const DEPOT_SLOTS = [-2, -1, 1, 2];   // 中間那格（0）是玩家的，其�
 const DEPOT_PLATES = ['KKA-6102', 'KKA-7351', 'KKA-8093', 'KKB-1275'];   // 玩家那台是 KKA-8256
 /* 2026-12-07 效能：四台一樣的公車原本各自複製一份（每台約 16 個網格，每格畫 4×16 次）。改成每個網格一個 InstancedMesh、四個實例：
    每格只畫約 16 次，形狀與材質共用、不另外複製。四台擺在相鄰車格，啟用範圍幾乎同時進出，共用一個群組切換顯示 */
-const depotGroup = new THREE.Group(), depotParts = [];   // [InstancedMesh, 相對於公車原點的矩陣]
+const depotGroup = new THREE.Group(), depotParts = [], depotSets = [[], []];   // [InstancedMesh, 相對於公車原點的矩陣]
 depotGroup.visible = false;
 function buildDepot() {
   const depotBase = buildBus({ ...CITY, sign: '', plates: DEPOT_PLATES }, { driver: false, noCabin: true });
@@ -44,10 +44,15 @@ function buildDepot() {
     if (!o.isMesh) return;
     for (let p = o; p; p = p.parent) if (!p.visible && p !== depotBase.mesh) return;   // 看不到的（例如沒有乘客的乘客網格）不放
     const mat = o.material === vcMat ? vcMatInst : o.material === vehicleShade ? vehicleShadeInst : o.material;
-    const im = new THREE.InstancedMesh(o.geometry, mat, DEPOT_SLOTS.length);
-    im.renderOrder = o.renderOrder;
-    depotParts.push([im, new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)]);
-    depotGroup.add(im);
+    const rel = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+    // 同一形狀各建正序、倒序兩個網格，共用頂點。實例只能從頭畫幾個，兩種順序才能跳過任一端看不到的車
+    for (const reverse of [0, 1]) {
+      const im = new THREE.InstancedMesh(reverse ? instanceGeometry(o.geometry) : o.geometry, mat, DEPOT_SLOTS.length);
+      im.renderOrder = o.renderOrder; im.frustumCulled = false; im.visible = !reverse;
+      depotParts.push([im, rel, reverse]);
+      depotSets[reverse].push(im);
+      depotGroup.add(im);
+    }
   });
   depotParts.push([depotBase.numbers, new THREE.Matrix4()]);   // 車號各台不同，另外一個網格
   depotGroup.add(depotBase.numbers);
@@ -66,6 +71,15 @@ const depotProxies = DEPOT_SLOTS.map(() => {
   return o;
 });
 const slotM = new THREE.Matrix4(), partM = new THREE.Matrix4(), slotQ = new THREE.Quaternion(), slotS = new THREE.Vector3(1, 1, 1), slotP = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+const depotSpheres = DEPOT_SLOTS.map(() => new THREE.Sphere(new THREE.Vector3(), 7.2));   // 含後照鏡的整台車
+// 每個鏡頭繪製前呼叫：只畫看得到的那幾台。一台 4 萬多個三角形，後照鏡通常只照到一兩台
+export function prepareDepot(frustum) {
+  if (!depotGroup.visible) return;
+  let first = -1, last = -1;
+  for (let k = 0; k < depotSpheres.length; k++) if (frustum.intersectsSphere(depotSpheres[k])) { if (first < 0) first = k; last = k; }
+  const forward = last + 1, backward = first < 0 ? 0 : depotSpheres.length - first, reverse = backward < forward ? 1 : 0, count = reverse ? backward : forward;
+  for (let i = 0; i < 2; i++) for (const im of depotSets[i]) { im.visible = count > 0 && i === reverse; im.count = count; }
+}
 export function setupDepot(on) {
   if (!on || laterBuses.length) { depotGroup.visible = false; return; }   // 選單背景先不放停放車，建好後 main.js 會再呼叫一次
   depotGroup.userData.perfCat = '總站公車';   // 效能診斷分類用
@@ -74,7 +88,8 @@ export function setupDepot(on) {
   DEPOT_SLOTS.forEach((slot, k) => {
     const x = DEPOT.xc + slot * DEPOT.bw, z = DEPOT.cz, w = DEPOT.w(x, z), hh = DEPOT.th() + DEPOT.h;   // 總站車位不跟著城市彎，用 DEPOT.w 轉成世界座標
     slotM.compose(slotP.set(w[0] - Math.sin(hh) * mid, 0, w[1] - Math.cos(hh) * mid), slotQ.setFromAxisAngle(UP, hh), slotS);   // 模型原點在後軸，車身中心在它前方 mid
-    for (const [im, rel] of depotParts) im.setMatrixAt(k, partM.multiplyMatrices(slotM, rel));
+    for (const [im, rel, reverse] of depotParts) im.setMatrixAt(reverse ? DEPOT_SLOTS.length - 1 - k : k, partM.multiplyMatrices(slotM, rel));
+    depotSpheres[k].center.set(w[0], 1.8, w[1]);
     const proxy = depotProxies[k];
     proxy.position.copy(slotP); proxy.rotation.y = hh; proxy.visible = true;
     const u = unwarp(w[0], w[1]), gh = unwarpH(u.x, u.z, hh);   // 格子座標要跟玩家的 bg 一致（用世界座標轉回來的）

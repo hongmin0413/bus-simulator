@@ -43,6 +43,7 @@ function tagNew(cat) { for (let i = tagFrom; i < scene.children.length; i++) sce
 export const UNIT = new THREE.BoxGeometry(1, 1, 1);
 // 樹幹：直徑 1、高 1 的八角圓柱（跟 UNIT 一樣用 sx、sy、sz 縮放；2026-12-08 使用者：樹根是長方體，要圓柱）。8 邊、不封底，每棵 16 個三角形（方塊 12 個）
 const TRUNK = new THREE.CylinderGeometry(0.5, 0.5, 1, 8, 1, true);
+const TRUNK_FAR = new THREE.CylinderGeometry(0.52, 0.52, 1, 5, 1, true);   // 林地深處的樹幹
 const FLAT = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);   // 平貼地面的單位方塊（標線用）
 const dummy = new THREE.Object3D(), tmpColor = new THREE.Color();
 // items：{ x, y, z, sx, sy, sz, ry, c }，都是世界座標
@@ -78,6 +79,23 @@ function instancedOne(geo, mat, items) {
   freezeStatic(m);
   scene.add(m);
   return m;
+}
+// 全城的線段併成一個網格，每個鏡頭只送視野內的格子（實例只能整批畫）
+function markMesh(items, material) {
+  const P = FLAT.attributes.position, X = FLAT.index.array, pos = new Float32Array(items.length * 12), col = material.vertexColors ? new Float32Array(items.length * 12) : null, idx = [], v = new THREE.Vector3();
+  items.forEach((it, k) => {
+    dummy.position.set(it.x, it.y, it.z); dummy.scale.set(it.sx, 1, it.sz); dummy.rotation.y = it.ry; dummy.updateMatrix();
+    if (col) tmpColor.set(it.c);
+    for (let i = 0; i < 4; i++) { v.fromBufferAttribute(P, i).applyMatrix4(dummy.matrix).toArray(pos, k * 12 + i * 3); if (col) tmpColor.toArray(col, k * 12 + i * 3); }
+    for (const i of X) idx.push(k * 4 + i);
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setIndex(idx);
+  const m = new THREE.Mesh(g, material);
+  m.frustumCulled = false;
+  return freezeStatic(cellCull(m));
 }
 export const lambert = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
 export const basic = (color, extra) => new THREE.MeshBasicMaterial({ color, ...extra });
@@ -463,11 +481,11 @@ export function mirrorGeo(w, h, bulge = 0.03, round = false) {
   return g;
 }
 // 方形遮陽罩（行人號誌用）：上、左、右三片，下面開口，轉角是小圓弧。罩子從 z = 0 往 +z 伸出 d 公尺
-export function hoodGeo(w, h, d, t = 0.025, r = 0.05) {
+export function hoodGeo(w, h, d, t = 0.025, r = 0.05, curveSegments = 4) {
   const s = new THREE.Shape(), x = w / 2, y = h / 2, xi = x - t, yi = y - t, ri = Math.max(0.005, r - t);
   s.moveTo(-x, -y); s.lineTo(-x, y - r); s.absarc(-x + r, y - r, r, Math.PI, Math.PI / 2, true); s.lineTo(x - r, y); s.absarc(x - r, y - r, r, Math.PI / 2, 0, true); s.lineTo(x, -y);
   s.lineTo(xi, -y); s.lineTo(xi, yi - ri); s.absarc(xi - ri, yi - ri, ri, 0, Math.PI / 2, false); s.lineTo(-xi + ri, yi); s.absarc(-xi + ri, yi - ri, ri, Math.PI / 2, Math.PI, false); s.lineTo(-xi, -y); s.closePath();
-  return new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: false, curveSegments: 4 });
+  return new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: false, curveSegments });
 }
 export function roundRect(g, x, y, w, h, r) {
   g.beginPath();
@@ -708,11 +726,23 @@ function cityWallGeo() {
   },'city');
   return {geometry,outer:paths.outer,shore:paths.shore};
 }
+// 埋在地面下、貼地朝下的底面永遠看不到，不畫
+function dropUnderside(g) {
+  const p = g.attributes.position.array, keep = [];
+  for (let i = 0; i < p.length; i += 9) if (!(p[i + 1] === p[i + 4] && p[i + 4] === p[i + 7] && (p[i + 5] - p[i + 2]) * (p[i + 6] - p[i]) < (p[i + 3] - p[i]) * (p[i + 8] - p[i + 2]))) keep.push(i / 3);
+  for (const name in g.attributes) {
+    const { array, itemSize } = g.attributes[name], n = itemSize * 3, out = new Float32Array(keep.length * n);
+    keep.forEach((v, k) => out.set(array.subarray(v * itemSize, v * itemSize + n), k * n));
+    g.setAttribute(name, new THREE.BufferAttribute(out, itemSize));
+  }
+  g.clearGroups();
+  return g;
+}
 function slab(shape) {
   const g = new THREE.ExtrudeGeometry(shape, { depth: 0.2, bevelEnabled: false, curveSegments: 1 });
   g.rotateX(Math.PI / 2);
   g.translate(0, 0.2, 0);
-  return g;
+  return dropUnderside(g);
 }
 // 總站所在街廓：沿北環大道的路緣挖一個缺口。前牆前面留人行道（到牆面 walkZ），只在出入口（含兩側斜坡）挖到馬路邊，那裡由 depotDriveway 補上；
 // 馬路邊的兩點照 warp（前面那段路緣要跟著路彎），其他照總站自己的局部座標（跟牆、斜坡同一套；兩套在馬路邊只差 4 cm）
@@ -950,12 +980,13 @@ const groundSurfaces = [];
   // 延續北側人行道，與舊外框的斜接端共用頂點。
   const join=perimeter.outer.find(([x,z])=>x>=GATE && z<100);
   paved.push(slab(new THREE.Shape(warpPoly([...northCurb,...walkBack,join],3))));
-  const tree = (x, z, s = rand(0.8, 1.4), ground = .2, twigs = true) => {
+  // full：false 是林地深處的樹，樹幹用較少的邊、不畫枝條
+  const tree = (x, z, s = rand(0.8, 1.4), ground = .2, full = true) => {
     const w = warp(x, z);
     OBSTACLES.push({ x, z, r: 0.25, tree: true, name: '撞到樹' });   // 樹幹也是障礙物（公車開上公園會撞到）；name：撞到時的訊息（2026-12-08 使用者：撞到樹、紅綠燈不該都寫撞到柱子）
-    trunks.push({ x: w.x, y: ground + 1.5 * s, z: w.z, sx: 0.5, sy: 3 * s, sz: 0.5 });
+    trunks.push({ x: w.x, y: ground + 1.5 * s, z: w.z, sx: 0.5, sy: 3 * s, sz: 0.5, full });
     const kind = crowns.length % 3;
-    crowns.push({ x: w.x, y: ground + 4.4 * s, z: w.z, sx: [2.5, 2, 2.8][kind] * s, sy: [2.2, 2.6, 1.9][kind] * s, sz: 2.3 * s, ry: x + z, kind, twigs });
+    crowns.push({ x: w.x, y: ground + 4.4 * s, z: w.z, sx: [2.5, 2, 2.8][kind] * s, sy: [2.2, 2.6, 1.9][kind] * s, sz: 2.3 * s, ry: x + z, kind, full });
   };
   // 分隔島的闊葉行道樹：細樹幹、分層樹冠。樹冠底修剪到離地 4.6 m（道路淨高；2026-12-08 使用者：樹葉跟大客車融在一起——以前冠底只有 2.6 m，
   // 樹冠伸出島外的部分會插進高約 3.5 m（含車頂冷氣）的公車，左轉車頭掃過島頭時也會）
@@ -1044,7 +1075,7 @@ const groundSurfaces = [];
       if (run.length >= 2) {
         const L = run.map((s) => cross(s, isl.right(s) - IN)), R = run.map((s) => cross(s, IN - isl.left(s)));
         const g = new THREE.ExtrudeGeometry(new THREE.Shape([...L, ...R.reverse()]), { depth: 0.05, bevelEnabled: false, curveSegments: 1 });
-        g.rotateX(Math.PI / 2); g.translate(0, 0.25, 0); medianParts.push([g, MEDIAN_BED]);
+        g.rotateX(Math.PI / 2); g.translate(0, 0.25, 0); medianParts.push([dropUnderside(g), MEDIAN_BED]);
         // 灌木叢：沿植栽帶一整條連續的網格，斷面是半橢圓（7 點），每 0.6 公尺一圈；高度、寬度、顏色沿線隨機起伏，像修剪過但長得不平整的一排灌木。
         // 2026-12-07 使用者：一顆顆球狀的很怪；改成一團團重疊的圓丘全城 31 萬個三角形太重，這樣約 5 萬（主畫面、後照鏡都只畫視野內的塊）
         const K = 6, STEP = 0.6, sa = run[0] + 0.4, sb = run.at(-1) - 0.4, n = Math.max(2, Math.ceil((sb - sa) / STEP) + 1);
@@ -1084,7 +1115,7 @@ const groundSurfaces = [];
     parks.push(slab(new THREE.Shape(warpPoly(ringPoints(RB.island - RB.apron)))));
     // 中心島外圈的護坡：高 7 公分的水泥環（大車輪子可以壓上去），跟分隔島同一個材質、同一次繪製
     const apron = new THREE.Shape(warpPoly(ringPoints(RB.island))); apron.holes.push(new THREE.Path(warpPoly(ringPoints(RB.island - RB.apron)).reverse()));
-    const ag = new THREE.ExtrudeGeometry(apron, { depth: 0.07, bevelEnabled: false, curveSegments: 1 }); ag.rotateX(Math.PI / 2); ag.translate(0, 0.07, 0); medianParts.push([ag, MEDIAN_CONCRETE]);
+    const ag = new THREE.ExtrudeGeometry(apron, { depth: 0.07, bevelEnabled: false, curveSegments: 1 }); ag.rotateX(Math.PI / 2); ag.translate(0, 0.07, 0); medianParts.push([dropUnderside(ag), MEDIAN_CONCRETE]);
     for (let k = 0; k < 14; k++) { const a = k / 14 * Math.PI * 2 + rand(-0.15, 0.15), r = rand(8, RB.island - 6); tree(n.x + Math.cos(a) * r, n.z + Math.sin(a) * r); }
   }
   // 入口的弧形退縮處種樹，樹幹在欄杆外，納入既有碰撞與投影。
@@ -1122,8 +1153,10 @@ const groundSurfaces = [];
   scene.add(freezeStatic(cellCull(houses)));
   tagNew('建築');
   if (trunks.length) {
-    cityChunker.addInstances(TRUNK, 0x70533f, trunks, { dispose: false });
-    cityChunker.addInstances(branches(),0x634733,crowns.filter(c=>c.twigs!==false));
+    const fine = (it) => it.full !== false;
+    cityChunker.addInstances(TRUNK, 0x70533f, trunks.filter(fine), { dispose: false });
+    cityChunker.addInstances(TRUNK_FAR, 0x70533f, trunks.filter(it => !fine(it)));
+    cityChunker.addInstances(branches(),0x634733,crowns.filter(fine));
     const leaves = basic(0xffffff,{map:foliage,alphaTest:.38,vertexColors:true,side:THREE.DoubleSide});
     const templates = [0, 1, 2].map((k) => canopy(k));
     const clampCell = (v,max) => Math.max(0,Math.min(max,Math.floor(v/CITY_CHUNK)));
@@ -1257,8 +1290,7 @@ const groundSurfaces = [];
   }
   tagNew('總站');
   for (const it of yellow) it.c ??= CURB_COLOR.yellow;
-  instanced(FLAT, markMat(0xffffff, MARK_LAYER.curb), yellow, true);
-  instanced(FLAT, markMat(0xdddddd, MARK_LAYER.white), white, true);
+  scene.add(markMesh(yellow, markMat(0xffffff, MARK_LAYER.curb, { vertexColors: true })), markMesh(white, markMat(0xdddddd, MARK_LAYER.white)));
   // 機車停等區裡的機車圖案：照交通部標線規定的圖樣（使用者給的圖）：寬 90 公分、長 250 公分，騎士俯視——安全帽（有面罩）、身體、斜的雙臂握龍頭，下面是座墊圓與兩條斜腿、中間一條直的車身；
   // 座標是照規定圖量出來的像素（圖上 1 公分約 1.11 像素），左半邊畫好後左右鏡射
   // 路面貼圖標記（指向線、機車停等區圖案、禁行機車字）畫在同一張貼圖、併成一個網格，全城一次繪製（2026-12-07 效能：原本三個網格各畫一次）
@@ -1831,18 +1863,19 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     }
   }
   // 燈頭、行人號誌外殼、遮陽罩與桿件全併入城市靜態網格（省 8+ 次繪製，並使後照鏡可裁切視野外號誌）
+  const openBelow = (g) => { const [side, top] = g.groups; g.setIndex([...g.index.array.slice(0, side.count + top.count)]); return g; };   // 桿底埋在地下，不畫
   const rb = (w2, h2, d2, r, detail) => boxGeo([[w2, h2, d2, 0, 0, 0, HOUSING, r]], detail);
-  cityChunker.addInstances(new THREE.CylinderGeometry(0.14, 0.17, 6.6, 10), 0x4a4f57, poles);
+  cityChunker.addInstances(openBelow(new THREE.CylinderGeometry(0.14, 0.17, 6.6, 10)), 0x4a4f57, poles);
   cityChunker.addInstances(new THREE.CylinderGeometry(0.1, 0.1, 1, 8).rotateZ(Math.PI / 2), 0x4a4f57, arms);
-  cityChunker.addInstances(new THREE.CylinderGeometry(.045,.045,1,8).rotateZ(Math.PI/2), HOUSING, brackets);
+  cityChunker.addInstances(new THREE.CylinderGeometry(.045,.045,1,6,1,true).rotateZ(Math.PI/2), HOUSING, brackets);
   if (hangers.length) cityChunker.addInstances(new THREE.CylinderGeometry(0.05, 0.05, 1, 6), 0x4a4f57, hangers);
-  cityChunker.addInstances(rb(4.05, 1.35, 0.55, 0.16), null, heads);
+  cityChunker.addInstances(rb(4.05, 1.35, 0.55, 0.16, 1), null, heads);
   // 帽簷：圓弧狀（半圓筒，罩住燈面的上半與兩側，約 220 度），往車子來的方向（-z）伸出 0.55 公尺
-  cityChunker.addInstances(new THREE.CylinderGeometry(0.56, 0.56, 0.55, 20, 1, true, Math.PI - 1.92, 3.84).rotateX(Math.PI / 2).translate(0, 0, -0.55), HOUSING, visors, { doubleSide: true });
+  cityChunker.addInstances(new THREE.CylinderGeometry(0.56, 0.56, 0.55, 12, 1, true, Math.PI - 1.92, 3.84).rotateX(Math.PI / 2).translate(0, 0, -0.55), HOUSING, visors, { doubleSide: true });
   cityChunker.addInstances(rb(0.62, 1.25, 0.3, 0.06, 1), null, pedBox);   // 圓角只有 6 公分，切一段就夠
   {
     // 罩子根部插在外殼裡，那一端的端面看不到，不畫
-    const hood = hoodGeo(0.6, 0.57, 0.15), P = hood.attributes.position, idx = [];
+    const hood = hoodGeo(0.6, 0.57, 0.15, 0.025, 0.05, 2), P = hood.attributes.position, idx = [];
     for (let i = 0; i < P.count; i += 3) if (Math.max(P.getZ(i), P.getZ(i + 1), P.getZ(i + 2)) > 1e-6) idx.push(i, i + 1, i + 2);
     hood.clearGroups(); hood.setIndex(idx);
     cityChunker.addInstances(hood, HOUSING, pedHoods);
@@ -1855,7 +1888,9 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   for (const it of bezels) circleItems.push({ ...it, sx: (it.sx ?? 1) * 0.54, sy: (it.sy ?? 1) * 0.54, c: 0x050505 });
   const lampStart = circleItems.length;
   for (const id in lamps) { const [key, k] = id.split(':'); for (const it of lamps[id]) circleItems.push({ ...it, sx: (it.sx ?? 1) * 0.48, sy: (it.sy ?? 1) * 0.48, c: LAMP_OFF[+k], key, k: +k }); }
-  const lampMesh = instanced(new THREE.CircleGeometry(1, 28), ledFace(basic(0xffffff,markOffset(2))), circleItems, true);
+  const disc = new THREE.CircleGeometry(1, 22);
+  disc.setIndex(Array.from({ length: 20 }, (_, i) => [i + 2, i + 3, 1]).flat());   // 從圓周上一點展開，不需要圓心，少兩個三角形
+  const lampMesh = instanced(disc, ledFace(basic(0xffffff,markOffset(2))), circleItems, true);
   instanceGlow(lampMesh);
   for (let i = lampStart; i < circleItems.length; i++) { const it = circleItems[i], set = lampSets[it.key] ||= []; (set[it.k] ||= []).push([lampMesh, i]); }
 
@@ -2129,6 +2164,8 @@ export function updateFigs() { stopsDirty = true; }
 export function instanceGeometry(base) {
   const geo = new THREE.BufferGeometry().setIndex(base.index);
   for (const k in base.attributes) geo.setAttribute(k, base.attributes[k]);
+  for (const g of base.groups) geo.addGroup(g.start, g.count, g.materialIndex);
+  if (base.userData.bothSides) geo.userData.bothSides = true;
   return geo;
 }
 
@@ -2203,7 +2240,7 @@ function rebuildStopFigs(cx, cz) {
   }
 }
 export function prepareCityForCamera(frustum, pass) {
-  if (app.school) return;
+  if (app.school) { prepareCells(frustum, false, true); return; }
   // 首次畫城市主畫面時一併上傳全部靜態網格，避免行駛中轉彎才一次上傳數 MB。
   const warmup = pass === 1 && !cityUploaded;
   prepareCells(frustum, warmup);

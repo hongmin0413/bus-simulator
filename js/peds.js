@@ -1,7 +1,7 @@
 // 行人：在有斑馬線的路口（號誌路口、圓環）走斑馬線過馬路。號誌路口要行人綠燈、而且剩下的時間夠走完才會起步；圓環沒有號誌，看兩邊沒車開過來才走
 import { XWALK, warp, warpH, rand, pick } from './config.js';
 import { NODES, curbLat, offRoad } from './roadnet.js';
-import { THREE, scene, lambert, walkLeftFor, walkingGeo, pedestrianParts, standingFigure, multiTintMat, freezeStatic, indexGeometry, instanceGeometry, standingCrowd } from './world.js';
+import { THREE, scene, camera, lambert, walkLeftFor, walkingGeo, pedestrianParts, standingFigure, multiTintMat, freezeStatic, indexGeometry, instanceGeometry, standingCrowd } from './world.js';
 import { bg, bus, app } from './state.js';
 import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, setPedWalking, carBody, roadBodyInto, busBody } from './traffic.js';
 import { SHAPES, body, gap } from './collide.js';
@@ -20,13 +20,18 @@ const armBaseGeo = indexGeometry(walkingGeo(pieces.arm));
 const legBaseGeo = indexGeometry(walkingGeo(pieces.leg));
 const limbMat = lambert(0xffffff, { vertexColors:true });
 const standingPeds = standingCrowd(standingFigure(1), MAX, '行人');
+// 60 公尺外的人在畫面上只剩十幾個像素高，用跟候車人相同的遠景模型。一律依主鏡頭距離切換，後照鏡輪拍才不會跳動
+const farPeds = standingCrowd(standingFigure(0), MAX, '行人'), FAR2 = 60 ** 2;
+let sortedX = -1e9, sortedZ = -1e9;
 const walkingPeds = [];
 let standingDirty = false;
 
 function rebuildStandingPeds() {
   standingDirty = false;
-  standingPeds.clear();
-  for (const p of peds) if (!p.walking) standingPeds.people.push(p);
+  standingPeds.clear(); farPeds.clear();
+  const { x, z } = camera.position;
+  sortedX = x; sortedZ = z;
+  for (const p of peds) if (!p.walking) ((p.wx - x) ** 2 + (p.wz - z) ** 2 < FAR2 ? standingPeds : farPeds).people.push(p);
 }
 
 // 鏡子（pass 0）與主畫面（pass 1）各自獨立動態緩衝，僅處理正在過馬路的行人
@@ -86,8 +91,9 @@ export function preparePedsForCamera(cam, pass, frustum) {
     cur.upper.visible = cur.leg.visible = cur.arm.visible = false;
     return;
   }
-  if (standingDirty) rebuildStandingPeds();
+  if (standingDirty || (camera.position.x - sortedX) ** 2 + (camera.position.z - sortedZ) ** 2 > 25) rebuildStandingPeds();
   standingPeds.prepare(frustum, pass);
+  farPeds.prepare(frustum, pass);
   const total = walkingPeds.length;
   if (!total) {
     cur.upper.count = cur.leg.count = cur.arm.count = 0;

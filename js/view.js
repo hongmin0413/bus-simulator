@@ -2,7 +2,7 @@
 import { $, dims } from './config.js';
 import { THREE, renderer, scene, camera, prepareCityForCamera } from './world.js';
 import { geometryReady, watchContext } from './geometry-park.js';
-import { rig, rigs } from './bus.js';
+import { rig, rigs, prepareDepot } from './bus.js';
 import { bus, bg, eng, app, busCenter } from './state.js';
 import { preparePedsForCamera } from './peds.js';
 import { prepareTrafficForCamera } from './traffic.js';
@@ -70,6 +70,7 @@ function prepareCamera(cam, pass) {
   prepareTrafficForCamera(cam, pass, frustum);
   if (perf?.measuring) t = perf.mark('vehicleVisuals', t);
   prepareCityForCamera(frustum, pass);
+  prepareDepot(frustum);
   setGlowVisible(pass === 1 && app.quality > 0);
   if (perf?.measuring) perf.mark('cityVisuals', t);
 }

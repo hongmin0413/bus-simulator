@@ -13,6 +13,7 @@ import { body, rect as block } from './collide.js';
 import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, fixGlassSides, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV, roundRect } from './world.js';
 import { getTurf, asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
 import { packGeometry, packMerged } from './geometry-pack.js';
+import { cellCull } from './cells.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { MARK_LAYER, markOffset } from './markings.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
@@ -1245,6 +1246,15 @@ export function prepareSchoolScene() {
       o.matrixAutoUpdate = false;
       if (o.isMesh && indexGeometry(o.geometry).attributes.position.count >= 1000) packGeometry(o.geometry);   // 小的多半是還會拿去合併的共用形狀，不動
     });
+    // 鋪滿整個場地的大網格改用世界座標，每個鏡頭只畫視野內的格子
+    for (const o of [...group.children]) {
+      const g = o.geometry;
+      if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || g.groups.length || (g.index ?? g.attributes.position).count < 6000 || g.attributes.position.isInterleavedBufferAttribute) continue;
+      g.applyMatrix4(o.matrixWorld);
+      o.position.set(-OX, 0, -OZ); o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1); o.updateMatrix(); o.updateMatrixWorld(true);
+      o.frustumCulled = false;
+      cellCull(o, true);
+    }
     schoolSceneReady = true;
   } catch (error) { sceneError = error; throw error; }
 }
