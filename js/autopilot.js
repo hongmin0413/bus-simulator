@@ -22,6 +22,7 @@ function entryIndex(points, x, z, h, dir, from, tolerance, alignment) {
   return idx;
 }
 
+const STEER_RATE = 0.01;   // 每格（1/60 秒）最多打多少，1 是打到底三圈
 export function installAutopilot(s) {
   const PI = Math.PI;
   const ap = {
@@ -223,7 +224,7 @@ export function installAutopilot(s) {
       this.lastDir = dir;
       this.chk();
       const P = rs?.path?.points ?? this.dense(path);
-      let idx = 0, n = 0, bestGap = Infinity, lastProgress = 0, progressIdx = -1;
+      let steerRate = 0, idx = 0, n = 0, bestGap = Infinity, lastProgress = 0, progressIdx = -1;
       this.activePath = { points: P, off, dir, parking };
       {   // 起點：車子如果已經在路線前段的某處（例如停在坡上再起步），從最近的點開始追，不然永遠追不到、走不完
         const b0 = s.bus, rx = b0.x - s.OX + Math.sin(b0.h) * off, rz = b0.z - s.OZ + Math.cos(b0.h) * off;
@@ -254,7 +255,11 @@ export function installAutopilot(s) {
         const dx = tx - x, dz = tz - z, d = Math.hypot(dx, dz);
         if (idx === P.length - 1 && (d < 0.5 || (dx * fx + dz * fz) * dir < 0.3)) break;
         const l = dx * fz - dz * fx, delta = Math.atan(2 * dims.wb * (-l) / (d * d));
-        s.input.drag = Math.sign(delta) * Math.min(1, (Math.abs(delta) * (1 + speed * 0.045) / 0.85) ** (1 / 1.15));
+        // 方向盤每秒最多打約 1.8 圈，轉速也漸增漸減。還沒打到位就先放慢車速，路線才不會偏
+        const turn = Math.sign(delta) * Math.min(1, (Math.abs(delta) * (1 + speed * 0.045) / 0.85) ** (1 / 1.15)) - s.input.drag;
+        steerRate += clamp(clamp(turn * 0.12, -STEER_RATE, STEER_RATE) - steerRate, -0.0008, 0.0008);
+        s.input.drag = clamp(s.input.drag + steerRate, -1, 1);
+        const pace = speed * clamp(1.15 - 2.5 * Math.abs(turn), 0.2, 1);
         if (this.fsdOn) {
           if (idx !== progressIdx || d < bestGap - 0.12) { progressIdx = idx; bestGap = d; lastProgress = n; }
           if (n - lastProgress > 165) throw 'fsd-blocked';
@@ -267,7 +272,7 @@ export function installAutopilot(s) {
           }
         }
         if (this.needsDoorHold()) { if (perf) { perf.fsdDecision(performance.now() - decT0); decT0 = 0; } await this.waitForDoors(); this.chk(); if (perf) decT0 = performance.now(); }
-        { const vn = Math.abs(b.v); if (this.fsdStop) b.v = dir * Math.max(0, vn - 0.03); else if (this.shiftT <= 0) b.v = dir * (vn > speed ? Math.max(speed, vn - 0.05) : Math.min(speed, Math.max(vn, 0.5) + 0.03)); }   // 車速慢慢加、慢慢減（不是瞬間跳到目標）
+        { const vn = Math.abs(b.v); if (this.fsdStop) b.v = dir * Math.max(0, vn - 0.03); else if (this.shiftT <= 0) b.v = dir * (vn > speed ? Math.max(speed, vn - 0.05) : vn > pace ? Math.max(pace, vn - 0.02) : Math.min(pace, Math.max(vn, Math.min(pace, 0.5)) + 0.03)); }   // 車速慢慢加、慢慢減（不是瞬間跳到目標）
         this.hud(dir, speed, throttle); const before = s.school.log.length;
         if (perf && decT0) perf.fsdDecision(performance.now() - decT0);
         await this.steps(1);
@@ -278,7 +283,7 @@ export function installAutopilot(s) {
       this.activePath = null;
       if (!this.cont) { s.input.brake = 1; s.bus.v = 0; s.input.drag = 0; await this.steps(50); s.input.brake = 0; }
     },
-    bxA: 8, bxS: 4, bxLd: 4, parkLd: 6, alleyLd: 4, garageLd: 1.0, garDz: 0, garR: 5, garN: 0, sbR: 0.3, sjN: 10, sjA: 3.5, outR: 4.65, outN: 0.25, revDx: 0.6, alleyDx: -0.3, alleyDz: 0.8, sRd: 0, sX0: 0, sRevLz: 0.6, sRevX: 14,   // 第一關倒退出來往右靠多少、曲巷出口往右靠多少（公尺）
+    bxA: 8, bxS: 4, bxLd: 4, parkLd: 6, alleyLd: 4, garageLd: 1.0, garDz: 0, garR: 5, garN: 0, sbR: 0.3, sjN: 10, sjA: 3.5, outR: 4.45, revDx: 0.6, alleyDx: -0.3, alleyDz: 0.8, sRd: 0, sX0: 0, sRevLz: 0.6, sRevX: 14,   // 第一關倒退出來往右靠多少、曲巷出口往右靠多少（公尺）
     // 沿車道中線走的路線，離某一邊白線不到 need 公尺的地方往另一邊挪（2026-12-01 曲線進退入口下面的安全島往車道伸、教練車加長後，沿中線走車身右側會擦到）
     // 沿車道中線的路線改成走兩條白線的正中間（2026-12-01 南端內線往車道收、外線平移之後，中線不在兩條白線中間）
     mid(path, wOf = () => 1) { const C = M.CENTER, L = M.LAYOUT; const sh = path.map(([x, z]) => { const c = C.reduce((b, q) => ((q[0] - x) ** 2 + (q[1] - z) ** 2 < (b[0] - x) ** 2 + (b[1] - z) ** 2 ? q : b)), d = ((L.LW.get(c) ?? 1.75) - (L.RW.get(c) ?? 1.75)) / 2; return [Math.cos(c[2]) * d, -Math.sin(c[2]) * d]; });
@@ -387,10 +392,10 @@ export function installAutopilot(s) {
     },
     async runGarageOut() {
       const { L, A } = this.P, g = L.GARAGE, gz = (g.z0 + g.z1) / 2;
-      const xa = L.XA2, OR = this.outR, xe = g.x1 - 0.2 + dims.zr, gn = gz + this.outN;
-      // 一檔用怠速出庫，出門後再轉。保留出彎的直線，把車身擺正再接南端。
+      const xa = L.XA2, OR = this.outR, H = this.here(), gn = H[1];
+      // 一檔用怠速出庫，從停車位置直走到門口就右轉，不先往左擺（2026-12-22 使用者）。保留出彎的直線，把車身擺正再接南端。
       this.sig('R');
-      await this.follow([[xe, gz], [xe - 2, gn], [xa + OR, gn], ...A([xa + OR, gn - OR], OR, PI / 2, PI),
+      await this.follow([H, [xa + OR + 0.1, gn], [xa + OR, gn], ...A([xa + OR, gn - OR], OR, PI / 2, PI),
         [xa + 0.2, gn - OR - 2], [xa, gn - OR - 4], [xa, gz - OR - 6], [xa, gz - OR - 9]],
         1, 1.0, 2.8, 0, 6000, null, null, { throttle: false, parking: true });
       this.mark('garage-out');
