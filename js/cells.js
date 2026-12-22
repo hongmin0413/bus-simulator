@@ -41,12 +41,11 @@ const keyAt = (x, z) => spread(Math.floor(x / SIZE) + 64) | spread(Math.floor(z 
 const GAP = 6000;   // 中間隔不到 2000 個三角形就併成一段。段數多會增加送出指令的 CPU 時間
 const spread = (v) => { let r = 0; for (let i = 0; i < 12; i++) r |= (v >> i & 1) << i * 2; return r; };
 
-// 網格必須固定不動（座標就是世界座標）。
-export function cellCull(mesh) {
-  const g = mesh.geometry, pos = g.attributes.position.array;
+// 三角形依方格重排。獨立成函式，重排前的索引和分格清單用完就釋放，不會被 cull 一直留著（全城約 10 MB）
+function regroup(g) {
+  const pos = g.attributes.position.array;
   if (!g.index) g.setIndex(new THREE.BufferAttribute(Uint32Array.from({ length: g.attributes.position.count }, (_, i) => i), 1));
   const src = g.index.array;
-  if (g.groups.length) return mesh;
   const cells = new Map();
   for (let t = 0; t < src.length; t += 3) {
     const a = src[t] * 3, b = src[t + 1] * 3, c = src[t + 2] * 3;
@@ -73,6 +72,13 @@ export function cellCull(mesh) {
   g.setIndex(new THREE.BufferAttribute(index, 1));
   const ids = Int32Array.from(keys, (key, i) => addToSquare(key, box, i * 6));
   centered(box);
+  return { n, index, start, count, box, ids };
+}
+// 網格必須固定不動（座標就是世界座標）。
+export function cellCull(mesh) {
+  const g = mesh.geometry;
+  if (g.groups.length) return mesh;
+  const { n, index, start, count, box, ids } = regroup(g);
   const starts = new Int32Array(n), counts = new Int32Array(n), offsets = new Int32Array(n), bytes = index.BYTES_PER_ELEMENT;
   let runs = 0;
   const cull = () => {
