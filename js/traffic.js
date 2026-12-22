@@ -1478,7 +1478,9 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       } else reusedWarp = true;
     }
     if (blk && blk !== true && !(c.backT > 0)) { c.blockT = (c.blockT || 0) + dt; c.blockBy = blk; STATS.blocks++; } else if (c.v > 0.5) { c.blockT = 0; c.blockBy = null; if (c.crash && (c.okT = (c.okT || 0) + dt) > 1) c.crash = c.okT = 0; }
-    if (c.blockT > 3 && !c.crash && !c.blockBy.parked && Math.cos(c.h - c.blockBy.h) < 0.85) { c.crash = true; c.okT = 0; STATS.crashes++; }
+    // 併進同一條出口時排隊很正常，等久一點才算卡死（crash 只影響雙黃燈與統計）
+    const jamT = c.phase === 1 && c.blockBy?.hf === c.hf ? 10 : 3;
+    if (c.blockT > jamT && !c.crash && !c.blockBy.parked && Math.cos(c.h - c.blockBy.h) < 0.85) { c.crash = true; c.okT = 0; STATS.crashes++; }
     if (ud.reverse) ud.reverse.visible = c.v < -0.01; // 單車檢視與批次繪製共用倒車判斷
     // 碰撞回退與原地側移不滾輪。用道路變形後的世界距離，倒車時反轉。
     if (c.phase === 1 && c.v > 0) c.turnDistance = (c.turnDistance ?? 0) + c.v * dt;
