@@ -8,6 +8,7 @@
 // uTurnAll()：大客車路口迴轉的扣分判定
 // redAll()：紅燈右轉與闖紅燈分開扣分
 // laneLawAll()：大型車占用內側車道、壅塞仍駛入路口、無標線道路速限 30
+// wrongAll()：逆向寬限（無分向線、閃避違停車）與迴車圈反向
 // leftGap(進口數)：圓形綠燈的左轉車開到路口中間等對向空檔
 import { resetTraffic, addTrafficCar, act, buildMesh, stopTargets, carBody, STATS } from '../js/traffic.js';
 import { resetPeds } from '../js/peds.js';
@@ -15,8 +16,9 @@ import { placeBusAt } from '../js/state.js';
 import { HALVES, laneCenter, junctionPath, lwaitPos, protectedLeft, hillRoad } from '../js/roadnet.js';
 import { scene, lightFor } from '../js/world.js';
 import { dims, angDiff } from '../js/config.js';
+import { LOOP } from '../js/hill.js';
 import { gap } from '../js/collide.js';
-import { resetRules } from '../js/rules.js';
+import { resetRules, updateRules } from '../js/rules.js';
 import { resetBusContacts } from '../js/bus.js';
 import { tick, seeded } from './helpers.js';
 
@@ -426,7 +428,45 @@ export async function speedLimit() {
   }
   return out;
 }
+// 車身照指定的橫向位置（公尺，右側為正）沿路平移，不經過轉向模型。at(秒) 回傳道路平面座標與方向
+async function glide(at, sec, speed) {
+  const sim = window.__sim, first = at(0);
+  placeBusAt(first.x, first.z, first.h); resetBusContacts(); resetRules(); sim.game.stats.penalties = {};
+  Object.assign(sim.bus, { hand: false, doors: false }); sim.eng.on = true;
+  for (let i = 0; i < sec * 60; i++) {
+    const p = at(i / 60); placeBusAt(p.x, p.z, p.h); sim.bus.v = speed; updateRules(1 / 60);
+    if (i % 300 === 0) await tick();
+  }
+  return Object.keys(sim.game.stats.penalties);
+}
+export async function wrongAll() {
+  const sim = window.__sim, out = [];
+  await sim.startLevel(4);
+  const smooth = (u) => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
+  const along = (h, s0, v, latAt) => (t) => { const s = s0 + v * t, lat = latAt(s, t), P = h.P(s, lat), slope = (latAt(s + .5, t + .5 / v) - latAt(s - .5, t - .5 / v)); return { x: P.x, z: P.z, h: Math.atan2(P.tx, P.tz) - Math.atan(slope) }; };
+  const check = (name, got, item, want) => { out.push({ name, got: got.join('、') || '無' }); if (got.some((p) => p.includes(item)) !== want) throw Error('判定不符 ' + JSON.stringify(out)); };
+  const clear = () => { resetTraffic({ cars: 0, scooters: 0, parked: 0, range: 1000 }); resetPeds(0); };
+  const up = hillRoad.halves[0], L = hillRoad.len;
+  clear();
+  for (const [sec, want] of [[4, false], [7, true]]) check('山腰借對向 ' + sec + ' 秒', await glide(along(up, L - 120, 5, (s, t) => t < sec ? -1.5 : 1.75), sec + 1, 5), '逆向', want);
+  for (const [name, dir, want] of [['迴車圈靠右繞', -1, false], ['迴車圈反向繞', 1, true]]) {
+    check(name, await glide((t) => { const a = .9 - dir * -1 * 4 * t / LOOP.r, x = LOOP.x + Math.cos(a) * LOOP.r, z = LOOP.z + Math.sin(a) * LOOP.r; return { x, z, h: Math.atan2(-Math.sin(a) * dir, Math.cos(a) * dir) }; }, 5, 4), '逆向', want);
+  }
+  // 一般道路每向兩線：違停車停在路邊，另外一台再往內擺，讓自己這側過不去
+  const h = HALVES.find((q) => q.type.name === 'M' && q.edge.line.pts.length === 2 && q.len > 140), mid = h.len / 2;
+  const park = (lat) => { const P = h.P(mid, lat), c = { id: 93000, kind: 'car', parked: true, active: true, w: 1.9, len: 4.3, x: P.x, z: P.z, h: Math.atan2(P.tx, P.tz), v: 0, hf: h, s: mid, lat, off: lat, mesh: buildMesh('car') }; addTrafficCar(c); };
+  const pass = (lat, stay = 1) => along(h, mid - 32, 4, (s) => 1.75 + (lat - 1.75) * (smooth((s - mid + 28) / 18) - smooth((s - mid - 10 * stay) / 14)));
+  for (const [name, car, lat, item, want] of [
+    ['沒有違停車，左輪壓過 0.6 公尺', null, 0.43, '雙黃', true], ['閃違停車，左輪壓過 0.6 公尺', 6, 0.43, '雙黃', false],
+    ['閃違停車，左輪壓過 1.4 公尺', 6, -0.4, '雙黃', true], ['自己這側過不去，借對向', 2.6, -0.5, '雙黃', false],
+    ['自己這側過不去，不算逆向', 2.6, -0.8, '逆向', false], ['自己這側過得去，整台開到對向', 6, -1.8, '逆向', true]]) {
+    clear(); if (car !== null) park(car);
+    check(name, await glide(pass(lat), 16, 4), item, want);
+  }
+  clear();
+  return out;
+}
 export const laneLawAll = async () => ({ inner: await innerLane(), jam: await boxJam(), speed: await speedLimit() });
 export async function all() {
-  return { uTurn: await uTurnAll(), red: await redAll(), law: await laneLawAll(), leftGap: await leftGap(), lwait: await lwaitAll(), box: await boxRun(240, 11), boxLowFps: await boxRun(240, 11, 6), forced: await boxForced(8), forcedLowFps: await boxForced(8, null, 6) };
+  return { uTurn: await uTurnAll(), red: await redAll(), law: await laneLawAll(), wrong: await wrongAll(), leftGap: await leftGap(), lwait: await lwaitAll(), box: await boxRun(240, 11), boxLowFps: await boxRun(240, 11, 6), forced: await boxForced(8), forcedLowFps: await boxForced(8, null, 6) };
 }

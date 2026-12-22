@@ -1,5 +1,5 @@
 // 交通違規與行車平順度判定：闖紅燈、超速、逆向、轉彎或變換車道沒打方向燈、進站出站沒打方向燈。全部用公車的道路平面座標（bg）與路網（roadnet.js）判斷
-import { nearHairpin, ridge, yellowEnd } from './hill.js';
+import { nearHairpin, ridge, yellowEnd, LOOP } from './hill.js';
 import { checkWheelTrace, resetWheelTrace } from './road-markings.js';
 import { LIMIT_KMH, DEPOT, dims, STOP_LINE, EDGE, unwarp } from './config.js';
 import { locate, nodeNear, turnOf, laneAllows, leftGuide, guideSide, yieldsTo, ringComing, motoSide, lwaitPos, hillRoad } from './roadnet.js';
@@ -21,6 +21,7 @@ let lane = null;        // 目前在第幾個車道（由內往外，-1 = 左轉
 let lastLane = null;    // 進路口前最後在的車道（判斷車道指定方向）
 const sigT = { L: -99, R: -99 };   // 左、右方向燈最後一次亮著的時間
 let wasInLot = true;    // 上一格是不是在總站裡（開場在總站裡；出去時要檢查方向燈）
+let dodge = null;       // 正在閃避自己這側的違停車（或開雙黃燈卡住的車）：slack = 車輪可以壓過雙黃線多深，lat = 車身中心到哪裡才算逆向
 let innerT = 0;         // 在三車道以上道路的最內側車道連續開了多久
 let jam = null;         // 綠燈進號誌路口時記下的壅塞出口車道：{ h, arrow, full, redT }
 let pausedT = -99, laneHalf = null;   // 上次幾乎停下的時間；上一格所在的半邊道路，用來認出在路段中間迴轉
@@ -52,7 +53,7 @@ export function resetRules() {
   resetWheelTrace();
   depotEntryFined = boxFined = false; boxStopped = 0;
   hardT = 0; comfortCool = 0; prevV = 0; prevA = 0;
-  approach = junction = redPending = lw = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; lastLane = null; departT = null; wasInLot = true; doorFined = false; pausedT = -99; laneHalf = null; innerT = 0; jam = null; limitKmh = LIMIT_KMH;
+  approach = junction = redPending = lw = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; lastLane = null; departT = null; wasInLot = true; doorFined = false; pausedT = -99; laneHalf = null; innerT = 0; dodge = null; jam = null; limitKmh = LIMIT_KMH;
   sigT.L = sigT.R = -99;
 }
 
@@ -199,6 +200,29 @@ const limitAt = (at) => at?.half.edge === hillRoad && (at.half === hillRoad.halv
 // 大型車在同向三車道以上的路，除了準備左轉不能開內側車道（第 98 條）。放寬：10 秒內不算，左轉、迴轉、圓環前與準備左轉進總站也不算
 function checkInner() { if (innerT > 10) addPoints(FINE.innerLane, '大型車占用內側車道'); innerT = 0; }
 
+// 沒畫分向線的路照樣要靠右，但可以短暫借左側通過。閃避違停車也需要時間，兩種情況都給 5 秒，其他 2 秒
+const WRONG_T = 2, WRONG_EASY = 5, DODGE_SLACK = 0.9;
+// 自己這側有沒有違停車要閃：車身中心前 30 公尺到後 14 公尺（大客車整台通過再擺正）。
+// 雙黃線旁只放寬車輪外擺 0.9 公尺。自己這側剩下的寬度不夠大客車過（車寬 2.5 加左右餘裕）才再放寬，過得去就不能借對向
+const PASS = 2.15;   // 車身中心離違停車邊緣至少要這麼遠才過得去：半個車寬加後照鏡與間隙
+function findDodge({ half, s }) {
+  const near = carsNear(bg.x, bg.z, 36);
+  let room = Infinity;
+  for (let i = 0; i < near.length; i++) {
+    const o = near[i];
+    if (!(o.parked || o.crash && o.phase === 0 && o.v < 0.3) || o.kind === 'scooter' || o.hf !== half || o.s - s > 30 || o.s - s < -14) continue;
+    room = Math.min(room, o.lat - o.w / 2);
+  }
+  // 左輪在車身中心左邊 1.03 公尺，另加 0.8 公尺擺動
+  return room === Infinity ? null : { slack: Math.max(DODGE_SLACK, PASS + 1.83 - room), lat: Math.min(-0.5, room - PASS - 0.8) };
+}
+// 迴車圈靠右繞，中心島在左手邊。車身中心在圈上反方向開超過 3 秒算逆向
+function checkLoop(dt) {
+  const dx = bg.x - LOOP.x, dz = bg.z - LOOP.z, d = Math.hypot(dx, dz);
+  if (d < LOOP.inner || d > LOOP.r + 6 || bus.v < 1.5 || dx * bg.fz - dz * bg.fx < 0.7 * d) { wrongT = wrongT > 0 ? 0 : Math.min(0, wrongT + dt); return; }
+  if ((wrongT += dt) > 3) { addPoints(FINE.wrongWay, '逆向行駛'); wrongT = -3; }
+}
+
 // 前方壅塞仍駛入路口（第 102 條第 1 項第 13 款）：進路口時出口車道已經排滿、停在裡面，變紅燈 3 秒後車尾還沒離開路口才扣。
 // 放寬：進去時出口還有空位、之後才被別人插進來堵住的不算；等對向空檔的左轉車前面沒有停著的車，也不算
 function enterJam(h, arrow) {
@@ -231,7 +255,8 @@ function checkJam(dt) {
 function checkPause(since) { if (pausedT < since) addPoints(FINE.uTurnPause, '迴轉前未暫停'); }
 
 export function updateRules(dt) {
-  checkWheelTrace(bus, addPoints);
+  checkWheelTrace(bus, addPoints, dodge?.slack);
+  dodge = null;
   const t = app.time, kmh = Math.abs(bus.v) * 3.6;
   if (bus.signal && !bus.hazard) sigT[bus.signal] = t;   // 開著雙黃燈時別人看不出方向燈，不算
   laneCool -= dt;
@@ -306,7 +331,8 @@ export function updateRules(dt) {
       addPoints(FINE.yield, '進總站未禮讓對向車'); depotEntryFined = true; break;
     }
   }
-  if (inLot || crossingGate || nearHairpin(bg.x,bg.z) || (bg.x > 788 && bg.z > 180)) { lane = laneHalf = null; wrongT = innerT = 0; zone = null; return; }   // 繞迴車圈回來不是迴轉
+  if (bg.x > 788 && bg.z > 180) { lane = laneHalf = zone = null; innerT = 0; checkLoop(dt); return; }   // 繞迴車圈回來不是迴轉
+  if (inLot || crossingGate || nearHairpin(bg.x,bg.z)) { lane = laneHalf = null; wrongT = innerT = 0; zone = null; return; }
   // 在路口範圍內：記下進來的半邊與車道，出路口時判斷轉彎方向燈與車道指定方向。大客車轉彎要甩很大，這一段不判逆向與變換車道
   const inside = nodeNear(bg.x, bg.z, NEAR);
   if (inside) {
@@ -335,6 +361,7 @@ export function updateRules(dt) {
   }
   if (!aligned || bus.v < 1.5) { wrongT = 0; return; }
 
+  if (at.lat < at.half.type.bounds[1]) dodge = findDodge(at);
   // 離中線多遠（右側為正）與所在車道（-1 是左轉延伸車道，-2 是壓到對向）
   const h = at.half, road = h.type, lat = at.lat;
   if (laneHalf && h === laneHalf.rev && lat > 0) {   // 路段中間迴轉完成。跨雙黃實線由輪胎軌跡另外扣
@@ -361,12 +388,12 @@ export function updateRules(dt) {
   }
   lane = now; lastLane = now;
   if (now > 0) checkInner();
-  else if (now === 0 && road.n >= 3 && !h.to.rb && !(game.final && Math.abs(bg.x - DEPOT.xc) < 250 && Math.abs(bg.z - DEPOT.roadZ) < 20)) innerT += dt;
+  else if (!dodge && now === 0 && road.n >= 3 && !h.to.rb && !(game.final && Math.abs(bg.x - DEPOT.xc) < 250 && Math.abs(bg.z - DEPOT.roadZ) < 20)) innerT += dt;
 
-  // 逆向：車身中心越過中線超過 0.5 公尺、持續 2 秒（大客車 12 公尺長，轉彎、閃違停車時車身會短暫壓線，不算；2026-12-07 使用者：大客車的判定要寬鬆一點）
-  if (lat < -0.5) {
+  // 逆向：車身中心越過中線超過 0.5 公尺、持續 2 秒（大客車 12 公尺長，轉彎、閃違停車時車身會短暫壓線，不算；2026-12-07 使用者：大客車的判定要寬鬆一點）。沒畫線的路與閃避違停車 5 秒
+  if (lat < (dodge?.lat ?? -0.5)) {
     wrongT += dt;
-    if (wrongT > 2) { addPoints(FINE.wrongWay, '逆向行駛'); wrongT = -3; }
+    if (wrongT > (dodge || limitKmh === UNMARKED_KMH ? WRONG_EASY : WRONG_T)) { addPoints(FINE.wrongWay, '逆向行駛'); wrongT = -3; }
   } else if (wrongT > 0) wrongT = 0;
   else wrongT = Math.min(0, wrongT + dt);
 }

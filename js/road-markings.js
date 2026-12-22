@@ -36,9 +36,12 @@ const side = (line, p) => (p.x - line.x) * -line.dz + (p.z - line.z) * line.dx;
 const along = (line, p) => (p.x - line.x) * line.dx + (p.z - line.z) * line.dz;
 
 const previous = [{ x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }], current = [{ x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }], active = new Map();
+const eased = new Map();   // 閃避違停車時壓過、還在容許範圍內的雙黃線：原本那一側與容許深度
+let easedOut = false;    // 上次往對向壓線是容許的，回到自己這側時也不扣
 let ready = false, lastBusX = NaN, lastBusZ = NaN, lastBusH = NaN;
-export function resetWheelTrace() { ready = false; lastBusX = lastBusZ = lastBusH = NaN; active.clear(); }
-export function checkWheelTrace(bus, fine) {
+export function resetWheelTrace() { ready = false; lastBusX = lastBusZ = lastBusH = NaN; active.clear(); eased.clear(); easedOut = false; }
+// slack：旁邊有違停車要閃時，車輪越過雙黃線多深以內不扣（公尺），0 = 照常判定
+export function checkWheelTrace(bus, fine, slack = 0) {
   if (ready && bus.x === lastBusX && bus.z === lastBusZ && bus.h === lastBusH) return;
   lastBusX = bus.x; lastBusZ = bus.z; lastBusH = bus.h;
   const sin = Math.sin(bus.h), cos = Math.cos(bus.h);
@@ -66,10 +69,18 @@ export function checkWheelTrace(bus, fine) {
           const ux = p.x + (q.x - p.x) * t - line.x, uz = p.z + (q.z - p.z) * t - line.z;
           const u = ux * line.dx + uz * line.dz;
           if (u < 0 || u > line.len) continue;
+          const outward = a * (sin * line.dx + cos * line.dz) > 0, yellow = line.reason === '跨越雙黃實線';   // outward：從行進方向的右側壓到左側
+          if (yellow && !outward && easedOut) continue;
           active.set(line.group ?? line, Math.sign(a));
+          if (yellow && (easedOut = outward && slack > 0)) { eased.set(line.group ?? line, { line, s: Math.sign(a), slack }); continue; }
           fine(-30, line.reason);
         }
       }
+  }
+  // 容許範圍內的壓線：再往對向偏超過容許深度就照扣
+  if (eased.size) for (const [id, e] of eased) {
+    if (!active.has(id)) { eased.delete(id); continue; }
+    if (current.some((p) => { const u = along(e.line, p); return u >= 0 && u <= e.line.len && side(e.line, p) * e.s < -e.slack; })) { eased.delete(id); easedOut = false; fine(-30, e.line.reason); }
   }
   // 同一次跨線只扣一次：四輪都回到原來那側（或離開線段範圍）才解除；雙白實線整台車越過去也解除
   if (active.size) for (const [line, s] of active) {

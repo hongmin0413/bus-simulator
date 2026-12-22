@@ -1,4 +1,4 @@
-# 測試注意事項（現況：2026-12-02 整理）
+# 測試注意事項
 
 ## 啟動與關閉
 - 先看 8765 埠有沒有被占用。被使用者自己開的 `start.bat` 占用時直接用它測，測完不要關。
@@ -42,7 +42,7 @@
 - **俯視圖畫法**（2026-12-07 起成品是 `images/design/駕訓班地圖.png`：同樣畫法，上方留 70 px 寫標題，編號畫在 `school.js` 的 `SIGNS`（項目立牌位置，順序同畫面編號），場地上只畫白底深藍圈的編號（①～⑪），圖下方另列「編號＋項目名稱」兩排（使用者要求）；柏油三角形要加同色 1.2 px 描邊，不然三角形接縫會出現紋路。用 browser_evaluate 的 filename 把 dataURL 存成檔案再用 node 解碼）：用 `LAYOUT.lists`（平面三角形陣列 x,y,z）在頁面畫 canvas（z 往右、x 往上，寬 2100、高約 580，`BOUND` 四邊各留 6 公尺灰色；寬 1049 時黑管旁黃線會糊掉），轉 base64 POST 給臨時 node 小伺服器（收完自己結束）寫到 `images/design/駕訓班俯視圖-無標籤.jpg`；不要複製截圖暫存檔（會複製到舊的）。顏色用實際材質色（場外 8a857a、場地草地 6f9d5b、柏油 3b3e44、白線 e2e2e2、黃線 f2c200、黑管 050506）。**三個坑**：①先 `await __sim.startLevel(0)` 讓場地建好再讀 `LAYOUT.lists`（只 import 模組時 `GREEN` 還沒清掉，會多畫遊戲裡不畫的草地帶）；②`GREEN` 不要畫；③三角形要一個一個 `beginPath/fill`，不能全部塞同一條路徑（方向相反的三角形會互相抵消，安全島內部變草地）。要求見 feedback-user-preferences.md。
 - **俯視圖重畫（2026-12-13 起）**：城市圖以 roadnet 資料平面繪製、駕訓班圖以 `LAYOUT.lists` 繪製，顏色取自遊戲現行材質；不要拍正交鏡頭畫面（坡道會被裁掉、檔案大）。上面「俯視圖畫法」的顏色表已過時，細節見 worklog 2026-12-13。
 - **衛星疊圖的坑**：疊圖工具每次頁面重新載入後對位會歸零，畫之前一定要先套「整張轉 +2.6 度」（以遊戲座標 (20, 0) 為軸，見 reference-driving-school-map.md）；忘了的話北端會偏好幾公尺（2026-12-01 踩過，使用者問「對照圖怎麼突然差這麼多」）。
-- **檔案換行**：這台電腦 core.autocrlf=true，checkout、stash／stash pop 會把工作區的檔案寫成 CRLF（版本庫裡還是 LF），用 node 字串比對改檔會對不上，也違反「除了 start.bat 都用 LF」。遇到就把 git 追蹤的文字檔（start.bat 以外）轉回 LF。Edit 工具不受影響。要比較改前改後的效能，量「看得見的網格數」比較穩（繪製次數會隨鏡頭、車流、輪到哪面後照鏡變動）。
+- **檔案換行**（2026-12-22 根治）：根目錄 `.gitattributes` 固定用 LF（`.bat` 用 CRLF），還原檔案或 stash 不會再變 CRLF，不必手動轉。以前全域 `core.autocrlf=true` 會寫成 CRLF，轉回 LF 後檔案大小與 git 索引不同，SourceGit 就列出一堆「僅有換行字元差異」的檔案。若又出現，用 `git diff --quiet -- 檔案` 確認內容相同，再 `git add` 該檔重新登記，不會暫存任何內容。
 - 載入時間：先下載約 20 個 JS（含 1.2 MB 的 three.js）再執行，電腦約 0.7 秒、手機會慢好幾倍；`performance.mark('app-ready')` 方便量。
 
 ## 改檔的陷阱（都真的踩過）
@@ -127,4 +127,5 @@
 - 固定物碰撞：`tests/collisions.js` 的 `city()`、`school()` 把大客車從八個方向慢慢推向每一類固定物，要擋得住且間隙在 3 公分內。自強路山坡由 `hill-browser.js` 的 `check()` 檢查（要計入車身俯仰）。`startLevel` 要 `await`，不然還是上一關的車。新增路邊物件時要一併加碰撞體，市區放 `OBSTACLES`，駕訓班用 `school.js` 的 `solid()`。樹葉與分隔島灌木是軟的，刻意不擋車。
 - 闖紅燈與紅燈右轉的扣分：`tests/turn-areas.js` 的 `redAll()`。
 - 占用內側車道、壅塞仍駛入路口與速限：`tests/turn-areas.js` 的 `laneLawAll()`。
+- 逆向寬限、閃避違停車與迴車圈反向：`tests/turn-areas.js` 的 `wrongAll()`。
 - 效能對照 main 前，先確認兩版同一座標畫的是同一個東西。main 沒有自強路，山坡座標是空地，斜坡只能跟同分支的修改前比（2026-12-22 誤拿空地比過一次）。
