@@ -1,6 +1,6 @@
 // 獨立遊戲分頁執行 (await import('./tests/scene.js')).run()
 import { DEPOT, dims, warp } from '../js/config.js';
-import { OBSTACLES, renderer, updateLights } from '../js/world.js';
+import { OBSTACLES, farLights, renderer, updateLights } from '../js/world.js';
 import { offRoad, HALVES, curbLat } from '../js/roadnet.js';
 import { SHAPES, body, busShape, gap } from '../js/collide.js';
 import { curbHeight } from '../js/peds.js';
@@ -15,6 +15,21 @@ import { canopy } from '../js/scenery.js';
 
 function check(ok, msg) {
   if (!ok) throw Error(msg);
+}
+
+// 每個有號誌的進口都要有一面遠燈，停在停止線後 3 公尺時每條車道看過去偏不到 8 度，秒數才不會被帽簷擋住
+function checkFarLights() {
+  const off = (x) => Math.abs(Math.atan2(Math.sin(x), Math.cos(x))) * 180 / Math.PI;
+  const entries = HALVES.filter((h) => h.to.signal);
+  for (const h of entries) {
+    const list = farLights.filter((l) => l.h === h);
+    check(list.length === 1, '進口要剛好一面遠燈 ' + h.id);
+    for (const k of [.25, .5, .75]) {
+      const p = h.P(h.stopS(false) - 3, h.type.half * k), q = warp(p.x, p.z);
+      check(off(Math.atan2(q.x - list[0].x, q.z - list[0].z) - list[0].a) < 8, '遠燈沒有對準停等的駕駛 ' + h.id);
+    }
+  }
+  return entries.length;
 }
 
 function checkInterior() {
@@ -284,5 +299,5 @@ export async function run() {
     check(app.level === i && sim.stops.length > 0, '客運關卡載入失敗');
   }
   check(!renderer.info.programs.some(p => p.diagnostics?.runnable === false), '著色器編譯失敗');
-  return { signals: markers.length, levels: sim.LEVELS.length };
+  return { farLights: checkFarLights(), signals: markers.length, levels: sim.LEVELS.length };
 }

@@ -2,6 +2,7 @@
 import { boxGeoTint, indexGeometry, renderer, updateFigs } from '../js/world.js';
 import { invalidateMirrors, layout, render } from '../js/view.js';
 import { placeBusAt } from '../js/state.js';
+import { buildOtherBuses } from '../js/bus.js';
 
 const sameValues = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
@@ -66,6 +67,7 @@ export function run() {
     assert([...first].some(([target, pixels]) => old.has(target) && !sameValues(old.get(target), pixels)),
       label + '：測試的新舊場景像素必須不同');
   };
+  buildOtherBuses();   // 直接呼叫 loadLevel 不會等背景建車，先把駕訓班車建完
   try {
     app.running = true; app.paused = true;
     hud.hidden = false;

@@ -1685,6 +1685,7 @@ export const lightFor = (h, left = false) => phaseState(h.to.cls, h.armIn.group,
 export const redLeftFor = (h) => redLeftOf(h.to.cls, h.armIn.group, app.time);
 export const arrowFor = (h) => protectedLeft(h) && arrowOn(h.to.cls, h.armIn.group, app.time);
 export const walkLeftFor = (arm) => walkLeftOf(arm.node.cls, arm.group, app.time);   // 行人能不能開始過這條路臂（那條路的車紅燈，而且至少還有 1 秒）
+export const farLights = [];   // 每個進口停等時看的遠燈 { h, x, z, a }，測試用
 const KEYS = [];   // { key, cls, g }
 const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key === key)) KEYS.push({ key, cls: h.to.cls, g: h.armIn.group }); return key; };
 {
@@ -1701,7 +1702,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     if (!n.signal) continue;
     // 開進路口的車看的燈：停止線前（斑馬線外側）右邊人行道立一根桿子，橫桿伸到車道上方，掛一組橫式燈頭
     const key = keyOf(h), { slots: front, farVertical } = signalFace(h);
-    // 燈箱兩面都有燈：背面給對向（同一組號誌）的車看。對面沒有同一組的路臂（丁字路口的直線那邊、圓環）背面不放燈
+    // 桿上另有一面朝後的遠燈，給對向（同一組號誌）的車看。對面沒有同一組的路臂（丁字路口的直線那邊、圓環）背面不放燈
     const both = !!(h.armIn.opp && h.armIn.opp.group === h.armIn.group);
     const ho = h.type.half, size = n.arms.some((a) => a.edge.type.name === 'L') ? 1.18 : 1;
     const sa = h.sOut - (XWALK + 3.2) + h.xs(h.type.half), G = h.P(sa, curbLat(h, sa) + 1.1);   // 斑馬線斜過去（h.xs）時桿子跟著退   // 路口轉角的路緣是圓弧、往後退，桿子要跟著退到人行道上
@@ -1730,12 +1731,13 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
         visors.push(part({ x: ox, y: ly, z: oz, ry: a + Math.PI }));   // 每顆燈上面都有帽簷
       });
     };
-    // 不規則路口（#11 追蹤項 17）：進口在停止線前是彎的（正面偏）、或對向進口跟這條路斜交（背面偏），偏超過 10 度就不用兩面共用的燈箱，
-    // 改成兩個單面燈頭掛在同一支橫桿上，各自對準自己進口停止線前 15 m 的駕駛；對稱路口照舊兩面共用（兩面法線相反）
+    // 不規則路口（#11 追蹤項 17）：進口在停止線前是彎的（正面偏）、或對向進口跟這條路斜交（背面偏），偏超過 10 度就
+    // 改成兩個單面燈頭掛在同一支橫桿上，各自對準自己進口的駕駛（近燈停止線前 15 m，遠燈 3 m）
     const wrap = (x) => Math.abs(Math.atan2(Math.sin(x), Math.cos(x))), hp = Math.atan2(G.tx, G.tz), LIM = 10 * Math.PI / 180;
     const tanAt = (hh, s) => { const P = hh.P(s, 0); return Math.atan2(P.tx, P.tz); };
     const odd = wrap(tanAt(h, h.stopS(false) - 20) - hp) > LIM || (both && wrap(tanAt(opp, opp.stopS(false) - 5) - hp - Math.PI) > LIM);
-    const aimFrom = (hh, x0, z0) => { const P = hh.P(hh.stopS(false) - 15, hh.type.half / 2), w = warp(P.x, P.z); return Math.atan2(w.x - x0, w.z - z0); };
+    const STOPPED = 3;   // 停在停止線前時，駕駛約在線後 3 m
+    const aimFrom = (hh, x0, z0, behind = 15) => { const P = hh.P(hh.stopS(false) - behind, hh.type.half / 2), w = warp(P.x, P.z); return Math.atan2(w.x - x0, w.z - z0); };
     const partAt = (cx, cz, y = 6.5) => (it) => scaledPart(it, cx, y, cz, size);
     // 單面燈頭吊在橫桿下面（燈箱上緣離橫桿 0.25 m，用吊桿接上）：燈頭各自轉向時橫桿不會從燈面穿出來（2026-12-08 使用者：不規則路口有黑條岔到燈那邊）。
     // 燈箱下緣約 4.6 m，比公車高
@@ -1748,16 +1750,33 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     };
     let reach = arm;   // 橫桿從桿子伸到哪
     if (!odd) {
-      const nMax = Math.max(front.length, back.length), part = partAt(hx, hz);
-      heads.push(part({ sx: nMax * 1.35 / 4.05, x: hx, y: 6.5, z: hz, ry: hd }));   // 燈頭放大（使用者：小螢幕看不清楚）；燈箱基本寬 4.05 放三顆
+      const part = partAt(hx, hz);
+      heads.push(part({ sx: front.length * 1.35 / 4.05, x: hx, y: 6.5, z: hz, ry: hd }));   // 燈頭放大（使用者：小螢幕看不清楚）；燈箱基本寬 4.05 放三顆
       emitFace(front, hx, hz, hd + Math.PI, part, 6.5, h);
-      if (both) emitFace(back, hx, hz, hd, part, 6.5, opp);   // 背面給對向（同一組號誌）的車看
+      if (both) {
+        // 停等時看的是路口對面的遠燈。遠燈自己一個燈箱，用短桿接在近燈後面，轉到正對停止線前的駕駛，秒數才不會被帽簷擋住（使用者 2026-12-22）
+        // 往後退到兩個燈箱不會互相穿過；轉角大多在 20 度以內
+        const half = back.length * 1.35 * size / 2;
+        let a = hd, d = 0, bx = hx, bz = hz;
+        for (let i = 0; i < 4; i++) {
+          a = aimFrom(opp, bx, bz, STOPPED);
+          d = half * Math.abs(Math.sin(a - hd)) + 0.6 * size;
+          bx = hx + fx * d; bz = hz + fz * d;
+        }
+        const rear = partAt(bx, bz);
+        heads.push(rear({ sx: back.length * 1.35 / 4.05, x: bx, y: 6.5, z: bz, ry: a }));
+        emitFace(back, bx, bz, a, rear, 6.5, opp);
+        farLights.push({ h: opp, x: bx, z: bz, a, turn: wrap(a - hd) });
+        arms.push({ x: hx + fx * d / 2, y: 6.5, z: hz + fz * d / 2, sx: d, ry: hd - Math.PI / 2 });
+      }
     } else {
       // 單面燈頭：燈箱深度不變、燈只在一面；背面那個往橫桿外側掛，留出轉向後不互相碰到的空隙
       hangHead(front, hx, hz, aimFrom(h, hx, hz), h);
       if (both) {
         const t = (front.length + back.length) * 1.35 * size / 2 + 0.9, bx = hx + lx * t, bz = hz + lz * t;
-        hangHead(back, bx, bz, aimFrom(opp, bx, bz), opp);
+        const a = aimFrom(opp, bx, bz, STOPPED);
+        hangHead(back, bx, bz, a, opp);
+        farLights.push({ h: opp, x: bx, z: bz, a, turn: 0 });
         reach = arm + t;
       }
     }
@@ -1775,7 +1794,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
         // 不用吊桿：桿子降到燈頭中心高度（頂端多 0.12），短橫桿在燈頭中心高度從桿子伸到燈箱背面，像固定在紅綠燈後方（2026-12-09 使用者；
         // 以前橫桿在 6.5 m、比燈頭中心多伸 0.8，從燈頭上方往路口凸出一截黑條，改到吊桿為止後使用者要拿掉吊桿）。燈頭高度不變
         const height = farVertical ? 5.05 : HY, scale = farVertical ? 0.72 : size;
-        const angle = aimFrom(h, hx2, hz2);
+        const angle = aimFrom(h, hx2, hz2, STOPPED);
         const part = (it) => scaledPart(it, hx2, height, hz2, scale);
         const armLen = back - 0.2 * scale;
         const mounts = farVertical ? [height - 1.62 * scale, height + 1.62 * scale] : [height];
@@ -1784,6 +1803,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
         for (const y of mounts) arms.push({ x: q.x - fx * armLen / 2, y, z: q.z - fz * armLen / 2, sx: armLen, ry: hd - Math.PI / 2 });
         heads.push(part({ x: hx2, y: height, z: hz2, ry: angle, sx: farVertical ? 1 / 3 : front.length / 3, sy: farVertical ? front.length : 1 }));
         emitFace(front, hx2, hz2, angle, part, height, h, farVertical);
+        farLights.push({ h, x: hx2, z: hz2, a: angle, turn: 0 });
       }
     }
 
