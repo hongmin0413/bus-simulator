@@ -1,5 +1,5 @@
 // 市區路網：路口（節點）與路段（折線）組成。道路平面座標（公尺，x 往東、z 往南），畫到場景時才經過 config.js 的 warp。
-// 不依賴 DOM 與 three.js，node 測試可直接載入。規劃見 images/city.png 與 .agents/memory/reference-city-roads.md
+// 不依賴 DOM 與 three.js，node 測試可直接載入。規劃見 images/design/市區地圖.png 與 .agents/memory/reference-city-roads.md
 import { TYPES, EDGE, XWALK, STOP_LINE, MOTO_BOX, SINGLE_BACK, DEPOT, warp, coastZ, alleyX, DU, DR, ARC_R, ARC_END, ARC0, ARC_C, EAST_Z, D301 } from './config.js';
 
 import { eastMedian, eastRoad, eastMedianOutline, GATE, hillAxis, turnAround, inHill, hillDistance } from './hill.js';

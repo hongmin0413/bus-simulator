@@ -93,6 +93,6 @@ Node 測試直接在專案目錄執行。瀏覽器回歸與效能診斷先啟動
 | 瀏覽器 | 在獨立分頁開 `http://localhost:8765/`，停在選單，主控台執行 `(await import('./tests/檔名.js')).all()` | `traffic.js`（碰撞、補車、路口互卡）、`right-of-way.js`（路權）、`turn-areas.js`（汽機車待轉）、`smallroad.js`（巷道）、`tilt.js`（傾斜轉向）；`routes.js` 改呼叫 `audit()` 或 `legs(關卡)`，`rendering.js` 用 `run()`，`model-budget.js`（模型三角形上限）用 `modelBudget()` |
 | 效能與長跑 | `node tests/perf-diagnostics.cjs <模式>` | `check`、`bench`、`overhead`、`calibrate`、`cpu`（CPU、GC、切關資源）、`traffic-run`（車流長跑） |
 
-路線、站位或站名改過後，用 [`tests/city-map.js`](tests/city-map.js) 重畫 `images/city.png` 的路線圖。
+路線、站位或站名改過後，用 [`tests/city-map.js`](tests/city-map.js) 重畫 `images/design/市區地圖.png` 的路線圖。
 
 各檔開頭有測試說明。自動化的 FPS 與鏡面 Hz 不能代表手機表現；觸控、傾斜轉向、聲音和長時間發熱需實機確認。

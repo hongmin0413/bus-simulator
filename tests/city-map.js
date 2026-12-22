@@ -1,5 +1,5 @@
-// 瀏覽器：重畫 images/city.png 右側三張路線小圖與站名。線、站位、箭頭都由遊戲的路網與關卡資料算出，改路線或站位後重跑即可。
-// 用法：遊戲頁面執行 (await import('/tests/city-map.js')).draw()，回傳新圖的 data URL，存回 images/city.png。左圖保留市區底圖，重繪總站、山路及東側路口。
+// 瀏覽器：重畫 images/design/市區地圖.png 右側三張路線小圖與站名。線、站位、箭頭都由遊戲的路網與關卡資料算出，改路線或站位後重跑即可。
+// 用法：遊戲頁面執行 (await import('/tests/city-map.js')).draw()，回傳新圖的 data URL，存回 images/design/市區地圖.png。左圖保留市區底圖，重繪總站、山路及東側路口。
 import { DEPOT, warp } from '../js/config.js';
 import { OUTLINE, BLOCKS, RB, routeHalves, junctionPath, inPoly } from '../js/roadnet.js';
 import { stopLayout } from '../js/markings.js';
@@ -231,7 +231,7 @@ function legend(g,image) {
   g.restore();
 }
 export async function draw() {
-  const image = new Image(); image.src = new URL('../images/city.png',import.meta.url).href; await image.decode();
+  const image = new Image(); image.src = new URL('../images/design/市區地圖.png',import.meta.url).href; await image.decode();
   const canvas = document.createElement('canvas'); canvas.width = PANEL.x + 840; canvas.height = 1230;
   const g = canvas.getContext('2d'); g.fillStyle='#faf8f3';g.fillRect(0,0,canvas.width,canvas.height);
 
