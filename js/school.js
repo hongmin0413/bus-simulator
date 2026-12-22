@@ -9,7 +9,7 @@
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
 import { localGlow } from './lamp-glow.js';
-import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV, roundRect } from './world.js';
+import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, fixGlassSides, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV, roundRect } from './world.js';
 import { getTurf, asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { MARK_LAYER, markOffset } from './markings.js';
@@ -1119,7 +1119,7 @@ function buildSchoolScene() {
       const r0 = buildBus(spec, { parent: new THREE.Group(), driver: false, noCabin: true });
       r0.mesh.parent.remove(r0.mesh);
       r0.cabin.parent.remove(r0.cabin);
-      mergeStatic(r0.mesh);
+      mergeStatic(r0.mesh); fixGlassSides(r0.mesh);
       COACH_PROTO.set(paint, r0.mesh);
     }
     const r = { mesh: COACH_PROTO.get(paint).clone(true) }; group.add(r.mesh);

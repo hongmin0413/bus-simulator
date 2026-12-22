@@ -227,14 +227,29 @@ export function worldHillY(x, z) {
   return hillY(tmp.x, tmp.z);
 }
 // 入口凸出的安全島與 92 巷口以實際邊線判斷；山腰、迴車圈取至路緣的有號距離。
+// 每台車每步都會查，邊線先攤平成數字陣列：起點 x、z、向量 x、z、終點 z、長度平方（不計距離的邊為 0）。
+let mouthEdges = null;
+function flattenMouth() {
+  mouthEdges = new Float64Array(mouth.length * 6);
+  mouth.forEach(([u, v], i) => {
+    const [a, b] = mouth.at(i - 1), dx = u - a, dz = v - b, open = i === 0 || (a === 780 && u === 780);
+    mouthEdges.set([a, b, dx, dz, v, open ? 0 : dx * dx + dz * dz], i * 6);
+  });
+}
 function mouthDistance(x, z) {
+  if (!mouthEdges) flattenMouth();
+  const E = mouthEdges;
   let inside = false, d2 = Infinity;
-  for (let i = 0, j = mouth.length - 1; i < mouth.length; j = i++) {
-    const [a, b] = mouth[j], [u, v] = mouth[i], dx = u - a, dz = v - b;
-    if ((b > z) !== (v > z) && x < a + (z - b) * dx / dz) inside = !inside;
-    if (i === 0 || (a === 780 && u === 780)) continue;
-    const t = Math.max(0, Math.min(1, ((x - a) * dx + (z - b) * dz) / (dx * dx + dz * dz)));
-    d2 = Math.min(d2, (x - a - dx * t) ** 2 + (z - b - dz * t) ** 2);
+  for (let i = 0; i < E.length; i += 6) {
+    const b = E[i + 1], dz = E[i + 3], px = x - E[i], pz = z - b;
+    if ((b > z) !== (E[i + 4] > z) && x < E[i] + pz * E[i + 2] / dz) inside = !inside;
+    const len2 = E[i + 5];
+    if (!len2) continue;
+    const dx = E[i + 2];
+    let t = (px * dx + pz * dz) / len2;
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+    const ex = px - dx * t, ez = pz - dz * t, d = ex * ex + ez * ez;
+    if (d < d2) d2 = d;
   }
   return (inside ? -1 : 1) * Math.sqrt(d2);
 }

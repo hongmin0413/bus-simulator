@@ -2,7 +2,7 @@
 import { dims, clamp, angDiff, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
 import { worldHillY } from './hill.js';
 import { isSolid, solidKind } from './roadnet.js';
-import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic } from './world.js';
+import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic, fixGlassSides } from './world.js';
 import { vehicleShade, vehicleShadeInst } from './scenery.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
@@ -18,6 +18,9 @@ import { setRoadBeams } from './scenery.js';
 import { buildBus, CITY, SCHOOL_BUS, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
 export const rigs = { city: buildBus(CITY), school: buildBus(SCHOOL_BUS) };
 rigs.school.mesh.visible = false;
+// 不透明的車身與車內最先畫，被擋住的街景就不必計算像素
+for (const r of Object.values(rigs)) r.mesh.traverse((o) => { if (o.isMesh && !o.material.transparent && !o.renderOrder) o.renderOrder = -1; });
+for (const r of Object.values(rigs)) fixGlassSides(r.mesh);
 // 總站左右兩格停著的別台公車：跟市區公車一樣，但路線牌是空的（沒有號碼、站名），沒有司機。只有一般關卡才放（setupDepot）
 const DEPOT_SLOTS = [-2, -1, 1, 2];   // 中間那格（0）是玩家的，其他四格各停一台
 const DEPOT_PLATES = ['KKA-6102', 'KKA-7351', 'KKA-8093', 'KKB-1275'];   // 玩家那台是 KKA-8256
@@ -42,6 +45,7 @@ depotGroup.visible = false;
   });
   depotParts.push([depotBase.numbers, new THREE.Matrix4()]);   // 車號各台不同，另外一個網格
   depotGroup.add(depotBase.numbers);
+  fixGlassSides(depotGroup);
   freezeStatic(depotGroup);
 }
 // 每台各給一個不畫的定位物件當 mesh：碰撞與粗篩讀它的 position、rotation；車流依距離切換它的 visible 時，四台有任一台啟用就顯示整個群組

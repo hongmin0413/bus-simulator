@@ -11,6 +11,7 @@ import { LEVELS } from './levels.js';
 import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy, foliage, branches } from './scenery.js';
 import { instanceGlow } from './lamp-glow.js';
 import { cityFacades } from './facades.js';
+import { cellCull, trackInstances, prepareCells } from './cells.js';
 
 export { THREE };
 
@@ -52,7 +53,7 @@ const CHUNK = 600;
 // 同一種物件主畫面多畫一次（#11 新路網主畫面每格多約 17 次）。離城市 60 m 內都歸到城市那一塊
 const CITY_PAD = 60, chunkCell = (v) => v >= -CITY_PAD && v < CHUNK + CITY_PAD ? 0 : Math.floor(v / CHUNK);
 export function instanced(geo, mat, items, single = false) {
-  if (single) return instancedOne(geo, mat, items);
+  if (single) return trackInstances(instancedOne(geo, mat, items));
   return groupByChunk(items).map((g) => { const m = instancedOne(geo, mat, g); m.frustumCulled = true; m.computeBoundingSphere(); return m; });
 }
 // 依位置分塊；回傳的順序與每塊裡的順序跟 instanced() 建出來的網格一致（要改某顆 instance 時用它對照索引）
@@ -231,6 +232,25 @@ export function mergeStatic(root, accept = null) {
     const mm = new THREE.Mesh(out, mat); mm.renderOrder = ro; root.add(mm); made++;
   }
   return made;
+}
+// 透明的雙面材質，Three.js 每次繪製都會把 side 改成背面再改成正面，每格重查兩次著色器設定。
+// 模型合併完成後改掛固定的背面、正面兩個材質，同樣先畫背面再畫正面，畫面不變。
+const sidePairs = new Map();
+export function fixGlassSides(root) {
+  root.traverse((o) => {
+    const m = o.material;
+    if (!o.isMesh || !m?.transparent || m.side !== THREE.DoubleSide || m.forceSinglePass) return;
+    const g = o.geometry;
+    if (g.groups.length && !g.userData.bothSides) return;
+    const key = m.uuid + (o.isInstancedMesh ? 'i' : '');   // 實例與一般網格的著色器不同，不共用材質
+    let pair = sidePairs.get(key);
+    if (!pair) {
+      pair = [THREE.BackSide, THREE.FrontSide].map((side) => { const c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey; c.side = side; return c; });
+      sidePairs.set(key, pair);
+    }
+    if (!g.groups.length) { g.addGroup(0, Infinity, 0); g.addGroup(0, Infinity, 1); g.userData.bothSides = true; }
+    o.material = pair;
+  });
 }
 // 車窗：貼了隔熱紙的感覺（深藍灰、不會全透明）加上斜斜的反光，從外面還是看得到裡面的人
 const winCv = document.createElement('canvas'); winCv.width = winCv.height = 64;
@@ -816,9 +836,9 @@ const rectCorners = (r) => [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => 
 // 各關公車站的位置（markings.js）：標線要在站前後畫紅線，所以在畫標線前先算好；setRouteLines 照這個擺站牌與停靠區
 const STOP_LAYOUT = stopLayout(LEVELS);
 
-// 200 m 空間分塊靜態合併器：把城市內無貼圖的靜態不透明物件（分隔島灌木、圍牆、樹木、號誌桿與燈箱）合併成約 9 個網格，
-// 主畫面與 150 m 後照鏡都能以緊密包圍盒視錐裁切，同時將繪製呼叫從 40+ 降至個位數
-const CITY_CHUNK = 200;
+// 靜態合併器：把城市內無貼圖的靜態不透明物件（分隔島灌木、圍牆、樹木、號誌桿與燈箱）合併成少數網格，
+// 看不到的部分由 cells.js 依鏡頭略過
+const CITY_CHUNK = 2000;   // 全城一塊，分塊只會多畫幾次（以前 200 m 切九塊以上）
 function makeChunkBuilder(chunkSize) {
   const chunks = new Map(), cTmp = new THREE.Color();
   const clampCell = (v,max) => Math.max(0,Math.min(max,Math.floor(v/chunkSize)));
@@ -917,7 +937,7 @@ function makeChunkBuilder(chunkSize) {
   };
 }
 const cityChunker = makeChunkBuilder(CITY_CHUNK);
-let cityChunks, cityUploaded = false;   // 號誌桿件加完後才合併，所有市區關卡共用
+let cityUploaded = false;
 const canopyChunks = [];
 const groundSurfaces = [];
 
@@ -1107,7 +1127,7 @@ const groundSurfaces = [];
     const geo = bakeDaylight(mergeColored(parts), hemi, sun);
     const m = new THREE.Mesh(indexGeometry(groundUV(geo, size, true)), material);
     m.renderOrder = 2;   // 先畫建物，省去被遮住的地表取樣
-    scene.add(freezeStatic(m));
+    scene.add(freezeStatic(cellCull(m)));
     groundSurfaces.push(m);
   };
   ground(bgParts, asphalt, 8);
@@ -1118,7 +1138,7 @@ const groundSurfaces = [];
   for (const [g, c] of medianParts) cityChunker.addGeo(g, c);
   const houses = cityFacades(buildings, STOP_LAYOUT.phys, variations);
   bakeDaylight(houses.geometry, hemi, sun);
-  scene.add(freezeStatic(houses));
+  scene.add(freezeStatic(cellCull(houses)));
   tagNew('建築');
   if (trunks.length) {
     cityChunker.addInstances(TRUNK, 0x70533f, trunks, { dispose: false });
@@ -1152,6 +1172,8 @@ const groundSurfaces = [];
       m.geometry.computeBoundingBox();
       m.geometry.boundingSphere = m.geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
       m.frustumCulled = false;
+      m.renderOrder = 1;   // 樹葉要逐點判斷透空，排在街景之後，省去被遮住的部分
+      m.userData.perfCat = '樹葉';
       freezeStatic(m);
       scene.add(m);
       canopyChunks.push(m);
@@ -1299,7 +1321,7 @@ const groundSurfaces = [];
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     const m = new THREE.Mesh(indexGeometry(g), markMat(0xffffff, MARK_LAYER.decal, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
-    freezeStatic(m);
+    freezeStatic(cellCull(m));
     scene.add(m);
   }
   tagNew('標線');
@@ -1600,6 +1622,7 @@ function makeSignalAtlasMesh(items, tex, transparent, uUv, uTint) {
     m.setMatrixAt(k, dummy.matrix);
   }
   m.frustumCulled = false;
+  trackInstances(m);
   freezeStatic(m);
   scene.add(m);
   return m;
@@ -1802,7 +1825,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       for (const hy of [3.26, 2.68]) pedHoods.push(pedPart({ x: q.x + nx * 0.11, y: hy, z: q.z + nz * 0.11, ry: a }));   /* 罩子根部插進外殼 4 公分 */
     }
   }
-  // 燈頭、行人號誌外殼、遮陽罩與桿件全併入 200 m 城市靜態分塊（省 8+ 次繪製，並使後照鏡可裁切視野外號誌）
+  // 燈頭、行人號誌外殼、遮陽罩與桿件全併入城市靜態網格（省 8+ 次繪製，並使後照鏡可裁切視野外號誌）
   const rb = (w2, h2, d2, r, detail) => boxGeo([[w2, h2, d2, 0, 0, 0, HOUSING, r]], detail);
   cityChunker.addInstances(new THREE.CylinderGeometry(0.14, 0.17, 6.6, 10), 0x4a4f57, poles);
   cityChunker.addInstances(new THREE.CylinderGeometry(0.1, 0.1, 1, 8).rotateZ(Math.PI / 2), 0x4a4f57, arms);
@@ -1819,7 +1842,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     hood.clearGroups(); hood.setIndex(idx);
     cityChunker.addInstances(hood, HOUSING, pedHoods);
   }
-  cityChunks = [...cityChunker.flush(), ...canopyChunks];
+  for (const m of [...cityChunker.flush(), ...canopyChunks]) cellCull(m);   // 號誌桿件加完後才合併，所有市區關卡共用
   tagNew('城市分塊');   // 同一網格含植栽、分隔島、牆面、燈桿及燈殼。
 
   // 燈框與燈面同為圓形 Basic 實例，合併為單一 InstancedMesh（2 → 1 次繪製）
@@ -2176,9 +2199,9 @@ function rebuildStopFigs(cx, cz) {
 }
 export function prepareCityForCamera(frustum, pass) {
   if (app.school) return;
-  // 首次畫城市主畫面時一併上傳九塊靜態網格，避免行駛中轉彎才一次上傳數 MB。
+  // 首次畫城市主畫面時一併上傳全部靜態網格，避免行駛中轉彎才一次上傳數 MB。
   const warmup = pass === 1 && !cityUploaded;
-  for (const mesh of cityChunks) mesh.visible = warmup || frustum.intersectsBox(mesh.geometry.boundingBox);
+  prepareCells(frustum, warmup);
   if (warmup) cityUploaded = true;
   if (!stopFigHi) return;
   // 細節仍依主鏡頭距離切換，不能因後照鏡輪拍而變動。
@@ -2283,11 +2306,11 @@ export function setRouteLines() {
   const bdGeo = mergeParts(boardGeos);
   for (const [g] of boardGeos) g.dispose();
   const bdMesh = new THREE.Mesh(bdGeo, basic(0xffffff, { map: boardTex }));
-  freezeStatic(bdMesh); scene.add(bdMesh);
+  freezeStatic(cellCull(bdMesh)); scene.add(bdMesh);
   const byGeo = mergeParts(bayGeos);
   for (const [g] of bayGeos) g.dispose();
   const byMesh = new THREE.Mesh(byGeo, bayMat);
-  freezeStatic(byMesh); scene.add(byMesh);
+  freezeStatic(cellCull(byMesh)); scene.add(byMesh);
 
   const maxFigs = N * FIGS;
   stopFigHi = standingCrowd(buildStandingFigGeo(2), maxFigs);

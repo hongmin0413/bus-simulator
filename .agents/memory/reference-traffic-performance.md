@@ -209,3 +209,10 @@
 - 車流的 aAxle 標記輪軸，aRoll 由各車實際世界位移換算，鏡面及主畫面分別上傳。未分拆輪圈批次。tests/traffic.js 的 wheelMotion 檢查前進、停車及倒車，trafficModels 驗證遠近和鏡面。四車側面以 0、0.37、0 弧度讀回像素，前後輪區均有變化，車身上半部不變且回復一致。
 - 比對 2417c05 和本次修改。進第 4 關後設 Math.random = seeded(77)，sim.loadLevel(3)，每次 sim.step(1) 共 3600 步。對 act 裡前後兩步車速皆至少 2 m/s 的非停放車輛，取同階段連續兩步車頭轉角差的最大絕對值。路段 8.87° → 1.50°，路口 1.89° → 0.59°，待轉進格 3.39° → 0.85°。兩版軌跡和樣本數會不同。
 - node --test tests/traffic-path.mjs tests/junctions.mjs tests/city-roads.mjs 通過 10 項。Chrome 的 traffic.js 全項通過，junctionJams 最久 17 秒（323,437 機車），無互擋循環或掉頭。另跑 boxForced(8)、lwaitAll、boxRun。調整過程中曾有兩機車相距 5.1 公分互擋超過 3 秒，會計入 STATS.crashes，不能直接當成車身重疊。最後一輪 boxRun 無事故、重疊或卡格。未跑效能及實機。
+
+## #12 格子裁切（2026-12-22）
+
+- `js/cells.js` 的 `cellCull(mesh)` 只能用在固定不動、座標即世界座標、沒有 geometry groups 的網格；`trackInstances(mesh)` 用在固定實例。`prepareCells(frustum, all)` 每個鏡頭繪製前呼叫一次，會改 `mesh.visible`。
+- 相鄰區段間隔不到 6000 個索引就併成一段。段數多會增加送出指令的 CPU 時間，縮小格子不一定更快。每個鏡頭的裁切約 0.04 ms。
+- 量測陷阱：背景分頁不觸發 rAF，兩版要輪流切到前景並確認遊戲沒有自動暫停。CDP 放慢倍率不是線性，本機設 2 倍時純計算約慢 3～6 倍，只能比同一輪的兩版。桌面 GPU 計時含等待 CPU 的空檔，需配合三角形數判讀。
+- 日後效能驗收固定加測 3-2 市區環線（含自強路斜坡），並含桌面原速與放慢後的對照（使用者 2026-12-22）。
