@@ -34,8 +34,9 @@
 | 關卡 | 內容 | 目標 |
 |---|---|---|
 | 駕訓班 | 從 100 分起算，依序完成 11 項場考，可用 FSD 示範 | 70 分及格 |
+| 自由駕駛 | 一般車流，沒有路線、時限與計分 | 無 |
 | 新手練習 | 4 站，車少，時間寬裕 | 三星 400 分 |
-| 市區環線 | 8 站，會經過巷道與違停車 | 三星 720 分 |
+| 市區環線 | 8 站，會經過巷道與違停車，並爬上自強路髮夾彎、繞迴車圈下山 | 三星 720 分 |
 | 下班尖峰 | 10 站，汽機車與行人較多，到站時間較緊 | 三星 1150 分 |
 
 市區關卡從總站出發，依序靠站。進站打右燈，停妥開門，乘客上下車後關門，起步前打左燈。每站每趟只計一次載客服務。末站下客後，在前方路口左轉，再從黃網線左轉進總站。倒入中間車位，換空檔、拉手煞車並熄火後結算。
@@ -93,9 +94,10 @@ Node 測試直接在專案目錄執行。瀏覽器回歸與效能診斷先啟動
 | --- | --- | --- |
 | 路口 | `node tests/junctions.mjs` | 標線、待轉區、車道用途、號誌與通行時窗 |
 | 路網 | `node tests/city-roads.mjs` | 座標變形、車輪掃掠、禁止跨越線、三關大客車軌跡 |
+| 山坡路 | `node tests/hill.mjs` | 自強路線形、大客車掃掠與跨線 |
 | 車流路徑 | `node --test tests/traffic-path.mjs` | 獨立路口的車身掃掠 |
 | 統計 | `node tests/perf-stats.mjs` | 分位數、分段、GPU 計時器 |
-| 瀏覽器 | 在獨立分頁開 `http://localhost:8765/`，停在選單，主控台執行 `(await import('./tests/檔名.js')).all()` | `traffic.js`（碰撞、補車、路口互卡）、`right-of-way.js`（路權）、`turn-areas.js`（汽機車待轉）、`smallroad.js`（巷道）、`tilt.js`（傾斜轉向）；`routes.js` 改呼叫 `audit()` 或 `legs(關卡)`，`rendering.js` 用 `run()`，`model-budget.js`（模型三角形上限）用 `modelBudget()` |
+| 瀏覽器 | 在獨立分頁開 `http://localhost:8765/`，停在選單，主控台執行 `(await import('./tests/檔名.js')).all()` | `traffic.js`（碰撞、補車、路口互卡）、`right-of-way.js`（路權）、`turn-areas.js`（待轉、迴轉、紅燈、內側車道、壅塞與速限扣分）、`smallroad.js`（巷道）、`tilt.js`（傾斜轉向）；`routes.js` 改呼叫 `audit()` 或 `legs(關卡)`，`rendering.js`、`scene.js`（換關與場景配置）用 `run()`，`collisions.js`（固定物碰撞）用 `city()`、`school()`，`hill-browser.js`（山坡接地、碰撞與往返）用 `check()`，`model-budget.js`（模型三角形上限）用 `modelBudget()` |
 | 效能與長跑 | `node tests/perf-diagnostics.cjs <模式>` | `check`、`bench`、`overhead`、`calibrate`、`cpu`（CPU、GC、切關資源）、`traffic-run`（車流長跑） |
 
 路線、站位或站名改過後，用 [`tests/city-map.js`](tests/city-map.js) 重畫 `images/design/市區地圖.png` 的路線圖。
