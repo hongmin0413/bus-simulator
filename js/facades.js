@@ -2,6 +2,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import { warp, warpH } from './config.js';
 import { paint } from './scenery.js';
+import { rect } from './collide.js';
 
 const W = 1536, UPPER = 640, SHOP_W = 192, SHOP_H = 96, WALL_W = 224, FLAG_X = WALL_W * 6;
 const FONT = '"Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif';
@@ -212,6 +213,7 @@ export function cityFacades(buildings, stops, variations) {
         quad(point(a, ground), point(d, ground), point(d, lobby), point(a, lobby), white, u + 1, v + 1, SHOP_W - 2, SHOP_H - 2);
         if (!front || store === 10 || store === 11) continue;
         const y = lobby - 1.22, reach = site ? 1.15 : 0.78;
+        (b.solid.awnings ??= []).push(rect(reach / 2, span / count, 0, y - 0.36, y - 0.1, hw + reach / 2, -(a + d) / 2));
         const awning = new THREE.Color(site ? landmarkColor(site.name) : shops[store][1]);
         quad(point(a, y - 0.18, reach), point(d, y - 0.18, reach), point(d, y), point(a, y), awning);
         quad(point(a, y), point(d, y), point(d, y - 0.18, reach), point(a, y - 0.18, reach), trim);

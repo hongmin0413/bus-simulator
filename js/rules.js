@@ -6,7 +6,7 @@ import { locate, nodeNear, turnOf, laneAllows, leftGuide, guideSide, yieldsTo, r
 const hypot2 = (o, h) => { const E = h.P(h.sOut, 0); return Math.hypot(o.x - E.x, o.z - E.z); };
 import { lightFor } from './world.js';
 import { bus, bg, app, game } from './state.js';
-import { addPoints } from './ui.js';
+import { addPoints, FINE } from './ui.js';
 import { schoolTech } from './school.js';
 import { act, carsNear, lwaitUsed } from './traffic.js';
 
@@ -41,7 +41,7 @@ export function updateComfort(dt, hit) {
     if (hardT > 0.5) why = a < 0 ? '急煞' : '急加速';
   }
   // 駕訓班沒有乘客：同樣的情況算「其他技術操作不當」，每次扣 2 分
-  if (why && comfortCool <= 0) { if (app.school) schoolTech(why + '（操作不當）'); else addPoints(-10, why); comfortCool = 4; hardT = 0; }
+  if (why && comfortCool <= 0) { if (app.school) schoolTech(why + '（操作不當）'); else addPoints(FINE.harsh, why); comfortCool = 4; hardT = 0; }
   prevV = v; prevA = a;
 }
 const STOP_JOLT = 2.4, SPIKE = 4.2, HARD = 3;
@@ -60,7 +60,7 @@ const missName = (what, need, since) => sigT[need === 'L' ? 'R' : 'L'] >= since
   ? `${what}方向燈打錯（亮${need === 'L' ? '右' : '左'}燈）` : `${what}未打方向燈`;
 // 進站：在停靠區開門時呼叫。靠邊停車前要打右燈（開門前 8 秒內打過就算）
 export function checkArrive() {
-  if (app.time - sigT.R > 8) addPoints(-20, missName('進站', 'R', app.time - 8));
+  if (app.time - sigT.R > 8) addPoints(FINE.stationSignal, missName('進站', 'R', app.time - 8));
 }
 // 出站：在站牌乘客上下車完時呼叫（不是關門時：門開著也能起步）。之後車子一起步就檢查有沒有打左燈
 export function startDepart() { departT = app.time; }
@@ -71,7 +71,7 @@ export const signalOn = (side) => bus.signal === side && !bus.hazard;
 // 車門沒關就起步（真實的車開著門也開得動，所以不擋，只扣分）：車子動起來（超過 1 km/h）時車門還開著，每次開門只扣一次。駕訓班也要判，所以獨立出來
 export function checkDoors() {
   if (!bus.doors) doorFined = false;
-  else if (!doorFined && Math.abs(bus.v) > 0.3) { doorFined = true; if (app.school) schoolTech('車門未關起步'); else addPoints(-50, '車門未關起步'); }
+  else if (!doorFined && Math.abs(bus.v) > 0.3) { doorFined = true; if (app.school) schoolTech('車門未關起步'); else addPoints(FINE.doorOpen, '車門未關起步'); }
 }
 
 // 依車頭邊緣判定標線。世界座標先轉回道路平面，才會跟著彎路。
@@ -97,18 +97,22 @@ function checkApproach(h) {
   const frontIn = box && h.type.name === 'L' ? h.type.bounds[h.type.n - 1] : -1e9;
   const pastOne = (r) => r.lat >= inner + (box ? 0.52 : 0.3) - 0.3 && r.lat <= h.type.half - EDGE && r.e < (r.lat < frontIn ? STOP_LINE + 0.4 : limit);
   const past = pastOne(n0) || pastOne(mid) || pastOne(n2);
-  if (red && past && !approach.past && !approach.red) { addPoints(-40, '紅燈越過停止線'); approach.red = true; }
+  // 越線先記著：停下來（或等到變燈）才扣，一路開過去的只扣闖紅燈，同一件事不重複扣
+  if (red && past && !approach.past && !approach.red) approach.over ??= '紅燈越過停止線';
   approach.past = past;
   const motoIn = box ? motoSide(h, inner) + 0.2 : 0, motoOut = h.type.half - 0.35;
   const inMotoOne = (r) => r.lat >= motoIn && r.lat <= motoOut && r.e < limit && r.e > STOP_LINE + 0.75;
   const inMoto = box && (inMotoOne(n0) || inMotoOne(mid) || inMotoOne(n2));
-  if (red && inMoto && !approach.inMoto && !approach.motoFined) { addPoints(-30, '紅燈駛入機車停等區'); approach.motoFined = true; }
+  if (red && inMoto && !approach.inMoto && !approach.red) approach.over = '紅燈駛入機車停等區';
   approach.inMoto = inMoto;
+  if (approach.over && !approach.ran && (!red || Math.abs(bus.v) < 0.3)) {
+    addPoints(FINE.stopLine, approach.over); approach.red = true; approach.over = null;
+  }
   if (e < 0 && e >= -4 && bus.v > 0.1 && !approach.ran) {
     if (h.lwait && leftLane(h, mid.lat) && !circle && arrow) {
-      if (lwaitUsed(h, null, false) + 12.5 > h.lwait.len) addPoints(-40, '待轉區已滿仍駛入');
+      if (lwaitUsed(h, null, false) + 12.5 > h.lwait.len) addPoints(FINE.lwaitFull, '待轉區已滿仍駛入');
       lw = { h, ran: false, tail: false };
-    } else if (circle === arrow) { if (red) addPoints(-100, '闖紅燈'); }
+    } else if (circle === arrow && !(red && bus.signal === 'R')) { if (red) addPoints(FINE.red, '闖紅燈'); }   // 打右燈的等出路口，確定是紅燈右轉才從輕
     else redPending = { h, circle, arrow };
     approach.ran = true;
   }
@@ -123,12 +127,12 @@ function checkLwait(dt) {
   if (Math.abs(lwp.lat) > 6 || lwp.t > w.len + 15 || lwp.t < -20) { lw = null; return; }
   const arrowRed = lightFor(lw.h, true) === 'r';
   const front = w.front(lwp.lat);   // 前端停止線在畫面上跟待轉區方向垂直，平面上是斜的
-  if (lwp.t > front + 0.2 && arrowRed && !lw.ran) { addPoints(-100, '闖紅燈'); lw.ran = true; }
+  if (lwp.t > front + 0.2 && arrowRed && !lw.ran) { addPoints(FINE.red, '闖紅燈'); lw.ran = true; }
   if (!arrowRed && lwp.t > front) { lw = null; return; }   // 左轉箭頭亮了、已經開出前端：正常左轉
   lw.st = bus.v < 0.3 ? (lw.st || 0) + dt : 0;
   if (lw.st > 1.5 && !lw.tail) {   // 在區裡停下來等了：車尾不能還在斑馬線上（擋行人）
     unwarp(bus.x + Math.sin(bus.h) * dims.zr, bus.z + Math.cos(bus.h) * dims.zr, tailP);
-    if (lwaitPos(w, tailP.x, tailP.z, lwp).t < -0.3) { addPoints(-30, '待轉區未完整停妥'); lw.tail = true; }
+    if (lwaitPos(w, tailP.x, tailP.z, lwp).t < -0.3) { addPoints(FINE.lwaitTail, '待轉區未完整停妥'); lw.tail = true; }
   }
 }
 // 檢查車頭繼續前進時，是否會在來車通過前切入它的路徑。
@@ -162,7 +166,7 @@ function checkYield(n, h) {
       if (o.parked || !o.active || o.phase !== 1 || o.node !== n || o.hin === junction.h || o.v < 0.3) continue;
       if (o.hf.armOut === junction.h.armIn && hypot2(o, junction.h) > 6) continue;
       if (!ringComing(junction.h, o.x, o.z, o.fx, o.fz, o.v, true)) continue;
-      addPoints(-50, '圓環未禮讓環內車輛'); junction.fined = true; break;
+      addPoints(FINE.yield, '圓環未禮讓環內車輛'); junction.fined = true; break;
     }
     return;
   }
@@ -177,7 +181,7 @@ function checkYield(n, h) {
     if (lit ? !straight : !yieldsTo(junction.h, myTurn, o.phase === 1 ? o.hin ?? o.hf : o.hf, o.turn)) continue;
     if (o.v < 0.3 && o.phase !== 1) continue;
     if (!crossesTraffic(o, 2 + Math.min(4, bus.v))) continue;
-    addPoints(-50, lit ? '未禮讓對向直行車' : '無號誌路口未禮讓來車');
+    addPoints(FINE.yield, lit ? '未禮讓對向直行車' : '無號誌路口未禮讓來車');
     junction.fined = true;
     break;
   }
@@ -185,7 +189,7 @@ function checkYield(n, h) {
 
 // 迴車前應暫停並看清來往車輛（道路交通安全規則第 106 條）。大客車可以迴轉，只有聯結車禁止。
 // 放寬：進路口前 10 秒到迴轉完成之間，曾經慢到時速 3 公里以下就算有暫停，等紅燈、等對向空檔都算
-function checkPause(since) { if (pausedT < since) addPoints(-20, '迴轉前未暫停'); }
+function checkPause(since) { if (pausedT < since) addPoints(FINE.uTurnPause, '迴轉前未暫停'); }
 
 export function updateRules(dt) {
   checkWheelTrace(bus, addPoints);
@@ -195,7 +199,7 @@ export function updateRules(dt) {
   if (Math.abs(bus.v) < 0.85) pausedT = t;
   // 出站起步：車子動起來的時候，從乘客上下車完前 3 秒到現在都沒打過左燈就扣分
   if (departT !== null && bus.v > 1) {
-    if (sigT.L < departT - 3) addPoints(-20, missName('出站', 'L', departT - 3));
+    if (sigT.L < departT - 3) addPoints(FINE.stationSignal, missName('出站', 'L', departT - 3));
     departT = null;
   }
 
@@ -219,14 +223,14 @@ export function updateRules(dt) {
 
   // 超速
   speedingT = kmh > LIMIT_KMH + 6 ? speedingT + dt : 0;
-  if (speedingT > 2) { addPoints(-20, '超速'); speedingT = 0; }
+  if (speedingT > 2) { addPoints(FINE.speeding, '超速'); speedingT = -8; }   // 一直超速，每 10 秒再扣一次
 
   // 總站圍牆內與穿越黃網線時不用判換車道、逆向或雙黃線。
   const lotNearby = Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 8 && bg.z > DEPOT.z0 - 8 && bg.z < DEPOT.z0 + DEPOT.D + 8;
   const lot = lotNearby ? DEPOT.localInto(bus.x, bus.z, lotTmp) : null;
   const lotX = lot ? lot.x : Infinity, lotZ = lot ? lot.z : Infinity;
   const inLot = Math.abs(lotX - DEPOT.xc) < DEPOT.hw && lotZ > DEPOT.z0 && lotZ < DEPOT.z0 + DEPOT.D;
-  if (wasInLot && !inLot && !game.final && bus.v > 0.3 && Math.max(sigT.L, sigT.R) < t - 8) addPoints(-20, '出總站未打方向燈');
+  if (wasInLot && !inLot && !game.final && bus.v > 0.3 && Math.max(sigT.L, sigT.R) < t - 8) addPoints(FINE.stationSignal, '出總站未打方向燈');
   if (inLot) {
     depotDeparture = true;
     if (lotZ > DEPOT.wallZ + 9) depotFined = false;
@@ -239,7 +243,7 @@ export function updateRules(dt) {
       const o = nearG[i];
       if (o.parked || !o.active || o.v < 0.3 || Math.abs(o.fx) < 0.7 || o.z < gate.north || o.z > gate.south) continue;
       if (!crossesTraffic(o, 2 + Math.min(4, bus.v))) continue;
-      addPoints(-50, '出總站未禮讓來車');
+      addPoints(FINE.yield, '出總站未禮讓來車');
       depotFined = true;
       break;
     }
@@ -249,7 +253,7 @@ export function updateRules(dt) {
   const insideBox = bg.x > gate.left && bg.x < gate.right && bg.z > gate.north && bg.z < gate.south;
   if (!insideBox) { boxStopped = 0; boxFined = false; }
   else if (Math.abs(bus.v) > 0.15) boxStopped = 0;
-  else if (!boxFined && (boxStopped += dt) >= 1) { addPoints(-30, '停在黃色網狀線內'); boxFined = true; }
+  else if (!boxFined && (boxStopped += dt) >= 1) { addPoints(FINE.boxStop, '停在黃色網狀線內'); boxFined = true; }
   if (!crossingGate) depotEntryFined = false;
   if (crossingGate && !inLot && bg.fz > 0.24 && bus.v > 0.25 && !depotEntryFined) {
     const nearG = carsNear(DEPOT.xc, DEPOT.roadZ, 40);
@@ -257,7 +261,7 @@ export function updateRules(dt) {
       const o = nearG[i];
       if (o.parked || !o.active || o.v < 0.3 || o.fx < 0.7 || o.z < gate.north || o.z > gate.south) continue;
       if (!crossesTraffic(o, 2 + Math.min(4, bus.v))) continue;
-      addPoints(-50, '進總站未禮讓對向車'); depotEntryFined = true; break;
+      addPoints(FINE.yield, '進總站未禮讓對向車'); depotEntryFined = true; break;
     }
   }
   if (inLot || crossingGate || nearHairpin(bg.x,bg.z) || (bg.x > 788 && bg.z > 180)) { lane = laneHalf = null; wrongT = 0; zone = null; return; }   // 繞迴車圈回來不是迴轉
@@ -276,10 +280,10 @@ export function updateRules(dt) {
   if (zone) {
     if (zone.h && at.half.from === zone.n && !zone.n.rb) {
       const back = at.half === zone.h.rev, turn = back ? 'L' : turnOf(zone.h, at.half);   // 迴轉看左轉的燈號與車道
-      if (zone.cut && turn === 'L' && !back) addPoints(-30, '左轉未至路口中心');
-      if (redPending?.h === zone.h && (turn === 'L' ? redPending.arrow : redPending.circle)) addPoints(-100, '闖紅燈');
-      if (zone.h.leftRule !== 'shr' && zone.lane !== null && zone.lane !== undefined && !laneAllows(zone.h, zone.lane, turn)) addPoints(-40, '未依車道指定方向行駛');
-      if (turn !== 'S' && bus.v > 0.5 && sigT[turn] < zone.t - 4) addPoints(-30, missName(back ? '迴轉' : turn === 'L' ? '左轉' : '右轉', turn, zone.t - 4));
+      if (zone.cut && turn === 'L' && !back) addPoints(FINE.cutCorner, '左轉未至路口中心');
+      if (redPending?.h === zone.h && (turn === 'L' ? redPending.arrow : redPending.circle)) addPoints(turn === 'R' ? FINE.redRight : FINE.red, turn === 'R' ? '紅燈右轉' : '闖紅燈');
+      if (zone.h.leftRule !== 'shr' && zone.lane !== null && zone.lane !== undefined && !laneAllows(zone.h, zone.lane, turn)) addPoints(FINE.laneUse, '未依車道指定方向行駛');
+      if (turn !== 'S' && bus.v > 0.5 && sigT[turn] < zone.t - 4) addPoints(FINE.signal, missName(back ? '迴轉' : turn === 'L' ? '左轉' : '右轉', turn, zone.t - 4));
       if (back) checkPause(zone.t - 10);
     }
     zone = null; lastLane = null; redPending = null; laneHalf = null;
@@ -289,7 +293,7 @@ export function updateRules(dt) {
   // 離中線多遠（右側為正）與所在車道（-1 是左轉延伸車道，-2 是壓到對向）
   const h = at.half, road = h.type, lat = at.lat;
   if (laneHalf && h === laneHalf.rev && lat > 0) {   // 路段中間迴轉完成。跨雙黃實線由輪胎軌跡另外扣
-    if (sigT.L < t - 15) addPoints(-30, missName('迴轉', 'L', t - 15));
+    if (sigT.L < t - 15) addPoints(FINE.signal, missName('迴轉', 'L', t - 15));
     checkPause(t - 30); lane = null;
   }
   laneHalf = h;
@@ -308,14 +312,14 @@ export function updateRules(dt) {
   }
   if (lane !== null && now !== lane && now > -2 && lane > -2 && laneCool <= 0) {
     const side = now < lane ? 'L' : 'R';
-    if (t - sigT[side] > 3) { addPoints(-20, missName('變換車道', side, t - 3)); laneCool = 3; }
+    if (t - sigT[side] > 3) { addPoints(FINE.signal, missName('變換車道', side, t - 3)); laneCool = 3; }
   }
   lane = now; lastLane = now;
 
   // 逆向：車身中心越過中線超過 0.5 公尺、持續 2 秒（大客車 12 公尺長，轉彎、閃違停車時車身會短暫壓線，不算；2026-12-07 使用者：大客車的判定要寬鬆一點）
   if (lat < -0.5) {
     wrongT += dt;
-    if (wrongT > 2) { addPoints(-60, '逆向行駛'); wrongT = -3; }
+    if (wrongT > 2) { addPoints(FINE.wrongWay, '逆向行駛'); wrongT = -3; }
   } else if (wrongT > 0) wrongT = 0;
   else wrongT = Math.min(0, wrongT + dt);
 }

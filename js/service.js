@@ -4,7 +4,7 @@ import { rand, DEPOT } from './config.js';
 import { stops, updateFigs, beam, route } from './world.js';
 import { checkArrive, startDepart } from './rules.js';
 import { bus, bg, eng, game, zone, app, busCenter } from './state.js';
-import { toast, addPoints } from './ui.js';
+import { toast, addPoints, FINE } from './ui.js';
 import { sfx } from './audio.js';
 import { rig, setBusSign, setStopDisplay } from './bus.js';
 import { signalAllowance } from './roadnet.js';
@@ -108,7 +108,7 @@ export function updateService(dt) {
         if (sv.last) game.onboard.length = 0;
         else game.onboard.forEach((d, k) => { if (d === sv.stop) game.onboard[k] = (sv.stop + 1) % stops.length; });
       }
-      addPoints(-50, '乘客還沒上下完就開走');
+      addPoints(FINE.earlyLeave, '乘客還沒上下完就開走');
       startDepart();
     }
     finishStop();

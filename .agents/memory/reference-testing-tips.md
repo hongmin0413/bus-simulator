@@ -124,3 +124,5 @@
 - `hill-scene.js` 會被 Node 測試（hill.mjs）載入，不可 import 一載入就用 `document` 的模組（如 `scenery.js`），需要的函式由 `world.js` 傳入。
 - 車流 `STATS.crashes` 是「卡住太久」的次數，只影響雙黃燈與統計，不代表車身相撞。要查相撞，開 `trafficTrace.enabled` 看「車身重疊」。
 - 圓環內的車流多半走內圈，要測外圈衝突需直接把車擺在 `RB.lanes[1]` 弧線上。
+- 固定物碰撞：`tests/collisions.js` 的 `city()`、`school()` 把大客車從八個方向慢慢推向每一類固定物，要擋得住且間隙在 3 公分內。自強路山坡由 `hill-browser.js` 的 `check()` 檢查（要計入車身俯仰）。`startLevel` 要 `await`，不然還是上一關的車。新增路邊物件時要一併加碰撞體，市區放 `OBSTACLES`，駕訓班用 `school.js` 的 `solid()`。樹葉與分隔島灌木是軟的，刻意不擋車。
+- 闖紅燈與紅燈右轉的扣分：`tests/turn-areas.js` 的 `redAll()`。

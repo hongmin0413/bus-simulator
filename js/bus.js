@@ -7,13 +7,13 @@ import { vehicleShade, vehicleShadeInst } from './scenery.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
 import { cars, carsNear, polesNear, pedsNear, addTrafficCar } from './traffic.js';
-import { addPoints } from './ui.js';
+import { addPoints, FINE } from './ui.js';
 import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
 import { peds, curbHeight } from './peds.js';
-import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
+import { SHAPES, busShape, rect, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
 import { updateRules, updateComfort, checkDoors } from './rules.js';
-import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES } from './school.js';
+import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES, SCHOOL_OBSTACLES } from './school.js';
 import { setRoadBeams } from './scenery.js';
 import { buildBus, CITY, SCHOOL_BUS, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
 export const rigs = { city: buildBus(CITY), school: buildBus(SCHOOL_BUS) };
@@ -167,16 +167,17 @@ function checkCurb(dt) {
     contactY[k] = on ? 0.2 : tireHeight(wx, wz, bus.h - (k < 2 ? 0 : clamp(bus.steer, -0.55, 0.55)), k < 2 ? 0.24 : 0.16);
     wheelY[k] += clamp(contactY[k] - wheelY[k], -dt * (0.45 + absV * 0.5), dt * (0.45 + absV * 0.5));
   }
-  if (any) { curbClearT = 0; if (!curbFined) { curbFined = true; addPoints(-20, kind === 'island' ? '壓上分隔島' : kind === 'rb' ? '壓上圓環中心島' : '壓到路緣石'); } }   // 2026-12-08 使用者：撞到分隔島要寫對（以前分隔島、人行道都寫壓到路緣石）
+  if (any) { curbClearT = 0; if (!curbFined) { curbFined = true; addPoints(FINE.curb, kind === 'island' ? '壓上分隔島' : kind === 'rb' ? '壓上圓環中心島' : '壓到路緣石'); } }   // 2026-12-08 使用者：撞到分隔島要寫對（以前分隔島、人行道都寫壓到路緣石）
   else if ((curbClearT += dt) > 1) curbFined = false;
 }
 
 // 車身（圓角長方形，加左右後照鏡）移到 (x, z, h)（世界座標、後軸）會不會碰到車輛、柱子、行人。
 // 只有「移過去之後碰到、而且比現在更靠近」才算，所以已經貼著的時候往外開得走（不會卡死），往裡面開就擋住——不會穿過去
 const tmpG = {}, hitN = {}, hitO = {}, hitB = {};
+const NONE = [];
 let coachList = null;   // 駕訓班停著的大客車（格子座標），第一次用到才換算
 const coachCars = () => coachList ??= COACHES.map((c) => ({ kind: 'coach', parked: true, ...c }));
-const bldShape = (b) => (b.shape ??= { hl: b.hl, hw: b.hw, r: 0, y0: 0, y1: 99, parts: [] });
+const bldShape = (b) => (b.shape ??= [rect(b.hw, b.hl, 0, 0, 99), ...b.awnings ?? []]);   // 店面雨遮也擋車
 // 建築靜態分桶（每格 32 m）：公車每次碰撞細步僅查附近幾棟，不必掃全城所有建築
 const BLD_CELL = 32, BLD_PAD = 8, BLD_STRIDE = 40;
 const bldGrid = new Array(BLD_STRIDE * BLD_STRIDE);
@@ -223,7 +224,13 @@ function bodyHit(x, z, h) {
     if (g < 0 && worse(g, distance(O, B)) && (!carHit || cars.indexOf(car) < cars.indexOf(carHit))) carHit = car;
   }
   if (carHit) return { text: carHit.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car: carHit };
-  const nearPoles = polesNear(bg.x, bg.z, 14);
+  if (school) for (let i = 0; i < SCHOOL_OBSTACLES.length; i++) {
+    const p = SCHOOL_OBSTACLES[i];
+    if (Math.abs(p.x - x) > 14 || Math.abs(p.z - z) > 14) continue;
+    const g = gap(N, p.collision, 0);
+    if (g < 0 && worse(g, gap(O, p.collision))) return { text: p.name };
+  }
+  const nearPoles = school ? NONE : polesNear(bg.x, bg.z, 14);
   for (let i = 0; i < nearPoles.length; i++) {
     const p = nearPoles[i];
     if (p.collision) {
@@ -267,13 +274,13 @@ function bodyHit(x, z, h) {
 export const SENS = [0.55, 0.4, 0.28], KEY_RATE = [0.55, 0.7, 0.85];
 const MAX_STEER = 0.85;
 let pedCool = 0, hitCooldown = 0, peakP = 0, prevBrk = 0;
-function crash(text) {
+function crash(text, points = FINE.hitObject) {
   bus.lastHit = text;   // 測試用：最後一次撞到什麼（__sim.bus.lastHit）
   const hard = Math.abs(bus.v) > 1.5;
   bus.obstructed = true;
   if (bus.impact < 0.1 && hard) bus.impact = Math.min(7, Math.abs(bus.v) * 2);
   bus.v = 0;
-  if (hard && hitCooldown <= 0) { if (app.school) schoolCrash(); else addPoints(-50, text); sfx.thump(0.5); hitCooldown = 1.5; }
+  if (hard && hitCooldown <= 0) { if (app.school) schoolCrash(); else addPoints(points, text); sfx.thump(0.5); hitCooldown = 1.5; }
 }
 
 export function updateBus(dt) {
@@ -374,8 +381,8 @@ export function updateBus(dt) {
   if (wall) crash('撞到圍牆');
   else if (hit && hit.ped) {   // 撞到行人：車停住（不會穿過去），重罰
     bus.v = 0; bus.obstructed = true;
-    if (pedCool <= 0) { addPoints(-200, '撞到行人'); sfx.thump(0.5); pedCool = 4; }
-  } else if (hit) { if (hit.car && !hit.car.parked) hit.car.v = 0; crash(hit.text); }
+    if (pedCool <= 0) { addPoints(FINE.hitPed, '撞到行人'); sfx.thump(0.5); pedCool = 4; }
+  } else if (hit) { if (hit.car && !hit.car.parked) hit.car.v = 0; crash(hit.text, !hit.car ? FINE.hitObject : hit.car.kind === 'scooter' ? FINE.hitScooter : FINE.hitCar); }
   else if (moving) bus.obstructed = false;
   bus.impact = (bus.impact || 0) * Math.exp(-dt * 10);
   refreshGrid();   // 以下的判定都在格子座標上做（bg：車身中心與朝向）
@@ -394,7 +401,7 @@ export function updateBus(dt) {
       const rx = p.x - bg.x, rz = p.z - bg.z;
       const lz = rx * fx + rz * fz, lx = -rx * fz + rz * fx;
       if (lz > frontMin && lz < frontMax && Math.abs(lx) < 2.4) {
-        addPoints(-60, '未禮讓行人');
+        addPoints(FINE.yieldPed, '未禮讓行人');
         pedCool = 4;
         break;
       }

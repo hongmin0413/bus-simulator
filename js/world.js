@@ -576,7 +576,8 @@ function noseMarker(x, z, fx, fz) {
   const cy = TOP + S * 0.9, N = 10, P = (k, yy) => { const t = k / N * Math.PI * 2, c = Math.cos(t) * R, sn = Math.sin(t) * R; return [W.x + f[0] * c + r[0] * sn, yy, W.z + f[1] * c + r[1] * sn]; };
   OBSTACLES.push({x,z,r:S+.06,name:'撞到反光牌',collision:collideBody([
     collideRect(R,R,R,.2,cy),
-    collideRect(S,.01,0,cy-S,cy+S,0,R+.012),
+    // 菱形牌分層，四角不多擋
+    ...Array.from({length:6},(_,i)=>{const a=(i-3)*S/3,b=a+S/3;return collideRect(S-Math.min(Math.abs(a),Math.abs(b))-S/6,.01,0,cy+a,cy+b,0,R+.012);}),
   ],W.x,W.z,Math.atan2(f[0],f[1]))});
   for (let y = 0.2, k = 0; y < cy - 1e-6; y += 0.3, k++) {
     const y1 = Math.min(cy, y + 0.3), c = k % 2 ? CURB_BLACK : CURB_YELLOW;
@@ -656,9 +657,9 @@ export function wallGeometry(inner,outer,project,kind='school') {
     if (city) {
       // 碰撞體內面貼齊投影後的牆段，保留轉角並沿東側閉合。
       const dx=b0[0]-a0[0], dz=b0[1]-a0[1], length=Math.hypot(dx,dz);
-      const offset=Math.sign(dz*(d0[0]-a0[0])-dx*(d0[1]-a0[1]))*.15/length;
+      const across=(dz*(d0[0]-a0[0])-dx*(d0[1]-a0[1]))/length, half=Math.abs(across)/2, offset=across/2/length;
       const x=(a0[0]+b0[0])/2+dz*offset, z=(a0[1]+b0[1])/2-dx*offset;
-      const shape=collideRect(.15,length/2,0,0,height);
+      const shape=collideRect(half,length/2,0,0,height);
       OBSTACLES.push({...unwarp(x,z),r:shape.reach,name:'撞到圍牆',
         collision:collideBody([shape],x,z,Math.atan2(dx,dz))});
     }
@@ -1018,8 +1019,9 @@ const groundSurfaces = [];
     const add = (r, front = false) => {
       placed.push(r);
       const bh = Math.random() < 0.2 ? rand(40, 70) : rand(10, 34), w = warp(r.cx, r.cz), heading = warpH(r.cx, r.cz, Math.atan2(r.ux, r.uz));
-      buildings.push({ x: w.x, z: w.z, ry: heading, sx: r.hw * 2, sy: bh, sz: r.hl * 2, c: pick(palette), front });
-      BUILDINGS.push({ x: r.cx, z: r.cz, wx: w.x, wz: w.z, heading, hw: r.hw, hl: r.hl });
+      const solid = { x: r.cx, z: r.cz, wx: w.x, wz: w.z, heading, hw: r.hw, hl: r.hl };
+      buildings.push({ x: w.x, z: w.z, ry: heading, sx: r.hw * 2, sy: bh, sz: r.hl * 2, c: pick(palette), front, solid });
+      BUILDINGS.push(solid);
     };
     for (let t = rand(0, 8); t < total - 6;) {
       const width = rand(12, 24), depth = rand(10, 20), m = t + width / 2, a = at(m - 3), c = at(m + 3), p = at(m);
@@ -1809,12 +1811,12 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       for (const y of [2.95 - .48 * size, 2.95 + .48 * size]) brackets.push({
         x: post.x + x / 2, y, z: post.z + z / 2, sx: Math.hypot(x,z), ry: Math.atan2(-z,x)
       });
-      // 行人號誌改用對齊外殼、遮陽罩與安裝支架的 3D 碰撞體；下緣預留車輪壓上 20 cm 人行道時的抬升與側傾裕度（仍高於轎車／機車），並加 2 cm 視覺包絡防貼邊穿模。
+      // 行人號誌改用對齊外殼、遮陽罩與安裝支架的 3D 碰撞體；四周加 2 cm 視覺包絡防貼邊穿模。
       const blx = z * nx - x * nz, blz = -(x * nx + z * nz);
       const collision = collideBody([
-        collideRect(.31 * size + .02, .15 * size + .02, .06 * size, 2.95 - .625 * size - .3, 2.95 + .625 * size),
-        collideRect(.30 * size + .02, .075 * size + .02, .02 * size, 2.95 - .555 * size - .3, 2.95 + .595 * size, 0, .185 * size),
-        collideCapsule(0, 0, blx, blz, .045, 2.95 - .48 * size - .345, 2.95 - .48 * size + .045),
+        collideRect(.31 * size + .02, .15 * size + .02, .06 * size, 2.95 - .625 * size - .02, 2.95 + .625 * size),
+        collideRect(.30 * size + .02, .075 * size + .02, .02 * size, 2.95 - .555 * size - .02, 2.95 + .595 * size, 0, .185 * size),
+        collideCapsule(0, 0, blx, blz, .045, 2.95 - .48 * size - .045, 2.95 - .48 * size + .045),
         collideCapsule(0, 0, blx, blz, .045, 2.95 + .48 * size - .045, 2.95 + .48 * size + .045),
       ], q.x, q.z, a);
       OBSTACLES.push({...center, r, size, qx: q.x, qz: q.z, collision, name: '撞到行人號誌', post, facing:a, crossing});
@@ -2255,7 +2257,7 @@ export function setRouteLines() {
     st.wy = elevation; st.wx = w.x; st.wz = w.z; st.wry = ry;
     st.swx = w.x + SHELTER_X * cs; st.swz = w.z - SHELTER_X * sn;
     shelterItems.push({ x: w.x, y: elevation, z: w.z, ry });
-    if (elevation>0) {
+    {
       const parts=[
         collideRect(.97,2.22,.02,2.72,2.95),
         collideRect(.04,2,0,.55,2.65,-.75),

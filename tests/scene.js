@@ -106,7 +106,7 @@ export async function run() {
     for (const y of [lift.z, lift.w]) check(Math.abs(front + y - expected) < .005, '前輪穿入路緣或浮空');
     for (const y of [lift.x, lift.y]) check(Math.abs(bus.viewY + y) < .005, '後輪提前離地');
   }
-  addPoints(-40, '紅燈越過停止線');
+  addPoints(-30, '紅燈越過停止線');
   check(!game.score && !game.stats.penaltyTotal && document.getElementById('toasts').lastElementChild.textContent === '紅燈越過停止線', '自由駕駛違規提示或分數錯誤');
   sim.loadLevel(1, true);
   const timer = () => { updateHud(); return document.getElementById('stopTimer').textContent; };

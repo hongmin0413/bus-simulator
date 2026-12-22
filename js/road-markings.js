@@ -67,7 +67,7 @@ export function checkWheelTrace(bus, fine) {
           const u = ux * line.dx + uz * line.dz;
           if (u < 0 || u > line.len) continue;
           active.set(line.group ?? line, Math.sign(a));
-          fine(line.reason === '跨越雙黃實線' ? -30 : -40, line.reason);
+          fine(-30, line.reason);
         }
       }
   }
