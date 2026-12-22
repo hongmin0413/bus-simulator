@@ -1,8 +1,10 @@
 // 靜態大網格的分格裁切：三角形依水平小格重排，每個鏡頭只送出視野內的格子。頂點與材質不變，畫面相同。
 import * as THREE from '../lib/three.module.min.js';
+import { packGeometry } from './geometry-pack.js';
+import { parkAfterUpload, contextEpoch } from './geometry-park.js';
 
 const planes = new Float64Array(42), tracked = [];
-let multi, multiGl = null;
+let multi, multiEpoch = -1;
 // 全城共用的方格：先判斷整格看不看得到，各網格只需再細查看得到的格子
 const SIZE = 48, squareOf = new Map(), squares = [];
 let squareBox = null, seen = null;
@@ -72,14 +74,15 @@ function regroup(g) {
   g.setIndex(new THREE.BufferAttribute(index, 1));
   const ids = Int32Array.from(keys, (key, i) => addToSquare(key, box, i * 6));
   centered(box);
-  return { n, index, start, count, box, ids };
+  return { n, start, count, box, ids };
 }
-// 網格必須固定不動（座標就是世界座標）。
+// 網格必須固定不動（座標就是世界座標）。首次繪製後 array 會清空，之後不能再讀頂點。
 export function cellCull(mesh) {
   const g = mesh.geometry;
   if (g.groups.length) return mesh;
-  const { n, index, start, count, box, ids } = regroup(g);
-  const starts = new Int32Array(n), counts = new Int32Array(n), offsets = new Int32Array(n), bytes = index.BYTES_PER_ELEMENT;
+  const { n, start, count, box, ids } = regroup(g);
+  parkAfterUpload(packGeometry(g));
+  const starts = new Int32Array(n), counts = new Int32Array(n), offsets = new Int32Array(n), bytes = g.index.array.BYTES_PER_ELEMENT;
   let runs = 0;
   const cull = () => {
     runs = 0;
@@ -97,7 +100,7 @@ export function cellCull(mesh) {
   mesh.onAfterRender = (renderer) => {
     if (runs < 2) return;
     const gl = renderer.getContext(), type = bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-    if (gl !== multiGl) { multiGl = gl; multi = gl.getExtension('WEBGL_multi_draw'); }
+    if (multiEpoch !== contextEpoch) { multiEpoch = contextEpoch; multi = gl.getExtension('WEBGL_multi_draw'); }
     let total = 0;
     for (let i = 1; i < runs; i++) { total += counts[i]; offsets[i] = starts[i] * bytes; }
     if (multi) multi.multiDrawElementsWEBGL(gl.TRIANGLES, counts, 1, type, offsets, 1, runs - 1);

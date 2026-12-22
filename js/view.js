@@ -1,6 +1,7 @@
 // 鏡頭與後照鏡。後照鏡是另外從鏡子位置往後拍一張，再左右翻轉貼到畫面上方。
 import { $, dims } from './config.js';
 import { THREE, renderer, scene, camera, prepareCityForCamera } from './world.js';
+import { geometryReady, watchContext } from './geometry-park.js';
 import { rig, rigs } from './bus.js';
 import { bus, bg, eng, app, busCenter } from './state.js';
 import { preparePedsForCamera } from './peds.js';
@@ -175,7 +176,11 @@ function local(p, out) {
   return out.set(bus.x + p[0] * fz + pz * fx, p[1] + bus.y + pz * Math.sin(bus.pitch), bus.z - p[0] * fx + pz * fz);
 }
 
-const shadows = Object.values(rigs).map((r) => r.ext.getObjectByName('shadow')).filter(Boolean);
+const shadowOf = new Map();   // 駕訓班車較晚才建，用到時才找
+function shadows() {
+  for (const r of Object.values(rigs)) if (!shadowOf.has(r)) shadowOf.set(r, r.ext.getObjectByName('shadow'));
+  return shadowOf.values();
+}
 let frameNo = 0;
 export function invalidateMirrors() {
   frameNo = 0;
@@ -189,7 +194,9 @@ function monitorMode() {
 }
 // 效能診斷（?performance）與測試用：本格拍鏡子與主畫面各花多少 JS 時間（提交繪製指令，不含 GPU 實際執行）
 export const renderTime = { mirrors: 0, main: 0 };
+watchContext(renderer.domElement);
 export function render(dt) {
+  if (!geometryReady()) return;
   const camChanged = app.camMode !== lastCam;
   if (camChanged) {
     layout();
@@ -226,7 +233,7 @@ export function render(dt) {
     }
     const turn = ORDER[frame % ORDER.length];
     // 車底的假影子是平面，貼著車身一起俯仰；上坡時它會穿出路面，在鏡子裡變成一大塊黑色，所以鏡子畫面不畫它
-    for (const s of shadows) s.visible = false;
+    for (const s of shadows()) s.visible = false;
     for (const m of MIRRORS) {
       if (m.monitor || !m.quad.visible || (!m.dirty && (app.paused || m.id !== turn))) continue;
       const side = rig.mirrorViews[m.keyOnBus];
@@ -257,7 +264,7 @@ export function render(dt) {
   renderTime.mirrors = t1 - t0;
   // 駕駛座視角看不到車底地面假影子，僅在車外視角繪製。
   const showShadow = app.camMode !== 0;
-  for (const s of shadows) s.visible = showShadow;
+  for (const s of shadows()) s.visible = showShadow;
   if (app.camMode === 0) rig.setDriverView(true);
   else { rig.ext.visible = true; rig.cabin.visible = false; }
   renderer.autoClear = true;

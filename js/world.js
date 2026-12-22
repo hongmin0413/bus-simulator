@@ -12,6 +12,8 @@ import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, 
 import { instanceGlow } from './lamp-glow.js';
 import { cityFacades } from './facades.js';
 import { cellCull, trackInstances, prepareCells } from './cells.js';
+import { indexGeometry } from './geometry-pack.js';
+export { indexGeometry };
 
 export { THREE };
 
@@ -110,44 +112,6 @@ function makeMultiTintMat(slots) {
 export const multiTintMat = makeMultiTintMat(3);
 export const multiTintMat4 = makeMultiTintMat(4);
 
-// 合併、烘焙完成後才壓成索引網格。保留三角形順序與 drawRange；法線、顏色、染色槽、骨架等也完全相同才共用。
-// 同一個面相鄰的三角形重複最多。小表格只記最近的頂點，雜湊碰撞只會少共用，不會合錯。
-export function indexGeometry(g) {
-  const position = g.attributes.position, n = position.count;
-  if (g.index || n < 96) return g;
-  const attrs = Object.values(g.attributes);
-  if (attrs.some(a => a.isInterleavedBufferAttribute || a.isInstancedBufferAttribute || a.count !== n)) return g;
-  const bits = new Uint32Array(position.array.buffer, position.array.byteOffset, n * 3);
-  const recent = new Int32Array(4096).fill(-1);
-  const indices = n > 65535 ? new Uint32Array(n) : new Uint16Array(n);
-  let count = 0;
-  for (let i = 0; i < n; i++) {
-    const p = i * 3;
-    // 讓三軸正負號落在不同位元，對稱方塊的八個角才不會全擠在兩個桶裡。
-    const key = (Math.imul(bits[p], 73856093) ^ Math.imul(bits[p + 1] >>> 1, 19349663) ^ Math.imul(bits[p + 2] >>> 2, 83492791)) >>> 20;
-    const j = recent[key];
-    let same = j >= 0;
-    for (let k = 0; same && k < attrs.length; k++) {
-      const { itemSize, array } = attrs[k];
-      for (let c = 0; c < itemSize; c++) if (array[i * itemSize + c] !== array[j * itemSize + c]) { same = false; break; }
-    }
-    indices[i] = same ? indices[j] : count++;
-    recent[key] = i;
-  }
-  if (count === n) return g;
-  for (const name in g.attributes) {
-    const { itemSize, array, normalized } = g.attributes[name], packed = new array.constructor(count * itemSize);
-    for (let i = 0, next = 0; i < n; i++) {
-      if (indices[i] !== next) continue;
-      for (let c = 0; c < itemSize; c++) packed[next * itemSize + c] = array[i * itemSize + c];
-      next++;
-    }
-    g.setAttribute(name, new THREE.BufferAttribute(packed, itemSize, normalized));
-  }
-  g.setIndex(new THREE.BufferAttribute(n > 65535 && count <= 65535 ? new Uint16Array(indices) : indices, 1));
-  return g;
-}
-
 // 來源都是已經展開的連續頂點陣列，整段複製，避免逐個分量呼叫 getter。
 function joinParts(list) {
   const out = new THREE.BufferGeometry(), total = list.reduce((s, g) => s + g.attributes.position.count, 0);
@@ -229,6 +193,7 @@ export function mergeStatic(root, accept = null) {
   for (const { mat, ro, list } of groups.values()) {
     const out = indexGeometry(joinParts(list));
     out.computeBoundingSphere();
+    out.userData.merged = true;   // 模型全部組好後，packMerged 只壓縮這種不再被拆改的網格
     const mm = new THREE.Mesh(out, mat); mm.renderOrder = ro; root.add(mm); made++;
   }
   return made;
@@ -839,6 +804,19 @@ const STOP_LAYOUT = stopLayout(LEVELS);
 
 // 靜態合併器：把城市內無貼圖的靜態不透明物件（分隔島灌木、圍牆、樹木、號誌桿與燈箱）合併成少數網格，
 // 看不到的部分由 cells.js 依鏡頭略過
+// 會自己變大的頂點陣列。全城有上百萬個數字，用一般陣列要多花時間搬移與轉型
+class Floats {
+  constructor() { this.data = new Float32Array(4096); this.length = 0; }
+  // 預留 n 個位置，回傳起點
+  extend(n) {
+    const at = this.length, need = at + n;
+    if (need > this.data.length) { const bigger = new Float32Array(Math.max(need, this.data.length * 2)); bigger.set(this.data.subarray(0, at)); this.data = bigger; }
+    this.length = need;
+    return at;
+  }
+  append(array) { const at = this.extend(array.length); this.data.set(array, at); }   // 先擴充再取 data，擴充會換掉整個陣列
+  done() { return this.data.slice(0, this.length); }
+}
 const CITY_CHUNK = 2000;   // 全城一塊，分塊只會多畫幾次（以前 200 m 切九塊以上）
 function makeChunkBuilder(chunkSize) {
   const chunks = new Map(), cTmp = new THREE.Color();
@@ -846,7 +824,7 @@ function makeChunkBuilder(chunkSize) {
   const bucket = (cx, cz) => {
     const k = clampCell(cx,4) + ',' + clampCell(cz,2);
     let b = chunks.get(k);
-    if (!b) chunks.set(k, b = { pos: [], nor: [], col: [] });
+    if (!b) chunks.set(k, b = { pos: new Floats(), nor: new Floats(), col: new Floats() });
     return b;
   };
   const prep = (geo, colorOrNull, doubleSide, flat, mat) => {
@@ -874,7 +852,7 @@ function makeChunkBuilder(chunkSize) {
     return g;
   };
   const pushBuf = (b, pa, na, ca) => {
-    for (let i = 0; i < pa.length; i++) { b.pos.push(pa[i]); b.nor.push(na[i]); b.col.push(ca[i]); }
+    b.pos.append(pa); b.nor.append(na); b.col.append(ca);
   };
   return {
     addGeo(geo, colorOrNull, { doubleSide = false, flat = false, splitTris = false, mat = null, dispose = true } = {}) {
@@ -884,7 +862,7 @@ function makeChunkBuilder(chunkSize) {
       if (splitTris) {
         for (let i = 0; i < pa.length; i += 9) {
           const b = bucket((pa[i] + pa[i + 3] + pa[i + 6]) / 3, (pa[i + 2] + pa[i + 5] + pa[i + 8]) / 3);
-          for (let j = i; j < i + 9; j++) { b.pos.push(pa[j]); b.nor.push(na[j]); b.col.push(ca[j]); }
+          pushBuf(b, pa.subarray(i, i + 9), na.subarray(i, i + 9), ca.subarray(i, i + 9));
         }
       } else if (pa.length) {
         let sx = 0, sz = 0, cnt = pa.length / 3;
@@ -903,15 +881,16 @@ function makeChunkBuilder(chunkSize) {
         const sx = it.sx ?? 1, sy = it.sy ?? 1, sz = it.sz ?? 1, ry = it.ry ?? 0;
         const cs = Math.cos(ry), sn = Math.sin(ry);
         const isx = 1 / (sx || 1), isy = 1 / (sy || 1), isz = 1 / (sz || 1);
-        const b = bucket(tx, tz), bp = b.pos, bn = b.nor, bc = b.col;
+        const b = bucket(tx, tz), at = b.pos.extend(len); b.nor.extend(len); b.col.append(ca);
+        const bp = b.pos.data, bn = b.nor.data;
         for (let i = 0; i < len; i += 3) {
           const lx = pa[i] * sx, ly = pa[i + 1] * sy, lz = pa[i + 2] * sz;
-          bp.push(lx * cs + lz * sn + tx, ly + ty, -lx * sn + lz * cs + tz);
+          const o = at + i;
+          bp[o] = lx * cs + lz * sn + tx; bp[o + 1] = ly + ty; bp[o + 2] = -lx * sn + lz * cs + tz;
           let nx = na[i] * isx, ny = na[i + 1] * isy, nz = na[i + 2] * isz;
           const rnx = nx * cs + nz * sn, rnz = -nx * sn + nz * cs;
           const nl = Math.hypot(rnx, ny, rnz) || 1;
-          bn.push(rnx / nl, ny / nl, rnz / nl);
-          bc.push(ca[i], ca[i + 1], ca[i + 2]);
+          bn[o] = rnx / nl; bn[o + 1] = ny / nl; bn[o + 2] = rnz / nl;
         }
       }
       g.dispose();
@@ -921,9 +900,9 @@ function makeChunkBuilder(chunkSize) {
       for (const b of chunks.values()) {
         if (!b.pos.length) continue;
         const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(b.pos), 3));
-        g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(b.nor), 3));
-        g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(b.col), 3));
+        g.setAttribute('position', new THREE.BufferAttribute(b.pos.done(), 3));
+        g.setAttribute('normal', new THREE.BufferAttribute(b.nor.done(), 3));
+        g.setAttribute('color', new THREE.BufferAttribute(b.col.done(), 3));
         const m = new THREE.Mesh(indexGeometry(bakeDaylight(g, hemi, sun)), material);
         g.computeBoundingBox();   // 取完整網格，涵蓋跨格的樹冠、牆與號誌臂
         g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());   // Three.js 排序只取球心，避免首次繪製逐頂點掃描
@@ -1640,6 +1619,34 @@ function scaledPart(it, x, y, z, scale) {
   it.sz = (it.sz ?? 1) * scale;
   return it;
 }
+// 找鋪面高度（-0.4 到 0.6 之間最高的朝上三角形，沒有就 0）。幾百支桿子逐一對全城三角形做射線很慢，先依 16 公尺方格分好
+function groundFinder(meshes) {
+  const SIZE = 16, cells = new Map(), wide = [];
+  for (const { geometry } of meshes) {
+    const pos = geometry.attributes.position.array, index = geometry.index.array;
+    for (let t = 0; t < index.length; t += 3) {
+      const a = index[t] * 3, b = index[t + 1] * 3, c = index[t + 2] * 3;
+      const ax = pos[a], az = pos[a + 2], bx = pos[b], bz = pos[b + 2], cx = pos[c], cz = pos[c + 2];
+      const area = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+      if (!(area > 0)) continue;   // 背面或直立的面
+      const tri = [pos, a, b, c, area];
+      const x0 = Math.floor(Math.min(ax, bx, cx) / SIZE), x1 = Math.floor(Math.max(ax, bx, cx) / SIZE), z0 = Math.floor(Math.min(az, bz, cz) / SIZE), z1 = Math.floor(Math.max(az, bz, cz) / SIZE);
+      if ((x1 - x0 + 1) * (z1 - z0 + 1) > 64) { wide.push(tri); continue; }
+      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const key = x * 4096 + z, list = cells.get(key); if (list) list.push(tri); else cells.set(key, [tri]); }
+    }
+  }
+  return (x, z) => {
+    let best = -Infinity;
+    for (const list of [wide, cells.get(Math.floor(x / SIZE) * 4096 + Math.floor(z / SIZE)) ?? []]) for (const [pos, a, b, c, area] of list) {
+      const ax = pos[a] - x, az = pos[a + 2] - z, bx = pos[b] - x, bz = pos[b + 2] - z, cx = pos[c] - x, cz = pos[c + 2] - z;
+      const u = bz * cx - bx * cz, v = cz * ax - cx * az, w = az * bx - ax * bz;
+      if (u < 0 || v < 0 || w < 0) continue;
+      const y = (u * pos[a + 1] + v * pos[b + 1] + w * pos[c + 1]) / area;
+      if (y <= 0.6 && y >= -0.4 && y > best) best = y;
+    }
+    return best === -Infinity ? 0 : best;
+  };
+}
 // ───────── 紅綠燈 ─────────
 // 時相在 js/roadnet.js：同一類路口（一般兩相位分奇偶、保護左轉、圓環三相位）的同一組燈一起變，材質才能共用
 export const lightFor = (h, left = false) => phaseState(h.to.cls, h.armIn.group, app.time, left && protectedLeft(h));   // 從半邊 h 開進路口看到的燈
@@ -1651,14 +1658,10 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
 {
   const arrowFaces = { L: [], S: [], R: [] };
   const hangers = [], poles = [], arms = [], brackets = [], corners = new Map(), heads = [], visors = [], pedBox = [], pedHoods = [], bezels = [], lamps = {}, counts = {}, pedNums = {}, pedMen = {};
-  const down = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0), 0, 1);
-  const hits = [];
+  const groundAt = groundFinder(groundSurfaces);
   // 從實際鋪面往下埋 2 公分。若一律從 y = 0 起算，人行道下多出的桿腳會從路緣露出。
   const poleAt = (p, top, originalHeight) => {
-    down.ray.origin.set(p.x, 0.6, p.z);
-    hits.length = 0;
-    down.intersectObjects(groundSurfaces, false, hits);
-    const base = (hits[0]?.point.y ?? 0) - 0.02;
+    const base = groundAt(p.x, p.z) - 0.02;
     return { x: p.x, y: (base + top) / 2, z: p.z, sy: (top - base) / originalHeight };
   };
   for (const h of HALVES) {

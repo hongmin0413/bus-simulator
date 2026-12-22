@@ -156,17 +156,32 @@ function hoop(p,x,y,z,r,t,c){return add(p,t<=.009?new T.RingGeometry(r-t,r+t,r>.
 // 共用圖集：非自發光貼圖與銘文共批、自發光儀表與刷卡機螢幕共批。留邊避免 mipmap 串色。
 const atlasCache=new Map(),atlasGeoCache=new Map();
 let lambertSheet=null,litSheet=null;
+// 第一張固定大小。後面的從矮的開始、按需要加高，省下底部空白的記憶體。
+// 排列順序不可改、也不可把兩張併成一張：斜看時會取樣到鄰近圖案的平均色，車身字樣邊緣會變色。
+const SHEET_STEP=256;
+function growSheet(s,height){
+ const {map}=s.material,old=map.image,canvas=document.createElement('canvas');canvas.width=s.size;canvas.height=height;
+ s.ctx=canvas.getContext('2d');
+ if(old)s.ctx.drawImage(old,0,0);
+ map.dispose();   // 顯示卡上的貼圖尺寸不能改，要重新配置
+ // 貼圖座標一律以 size 為單位，實際高度由 repeat／offset 換算，已經做好的網格不必改
+ map.image=canvas;map.repeat.y=s.size/height;map.offset.y=1-s.size/height;map.needsUpdate=true;
+}
+function newSheet(lit,size,pad,height){
+ const map=new T.CanvasTexture();map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
+ const material=new (lit?T.MeshBasicMaterial:T.MeshLambertMaterial)({map,transparent:true,depthWrite:false,vertexColors:!lit});
+ const s={ctx:null,material,size,x:pad,y:pad,row:0};
+ growSheet(s,height);
+ if(lit)litSheet=s;else lambertSheet=s;
+ return s;
+}
 function allocSheet(lit,width,height){
  const size=lit?1024:2048,pad=12;
- let s=lit?litSheet:lambertSheet;
- if(s&&s.x+width+pad>size){s.x=pad;s.y+=s.row+2*pad;s.row=0;}
- if(!s||s.y+height+pad>size){
-  const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
-  const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
-  const material=new (lit?T.MeshBasicMaterial:T.MeshLambertMaterial)({map,transparent:true,depthWrite:false,vertexColors:!lit});
-  s={ctx:canvas.getContext('2d'),material,size,x:pad,y:pad,row:0};
-  if(lit)litSheet=s;else lambertSheet=s;
- }
+ let s=(lit?litSheet:lambertSheet)??newSheet(lit,size,pad,size);
+ if(s.x+width+pad>size){s.x=pad;s.y+=s.row+2*pad;s.row=0;}
+ if(s.y+height+pad>size)s=newSheet(lit,size,pad,SHEET_STEP);
+ const need=Math.min(size,Math.ceil((s.y+height+pad)/SHEET_STEP)*SHEET_STEP);
+ if(need>s.material.map.image.height)growSheet(s,need);
  const rect={s,left:s.x,top:s.y,width,height};
  s.x+=width+2*pad;s.row=Math.max(s.row,height);
  return rect;

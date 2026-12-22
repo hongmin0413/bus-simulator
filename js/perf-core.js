@@ -6,14 +6,27 @@ import { app, bus } from './state.js';
 import { LEVELS } from './levels.js';
 import { Recorder, Ring, PASS_IDS, MIRROR_IDS } from './perf-stats.js';
 import { GpuTimer } from './perf-gpu.js';
+import { parkStats } from './geometry-park.js';
 
 const GPU_EVERY = [1, 5];       // GPU 抽樣：每隔 1～5 格（平均 3 格）量一格，亂數間隔避免跟鏡面 5 格輪拍對齊而漏掉某面鏡子
 const CAT_EVERY_MS = 1000;      // 分類統計：約每秒抽一格
+const PROBE_EVERY_MS = 10000;   // 處理器速度探針：每 10 秒算一次固定的工作量，變慢就是發熱降頻
 const ROLL = 600;               // HUD 的分位數取最近 600 格（60 FPS 約 10 秒）
 
 // 自己的亂數（測試會把 Math.random 換成固定種子，診斷不能動到遊戲的亂數序列）
 let rs = (performance.now() * 1000) >>> 0 || 1;
 const rnd = () => { rs ^= rs << 13; rs ^= rs >>> 17; rs ^= rs << 5; return (rs >>> 0) / 4294967296; };
+
+// 固定工作量，約 1 毫秒。取三次裡最快的，避開剛好被打斷的那次
+function probeCpu() {
+  let best = Infinity;
+  for (let k = 0; k < 3; k++) {
+    const t = performance.now(); let x = 1;
+    for (let i = 0; i < 300000; i++) x = Math.imul(x ^ i, 1664525) + 1013904223 | 0;
+    probeCpu.sink = x; best = Math.min(best, performance.now() - t);
+  }
+  return +best.toFixed(3);
+}
 
 class Perf {
   constructor(mode, params) {
@@ -46,10 +59,21 @@ class Perf {
     this.memoryEstimate = null;
     this.ui = null;
     this.selfMs = 0;   // 診斷本身每秒花的 JS 時間（自我量測，粗略）
+    this.probeNext = 0;
+    this.battery = null; this.batteryStart = null;
+    navigator.getBattery?.().then((b) => { this.battery = b; this.batteryStart = this.batteryNow(); }).catch(() => {});
     const canvas = renderer.domElement;
     canvas.addEventListener('webglcontextlost', () => { this.gpu.lost((tag, why) => this.drop(tag, why)); this.rec.gap('context-lost'); this.rollGap = true; });
     canvas.addEventListener('webglcontextrestored', () => { this.gpu.restored(renderer.getContext()); this.rec.gap('context-restored'); this.rollGap = true; });
     document.addEventListener('visibilitychange', () => { if (document.hidden) { this.rec.gap('background'); this.rollGap = true; } });
+  }
+
+  batteryNow() { const b = this.battery; return b ? { level: b.level, charging: b.charging } : null; }
+  // 排在兩格之間執行，不算進遊戲的 CPU 工作
+  probe(t) {
+    if (t < this.probeNext || document.hidden) return;
+    this.probeNext = t + PROBE_EVERY_MS;
+    setTimeout(() => { const ms = probeCpu(); if (this.last) this.last.cpuProbeMs = ms; }, 0);
   }
 
   // view.js 建好鏡頭後交給診斷：鏡面（含倒車）與疊圖場景，用來判斷鏡頭有沒有在用、估算 RT 容量
@@ -227,9 +251,11 @@ class Perf {
       fsdDroppedSimMs: r1(S.fsdDroppedSimMs),
       trackedJsMsPerSec: r2((S.work + S.fsdStepCpu + S.fsdDecisionCpu) / sec),
       ...resNow, selfMs: r2(this.selfMs / n),
+      pose: [r1(bus.x), r1(bus.z), r1(bus.v)], battery: this.battery?.level ?? null, contextResets: parkStats().contextResets,
     };
     if (this.loadCounts) Object.assign(this.last, this.loadCounts());
     this.rec.addSecond(this.last);
+    this.probe(t);
     this.resetSecond(t);
     this.ui?.update();
   }
@@ -296,9 +322,9 @@ class Perf {
     };
     scene.traverse(visit);
     this.view?.overlay?.traverse(visit);
-    let attrBytes = 0;
+    let attrBytes = 0, keptBytes = 0;
     const buffers = new Set();
-    for (const a of attrs) { const arr = a.isInterleavedBufferAttribute ? a.data.array : a.array; if (arr && !buffers.has(arr)) { buffers.add(arr); attrBytes += arr.byteLength; } }
+    for (const a of attrs) { const arr = a.isInterleavedBufferAttribute ? a.data.array : a.array; if (arr && !buffers.has(arr)) { buffers.add(arr); keptBytes += arr.byteLength; attrBytes += (a.isInterleavedBufferAttribute ? a.data.count * a.data.stride : a.count * a.itemSize) * arr.BYTES_PER_ELEMENT; } }
     let texBytes = 0, texUnknown = 0;
     for (const t of texs) {
       const img = t.image, w = img?.width ?? img?.videoWidth, h = img?.height ?? img?.videoHeight;
@@ -316,6 +342,7 @@ class Perf {
       textures: texs.size, texturesUnknownSize: texUnknown, textureMiB: MiB(texBytes),
       renderTargets: this.view?.mirrors.length ?? 0, renderTargetMiB: MiB(rtBytes),
       drawingBuffer: { width: cw, height: ch, samples, MiB: MiB(fbBytes) },
+      mainMemoryArraysMiB: MiB(keptBytes + parkStats().compressedMiB * 1048576),   // 主記憶體裡留著的頂點資料（含壓縮檔）；iPhone 沒有 JS Heap 時看這個
       totalMiB: MiB(attrBytes + texBytes + rtBytes + fbBytes),
       coverage: '只算目前在場景（含隱藏物件）與鏡面疊圖裡的幾何與貼圖，共用的 attribute／貼圖只算一次；貼圖以 RGBA8 估、有 mipmap 乘 4/3；畫布以 RGBA8＋深度 32 位元×MSAA 樣本數估。不含：不在場景裡的快取幾何、著色器程式、驅動與瀏覽器合成的額外緩衝、對齊與壓縮。這不是 VRAM 實際用量',
     };
@@ -327,6 +354,7 @@ class Perf {
     this.rec.start(this.f.now || performance.now(), opts);
     this.resetCategories();
     this.res.start = null; for (const k in this.res.max) this.res.max[k] = 0;
+    this.batteryStart = this.batteryNow(); this.probeNext = 0;
     this.ui?.update();
   }
   stop() { this.rec.stop(); this.ui?.update(); }
@@ -334,7 +362,7 @@ class Perf {
   meta() {
     const v = this.view, gl = renderer.getContext();
     return {
-      format: 'bus-simulator-perf/1', schemaVersion: 2,
+      format: 'bus-simulator-perf/1', schemaVersion: 3,
       time: new Date().toISOString(), url: location.href,   // 版本不寫進資料：分析時看 url（線上版＝當時 main 最新 commit；本機＝當時工作目錄）與 time 對 git 紀錄
       environment: navigator.webdriver ? '自動化（桌面或模擬，非手機實機）' : '一般瀏覽器',
       userAgent: navigator.userAgent, gl: this.glInfo,
@@ -346,12 +374,15 @@ class Perf {
       canvas: [renderer.domElement.width, renderer.domElement.height], viewport: [innerWidth, innerHeight], antialias: gl.getContextAttributes?.()?.antialias ?? null,
       renderTargets: (v?.mirrors ?? []).map((m) => ({ id: m.id, width: m.rt.width, height: m.rt.height, visible: m.quad.visible })),
       traffic: this.loadCounts ? this.loadCounts() : null,
+      code: codeVersion(), hardware: { cores: navigator.hardwareConcurrency ?? null, memoryGiB: navigator.deviceMemory ?? null, saveData: navigator.connection?.saveData ?? null },
     };
   }
   exportData() {
     return {
       meta: this.meta(), summary: this.rec.summary(), seconds: this.rec.seconds, loads: this.loads,
       resources: { start: this.res.start, current: this.res.cur, max: this.res.max, note: 'renderer.info 的計數與趨勢，不等於 VRAM' },
+      startup: startupTimes(), geometry: parkStats(),
+      battery: this.battery ? { start: this.batteryStart, end: this.batteryNow() } : 'N/A（瀏覽器不提供）',
       heap: performance.memory ? 'Chrome performance.memory（量化、非精確）' : 'N/A（瀏覽器不提供）',
       gc: 'N/A（網頁沒有可靠的 GC API；用 node tests/perf-diagnostics.cjs cpu 的 Chrome 追蹤量 GC）',
       categories: this.cat.frames ? this.categoryTable() : null,
@@ -376,6 +407,19 @@ class Perf {
     if (d.loads.length) lines.push('載入：' + d.loads.map((l) => `${l.level} ${l.ms} ms`).join('、'));
     return lines.join('\n');
   }
+}
+
+// 程式指紋：各 js 檔的大小。檔案有改動大小幾乎都會變，兩份 JSON 才分得出是不是同一版
+function codeVersion() {
+  const files = {};
+  for (const e of performance.getEntriesByType('resource')) { const m = e.name.match(/\/js\/([\w-]+\.js)/); if (m && e.decodedBodySize) files[m[1]] = e.decodedBodySize; }
+  return { bytes: Object.values(files).reduce((a, b) => a + b, 0), files };
+}
+// 開頁到可以選關花的時間（從開始瀏覽算起，毫秒）
+function startupTimes() {
+  const nav = performance.getEntriesByType('navigation')[0], ready = performance.getEntriesByName('app-ready')[0], ms = (v) => (v ? Math.round(v) : null);
+  const modules = performance.getEntriesByType('resource').filter((e) => /\/(js|lib)\/.*\.js/.test(e.name) && !/\/(perf|autopilot)/.test(e.name));   // 下載完之後到可操作，就是建模的時間
+  return { htmlMs: ms(nav?.responseEnd), modulesMs: ms(Math.max(0, ...modules.map((e) => e.responseEnd))), readyMs: ms(ready?.startTime), cached: nav ? nav.transferSize === 0 : null };
 }
 
 function glInfo(gl) {

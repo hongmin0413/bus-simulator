@@ -6,6 +6,7 @@ import { terrain, hillY, hillDistance, ridge, ridgeEnd, ridgeWidth, mouth, north
 import { markOffset, MARK_LAYER, CURB_COLOR } from './markings.js';
 import { registerHillLines } from './road-markings.js';
 import { cellCull } from './cells.js';
+import { indexGeometry } from './geometry-pack.js';
 
 // 離道路這麼遠的林木被外圍樹幹與樹冠擋住，枝條幾乎不佔像素，只留樹幹和葉叢。
 const DEEP=72;
@@ -113,7 +114,7 @@ export function buildHill(scene, asphalt, riderMap, obstacles, finishRoad) {
       g.setAttribute('normal',new THREE.Float32BufferAttribute(xyz.map((_,i)=>i%3===1?1:0),3));
       finishRoad(g,material);
     }
-    const m=new THREE.Mesh(g,material);
+    const m=new THREE.Mesh(indexGeometry(g),material);
     m.userData.perfCat='山坡路'; scene.add(cellCull(m));
   }
 

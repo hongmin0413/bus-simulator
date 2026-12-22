@@ -4,7 +4,7 @@ import * as net from './roadnet.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
 import { renderer, scene, camera, updateLights, updateFigs, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
-import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts } from './bus.js';
+import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts, buildNextBus, buildOtherBuses } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
 import { cars, resetTraffic, updateCars } from './traffic.js';
 import { setNextStop, updateService, toggleDoors } from './service.js';
@@ -153,6 +153,8 @@ async function startLevel(n) {
   try {
     await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
     perf?.loadBegin();
+    startLoop();   // 選單一出現就點關卡時，背景可能還沒開始畫
+    buildOtherBuses();
     if (LEVELS[n].school) prepareSchoolScene();
     loadLevel(n);
     // 進關時預編譯場景著色器並觸發 uniform 解析，避免行駛中首次出現車種／行人／動畫件時同步編譯卡頓。
@@ -492,7 +494,24 @@ updateLevelRecords();
 levelButtons.forEach((button, n) => button.addEventListener('click', () => startLevel(n)));
 performance.mark('app-ready');
 dispatchEvent(new Event('app-ready'));   // boot.js：拿掉「載入中…」，關卡可以按了   // 量測用：載入中…消失的時間點（performance.getEntriesByName('app-ready')）
-requestAnimationFrame(frame);
+// 先讓選單顯示出來，再畫背後的城市。第一格要編譯著色器，手機上很久；先在背景編譯，選單才不會卡在「載入中…」
+let looping = false;
+function startLoop() {
+  if (looping) return;
+  looping = true;
+  resetFrameClock();
+  requestAnimationFrame(frame);
+  buildLater();
+}
+requestAnimationFrame(() => setTimeout(() => { if (!looping) renderer.compileAsync(scene, camera).then(startLoop, startLoop); }, 0));
+// 其餘公車一次建一台，中間讓選單有機會回應
+function buildLater() {
+  requestAnimationFrame(() => setTimeout(() => {
+    if (app.running || levelLoading) return;   // 進關時會一次建完
+    if (!buildNextBus()) buildLater();
+    else setupDepot(!app.school);
+  }, 100));
+}
 
 import('./autopilot.js').then((m) => { m.installAutopilot(window.__sim); $('fsdBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); window.__sim.ap.fsdToggle(); }); $('fsdSpd').addEventListener('pointerdown', (e) => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); const ap = window.__sim.ap; ap.timeScale = +b.dataset.s; ap.clk = 0; $('fsdSpd').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); }); });   // FSD 倍速鈕：三個小圓鈕 1×／2×／4×，只有 FSD 開著才顯示、每次開啟回到 1×   // 測試用的自動駕駛（__sim.ap）
 

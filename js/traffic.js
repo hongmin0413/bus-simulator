@@ -4,6 +4,7 @@ import { hillEntry, hillSeeds, hillTrack, hillPose, onHill, startHill, hillSpeed
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
 import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
 import { HALVES, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft, junctionPath, laneCenter } from './roadnet.js';
+import { packGeometry } from './geometry-pack.js';
 import { THREE, scene, UNIT, boxGeo, multiTintMat, mergeParts, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry, instanceGeometry } from './world.js';
 import { app, bg, bus } from './state.js';
 import { peds, curbHeight } from './peds.js';
@@ -117,7 +118,7 @@ const BODY_BASE_GEOS = {};
 for (const kind of KIND_LIST) {
   const hi = vehicleModel(kind, KINDS[kind].len, LAMP_SPECS[kind], true);
   const lo = vehicleModel(kind, KINDS[kind].len, LAMP_SPECS[kind], false);
-  BODY_BASE_GEOS[kind] = { hi: hi.body, lo: lo.body, hiCount: hi.baseCount, loCount: lo.baseCount, lenses: hi.lenses, glass: kind === 'taxi' ? BODY_BASE_GEOS.car.glass : hi.glass };
+  BODY_BASE_GEOS[kind] = { hi: packGeometry(hi.body), lo: packGeometry(lo.body), hiCount: hi.baseCount, loCount: lo.baseCount, lenses: hi.lenses, glass: kind === 'taxi' ? BODY_BASE_GEOS.car.glass : hi.glass };
 }
 const sedanGlassGeo = BODY_BASE_GEOS.car.glass, truckGlassGeo = BODY_BASE_GEOS.truck.glass;
 const lampBasicMat = basic(0xffffff);

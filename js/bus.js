@@ -15,23 +15,29 @@ import { SHAPES, busShape, rect, body, bodyInto, bodyIntoSC, gap, postGap } from
 import { updateRules, updateComfort, checkDoors } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES, SCHOOL_OBSTACLES } from './school.js';
 import { setRoadBeams } from './scenery.js';
+import { packMerged } from './geometry-pack.js';
 import { buildBus, CITY, SCHOOL_BUS, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
-export const rigs = { city: buildBus(CITY), school: buildBus(SCHOOL_BUS) };
-rigs.school.mesh.visible = false;
-// 不透明的車身與車內最先畫，被擋住的街景就不必計算像素
-for (const r of Object.values(rigs)) r.mesh.traverse((o) => { if (o.isMesh && !o.material.transparent && !o.renderOrder) o.renderOrder = -1; });
-for (const r of Object.values(rigs)) fixGlassSides(r.mesh);
+function prepareRig(spec) {
+  const r = buildBus(spec);
+  // 不透明的車身與車內最先畫，被擋住的街景就不必計算像素
+  r.mesh.traverse((o) => { if (o.isMesh && !o.material.transparent && !o.renderOrder) o.renderOrder = -1; });
+  fixGlassSides(r.mesh); packMerged(r.mesh);
+  return r;
+}
+// 開頁只建市區公車。駕訓班車與總站停放車在選單出現後才建，縮短「載入中…」；進關前一定會建好（buildOtherBuses）。
+// 建造順序固定是市區、駕訓班、停放車，貼圖圖集的排列才會一樣。
+export const rigs = { city: prepareRig(CITY) };
 // 總站左右兩格停著的別台公車：跟市區公車一樣，但路線牌是空的（沒有號碼、站名），沒有司機。只有一般關卡才放（setupDepot）
 const DEPOT_SLOTS = [-2, -1, 1, 2];   // 中間那格（0）是玩家的，其他四格各停一台
 const DEPOT_PLATES = ['KKA-6102', 'KKA-7351', 'KKA-8093', 'KKB-1275'];   // 玩家那台是 KKA-8256
-const depotBase = buildBus({ ...CITY, sign: '', plates: DEPOT_PLATES }, { driver: false, noCabin: true });
-depotBase.cabin.parent.remove(depotBase.cabin); mergeStatic(depotBase.mesh);   // 2026-12-02 渲染優化：停著的公車不會動，一台一百多個網格依材質併成幾個（下面四台共用這一台的形狀）
 /* 2026-12-07 效能：四台一樣的公車原本各自複製一份（每台約 16 個網格，每格畫 4×16 次）。改成每個網格一個 InstancedMesh、四個實例：
    每格只畫約 16 次，形狀與材質共用、不另外複製。四台擺在相鄰車格，啟用範圍幾乎同時進出，共用一個群組切換顯示 */
-scene.remove(depotBase.mesh);
 const depotGroup = new THREE.Group(), depotParts = [];   // [InstancedMesh, 相對於公車原點的矩陣]
 depotGroup.visible = false;
-{
+function buildDepot() {
+  const depotBase = buildBus({ ...CITY, sign: '', plates: DEPOT_PLATES }, { driver: false, noCabin: true });
+  depotBase.cabin.parent.remove(depotBase.cabin); mergeStatic(depotBase.mesh); packMerged(depotBase.mesh);   // 2026-12-02 渲染優化：停著的公車不會動，一台一百多個網格依材質併成幾個（四台共用這一台的形狀）
+  scene.remove(depotBase.mesh);
   depotBase.mesh.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(depotBase.mesh.matrixWorld).invert();
   depotBase.mesh.traverse((o) => {
@@ -48,6 +54,10 @@ depotGroup.visible = false;
   fixGlassSides(depotGroup);
   freezeStatic(depotGroup);
 }
+const laterBuses = [() => { rigs.school = prepareRig(SCHOOL_BUS); rigs.school.mesh.visible = false; }, buildDepot];
+// 建下一台還沒建的公車；全部建好時回傳 true
+export function buildNextBus() { laterBuses.shift()?.(); return !laterBuses.length; }
+export function buildOtherBuses() { while (!buildNextBus()); }
 // 每台各給一個不畫的定位物件當 mesh：碰撞與粗篩讀它的 position、rotation；車流依距離切換它的 visible 時，四台有任一台啟用就顯示整個群組
 const depotProxies = DEPOT_SLOTS.map(() => {
   const o = new THREE.Object3D();
@@ -57,7 +67,7 @@ const depotProxies = DEPOT_SLOTS.map(() => {
 });
 const slotM = new THREE.Matrix4(), partM = new THREE.Matrix4(), slotQ = new THREE.Quaternion(), slotS = new THREE.Vector3(1, 1, 1), slotP = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
 export function setupDepot(on) {
-  if (!on) { depotGroup.visible = false; return; }
+  if (!on || laterBuses.length) { depotGroup.visible = false; return; }   // 選單背景先不放停放車，建好後 main.js 會再呼叫一次
   depotGroup.userData.perfCat = '總站公車';   // 效能診斷分類用
   scene.add(depotGroup);   // resetTraffic 清車輛時會把它從場景拿掉，要放回去
   const mid = (CITY.zr + CITY.zf) / 2;
@@ -88,7 +98,7 @@ export function setBusModel(school) {
     if (wiper.parallel) wiper.parallel.rotation.z = 0;
   }
   rigs.city.mesh.visible = !school;
-  rigs.school.mesh.visible = school;
+  if (rigs.school) rigs.school.mesh.visible = school;
   Object.assign(dims, school ? { wb: SCHOOL_BUS.wb, zr: SCHOOL_BUS.zr, zf: SCHOOL_BUS.zf } : { wb: CITY.wb, zr: CITY.zr, zf: CITY.zf });
   dims.mid = (dims.zr + dims.zf) / 2;
 }

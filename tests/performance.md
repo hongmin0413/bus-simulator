@@ -47,6 +47,8 @@
 5. 改版後，用**同一支手機、同一關、同一段路、同樣的鏡頭與倍速**再測一次，兩份摘要對照。
 6. 要看發熱或長時間穩定性，用「30 分」，注意 FPS 是否越跑越低、Geo／Tex／Heap 是否一直增加。
 
+**只比 JSON 就夠**：改版前後各下載一份，在電腦執行 `node tests/perf-compare.mjs 修改前.json 修改後.json`。它會先檢查兩次的手機、畫布、模式、充電狀態與起始溫度是否可比，再列出各段差異、記憶體、載入時間，以及開頭和結尾的變化。
+
 ## 怎麼判斷是哪裡慢
 
 - **FPS 低、CPU 工作很大**：JavaScript 太重（模擬、車流、碰撞或送出太多繪製）。看第 3 行哪一塊最大。
@@ -75,6 +77,8 @@
 每秒也記錄物理步數 `steps`、遠距批次數 `farBatches`、每秒模擬時間 `simMsPerSecond` 和每步耗時 `simMsPerStep`。低 FPS 時一格可能補跑多步，比較模擬成本要看每步或每秒。
 
 - `node tests/perf-stats.mjs`：統計計算的單元測試。
+- `node tests/perf-compare.mjs 修改前.json 修改後.json`：比較兩份匯出的 JSON。
+- `node tests/version-compare.cjs <模式> --base=舊版網址 --url=新版網址`：兩版在同一個瀏覽器裡交錯比較。`perf` 比 CPU 與 GPU，`pixels` 逐像素比主畫面與鏡子，`memory` 量主記憶體（`--owners` 列出是哪段程式占用），`context` 測顯示卡重置後畫面能否還原，`load` 比載入時間，`long` 長時間行駛。用法寫在檔案開頭。
 - `node tests/perf-diagnostics.cjs check`：在真實遊戲迴圈裡檢查診斷數字是否正確、沒開時是否完全不載入。
 - `node tests/perf-diagnostics.cjs bench`：跑固定場景的基準測試，可加：
   - `--runs=2`、`--scenes=L4,L2`、`--frames=360`、`--out=檔名`
@@ -98,3 +102,10 @@
 - 匯出 JSON 維持 `format: "bus-simulator-perf/1"` 相容並附 `schemaVersion: 2`。
 - 保留原 `cpuMs`（主 `frame()` 回呼工作時間）語意，另新增 `trackedJsMsPerSecond`（主回呼＋FSD 同步步進＋FSD 決策 CPU 不重疊總和）、`raf`（`callbacks`／`rendered`／`capSkipped`）、`sim.actualSteps`／`actualStepsPerSec`／`targetSimRate`／`actualSimRate`，以及 FSD 段落專用的 `fsd`（`steps`、`stepCpuMs`、`decisionCpuTotalMs`、`cpuMsPerSecond`、`cpuMsPerFrame`、`yields`、`avgBatchSteps`、`wakeRaf`、`wakeTimer`、`clockResets`、`waitWallMs`、`backlogMaxWallMs`、`droppedWallMs`、`droppedSimMs`）。
 - 每個段落補齊 `frameMs.p999`、`cpuMs.p999`、`overBudgetMs`、`frameThresholds` 與 `cpuThresholds`（`>33/50/100/150/200/250 ms` 與每分鐘率）；當單格間隔或工作時間 `>= 50 ms` 時寫入有上限（200 筆、`longFramesLost` 計超量）的 `summary.longFrames` 事件列表，含 `frameId`、`atMs`、`intervalMs`、`workMs`、`simMs`、`mirrorsMs`、`mainMs`、`steps`、`droppedMs`、`passCpu`、`busPose`、`activeCars`、`walkingPeds` 與資源數。
+
+### 手機比較用的欄位（`schemaVersion: 3`）
+- 每秒紀錄新增 `cpuProbeMs`（每 10 秒算一次固定工作量，數字變大代表處理器降速）、`pose`（公車 x、z、速度，用來找出在哪裡變慢）、`battery`、`contextResets`。
+- `startup`：程式下載完（`modulesMs`）與可以選關（`readyMs`）的時間，兩者相減就是手機建模的時間。`battery`：記錄開始與結束的電量（iPhone 不提供）。`geometry`：頂點資料壓縮了幾份、顯示卡重置幾次、最近一次還原花多久。
+- `memoryEstimate.mainMemoryArraysMiB`：主記憶體裡的頂點資料。iPhone 沒有 JS Heap，比記憶體時看這個。
+- `meta.code`：各程式檔的大小，用來確認兩份是不是不同版本。`meta.hardware`：核心數與記憶體等級。
+- 舊的 JSON 沒有這些欄位，仍可比較，缺的項目不列出。

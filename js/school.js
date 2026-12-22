@@ -12,6 +12,7 @@ import { localGlow } from './lamp-glow.js';
 import { body, rect as block } from './collide.js';
 import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, fixGlassSides, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV, roundRect } from './world.js';
 import { getTurf, asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
+import { packGeometry, packMerged } from './geometry-pack.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { MARK_LAYER, markOffset } from './markings.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
@@ -1123,7 +1124,7 @@ function buildSchoolScene() {
       const r0 = buildBus(spec, { parent: new THREE.Group(), driver: false, noCabin: true });
       r0.mesh.parent.remove(r0.mesh);
       r0.cabin.parent.remove(r0.cabin);
-      mergeStatic(r0.mesh); fixGlassSides(r0.mesh);
+      mergeStatic(r0.mesh); fixGlassSides(r0.mesh); packMerged(r0.mesh);
       COACH_PROTO.set(paint, r0.mesh);
     }
     const r = { mesh: COACH_PROTO.get(paint).clone(true) }; group.add(r.mesh);
@@ -1242,7 +1243,7 @@ export function prepareSchoolScene() {
     group.updateMatrixWorld(true);
     group.traverse((o) => {
       o.matrixAutoUpdate = false;
-      if (o.isMesh) indexGeometry(o.geometry);
+      if (o.isMesh && indexGeometry(o.geometry).attributes.position.count >= 1000) packGeometry(o.geometry);   // 小的多半是還會拿去合併的共用形狀，不動
     });
     schoolSceneReady = true;
   } catch (error) { sceneError = error; throw error; }

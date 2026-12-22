@@ -204,5 +204,22 @@ function fakeGl({ ext = true, lost = false } = {}) {
   check('dispose 刪掉待回收', gl2.state.live.size === 0);
 }
 
+// ── 比較兩份匯出的 JSON ──
+{
+  const { trend, conditionIssues, compare } = await import('./perf-compare.mjs');
+  const make = (fps, probe, bytes) => ({
+    meta: { mode: 'compact', gl: { renderer: 'x' }, canvas: [1, 1], pixelRatio: 1, code: { files: { 'a.js': bytes } } },
+    seconds: Array.from({ length: 40 }, (_, i) => ({ key: i < 2 ? 'menu|3-3|1x' : 'drive|3-3|1x', fps: i < 2 ? 1 : fps, cpuProbeMs: i < 30 ? 1 : probe })),
+    summary: { measuredSec: 60, segments: [{ key: 'drive|3-3|1x', seconds: 60, fps, long50: 6, frameMs: { p95: 20, p99: 30 }, cpuMs: { mean: 5, p99: 9, sim: 1, mirrors: 2, main: 2 }, gpuTotalMs: 'N/A', draws: { mean: 90 }, triangles: { mean: 5e5 }, mirrors: { mirL: 'inactive', mirR: { hz: 24 }, mirC: { hz: 12 } } }] },
+    resources: { max: {} }, loads: [],
+  });
+  const a = make(50, 1, 10), b = make(60, 1.3, 11), text = compare(a, b);
+  check('趨勢不含選單', trend(a.seconds, 'fps').start === 50);
+  check('條件相同、版本不同時沒有警告', conditionIssues(a, b).length === 0, conditionIssues(a, b).join());
+  check('同一版會提醒', conditionIssues(a, a).some((x) => x.includes('同一版')));
+  check('FPS 上升算較好', text.includes('FPS：50 → 60（+20.0% 較好）'), text);
+  check('處理器降速會提醒', text.includes('修改後') && text.includes('發熱降頻'));
+}
+
 console.log(`perf-stats：${passed} 通過、${failed} 失敗`);
 if (failed) process.exitCode = 1;
