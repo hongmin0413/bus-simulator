@@ -74,7 +74,7 @@ export const CURB_W = 0.1;
 export const CURB_COLOR = { red: 0xc8372d, yellow: 0xe0b020 };
 // 標線深度分層（world.js、school.js、hill-scene.js 共用）：啟用斜率與固定偏移，雙層重疊標線依層級遞減，避免坡道、遠距與後照鏡閃爍。tests/junctions.mjs 檢查
 export const MARK_LAYER = { curb: 1, white: 2, bay: 3, decal: 4 };
-export const markOffset = (layer) => ({ polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -2 * layer });
+export const markOffset = (layer) => ({ polygonOffset: true, polygonOffsetFactor: -0.75, polygonOffsetUnits: -2 * layer });
 const JUNC_RED = 10, BUS_RED = 10, MIN_RUN = 6;   // MIN_RUN：紅線之間剩下不到 6 m 的黃線、白線一起畫成紅線，不留碎段
 const BASE = { L: 'red', M: 'yellow', S: 'white' };
 // 半邊 h 的路緣從 a 到 b 依序是哪種線：[[s0, s1, 'red' | 'yellow' | 'white'], ...]；停靠區、黃網線那幾段挖掉

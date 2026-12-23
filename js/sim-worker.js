@@ -202,11 +202,10 @@ function setTurn(c, ex) {
 const okExits = [], unjamBad = new Set(), unjamRing = [];
 function reroute(c) {
   const h = c.hf;
-  if (h.to.rb) return;
   okExits.length = 0;
   for (const e of h.exits) {
     if (e.half === c.next) continue;
-    if (c.kind === 'scooter' ? e.turn !== 'L' : laneAllows(h, c.lane, e.turn)) okExits.push(e);
+    if (h.to.rb || (c.kind === 'scooter' ? e.turn !== 'L' : laneAllows(h, c.lane, e.turn))) okExits.push(e);
   }
   if (!okExits.length) return;
   setTurn(c, pick(okExits));
@@ -332,7 +331,7 @@ function exitBlocked(c, hout = c.next, lane = exitLane(c)) {
   const near = carsNear(P.x, P.z, 26);
   for (let i = 0; i < near.length; i++) {
     const other = near[i];
-    if (other === c) continue;
+    if (other === c || (!other.active && !other.parked)) continue;
     if (other.hf === hout && other.phase === 1 && !other.lwHold && Math.abs(other.v) < 0.5 && other.still > 0.5) return true;
     const dx = other.x - P.x, dz = other.z - P.z, ahead = dx * P.tx + dz * P.tz;
     const along = Math.abs(other.fx * P.tx + other.fz * P.tz), across = Math.abs(other.fz * P.tx - other.fx * P.tz);
@@ -681,7 +680,7 @@ function makeCar(init) {
     hold: false, sigHold: false, windowHold: false, lwH: null, lwHold: false, leftGap: 0,
     waiting: false, nearBus: false, going: false, lead: null,
     blockBy: null, giveTo: null, backAt: null, crash: false, ovBy: null,
-    blockT: 0, backT: 0, giveT: 0, stuckT: 0, holdT: 0, heldT: 0, jamT: 0, okT: 0, ovT: 0, proceedT: 0,
+    blockT: 0, obsBlockT: 0, backT: 0, giveT: 0, stuckT: 0, holdT: 0, heldT: 0, jamT: 0, okT: 0, ovT: 0, proceedT: 0,
     noBackAt: -99, pref: 'edge', still: 0, react: 0, lcT: 0, lcSig: null, sig: null,
     preview: null, slot: null, turnDistance: 0,
     wx: 0, wz: 0, wry: 0, wcs: 1, wsn: 0, elevation: 0, pitch: 0, bank: 0, contact: null,
@@ -742,8 +741,8 @@ function unjam() {
   for (let ai = 0; ai < act.length; ai++) {
     const c = act[ai];
     if (c.parked || c.hillS != null) continue;
-    c.stuckT = c.v < 0.2 && !c.waiting && c.phase !== 3 && (c.phase === 1 || !queueing(c)) ? (c.stuckT || 0) + 0.5 : 0;
-    if (c.stuckT > 14 && Math.hypot(c.x - bg.x, c.z - bg.z) > 30) unjamBad.add(c);
+    c.stuckT = c.v < 0.2 && !c.waiting && c.phase !== 3 && (c.phase === 1 || c.phase === 2 || !queueing(c)) ? (c.stuckT || 0) + 0.5 : 0;
+    if ((c.stuckT > (c.phase === 1 || c.phase === 2 ? 6 : 14) || c.heldT > 50) && Math.hypot(c.x - bg.x, c.z - bg.z) > 30) unjamBad.add(c);
     if (c.backAt && Math.hypot(c.x - c.backAt.x, c.z - c.backAt.z) > 8) c.backAt = null;
     if (c.backAt?.n >= 3) unjamBad.add(c);
     if (c.blockT > 6 && c.blockBy && c.blockBy !== true && !c.blockBy.parked && (c.blockBy.blockBy === c || c.blockBy.lead === c)) unjamBad.add(c.id > c.blockBy.id ? c : c.blockBy);
@@ -1019,7 +1018,7 @@ function updateCars(stepDt, farDt, first) {
     c.sigR = bl && (sig === 'R' || !!c.crash);
 
     if (hold && c.phase === 0 && (c.jamT = (c.jamT || 0) + dt) > (c.twoStage ? 6 : 12)) {
-      let rerouteNow = !c.twoStage;
+      let rerouteNow = !c.twoStage || c.heldT > 20;
       if (!rerouteNow) {
         const near = carsNear(c.x, c.z, 18);
         for (let ni = 0; ni < near.length; ni++) { const o = near[ni]; if (o.active && o.lead === c && !o.twoStage) { rerouteNow = true; break; } }
@@ -1033,7 +1032,7 @@ function updateCars(stepDt, farDt, first) {
     if (yielding) { c.backT = 0; if (retreat) want = -0.8; }
     else if (c.backT > 0) { c.backT -= dt; want = -1.2; }
     else if (c.lead && c.lead.blockBy === c && c.lead.blockT > 2 && !cannotBack(c)) { c.backT = 2.2; c.blockT = 0; c.giveTo = c.lead; c.giveT = 6; }
-    else if (c.blockT > 2 && c.blockBy && (c.blockBy.parked || noseOut(c) || (c.blockBy.blockBy === c ? backsOff(c, c.blockBy) : waitRing(c)))) {
+    else if (c.blockT > 2 && c.blockBy && (c.blockBy.parked || noseOut(c) || (c.phase === 1 && c.blockT > 3.5 && !cannotBack(c)) || (c.blockBy.blockBy === c ? backsOff(c, c.blockBy) : waitRing(c)))) {
       c.backT = c.blockBy.parked ? 1.2 : 2.2; c.blockT = 0; if (!c.backAt) c.backAt = { x: c.x, z: c.z, n: 0 }; c.backAt.n++;
       if (!c.blockBy.parked) { c.giveTo = c.blockBy; c.giveT = 6; }
     } else if (c.giveT > 0) {
@@ -1071,10 +1070,14 @@ function updateCars(stepDt, farDt, first) {
           if (Math.abs(shift) > 1e-5 && gapAt(c, x, z, oh, previous, margin) === Infinity) { c.x = x; c.z = z; blk = null; reusedWarp = true; }
         }
         if (wp && !c.crash) { c.crash = true; c.okT = 0; STATS.crashes++; }
+        if (!who && !wp && !reversing && Math.hypot(c.x - bg.x, c.z - bg.z) > 16) {
+          c.obsBlockT = (c.obsBlockT || 0) + dt;
+          if (c.obsBlockT > 2 && !cannotBack(c)) { c.backT = 1.2; c.obsBlockT = 0; if (!c.backAt) c.backAt = { x: c.x, z: c.z, n: 0 }; c.backAt.n++; }
+        }
       } else reusedWarp = true;
     }
     if (blk && blk !== true && !(c.backT > 0)) { c.blockT = (c.blockT || 0) + dt; c.blockBy = blk; STATS.blocks++; }
-    else if (c.v > 0.5) { c.blockT = 0; c.blockBy = null; if (c.crash && (c.okT = (c.okT || 0) + dt) > 1) c.crash = c.okT = 0; }
+    else if (c.v > 0.5) { c.blockT = 0; c.obsBlockT = 0; c.blockBy = null; if (c.crash && (c.okT = (c.okT || 0) + dt) > 1) c.crash = c.okT = 0; }
     const jamT = c.phase === 1 && c.blockBy?.hf === c.hf ? 10 : 3;
     if (c.blockT > jamT && !c.crash && !c.blockBy.parked && Math.cos(c.h - c.blockBy.h) < 0.85) { c.crash = true; c.okT = 0; STATS.crashes++; }
     c.rev = c.v < -0.01;
@@ -1290,8 +1293,11 @@ function applyBusPacket(b) {
 self.onmessage = ({ data }) => {
   if (data.type === 'world') {
     obstacles.length = 0; poleGrid16.clear();
+    const wTmp = { x: 0, z: 0 };
     for (const o of data.obstacles) {
-      const obs = { x: o.x, z: o.z, wx: o.wx, wz: o.wz, r: o.r, collision: o.collision ?? null };
+      let wx = o.wx, wz = o.wz;
+      if (wx == null || wz == null) { warp(o.x, o.z, wTmp); wx = wTmp.x; wz = wTmp.z; }
+      const obs = { x: o.x, z: o.z, wx, wz, r: o.r, collision: o.collision ?? null };
       obstacles.push(obs); poleGrid16.add(obs);
     }
     postMessage({ type: 'ready' });
@@ -1353,6 +1359,10 @@ self.onmessage = ({ data }) => {
     }
     refreshActive();
     postMessage({ type: 'synced', epoch: data.epoch });
+    return;
+  }
+  if (data.type === 'diag') {
+    postMessage({ type: 'diag', cars, act, carGrid16, carGrid32, pedGrid16, walkPedGrid16, peds, STATS, simTime, bus, bg, pendingCars, lightFor });
     return;
   }
   if (data.type === 'step') {

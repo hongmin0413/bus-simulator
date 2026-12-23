@@ -350,7 +350,21 @@ export function serializePedsForWorker() {
   return out;
 }
 
+let pedExtrapSteps = 0;
+export function extrapolatePeds(dt) {
+  if (app.school || pedExtrapSteps >= 2 || !(dt > 0) || !walkingPeds.length) return;
+  pedExtrapSteps++;
+  for (let i = 0; i < walkingPeds.length; i++) {
+    const p = walkingPeds[i];
+    if (!p.walking) continue;
+    const d = p.speed * dt;
+    p.wx += p.sn * d;
+    p.wz += p.cs * d;
+  }
+}
+
 export function applyPedSnapshot(buf) {
+  pedExtrapSteps = 0;
   const v = viewSnapshot(buf), nPeds = Math.min(v.hdr[1] | 0, peds.length), pa = v.peds, pf = v.pedFlags;
   for (let i = 0; i < nPeds; i++) {
     const p = peds[i], o = i * PED_FLOATS, flags = pf[i * PED_FLAG_STRIDE];

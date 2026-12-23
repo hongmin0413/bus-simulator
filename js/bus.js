@@ -1,7 +1,7 @@
 // 公車模型與行駛物理
 import { dims, clamp, angDiff, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
 import { worldHillY } from './hill.js';
-import { isSolid, solidKind } from './roadnet.js';
+import { isSolid, solidKind, offRoad } from './roadnet.js';
 import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic, fixGlassSides, instanceGeometry } from './world.js';
 import { vehicleShade, vehicleShadeInst } from './scenery.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
@@ -147,9 +147,11 @@ function depotWallHit(x, z, h) {
 // 現在輪子中心越過路緣線（輪胎有一半在路緣上）就算壓上：頓一下、扣分（每次壓上只扣一次，四輪都回到路面 1 秒後才重新算）。總站裡面不算
 const onCurb = [false, false, false, false], wheelY = [0, 0, 0, 0];   // wheelY：各輪底下的高度（壓上路緣時 0.2，爬上去要一點時間）
 let curbFined = false, curbClearT = 0, curbX = NaN, curbZ = NaN, curbH = NaN, curbSteer = NaN, curbAny = false, curbKind = null;
+let meshX = NaN, meshZ = NaN, meshH = NaN, meshSchool = null, zoneScanT = 0;
 export function resetBusContacts() {
   contactY.fill(0); onCurb.fill(false); wheelY.fill(0); curbFined = false; curbClearT = 0;
   curbX = curbZ = curbH = curbSteer = NaN; curbAny = false; curbKind = null;
+  meshX = meshZ = meshH = NaN; meshSchool = null; zoneScanT = 0;
   bus.obstructed = false; bus.impact = 0;
   pedCool = hitCooldown = peakP = prevBrk = 0;
 }
@@ -202,12 +204,17 @@ function checkCurb(dt) {
     const lx = WHEELS[k][0], lz = WHEELS[k][1];
     const wx = bus.x + lx * fz + lz * fx, wz = bus.z - lx * fx + lz * fz;
     const L = DEPOT.localInto(wx, wz, curbL);
-    let on = false;
+    let on = false, farFromCurb = false;
     if (DEPOT.onWalk(L.x, L.z)) on = true;   // 總站前牆前面的人行道
-    else if (!DEPOT.contains(wx, wz, 0.5)) { unwarp(wx, wz, tmp); on = isSolid(tmp.x, tmp.z); if (on) kind ??= solidKind(tmp.x, tmp.z); }
+    else if (!DEPOT.contains(wx, wz, 0.5)) {
+      unwarp(wx, wz, tmp);
+      on = isSolid(tmp.x, tmp.z);
+      if (on) kind ??= solidKind(tmp.x, tmp.z);
+      else if (!(L.z > DEPOT.z0 - 0.6 && L.z < DEPOT.walkZ + 0.6 && Math.abs(L.x - DEPOT.xc) < DEPOT.hw + 1.0) && -offRoad(tmp.x, tmp.z) > 0.6) farFromCurb = true;
+    }
     if (on !== onCurb[k] && absV > 0.3) { sfx.thump(on ? 0.22 : 0.15); if (on) bus.v *= 0.93; bus.impact = Math.max(bus.impact, on ? 1.6 : 1.15); }   // 爬上、掉下路緣：咚一聲，爬上去時被擋掉一點車速（車身抬高與傾斜見 syncBusMesh）
     onCurb[k] = on; any = any || on;
-    contactY[k] = on ? 0.2 : tireHeight(wx, wz, bus.h - (k < 2 ? 0 : clamp(bus.steer, -0.55, 0.55)), k < 2 ? 0.24 : 0.16);
+    contactY[k] = on ? 0.2 : farFromCurb ? 0 : tireHeight(wx, wz, bus.h - (k < 2 ? 0 : clamp(bus.steer, -0.55, 0.55)), k < 2 ? 0.24 : 0.16);
     wheelY[k] += clamp(contactY[k] - wheelY[k], -stepY, stepY);
   }
   curbAny = any; curbKind = kind;
@@ -557,14 +564,17 @@ export function updateBus(dt) {
   zone.dist = Math.hypot(sx, sz);
   // 停靠區被別的車佔住（違停、擦撞停在那）時不一定要對準：前後 12、左右 3.6 公尺內、角度 26 度內都可以開門（2026-12-03 使用者）
   if (zone.dist < 40) {
-    zone.taken = false;
-    const nearS = carsNear(s.x, s.z, 15);
-    for (let i = 0; i < nearS.length; i++) {
-      const c = nearS[i], ax = c.x - s.x, az = c.z - s.z;
-      if (Math.abs(ax) > 14 || Math.abs(az) > 14 || Math.abs(c.v) > 1) continue;
-      if (Math.abs(ax * s.d.x + az * s.d.z) < 8 && Math.abs(ax * s.r.x + az * s.r.z) < 2.5) { zone.taken = true; break; }
+    if (moving || (zoneScanT -= dt) <= 0) {
+      zoneScanT = 0.2;
+      zone.taken = false;
+      const nearS = carsNear(s.x, s.z, 15);
+      for (let i = 0; i < nearS.length; i++) {
+        const c = nearS[i], ax = c.x - s.x, az = c.z - s.z;
+        if (Math.abs(ax) > 14 || Math.abs(az) > 14 || Math.abs(c.v) > 1) continue;
+        if (Math.abs(ax * s.d.x + az * s.d.z) < 8 && Math.abs(ax * s.r.x + az * s.r.z) < 2.5) { zone.taken = true; break; }
+      }
     }
-  } else zone.taken = false;
+  } else { zone.taken = false; zoneScanT = 0; }
   zone.inZone = zone.taken ? Math.abs(zone.along) < 12 && Math.abs(zone.lat) < 3.6 && Math.abs(angDiff(bg.h, s.heading)) < 0.45 : Math.abs(zone.along) < 4.5 && Math.abs(zone.lat) < 1.8 && Math.abs(angDiff(bg.h, s.heading)) < 0.3;
 
   updateModel(dt, braking);
@@ -632,23 +642,26 @@ export function syncBusMesh() {
   rig.glow.sync();
   setRoadBeams(bus, rig.zf);
   const { mesh: busMesh, ext, cabin, doorRoot, axles } = rig;
-  // 坡道：前後軸所在的地面高度決定車身的高度與仰角
-  if (app.school) {
-    const yr = groundY(bus.x - OX, bus.z - OZ), yf = groundY(bus.x - OX + Math.sin(bus.h) * dims.wb, bus.z - OZ + Math.cos(bus.h) * dims.wb);
-    bus.y = yr; bus.pitch = Math.atan2(yf - yr, dims.wb);
-  } else if (bus.x > 639) {
-    const sn = Math.sin(bus.h), cs = Math.cos(bus.h);
-    for (let i=0; i<4; i++) {
-      const [l,d] = WHEELS[i];
-      roadContact[i] = worldHillY(bus.x + cs*l + sn*d, bus.z - sn*l + cs*d);
+  // 坡道：前後軸所在的地面高度決定車身的高度與仰角（靜止且位姿未變時沿用快取）
+  if (bus.x !== meshX || bus.z !== meshZ || bus.h !== meshH || app.school !== meshSchool) {
+    meshX = bus.x; meshZ = bus.z; meshH = bus.h; meshSchool = app.school;
+    if (app.school) {
+      const yr = groundY(bus.x - OX, bus.z - OZ), yf = groundY(bus.x - OX + Math.sin(bus.h) * dims.wb, bus.z - OZ + Math.cos(bus.h) * dims.wb);
+      bus.y = yr; bus.pitch = Math.atan2(yf - yr, dims.wb);
+    } else if (bus.x > 639) {
+      const sn = Math.sin(bus.h), cs = Math.cos(bus.h);
+      for (let i=0; i<4; i++) {
+        const [l,d] = WHEELS[i];
+        roadContact[i] = worldHillY(bus.x + cs*l + sn*d, bus.z - sn*l + cs*d);
+      }
+      bus.y = (roadContact[0] + roadContact[1]) / 2;
+      bus.pitch = Math.atan2((roadContact[2] + roadContact[3]) / 2 - bus.y, dims.wb);
+    } else {
+      bus.y = bus.pitch = 0;
+      roadContact.fill(0);
     }
-    bus.y = (roadContact[0] + roadContact[1]) / 2;
-    bus.pitch = Math.atan2((roadContact[2] + roadContact[3]) / 2 - bus.y, dims.wb);
-  } else {
-    bus.y = bus.pitch = 0;
-    roadContact.fill(0);
+    bus._tanPitch = bus.pitch ? Math.tan(bus.pitch) : 0;
   }
-  bus._tanPitch = bus.pitch ? Math.tan(bus.pitch) : 0;
   // 輪子壓上路緣（只有畫面）：照四個輪子底下的高度把車身抬高、前後仰、左右傾（不然輪子下緣陷進人行道裡；使用者）。WHEELS 順序：右後、左後、右前、左前
   const cy = app.school ? 0 : (wheelY[0] + wheelY[1]) / 2, cp = app.school ? 0 : Math.atan2((wheelY[2] + wheelY[3]) / 2 - cy, dims.wb), cr = app.school ? 0 : ((wheelY[0] + wheelY[2]) - (wheelY[1] + wheelY[3])) / 2 / 2.0;
   // 懸吊保留緩動，輪胎逐輪補回車身平均高度與接地點的落差。

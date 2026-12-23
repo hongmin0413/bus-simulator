@@ -9,7 +9,7 @@ import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, 
 import { body as collideBody, rect as collideRect, capsule as collideCapsule } from './collide.js';
 import { LEVELS } from './levels.js';
 import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy, foliage, branches } from './scenery.js';
-import { instanceGlow } from './lamp-glow.js';
+import { initSharedGlow, setSharedGlowSource } from './lamp-glow.js';
 import { cityFacades } from './facades.js';
 import { cellCull, attachCellCull, queueCellCull, flushCellCullBatch, trackInstances, prepareCells, initCells } from './cells.js';
 import { indexGeometry } from './geometry-pack.js';
@@ -82,15 +82,32 @@ function instancedOne(geo, mat, items) {
   scene.add(m);
   return m;
 }
-// 全城的線段併成一個網格，每個鏡頭只送視野內的格子（實例只能整批畫）
-function markMesh(items, material) {
-  const P = FLAT.attributes.position, X = FLAT.index.array, pos = new Float32Array(items.length * 12), col = material.vertexColors ? new Float32Array(items.length * 12) : null, idx = [], v = new THREE.Vector3();
+// 全城的線段（含山坡路標線）併成一個網格，每個鏡頭只送視野內的格子（實例只能整批畫）
+function markMesh(items, material, extraLists = null) {
+  const P = FLAT.attributes.position, X = FLAT.index.array;
+  let extraVerts = 0;
+  if (extraLists) for (const list of extraLists) extraVerts += list.length / 6;
+  const baseVerts = items.length * 4;
+  const pos = new Float32Array((baseVerts + extraVerts) * 3);
+  const col = material.vertexColors ? new Float32Array((baseVerts + extraVerts) * 3) : null;
+  const idx = [], v = new THREE.Vector3();
   items.forEach((it, k) => {
     dummy.position.set(it.x, it.y, it.z); dummy.scale.set(it.sx, 1, it.sz); dummy.rotation.y = it.ry; dummy.updateMatrix();
     if (col) tmpColor.set(it.c);
     for (let i = 0; i < 4; i++) { v.fromBufferAttribute(P, i).applyMatrix4(dummy.matrix).toArray(pos, k * 12 + i * 3); if (col) tmpColor.toArray(col, k * 12 + i * 3); }
     for (const i of X) idx.push(k * 4 + i);
   });
+  if (extraLists) {
+    let vi = baseVerts;
+    for (const list of extraLists) {
+      for (let i = 0; i < list.length; i += 6) {
+        const o = vi * 3;
+        pos[o] = list[i]; pos[o + 1] = list[i + 1]; pos[o + 2] = list[i + 2];
+        if (col) { col[o] = list[i + 3]; col[o + 1] = list[i + 4]; col[o + 2] = list[i + 5]; }
+        idx.push(vi++);
+      }
+    }
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -949,6 +966,7 @@ function makeChunkBuilder(chunkSize) {
     },
   };
 }
+let hillSolidPending = null, decalAtlasPending = null;
 const cityBundle = !isSeededRandom ? await cacheGet('city-bundle') : null;
 const cityMeta = cityBundle ? JSON.parse(cityBundle.meta) : null;
 export const cityCacheHit = !!cityMeta;
@@ -983,7 +1001,7 @@ const groundSurfaces = [];
   const shore = wallPaths.shore.map(([x, z]) => [x, z]);
   shore.push([CITY_EAST+.3,shore.at(-1)[1]]);
   const sea = flat(warpPoly([[-700, shore[0][1]], ...shore, [limit, shore.at(-1)[1]], [limit, limit], [-700, limit]], 6), -0.03);
-  scene.add(freezeStatic(seaSurface(sea)));
+  scene.add(freezeStatic(queueCellCull(seaSurface(sea), { doIndex: true })));
 
   if (cityMeta) {
     for (const b of cityMeta.buildings) BUILDINGS.push(b);
@@ -1273,7 +1291,7 @@ const groundSurfaces = [];
     const M = buildMarkings(STOP_LAYOUT.phys);
     for (const w of M.words) { const p = warp(w.x, w.z); words.push({ x: p.x, y: 0.018, z: p.z, sx: w.wid, sz: w.len, ry: warpH(w.x, w.z, w.h) + Math.PI }); }   // 禁行機車字樣
     for (const f of M.fills) for (const [x, z] of f.pts) { const p = warp(x, z); fillPos.push(p.x, 0.015, p.z); }   // 指向線與待轉區的白色實心三角形
-    for (const q of M.white) seg(white, q.ax, q.az, q.bx, q.bz, q.wid);
+    for (const q of M.white) seg(white, q.ax, q.az, q.bx, q.bz, q.wid, q.tag === 'xwalk' ? 0.016 : 0.012);
     for (const q of M.yellow) seg(yellow, q.ax, q.az, q.bx, q.bz, q.wid);
     // 紅色路緣線跟黃線放在同一批（實例顏色分開），不多一次繪製
     for (const q of M.red) { const k = yellow.length; seg(yellow, q.ax, q.az, q.bx, q.bz, q.wid); for (let i = k; i < yellow.length; i++) yellow[i].c = CURB_COLOR.red; }
@@ -1362,13 +1380,11 @@ const groundSurfaces = [];
     }
   }
   tagNew('總站');
-  for (const it of yellow) it.c ??= CURB_COLOR.yellow;
-  scene.add(markMesh(yellow, markMat(0xffffff, MARK_LAYER.curb, { vertexColors: true })), markMesh(white, markMat(0xdddddd, MARK_LAYER.white)));
-  // 機車停等區裡的機車圖案：照交通部標線規定的圖樣（使用者給的圖）：寬 90 公分、長 250 公分，騎士俯視——安全帽（有面罩）、身體、斜的雙臂握龍頭，下面是座墊圓與兩條斜腿、中間一條直的車身；
-  // 座標是照規定圖量出來的像素（圖上 1 公分約 1.11 像素），左半邊畫好後左右鏡射
-  // 路面貼圖標記（指向線、機車停等區圖案、禁行機車字）畫在同一張貼圖、併成一個網格，全城一次繪製（2026-12-07 效能：原本三個網格各畫一次）
-  // 貼圖排法（座標乘 2 倍解析度）：機車 (0,0) 100×277、禁行機車 (108,0) 64×368、指向線用的實心白色 (180,0) 8×8，中間留 8 的間隔避免縮圖時互相滲色
-  const ATLAS = { w: 196, h: 368, moto: [0, 0, 100, 277], word: [108, 0, 64, 368], solid: [180, 0, 8, 8] };
+  for (const it of yellow) { it.c ??= CURB_COLOR.yellow; it.y = 0.014; }
+  for (const it of white) it.c = 0xdddddd;
+  // 機車停等區裡的機車圖案、禁行機車字、指向線實心白與公車停靠區文字併在同一張圖集與單一網格，減少主畫面繪製呼叫
+  const BAY_TEX_W = 128, BAY_TEX_H = Math.round(128 * BAY_L / 3.5);
+  const ATLAS = { w: 336, h: 560, moto: [0, 0, 100, 277], word: [108, 0, 64, 368], solid: [180, 0, 8, 8], bay: [204, 0, BAY_TEX_W, BAY_TEX_H] };
   const atlas = canvasTex(ATLAS.w, ATLAS.h, (g) => {
     g.save();
     g.translate(-559, -115); g.fillStyle = g.strokeStyle = '#e6e6e6'; g.lineCap = g.lineJoin = 'round';
@@ -1389,9 +1405,20 @@ const groundSurfaces = [];
     ['禁', '行', '機', '車'].forEach((ch, i) => { g.save(); g.translate(32, i * 96 + 40); g.scale(1, 80 / 58); g.fillText(ch, 0, 0); g.restore(); });
     g.restore();
     g.fillStyle = '#dddddd'; g.fillRect(...ATLAS.solid);   // 指向線和待轉區共用白色標線色
+    // 公車停靠區：靠人行道那邊不畫（接紅線），其餘三邊白實線與直排文字「公車停靠區」
+    g.save(); g.translate(ATLAS.bay[0], ATLAS.bay[1]);
+    const W = BAY_TEX_W, H = BAY_TEX_H, k = W / 3.5, lw = 0.15 * k;
+    g.fillStyle = '#e2e2e2';
+    g.fillRect(0, 0, lw, H); g.fillRect(0, 0, W, lw); g.fillRect(0, H - lw, W, lw);
+    g.font = 'bold 96px "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const chars = [...'公車停靠區'], step = (H - 4 * lw) / chars.length;
+    chars.forEach((c, i) => { g.save(); g.translate((lw + W - 0.12 * k) / 2, 2 * lw + step * (i + 0.5)); g.scale(0.6, step / 104); g.fillText(c, 0, 4); g.restore(); });
+    g.restore();
   }, 2);
   {
-    buildHill(scene, asphalt, atlas, OBSTACLES, (g, m) => { bakeDaylight(g, hemi, sun); roadMaterial(m); });
+    const hillParts = buildHill(scene, asphalt, atlas, OBSTACLES, (g, m) => { bakeDaylight(g, hemi, sun); roadMaterial(m); });
+    hillSolidPending = hillParts.solid;
+    scene.add(markMesh([...white, ...yellow], markMat(0xffffff, MARK_LAYER.curb, { vertexColors: true, side: THREE.DoubleSide }), [hillParts.paint, hillParts.colorLines]));
     const pos = [], uv = [], rect = ([px, py, w, h]) => [px / ATLAS.w, (px + w) / ATLAS.w, 1 - (py + h) / ATLAS.h, 1 - py / ATLAS.h];
     const [s0, s1, t0, t1] = rect(ATLAS.solid), su = (s0 + s1) / 2, sv = (t0 + t1) / 2;
     for (let k = 0; k < fillPos.length; k += 3) { pos.push(fillPos[k], fillPos[k + 1], fillPos[k + 2]); uv.push(su, sv); }
@@ -1404,18 +1431,14 @@ const groundSurfaces = [];
     };
     for (const it of icons) quad(it, ATLAS.moto);
     for (const it of words) quad(it, ATLAS.word);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    const m = new THREE.Mesh(g, markMat(0xffffff, MARK_LAYER.decal, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
-    freezeStatic(queueCellCull(m, { doIndex: true }));
-    scene.add(m);
+    decalAtlasPending = { pos, uv, bayRect: rect(ATLAS.bay), mat: markMat(0xffffff, MARK_LAYER.decal, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }) };
   }
   await flushCellCullBatch(false);
   tagNew('標線');
 }
 // 到這裡為止加進場景的都是城市的東西（地面、街廓、標線）；駕訓班關卡會把它們全部藏起來
 const cityObjs = scene.children.filter((o) => o.isMesh);
-export function setCityVisible(on) { for (const o of cityObjs) o.visible = on; beam.visible = on; }
+export function setCityVisible(on) { for (const o of cityObjs) o.visible = on; beam.visible = on; if (!on) setSharedGlowSource(0, null, null, 0, 0); }
 export const LAMP_ON = [0xff1408, 0xffaa00, 0x00f0a8], LAMP_OFF = [0x1e0705, 0x201705, 0x03201a];   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）。沒亮的燈壓暗、亮的燈更飽和，對比大才不會糊（使用者：顏色有點糊）   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）
 export const HOUSING = 0x1e4a3a;   // 號誌外殼是深綠色
 const arrowSlots = {}, lampSets = {}, countSlots = {}, pedNumSlots = {}, pedManSlots = {};
@@ -1678,12 +1701,193 @@ export function ledFace(mat, firstSlot = 0) {
   };
   return mat;
 }
+// 號誌實例視錐、距離與背面分群剔除池（64 m 路口×朝向分群 + 雙鏡頭槽 0=鏡面/1=主畫面，僅上傳朝向鏡頭之可見路口實例；柔光僅送實際點亮之燈面）
+const signalPools = [];
+function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = false, glow = false } = {}) {
+  const N = items.length;
+  const groups = new Map();
+  for (let i = 0; i < N; i++) {
+    const it = items[i];
+    // 依 64 m 路口與燈面法線象限分群（FrontSide 燈面背對鏡頭完全不可見，可整組安全剔除）
+    const ry = it.ry ?? 0;
+    const dirBin = ((Math.round(ry / (Math.PI * 0.5)) % 4) + 4) & 3;
+    const k = ((Math.floor(it.x / 64) + 64) * 256 + (Math.floor(it.z / 64) + 64)) * 4 + dirBin;
+    let g = groups.get(k);
+    if (!g) groups.set(k, g = []);
+    g.push(i);
+  }
+  const srcMat = new Float32Array(N * 16);
+  const srcCol = hasColor ? new Float32Array(N * 3) : null;
+  const srcSlot = hasSlot ? new Float32Array(N) : null;
+  const indexMap = new Int32Array(N);
+  const clusters = [];
+  let cursor = 0;
+  for (const list of groups.values()) {
+    const start = cursor;
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    let sumNx = 0, sumNz = 0;
+    for (let j = 0; j < list.length; j++) {
+      const orig = list[j], it = items[orig], dst = cursor++;
+      indexMap[orig] = dst;
+      const ry = it.ry ?? 0;
+      dummy.position.set(it.x, it.y, it.z);
+      dummy.scale.set(it.sx ?? 1, it.sy ?? 1, it.sz ?? 1);
+      dummy.rotation.y = ry;
+      dummy.updateMatrix();
+      srcMat.set(dummy.matrix.elements, dst * 16);
+      sumNx += Math.sin(ry); sumNz += Math.cos(ry);
+      if (hasColor) {
+        tmpColor.set(it.c ?? 0xffffff);
+        srcCol[dst * 3] = tmpColor.r; srcCol[dst * 3 + 1] = tmpColor.g; srcCol[dst * 3 + 2] = tmpColor.b;
+      }
+      if (hasSlot) srcSlot[dst] = it.slot;
+      const rPad = Math.max(it.sx ?? 1, it.sy ?? 1, it.sz ?? 1) * 1.1;
+      if (it.x - rPad < minX) minX = it.x - rPad; if (it.x + rPad > maxX) maxX = it.x + rPad;
+      if (it.y - rPad < minY) minY = it.y - rPad; if (it.y + rPad > maxY) maxY = it.y + rPad;
+      if (it.z - rPad < minZ) minZ = it.z - rPad; if (it.z + rPad > maxZ) maxZ = it.z + rPad;
+    }
+    const cx = (minX + maxX) * 0.5, cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
+    const r = Math.hypot(maxX - cx, maxY - cy, maxZ - cz) + 1.5;
+    const nl = Math.hypot(sumNx, sumNz) || 1;
+    const nx = sumNx / nl, nz = sumNz / nl;
+    // 計算群內最大法線偏角之餘弦，確保任一斜交燈面皆不被誤剔除
+    let minCos = 1;
+    for (let j = 0; j < list.length; j++) {
+      const ry = items[list[j]].ry ?? 0;
+      const d = Math.sin(ry) * nx + Math.cos(ry) * nz;
+      if (d < minCos) minCos = d;
+    }
+    const sinCone = Math.sqrt(Math.max(0, 1 - minCos * minCos));
+    clusters.push({ cx, cy, cz, r, nx, nz, sinCone, start, count: cursor - start });
+  }
+  const cCount = clusters.length;
+  if (glow) initSharedGlow(scene, 3072);
+  const passes = [0, 1].map((pi) => {
+    const g = instanceGeometry(baseGeo);
+    const slotAttr = hasSlot ? new THREE.InstancedBufferAttribute(new Float32Array(N), 1).setUsage(THREE.DynamicDrawUsage) : null;
+    if (slotAttr) g.setAttribute('aSlot', slotAttr);
+    const mesh = new THREE.InstancedMesh(g, mat, N);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if (hasColor) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false; mesh.count = 0; mesh.visible = false;
+    // 柔光只在主畫面繪製（pass 1），寫入共用 lampGlow 緩衝與車流柔光合併 1 次繪製
+    const glowMat = glow && pi === 1 ? new Float32Array(N * 16) : null;
+    const glowCol = glow && pi === 1 ? new Float32Array(N * 3) : null;
+    freezeStatic(mesh);
+    scene.add(mesh);
+    return { mesh, glowMat, glowCol, slotAttr, visMask: new Uint8Array(cCount), valid: false, colorDirty: true, count: 0, glowCount: 0 };
+  });
+  const pool = {
+    clusters, srcMat, srcCol, srcSlot, indexMap, passes,
+    setColor(origIdx, color) {
+      const dst = indexMap[origIdx] * 3;
+      if (srcCol[dst] === color.r && srcCol[dst + 1] === color.g && srcCol[dst + 2] === color.b) return;
+      srcCol[dst] = color.r; srcCol[dst + 1] = color.g; srcCol[dst + 2] = color.b;
+      passes[0].colorDirty = passes[1].colorDirty = true;
+    },
+    prepare(cam, frustum, pass, warmup) {
+      const cur = passes[pass], oth = passes[1 - pass];
+      oth.mesh.visible = false;
+      const pl = frustum.planes;
+      const p0x = pl[0].normal.x, p0y = pl[0].normal.y, p0z = pl[0].normal.z, p0c = pl[0].constant;
+      const p1x = pl[1].normal.x, p1y = pl[1].normal.y, p1z = pl[1].normal.z, p1c = pl[1].constant;
+      const p2x = pl[2].normal.x, p2y = pl[2].normal.y, p2z = pl[2].normal.z, p2c = pl[2].constant;
+      const p3x = pl[3].normal.x, p3y = pl[3].normal.y, p3z = pl[3].normal.z, p3c = pl[3].constant;
+      const p4x = pl[4].normal.x, p4y = pl[4].normal.y, p4z = pl[4].normal.z, p4c = pl[4].constant;
+      const p5x = pl[5].normal.x, p5y = pl[5].normal.y, p5z = pl[5].normal.z, p5c = pl[5].constant;
+      const camX = cam.position.x, camZ = cam.position.z, farLim = cam.far;
+      const mask = cur.visMask;
+      let maskChanged = !cur.valid || warmup;
+      for (let i = 0; i < cCount; i++) {
+        const cl = clusters[i];
+        let v = 1;
+        if (!warmup) {
+          const r = cl.r, dx = cl.cx - camX, dz = cl.cz - camZ, lim = farLim + r, d2 = dx * dx + dz * dz;
+          if (d2 > lim * lim) v = 0;
+          else {
+            // 背面群剔除：向量(群→鏡頭) = (-dx, -dz)；若完全背對鏡頭則 FrontSide 不可見
+            const dot = -dx * cl.nx - dz * cl.nz;
+            if (dot < -(r + Math.sqrt(d2) * cl.sinCone)) v = 0;
+            else if (
+              p0x * cl.cx + p0y * cl.cy + p0z * cl.cz + p0c + r < 0 ||
+              p1x * cl.cx + p1y * cl.cy + p1z * cl.cz + p1c + r < 0 ||
+              p2x * cl.cx + p2y * cl.cy + p2z * cl.cz + p2c + r < 0 ||
+              p3x * cl.cx + p3y * cl.cy + p3z * cl.cz + p3c + r < 0 ||
+              p4x * cl.cx + p4y * cl.cy + p4z * cl.cz + p4c + r < 0 ||
+              p5x * cl.cx + p5y * cl.cy + p5z * cl.cz + p5c + r < 0) v = 0;
+          }
+        }
+        if (mask[i] !== v) { mask[i] = v; maskChanged = true; }
+      }
+      if (!maskChanged && !(hasColor && cur.colorDirty)) {
+        cur.mesh.visible = cur.count > 0;
+        if (cur.glowMat) setSharedGlowSource(0, cur.glowMat, cur.glowCol, cur.glowCount, 0);
+        return;
+      }
+      cur.valid = !warmup;
+      const mArr = cur.mesh.instanceMatrix.array;
+      const cArr = hasColor ? cur.mesh.instanceColor.array : null;
+      const sArr = hasSlot ? cur.slotAttr.array : null;
+      const gMat = cur.glowMat;
+      const gCol = cur.glowCol;
+      let n = 0, gn = 0;
+      for (let i = 0; i < cCount; i++) {
+        if (!mask[i]) continue;
+        const cl = clusters[i], s0 = cl.start, cnt = cl.count;
+        if (maskChanged) {
+          mArr.set(srcMat.subarray(s0 * 16, (s0 + cnt) * 16), n * 16);
+          if (hasSlot) sArr.set(srcSlot.subarray(s0, s0 + cnt), n);
+        }
+        if (hasColor) {
+          cArr.set(srcCol.subarray(s0 * 3, (s0 + cnt) * 3), n * 3);
+          if (gMat) {
+            for (let k = 0; k < cnt; k++) {
+              const sc3 = (s0 + k) * 3, cr = srcCol[sc3], cg = srcCol[sc3 + 1], cb = srcCol[sc3 + 2];
+              if (cr > 0.36 || cg > 0.36 || cb > 0.36) {
+                const gm16 = gn * 16, sm16 = (s0 + k) * 16, gc3 = gn * 3;
+                for (let j = 0; j < 16; j++) gMat[gm16 + j] = srcMat[sm16 + j];
+                gCol[gc3] = cr; gCol[gc3 + 1] = cg; gCol[gc3 + 2] = cb;
+                gn++;
+              }
+            }
+          }
+        }
+        n += cnt;
+      }
+      cur.count = n;
+      cur.mesh.count = n;
+      cur.mesh.visible = n > 0;
+      if (cur.glowMat) {
+        cur.glowCount = gn;
+        setSharedGlowSource(0, cur.glowMat, cur.glowCol, gn, 0);
+      }
+      if (n > 0) {
+        if (maskChanged) {
+          cur.mesh.instanceMatrix.clearUpdateRanges();
+          cur.mesh.instanceMatrix.addUpdateRange(0, n * 16);
+          cur.mesh.instanceMatrix.needsUpdate = true;
+          if (hasSlot) {
+            cur.slotAttr.clearUpdateRanges();
+            cur.slotAttr.addUpdateRange(0, n);
+            cur.slotAttr.needsUpdate = true;
+          }
+        }
+        if (hasColor && (maskChanged || cur.colorDirty)) {
+          cur.mesh.instanceColor.clearUpdateRanges();
+          cur.mesh.instanceColor.addUpdateRange(0, n * 3);
+          cur.mesh.instanceColor.needsUpdate = true;
+        }
+      }
+      if (hasColor) cur.colorDirty = false;
+    },
+  };
+  signalPools.push(pool);
+  return pool;
+}
+
 function makeSignalAtlasMesh(items, tex, transparent, uUv, uTint) {
   const N = uUv.length;
   const g = new THREE.PlaneGeometry(1, 1);
-  const slots = new Float32Array(items.length);
-  for (let i = 0; i < items.length; i++) slots[i] = items[i].slot;
-  g.setAttribute('aSlot', new THREE.InstancedBufferAttribute(slots, 1));
   const mat = basic(0xffffff, { map: tex, transparent, depthWrite: !transparent,
     ...markOffset(transparent ? 5 : 2) });
   mat.customProgramCacheKey = () => 'sigAtlas_' + N + '_' + (transparent ? 1 : 0);
@@ -1699,20 +1903,7 @@ function makeSignalAtlasMesh(items, tex, transparent, uUv, uTint) {
   };
   // 透明圖集前段是逐點倒數，只有後段的箭頭需要網點。
   if (transparent) ledFace(mat, KEYS.length);
-  const m = new THREE.InstancedMesh(g, mat, items.length);
-  for (let k = 0; k < items.length; k++) {
-    const it = items[k];
-    dummy.position.set(it.x, it.y, it.z);
-    dummy.scale.set(it.sx ?? 1, it.sy ?? 1, it.sz ?? 1);
-    dummy.rotation.y = it.ry ?? 0;
-    dummy.updateMatrix();
-    m.setMatrixAt(k, dummy.matrix);
-  }
-  m.frustumCulled = false;
-  trackInstances(m);
-  freezeStatic(m);
-  scene.add(m);
-  return m;
+  return createSignalPool(g, mat, items, { hasSlot: true });
 }
 let sigTransTex, sigTransCols, sigTransUv, sigTransTint;
 let sigOpqTex, sigOpqCols, sigOpqUv, sigOpqTint, manRedUv, manGreenUv;
@@ -2004,16 +2195,15 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   }
   tagNew('城市分塊');   // 同一網格含植栽、分隔島、牆面、燈桿及燈殼。
 
-  // 燈框與燈面同為圓形 Basic 實例，合併為單一 InstancedMesh（2 → 1 次繪製）
+  // 燈框與燈面同為圓形 Basic 實例，合併為單一視錐分群剔除池（並同步剔除柔光實例）
   const circleItems = [];
   for (const it of bezels) circleItems.push({ ...it, sx: (it.sx ?? 1) * 0.54, sy: (it.sy ?? 1) * 0.54, c: 0x050505 });
   const lampStart = circleItems.length;
   for (const id in lamps) { const [key, k] = id.split(':'); for (const it of lamps[id]) circleItems.push({ ...it, sx: (it.sx ?? 1) * 0.48, sy: (it.sy ?? 1) * 0.48, c: LAMP_OFF[+k], key, k: +k }); }
   const disc = new THREE.CircleGeometry(1, 22);
   disc.setIndex(Array.from({ length: 20 }, (_, i) => [i + 2, i + 3, 1]).flat());   // 從圓周上一點展開，不需要圓心，少兩個三角形
-  const lampMesh = instanced(disc, ledFace(basic(0xffffff,markOffset(2))), circleItems, true);
-  instanceGlow(lampMesh);
-  for (let i = lampStart; i < circleItems.length; i++) { const it = circleItems[i], set = lampSets[it.key] ||= []; (set[it.k] ||= []).push([lampMesh, i]); }
+  const lampPool = createSignalPool(disc, ledFace(basic(0xffffff, markOffset(2))), circleItems, { hasColor: true, glow: true });
+  for (let i = lampStart; i < circleItems.length; i++) { const it = circleItems[i], set = lampSets[it.key] ||= []; (set[it.k] ||= []).push([lampPool, i]); }
 
   // 各組紅燈倒數和三種箭頭共用圖集，箭頭依方向與時相分配著色槽。
   const K = KEYS.length, directions = Object.keys(arrowFaces);
@@ -2094,7 +2284,7 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
     const shown = KEYS[i], { key, cls, g } = shown;
     const st = phaseState(cls, g, time), left = redLeftOf(cls, g, time), arrow = arrowOn(cls, g, time);
     const arrowY = arrowYellow(cls, g, time), on = arrowY ? 1 : 'ryg'.indexOf(st);   // 左轉箭頭熄滅後只亮黃燈，紅燈等黃燈結束才亮
-    if (shown.lamp !== on) { shown.lamp = on; for (let k = 0; k < 3; k++) { tmpColor.set(k === on ? LAMP_ON[k] : LAMP_OFF[k]); for (const [m, n] of (lampSets[key][k] ?? [])) { m.setColorAt(n, tmpColor); m.instanceColor.needsUpdate = true; } } }
+    if (shown.lamp !== on) { shown.lamp = on; for (let k = 0; k < 3; k++) { tmpColor.set(k === on ? LAMP_ON[k] : LAMP_OFF[k]); for (const [pool, n] of (lampSets[key][k] ?? [])) pool.setColor(n, tmpColor); } }
     const slots = arrowSlots[key], arrowState = (arrow ? 2 : 0) | (st === 'g' ? 1 : 0);
     if (slots && shown.arrow !== arrowState) {
       shown.arrow = arrowState;
@@ -2212,15 +2402,6 @@ const glassMat = lambert(0x8dc4d3, { transparent: true, opacity: 0.42 });
 // 車道側白線外緣離路緣 3.73（車道線在 3.83～3.97），靠路緣那邊到 x = BAY_X0（離路緣 0.23，蓋到紅線內緣 0.25）
 const BAY_X0 = -1.75, BAY_X1 = 1.75, BAY_W = BAY_X1 - BAY_X0;
 const bayGeo0 = new THREE.PlaneGeometry(BAY_W, BAY_L, 1, 12).rotateX(-Math.PI / 2).rotateY(Math.PI).translate((BAY_X0 + BAY_X1) / 2, 0.016, 0);   // 轉 180 度：貼圖上方朝行駛方向、貼圖左邊是車道那一側
-const bayMat = basic(0xffffff, { map: canvasTex(128, Math.round(128 * BAY_L / BAY_W), (g) => {
-  const W = 128, H = Math.round(128 * BAY_L / BAY_W), k = W / BAY_W, lw = 0.15 * k;
-  g.fillStyle = '#e2e2e2';
-  const xe = W;   // 橫線畫到貼圖邊（接上紅色路緣線）
-  g.fillRect(0, 0, lw, H); g.fillRect(0, 0, xe, lw); g.fillRect(0, H - lw, xe, lw);   // 車道側的長邊、前後兩條橫線（右邊靠人行道不畫，是紅線）
-  g.font = 'bold 96px "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  const chars = [...'公車停靠區'], step = (H - 4 * lw) / chars.length;   // 路面文字由遠到近排：第一個字在最遠（貼圖最上面），駕駛由上往下讀（2026-12-03 使用者：原本的字序不對），字本身拉長
-  chars.forEach((c, i) => { g.save(); g.translate((lw + xe - 0.12 * k) / 2, 2 * lw + step * (i + 0.5)); g.scale(0.6, step / 104); g.fillText(c, 0, 4); g.restore(); });
-}), transparent: true, depthWrite: false, ...markOffset(MARK_LAYER.bay) });
 
 // 雙面看板（站牌、候車亭站名板、駕訓班項目牌）：一張貼圖切成幾塊，每塊貼在一個雙面矩形上，兩面都看得到正的字。
 // faces：{ c: [x, y, z] 中心, n: [nx, nz] 水平法線, w, h, uv: [u0, v0, u1, v1], g 這一塊的半厚（不給用 gap） }；兩面離中心 g，桿子穿進牌子中間時 g 要比桿子半粗大至少 2 公分，方桿斜放還要算對角線。字的右方 U 滿足 U × 上 = 法線，所以 U = (nz, −nx)，背面反過來
@@ -2360,11 +2541,12 @@ function rebuildStopFigs(cx, cz) {
     for (let j = 0; j < cnt; j++) list.push(s.figSlots[j]);
   }
 }
-export function prepareCityForCamera(frustum, pass) {
-  if (app.school) { prepareCells(frustum, false, true); return; }
+export function prepareCityForCamera(frustum, pass, slot = pass === 1 ? 4 : 0, cam = camera) {
+  if (app.school) { prepareCells(frustum, false, true, slot); return; }
   // 首次畫城市主畫面時一併上傳全部靜態網格，避免行駛中轉彎才一次上傳數 MB。
   const warmup = pass === 1 && !cityUploaded;
-  prepareCells(frustum, warmup);
+  prepareCells(frustum, warmup, false, slot);
+  for (let i = 0; i < signalPools.length; i++) signalPools[i].prepare(cam, frustum, pass, warmup);
   if (warmup) cityUploaded = true;
   if (!stopFigHi) return;
   // 細節仍依主鏡頭距離切換，不能因後照鏡輪拍而變動。
@@ -2464,21 +2646,77 @@ export function setRouteLines() {
       };
     });
   });
-  const shMesh = instanced(indexGeometry(shelterGeo), vcMatInst, shelterItems, true);
-  const glMesh = instanced(UNIT, glassMat, glassItems, true);
+  const shGeos = [], glGeos = [], sGlass = new THREE.Vector3(0.08, 2.1, 4);
+  const shBase = indexGeometry(shelterGeo);
+  for (let i = 0; i < shelterItems.length; i++) {
+    const it = shelterItems[i];
+    matM.compose(new THREE.Vector3(it.x, it.y, it.z), qTmp.setFromEuler(eTmp.set(0, it.ry, 0)), sOne);
+    shGeos.push([shBase, matM.clone()]);
+  }
+  for (let i = 0; i < glassItems.length; i++) {
+    const it = glassItems[i];
+    matM.compose(new THREE.Vector3(it.x, it.y, it.z), qTmp.setFromEuler(eTmp.set(0, it.ry, 0)), sGlass);
+    glGeos.push([UNIT, matM.clone()]);
+  }
+  // 候車亭烘焙日照後與山坡路實心幾何併入同一網格，免除重複繪製呼叫
+  const shGeo = bakeDaylight(mergeParts(shGeos), hemi, sun);
+  const shPosA = shGeo.attributes.position.array, shColA = shGeo.attributes.color.array;
+  const shIdxA = shGeo.index ? shGeo.index.array : null;
+  const shVertCnt = shIdxA ? shIdxA.length : shPosA.length / 3;
+  const hs = hillSolidPending || [];
+  const hsVertCnt = hs.length / 6;
+  const combPos = new Float32Array((shVertCnt + hsVertCnt) * 3);
+  const combCol = new Float32Array((shVertCnt + hsVertCnt) * 3);
+  if (shIdxA) {
+    for (let i = 0; i < shVertCnt; i++) {
+      const s = shIdxA[i] * 3, d = i * 3;
+      combPos[d] = shPosA[s]; combPos[d + 1] = shPosA[s + 1]; combPos[d + 2] = shPosA[s + 2];
+      combCol[d] = shColA[s]; combCol[d + 1] = shColA[s + 1]; combCol[d + 2] = shColA[s + 2];
+    }
+  } else { combPos.set(shPosA); combCol.set(shColA); }
+  shGeo.dispose();
+  for (let i = 0, vi = shVertCnt; i < hs.length; i += 6, vi++) {
+    const d = vi * 3;
+    combPos[d] = hs[i]; combPos[d + 1] = hs[i + 1]; combPos[d + 2] = hs[i + 2];
+    combCol[d] = hs[i + 3]; combCol[d + 1] = hs[i + 4]; combCol[d + 2] = hs[i + 5];
+  }
+  hillSolidPending = null;
+  const combGeo = new THREE.BufferGeometry();
+  combGeo.setAttribute('position', new THREE.BufferAttribute(combPos, 3));
+  combGeo.setAttribute('color', new THREE.BufferAttribute(combCol, 3));
+  const shMesh = new THREE.Mesh(indexGeometry(combGeo), basic(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
+  shMesh.frustumCulled = false; freezeStatic(cellCull(shMesh)); scene.add(shMesh);
+  const glMesh = new THREE.Mesh(mergeParts(glGeos), glassMat);
+  glMesh.frustumCulled = false; freezeStatic(cellCull(glMesh)); scene.add(glMesh);
   const bdGeo = mergeParts(boardGeos);
   for (const [g] of boardGeos) g.dispose();
   const bdMesh = new THREE.Mesh(bdGeo, basic(0xffffff, { map: boardTex }));
-  freezeStatic(cellCull(bdMesh)); scene.add(bdMesh);
+  bdMesh.frustumCulled = false; freezeStatic(cellCull(bdMesh)); scene.add(bdMesh);
+  // 公車停靠區標線併入統一透明標線圖集網格（moto / 禁行機車 / 指向線 / 公車停靠區 1 次繪製）
+  const { pos: dPos, uv: dUv, bayRect: [bu0, bu1, bv0, bv1], mat: dMat } = decalAtlasPending;
   const byGeo = mergeParts(bayGeos);
   for (const [g] of bayGeos) g.dispose();
-  const byMesh = new THREE.Mesh(byGeo, bayMat);
-  freezeStatic(cellCull(byMesh)); scene.add(byMesh);
+  const bpA = byGeo.attributes.position.array, buA = byGeo.attributes.uv.array, biA = byGeo.index ? byGeo.index.array : null;
+  const buSpan = bu1 - bu0, bvSpan = bv1 - bv0, bn = biA ? biA.length : bpA.length / 3;
+  for (let i = 0; i < bn; i++) {
+    const v = biA ? biA[i] : i, p3 = v * 3, u2 = v * 2;
+    dPos.push(bpA[p3], bpA[p3 + 1], bpA[p3 + 2]);
+    dUv.push(bu0 + buA[u2] * buSpan, bv0 + buA[u2 + 1] * bvSpan);
+  }
+  byGeo.dispose();
+  decalAtlasPending = null;
+  const decalGeo = new THREE.BufferGeometry();
+  decalGeo.setAttribute('position', new THREE.Float32BufferAttribute(dPos, 3));
+  decalGeo.setAttribute('uv', new THREE.Float32BufferAttribute(dUv, 2));
+  const decalMesh = new THREE.Mesh(indexGeometry(decalGeo), dMat);
+  decalMesh.frustumCulled = false; freezeStatic(cellCull(decalMesh)); scene.add(decalMesh);
+  decalMesh.userData.perfCat = '標線';
+  cityObjs.push(decalMesh);
 
   const maxFigs = N * FIGS;
   stopFigHi = standingCrowd(buildStandingFigGeo(2), maxFigs);
   stopFigLo = standingCrowd(buildStandingFigGeo(0), maxFigs);
-  for (const m of [shMesh, glMesh, bdMesh, byMesh]) { m.userData.perfCat = '站牌'; cityObjs.push(m); }
+  for (const m of [shMesh, glMesh, bdMesh]) { m.userData.perfCat = '站牌'; cityObjs.push(m); }
 }
 export function buildRoute(level) {
   stopFigHi?.clear(); stopFigLo?.clear();

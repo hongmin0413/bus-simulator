@@ -13,7 +13,7 @@ import { peds, curbHeight } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
 import { issuePlate, plateShader } from './vehicle-plates.js';
 import { vehicleModel, wheelRadius, coloredBody, scooterLamps, FRONT_RIGHT, REAR_LEFT, REAR_RIGHT } from './vehicle-model.js';
-import { instanceGlow } from './lamp-glow.js';
+import { setSharedGlowSource } from './lamp-glow.js';
 import { vehicleShadeInst } from './scenery.js';
 
 export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長），公車碰撞判定會用到；parked = true 是違停車
@@ -189,7 +189,7 @@ function makeTrafficPass(isMain = false) {
     shade: makePool(instanceGeometry(shadowGeo), vehicleShadeInst, maxCars),
     sedanGlass: makePool(instanceGeometry(sedanGlassGeo), glassDSInst, maxCars, 2),
     truckGlass: makePool(instanceGeometry(truckGlassGeo), glassDSInst, maxCars, 2),
-    lamp, glow: instanceGlow(lamp, true), maxCars, maxLamps,
+    lamp, maxCars, maxLamps,
   };
 }
 const trafficPasses = [makeTrafficPass(false), makeTrafficPass(false), makeTrafficPass(false), makeTrafficPass(false), makeTrafficPass(true)];
@@ -329,6 +329,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   if (app.school || !act.length) {
     hideTrafficPass(cur);
     lastVisiblePass = -1;
+  setSharedGlowSource(1, null, null, 0, 1);
     return;
   }
   lastVisiblePass = slotIdx;
@@ -444,7 +445,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   flushPool(cur.shade, nShade, null, false, shadeMoved);
   flushPool(cur.truckGlass, nTruckGl, null, false, truckMoved);
   flushPool(cur.lamp, nLamp, null, true);
-  cur.glow.count = nLamp;
+  if (slotIdx === 4) setSharedGlowSource(1, cur.lamp.instanceMatrix.array, cur.lamp.instanceColor.array, nLamp, 1);
 }
 
 // 單獨測試用 buildMesh（保留給 tests/ 或主控台單獨建立一台車檢視）
@@ -549,7 +550,7 @@ function makeInstProxy(kind) {
   const o = new THREE.Object3D();
   // 代理物件不在場景中，關閉 Euler→Quaternion 回呼避免每次同步朝向白算四元數
   o.rotation._onChange(() => {});
-  if (LAMP_SPECS[kind].reverse.length) o.userData.reverse = { visible: false };
+  if (LAMP_SPECS[kind]?.reverse.length) o.userData.reverse = { visible: false };
   o.userData.brake = { visible: false };
   o.userData.L = { visible: false };
   o.userData.R = { visible: false };
@@ -628,11 +629,10 @@ function setTurn(c, ex) {
 }
 function reroute(c) {
   const h = c.hf;
-  if (h.to.rb) return;
   okExits.length = 0;
   for (const e of h.exits) {
     if (e.half === c.next) continue;
-    if (c.kind === 'scooter' ? e.turn !== 'L' : laneAllows(h, c.lane, e.turn)) okExits.push(e);
+    if (h.to.rb || (c.kind === 'scooter' ? e.turn !== 'L' : laneAllows(h, c.lane, e.turn))) okExits.push(e);
   }
   if (!okExits.length) return;
   setTurn(c, pick(okExits));
@@ -871,7 +871,7 @@ function exitBlocked(c, hout = c.next, lane = exitLane(c)) {
   const near = carsNear(P.x, P.z, 26);
   for (let i = 0; i < near.length; i++) {
     const other = near[i];
-    if (other === c) continue;
+    if (other === c || (!other.active && !other.parked)) continue;
     if (other.hf === hout && other.phase === 1 && !other.lwHold && Math.abs(other.v) < 0.5 && other.still > 0.5) return true;   // 要去同一出口的車已經停在路口裡，跟進去只會一起卡在中間
     const dx = other.x - P.x, dz = other.z - P.z, ahead = dx * P.tx + dz * P.tz;
     const along = Math.abs(other.fx * P.tx + other.fz * P.tz), across = Math.abs(other.fz * P.tx - other.fx * P.tz);
@@ -1859,8 +1859,8 @@ function unjam() {
     const c = act[ai];
     if (c.parked || c.hillS != null) continue;
     // 停在路段上排隊的不算卡住；停在路口中間會擋住橫向，排隊也照樣計時
-    c.stuckT = c.v < 0.2 && !c.waiting && c.phase !== 3 && (c.phase === 1 || !queueing(c)) ? (c.stuckT || 0) + 0.5 : 0;
-    if (c.stuckT > 14 && Math.hypot(c.x - bg.x, c.z - bg.z) > 30) bad.add(c);
+    c.stuckT = c.v < 0.2 && !c.waiting && c.phase !== 3 && (c.phase === 1 || c.phase === 2 || !queueing(c)) ? (c.stuckT || 0) + 0.5 : 0;
+    if ((c.stuckT > (c.phase === 1 || c.phase === 2 ? 6 : 14) || c.heldT > 50) && Math.hypot(c.x - bg.x, c.z - bg.z) > 30) bad.add(c);
     if (c.backAt && Math.hypot(c.x - c.backAt.x, c.z - c.backAt.z) > 8) c.backAt = null;
     if (c.backAt?.n >= 3) bad.add(c);
     if (c.blockT > 6 && c.blockBy && c.blockBy !== true && !c.blockBy.parked && (c.blockBy.blockBy === c || c.blockBy.lead === c)) bad.add(c.id > c.blockBy.id ? c : c.blockBy);   // 移走一台就解開
@@ -1930,7 +1930,32 @@ export function serializeTrafficForWorker() {
   return out;
 }
 
+let extrapSteps = 0;
+// 60 Hz 視覺保底外推：Worker 快照偶發未趕上 11.1 ms 短格時，依上幀速度暫推可見車輛視覺位置（限 2 格），下幀真快照抵達即無縫對齊
+export function extrapolateTraffic(dt) {
+  if (app.school || extrapSteps >= 2 || !(dt > 0) || !act.length) return;
+  extrapSteps++;
+  const TAU = Math.PI * 2;
+  for (let i = 0; i < act.length; i++) {
+    const c = act[i];
+    if (!c.active || c.parked || c.v <= 0.05) continue;
+    const dist = c.v * dt;
+    c.wx += c.wsn * dist;
+    c.wz += c.wcs * dist;
+    if (c.sp) c.elevation += dist * c.sp;
+    const wr = wheelRadius[c.kind];
+    if (wr) {
+      c.roll = ((c.roll ?? 0) + dist / wr) % TAU;
+      c.rollCos = Math.fround(Math.cos(c.roll));
+      c.rollSin = Math.fround(Math.sin(c.roll));
+    }
+    c._extrap = true;
+    c.mesh.position.x = c.wx; c.mesh.position.y = c.elevation; c.mesh.position.z = c.wz;
+  }
+}
+
 export function applyTrafficSnapshot(buf) {
+  extrapSteps = 0;
   const v = viewSnapshot(buf), hdr = v.hdr, ca = v.cars, cm = v.carMeta;
   const nCars = hdr[0] | 0;
   flashOn = hdr[2] > 0.5;
@@ -1957,7 +1982,8 @@ export function applyTrafficSnapshot(buf) {
     const nwx = ca[o + 5], nwz = ca[o + 6], nwry = ca[o + 7];
     const nel = ca[o + 8], npitch = ca[o + 9], nbank = ca[o + 10], nroll = ca[o + 11];
     if (!c) {
-      const kind = ID_TO_KIND[(flags >> 10) & 7] ?? 'car', K = KINDS[kind] ?? KINDS.car;
+      const rawKind = ID_TO_KIND[(flags >> 10) & 7];
+      const kind = KINDS[rawKind] ? rawKind : 'car', K = KINDS[kind];
       const wcs = Math.cos(nwry), wsn = Math.sin(nwry);
       const hasTilt = !!(npitch || nbank);
       c = new Car({
@@ -1981,18 +2007,22 @@ export function applyTrafficSnapshot(buf) {
     act.push(c);
     if (isParked) continue;
     const moved = nx !== c.x || nz !== c.z || nh !== c.h;
+    const wasExtrap = !!c._extrap;
+    c._extrap = false;
     c.x = nx; c.z = nz; c.h = nh; c.v = nv;
     c.wx = nwx; c.wz = nwz; c.wry = nwry;
     c.elevation = nel; c.pitch = npitch; c.bank = nbank;
-    if (nroll !== c.roll) { c.roll = nroll; c.rollCos = Math.fround(Math.cos(nroll)); c.rollSin = Math.fround(Math.sin(nroll)); }
-    if (moved) {
-      c.fx = Math.sin(nh); c.fz = Math.cos(nh);
-      c.wcs = Math.cos(c.wry); c.wsn = Math.sin(c.wry);
-      if (c.pitch || c.bank) { c.cp = Math.cos(c.pitch); c.sp = Math.sin(c.pitch); c.cb = Math.cos(c.bank); c.sb = Math.sin(c.bank); }
-      else { c.cp = c.cb = 1; c.sp = c.sb = 0; }
+    if (nroll !== c.roll || wasExtrap) { c.roll = nroll; c.rollCos = Math.fround(Math.cos(nroll)); c.rollSin = Math.fround(Math.sin(nroll)); }
+    if (moved || wasExtrap) {
+      if (moved) {
+        c.fx = Math.sin(nh); c.fz = Math.cos(nh);
+        c.wcs = Math.cos(c.wry); c.wsn = Math.sin(c.wry);
+        if (c.pitch || c.bank) { c.cp = Math.cos(c.pitch); c.sp = Math.sin(c.pitch); c.cb = Math.cos(c.bank); c.sb = Math.sin(c.bank); }
+        else { c.cp = c.cb = 1; c.sp = c.sb = 0; }
+        moveIndex(c);
+      }
       c.mesh.position.x = c.wx; c.mesh.position.y = c.elevation; c.mesh.position.z = c.wz;
       c.mesh.rotation.y = c.wry;
-      moveIndex(c);
     }
     const ud = c.mesh.userData;
     if (ud.brake) ud.brake.visible = (flags & 4) !== 0;

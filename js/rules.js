@@ -49,8 +49,15 @@ export function updateComfort(dt, hit) {
 }
 const STOP_JOLT = 2.4, SPIKE = 4.2, HARD = 3;
 
+let rPoseX = NaN, rPoseZ = NaN, rPoseH = NaN;
+let cAt = null, cNode = null, cFresh = false, cLotNearby = false, cInLot = false, cLotZ = Infinity, cInside = null, cNearNose = false;
+let appEdgeH = null, appEdgeX = NaN, appEdgeZ = NaN, appEdgeHd = NaN;
+
 export function resetRules() {
   resetWheelTrace();
+  rPoseX = rPoseZ = rPoseH = NaN;
+  cAt = cNode = cInside = null; cFresh = cLotNearby = cInLot = cNearNose = false; cLotZ = Infinity;
+  appEdgeH = null; appEdgeX = appEdgeZ = appEdgeHd = NaN;
   depotEntryFined = boxFined = false; boxStopped = 0;
   hardT = 0; comfortCool = 0; prevV = 0; prevA = 0;
   approach = junction = redPending = lw = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; lastLane = null; departT = null; wasInLot = true; doorFined = false; pausedT = -99; laneHalf = null; innerT = 0; dodge = null; jam = null; limitKmh = LIMIT_KMH;
@@ -91,7 +98,11 @@ const CUT_TOL = 1.5;   // 切西瓜：小客車越過左轉內側邊界就算，
 
 function checkApproach(h) {
   const box = h.box, stopE = h.sOut - h.stopS(false);
-  const mid = edgeOf(h, nose[1], eTmp1), n0 = edgeOf(h, nose[0], eTmp0), n2 = edgeOf(h, nose[2], eTmp2);
+  if (h !== appEdgeH || bg.x !== appEdgeX || bg.z !== appEdgeZ || bus.h !== appEdgeHd) {
+    appEdgeH = h; appEdgeX = bg.x; appEdgeZ = bg.z; appEdgeHd = bus.h;
+    edgeOf(h, nose[1], eTmp1); edgeOf(h, nose[0], eTmp0); edgeOf(h, nose[2], eTmp2);
+  }
+  const mid = eTmp1, n0 = eTmp0, n2 = eTmp2;
   const e = Math.min(mid.e, n0.e, n2.e);
   if (e < -4 || e > stopE + 5 || Math.abs(mid.lat) > h.type.half + 1.5) { approach = null; return; }
   if (!approach || approach.h !== h) approach = { h, past: false, red: false, inMoto: false, motoFined: false, ran: false };
@@ -269,16 +280,33 @@ export function updateRules(dt) {
     departT = null;
   }
 
-  const bh = Math.atan2(bg.fx, bg.fz), at = locate(bg.x, bg.z, bh, atTmp), node = nodeNear(bg.x, bg.z, 29);
-  const fresh = node && at && at.half.to === node && (() => { const P = at.half.P(at.s, 0, pTmp); return P.tx * bg.fx + P.tz * bg.fz > 0.8; })();
-  const inHalf = approach?.h.to === node ? approach.h : junction?.n === node && junction.h ? junction.h : fresh ? at.half : null;
-  const near = !!node;
-  if (near || Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 10 && Math.abs(bg.z - DEPOT.z0) < 16) {
-    const fx = Math.sin(bus.h), fz = Math.cos(bus.h);
-    for (let k = 0; k < nose.length; k++) {
-      const x = (k - 1) * 1.12, z = dims.zf - Math.abs(k - 1) * 0.08;
-      unwarp(bus.x + z * fx + x * fz, bus.z + z * fz - x * fx, nose[k]);
+  const poseChanged = bg.x !== rPoseX || bg.z !== rPoseZ || bus.h !== rPoseH;
+  if (poseChanged) {
+    rPoseX = bg.x; rPoseZ = bg.z; rPoseH = bus.h;
+    const bh = Math.atan2(bg.fx, bg.fz);
+    cAt = locate(bg.x, bg.z, bh, atTmp);
+    cNode = nodeNear(bg.x, bg.z, 29);
+    cFresh = !!(cNode && cAt && cAt.half.to === cNode && (() => { const P = cAt.half.P(cAt.s, 0, pTmp); return P.tx * bg.fx + P.tz * bg.fz > 0.8; })());
+    cNearNose = !!cNode || (Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 10 && Math.abs(bg.z - DEPOT.z0) < 16);
+    if (cNearNose) {
+      const fx = Math.sin(bus.h), fz = Math.cos(bus.h);
+      for (let k = 0; k < nose.length; k++) {
+        const x = (k - 1) * 1.12, z = dims.zf - Math.abs(k - 1) * 0.08;
+        unwarp(bus.x + z * fx + x * fz, bus.z + z * fz - x * fx, nose[k]);
+      }
     }
+    limitKmh = limitAt(cAt);
+    cLotNearby = Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 8 && bg.z > DEPOT.z0 - 8 && bg.z < DEPOT.z0 + DEPOT.D + 8;
+    const lot = cLotNearby ? DEPOT.localInto(bus.x, bus.z, lotTmp) : null;
+    const lotX = lot ? lot.x : Infinity;
+    cLotZ = lot ? lot.z : Infinity;
+    cInLot = Math.abs(lotX - DEPOT.xc) < DEPOT.hw && cLotZ > DEPOT.z0 && cLotZ < DEPOT.z0 + DEPOT.D;
+    cInside = nodeNear(bg.x, bg.z, NEAR);
+  }
+  const at = cAt, node = cNode;
+  const inHalf = approach?.h.to === node ? approach.h : junction?.n === node && junction.h ? junction.h : cFresh ? at.half : null;
+  const near = !!node;
+  if (cNearNose) {
     checkLwait(dt);
     if (near) {
       if (node.signal && inHalf) checkApproach(inHalf);
@@ -290,15 +318,11 @@ export function updateRules(dt) {
   } else { junction = null; approach = null; lw = null; jam = null; }
 
   // 超速
-  limitKmh = limitAt(at);
   speedingT = kmh > limitKmh + 6 ? speedingT + dt : 0;
   if (speedingT > 2) { addPoints(FINE.speeding, '超速'); speedingT = -8; }   // 一直超速，每 10 秒再扣一次
 
   // 總站圍牆內與穿越黃網線時不用判換車道、逆向或雙黃線。
-  const lotNearby = Math.abs(bg.x - DEPOT.xc) < DEPOT.hw + 8 && bg.z > DEPOT.z0 - 8 && bg.z < DEPOT.z0 + DEPOT.D + 8;
-  const lot = lotNearby ? DEPOT.localInto(bus.x, bus.z, lotTmp) : null;
-  const lotX = lot ? lot.x : Infinity, lotZ = lot ? lot.z : Infinity;
-  const inLot = Math.abs(lotX - DEPOT.xc) < DEPOT.hw && lotZ > DEPOT.z0 && lotZ < DEPOT.z0 + DEPOT.D;
+  const lotNearby = cLotNearby, lotZ = cLotZ, inLot = cInLot;
   if (wasInLot && !inLot && !game.final && bus.v > 0.3 && Math.max(sigT.L, sigT.R) < t - 8) addPoints(FINE.stationSignal, '出總站未打方向燈');
   if (inLot) {
     depotDeparture = true;
@@ -336,7 +360,7 @@ export function updateRules(dt) {
   if (bg.x > 788 && bg.z > 180) { lane = laneHalf = zone = null; innerT = 0; checkLoop(dt); return; }   // 繞迴車圈回來不是迴轉
   if (inLot || crossingGate || nearHairpin(bg.x,bg.z)) { lane = laneHalf = null; wrongT = innerT = 0; zone = null; return; }
   // 在路口範圍內：記下進來的半邊與車道，出路口時判斷轉彎方向燈與車道指定方向。大客車轉彎要甩很大，這一段不判逆向與變換車道
-  const inside = nodeNear(bg.x, bg.z, NEAR);
+  const inside = cInside;
   if (inside) {
     if (!zone || zone.n !== inside) zone = { n: inside, h: inHalf?.to === inside ? inHalf : null, lane: lastLane, t, cut: false };
     const g = zone.h && !zone.cut && bus.v > 0.3 ? leftGuide(zone.h) : null;

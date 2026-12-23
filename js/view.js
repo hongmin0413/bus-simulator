@@ -69,7 +69,7 @@ function prepareCamera(cam, pass, trafficSlot = pass === 1 ? 4 : 0) {
   if (perf?.measuring) t = perf.mark('pedestrianVisuals', t);
   prepareTrafficForCamera(cam, trafficSlot, frustum);
   if (perf?.measuring) t = perf.mark('vehicleVisuals', t);
-  prepareCityForCamera(frustum, pass);
+  prepareCityForCamera(frustum, pass, trafficSlot, cam);
   prepareDepot(frustum);
   setGlowVisible(pass === 1 && app.quality > 0);
   if (perf?.measuring) perf.mark('cityVisuals', t);

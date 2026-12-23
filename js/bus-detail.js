@@ -13,6 +13,7 @@ doorGlass.forceSinglePass=true;
 const dividerGlass=new T.MeshPhongMaterial({color:0x34556b,transparent:true,opacity:.48});
 const windshieldGlass=new T.MeshPhongMaterial({color:0x6b90a3,side:T.DoubleSide,transparent:true,opacity:.20,depthWrite:false});
 const unifiedGlass=new T.MeshPhongMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,transparent:true,depthWrite:false,specular:0x59788d,shininess:40});
+unifiedGlass.forceSinglePass=true;
 function makeBusLampMat(rig){
  const m=new T.MeshBasicMaterial({color:0xffffff});
  const cols=rig.lampMats.map(mat=>mat.color);
@@ -1744,6 +1745,10 @@ export function dressBus(rig,spec,opts){
  const y=rig.desk.position.y,wy=rig.wheel.position.y;
  rig.setDriverView=active=>{
   views.setMode(active);
+  if(rig.glow){
+   rig.glow.mesh.userData._driverHidden=active;
+   if(active)rig.glow.mesh.visible=false;
+  }
   rig.cabGrp.visible=!active;
   rig.axles.visible=!active;
   rig.desk.position.y=y-(active?.078:0);

@@ -13,8 +13,125 @@ glowLut.minFilter = glowLut.magFilter = T.LinearFilter;
 glowLut.needsUpdate = true;
 
 const glowMeshes = [];
+let glowGlobalOn = true;
+let sharedGlow = null, sharedModeAttr = null, sharedMax = 0, sharedDirty = false;
+const sharedSlots = [
+  { mat: null, col: null, count: 0, mode: 0 },
+  { mat: null, col: null, count: 0, mode: 1 },
+];
+
+export function initSharedGlow(scene, max = 3072) {
+  if (sharedGlow) return sharedGlow;
+  const mat = new T.ShaderMaterial({
+    transparent: true, blending: T.AdditiveBlending, depthWrite: false,
+    side: T.FrontSide,
+    uniforms: { glowLut: { value: glowLut } },
+    vertexShader: `
+      attribute float aGlowMode;
+      varying vec2 vRadial;
+      varying vec3 vLight;
+      varying float vPower;
+      void main(){
+        vRadial=uv*2.-1.;
+        vLight=instanceColor;
+        float level=max(vLight.r,max(vLight.g,vLight.b));
+        vPower=smoothstep(.36,.95,level);
+        if(vPower==0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
+        vec4 p;
+        if(aGlowMode>.5){
+          vPower*=.32;
+          p=modelViewMatrix*instanceMatrix[3];
+          p.xy+=position.xy*clamp(length(instanceMatrix[0])*.62,.085,.19);
+          p.z+=.025;
+        }else{
+          p=modelViewMatrix*instanceMatrix*vec4(position.xy*2.0,.006,1.);
+        }
+        gl_Position=projectionMatrix*p;
+      }`,
+    fragmentShader: `
+      uniform sampler2D glowLut;
+      varying vec2 vRadial;
+      varying vec3 vLight;
+      varying float vPower;
+      void main(){
+        float d=dot(vRadial,vRadial);
+        if(d>=1.0) discard;
+        float falloff=texture2D(glowLut,vec2(d,.5)).a;
+        gl_FragColor=vec4(vLight,vPower*falloff);
+        #include <colorspace_fragment>
+      }`
+  });
+  mat.forceSinglePass = true;
+  const geo = new T.PlaneGeometry(2, 2);
+  sharedModeAttr = new T.InstancedBufferAttribute(new Float32Array(max), 1).setUsage(T.DynamicDrawUsage);
+  geo.setAttribute('aGlowMode', sharedModeAttr);
+  sharedGlow = new T.InstancedMesh(geo, mat, max);
+  sharedGlow.name = 'lampGlow';
+  sharedGlow.userData.perfCat = '號誌';
+  sharedGlow.frustumCulled = false;
+  sharedGlow.renderOrder = 3;
+  sharedGlow.count = 0;
+  sharedGlow.visible = false;
+  sharedGlow.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  sharedGlow.instanceColor = new T.InstancedBufferAttribute(new Float32Array(max * 3), 3).setUsage(T.DynamicDrawUsage);
+  sharedGlow.updateMatrixWorld(true);
+  sharedGlow.matrixAutoUpdate = false;
+  sharedMax = max;
+  scene.add(sharedGlow);
+  return sharedGlow;
+}
+
+export function setSharedGlowSource(slot, matArr, colArr, count, mode) {
+  const s = sharedSlots[slot];
+  if (!s) return;
+  s.mat = matArr; s.col = colArr; s.count = count | 0; s.mode = mode;
+  sharedDirty = true;
+}
+
+function flushSharedGlow() {
+  if (!sharedGlow || !sharedDirty) return;
+  sharedDirty = false;
+  const dMat = sharedGlow.instanceMatrix.array, dCol = sharedGlow.instanceColor.array, dMod = sharedModeAttr.array;
+  let n = 0;
+  for (let si = 0; si < sharedSlots.length; si++) {
+    const s = sharedSlots[si];
+    if (!s.count || !s.mat || !s.col) continue;
+    const sm = s.mat, sc = s.col, cnt = s.count, mode = s.mode;
+    for (let i = 0; i < cnt && n < sharedMax; i++) {
+      const c3 = i * 3;
+      const r = sc[c3], g = sc[c3 + 1], b = sc[c3 + 2];
+      if (r <= 0.36 && g <= 0.36 && b <= 0.36) continue;
+      const m16 = i * 16, dm = n * 16, dc = n * 3;
+      for (let k = 0; k < 16; k++) dMat[dm + k] = sm[m16 + k];
+      dCol[dc] = r; dCol[dc + 1] = g; dCol[dc + 2] = b;
+      dMod[n] = mode;
+      n++;
+    }
+  }
+  sharedGlow.count = n;
+  if (n > 0) {
+    sharedGlow.instanceMatrix.clearUpdateRanges();
+    sharedGlow.instanceMatrix.addUpdateRange(0, n * 16);
+    sharedGlow.instanceMatrix.needsUpdate = true;
+    sharedGlow.instanceColor.clearUpdateRanges();
+    sharedGlow.instanceColor.addUpdateRange(0, n * 3);
+    sharedGlow.instanceColor.needsUpdate = true;
+    sharedModeAttr.clearUpdateRanges();
+    sharedModeAttr.addUpdateRange(0, n);
+    sharedModeAttr.needsUpdate = true;
+  }
+}
+
 export function setGlowVisible(on) {
-  for (let i = 0; i < glowMeshes.length; i++) glowMeshes[i].visible = on;
+  glowGlobalOn = on;
+  for (let i = 0; i < glowMeshes.length; i++) {
+    const m = glowMeshes[i];
+    m.visible = on && !m.userData._driverHidden && m.userData._lit !== false;
+  }
+  if (sharedGlow) {
+    if (on) flushSharedGlow();
+    sharedGlow.visible = on && sharedGlow.count > 0;
+  }
 }
 
 function glowMesh(count, traffic=false) {
@@ -99,15 +216,22 @@ export function localGlow(root,lights) {
     colors.push(lamp.material.color);
     mesh.setColorAt(i,lamp.material.color);
   }
+  mesh.userData._lit = false;
+  mesh.visible = false;
   return { mesh, sync(){
     const data=mesh.instanceColor.array;
-    let changed=false;
+    let changed=false, anyLit=false;
     for(let i=0;i<colors.length;i++){
       const c=colors[i], j=i*3;
+      if(c.r>.36||c.g>.36||c.b>.36)anyLit=true;
       if(data[j]===Math.fround(c.r)&&data[j+1]===Math.fround(c.g)&&data[j+2]===Math.fround(c.b))continue;
       mesh.setColorAt(i,c);
       changed=true;
     }
     if(changed)mesh.instanceColor.needsUpdate=true;
+    if(mesh.userData._lit!==anyLit){
+      mesh.userData._lit=anyLit;
+      mesh.visible=glowGlobalOn&&!mesh.userData._driverHidden&&anyLit;
+    }
   }};
 }

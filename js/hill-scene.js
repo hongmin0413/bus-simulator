@@ -110,12 +110,14 @@ export function buildHill(scene, asphalt, riderMap, obstacles, finishRoad) {
     for (const [i,j,k] of THREE.ShapeUtils.triangulateShape(poly.map(p=>new THREE.Vector2(...p)),[])) fill(poly[i],poly[j],poly[k]);
   }
   function strip(path, width, tint, y=.025, list=paint) {
+    const out = list===paint && tint!==white ? colorLines : list;
+    const yy = out===colorLines ? y+.002 : y;
     for (let k=1;k<path.length;k++) {
       const a=path[k-1], b=path[k], dx=b[0]-a[0], dz=b[1]-a[1], l=Math.hypot(dx,dz);
       if (l < .001) continue;
       const n=Math.ceil(l/1);
-      const edge=(t,r)=>point([a[0]+dx*t-dz*r/l,a[1]+dz*t+dx*r/l],y);
-      for(let i=0;i<n;i++) quad(list===paint && tint!==white ? colorLines : list,edge(i/n,width/2),edge(i/n,-width/2),edge((i+1)/n,-width/2),edge((i+1)/n,width/2),tint);
+      const edge=(t,r)=>point([a[0]+dx*t-dz*r/l,a[1]+dz*t+dx*r/l],yy);
+      for(let i=0;i<n;i++) quad(out,edge(i/n,width/2),edge(i/n,-width/2),edge((i+1)/n,-width/2),edge((i+1)/n,width/2),tint);
     }
   }
   const line=(x,z,u,v,w=.15,t=white)=>strip([[x,z],[u,v]],w,t);
@@ -378,7 +380,7 @@ export function buildHill(scene, asphalt, riderMap, obstacles, finishRoad) {
     }
     sign(g,map,{depthWrite:false,...markOffset(MARK_LAYER.decal)});
   }
-  decal(...crossing(3.25,lowerStop(0)+2.97),Math.sin(skew),-Math.cos(skew),.9,2.5,riderMap,100/196,277/368);
+  decal(...crossing(3.25,lowerStop(0)+2.97),Math.sin(skew),-Math.cos(skew),.9,2.5,riderMap,100/336,277/560);
   for(const side of [-1,1]) {
     const at=(s,d=0)=>ridge(s,side*(ridgeWidth(s)+d));
     for(let s=0;s<ridgeEnd;s+=1) {
@@ -551,7 +553,5 @@ export function buildHill(scene, asphalt, riderMap, obstacles, finishRoad) {
   }
   rail(fence);
   mesh(road,{map:asphalt},true);
-  mesh(solid,{});
-  mesh(colorLines,markOffset(MARK_LAYER.curb));
-  mesh(paint,markOffset(MARK_LAYER.white));
+  return { solid, paint, colorLines };
 }

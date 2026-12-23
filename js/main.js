@@ -6,7 +6,7 @@ import { renderer, scene, camera, updateLights, updateFigs, beam, stops, route, 
 import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
 import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts, buildNextBus, buildOtherBuses } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
-import { cars, resetTraffic, updateCars, serializeTrafficForWorker, applyTrafficSnapshot, trafficTrace } from './traffic.js';
+import { cars, resetTraffic, updateCars, serializeTrafficForWorker, applyTrafficSnapshot, extrapolateTraffic, trafficTrace } from './traffic.js';
 import { setNextStop, updateService, toggleDoors } from './service.js';
 import { updateHud, resetHud, stopVoice } from './hud.js';
 import { resetRules } from './rules.js';
@@ -15,7 +15,7 @@ import { initAudio, updateAudio, setAudioPaused, setHorn } from './audio.js';
 import { enableTilt, updateKeys, resetDrivingInput } from './input.js';
 import { toggleHand, setSignal, toggleHazard } from './signals.js';
 import { LEVELS, levelButtons, showLevelPage } from './levels.js';
-import { peds, resetPeds, updatePeds, serializePedsForWorker, applyPedSnapshot } from './peds.js';
+import { peds, resetPeds, updatePeds, serializePedsForWorker, applyPedSnapshot, extrapolatePeds } from './peds.js';
 import { initSimWorkerWorld, syncSimWorkerLevel, markSimWorkerDirty, isSimWorkerDirty, isSimWorkerActive, consumeSimWorkerSnapshot, stepSimWorker } from './sim-bridge.js';
 import { perf } from './perf.js';
 
@@ -409,7 +409,8 @@ function advanceFrame(elapsed, useWorker = false) {
   const want = simTime + elapsed;
   simTime = Math.min(want, MAX_STEPS * SIM_STEP);
   if (perf && want > simTime) perf.simDropped((want - simTime) * 1000);   // 一格最多補 6 步，超過的模擬時間丟掉（遊戲變慢）
-  const steps = Math.floor((simTime + 1e-9) / SIM_STEP);
+  // 容許 2 ms 相位鎖定借用（與 frame() 的 due - 2 一致），避免 90 Hz（11.1/22.2 ms 交替）出現 0/2 步抖動與 farBatches 腰斬，長期步率維持 1.000×
+  const steps = Math.floor((simTime + 0.002) / SIM_STEP);
   let advanced;
   if (useWorker && !app.school && !trafficTrace.enabled && isSimWorkerActive()) {
     const detail = perf?.measuring;
@@ -427,7 +428,14 @@ function advanceFrame(elapsed, useWorker = false) {
       advanced++;
       if (game.lapDone || game.failPop) break;
     }
+    // 立刻觸發 Worker 計算下一步，讓 Worker 與接下來的 HUD／WebGL 渲染完全並行
     if (advanced > 0) stepSimWorker(bus, bg, app.time, advanced, dims);
+    // 若本格 Worker 快照尚未回傳，對可見 AI 車與行人做 1 格輕量視覺外推保底（上限 2 格），維持 60 Hz 平滑
+    if (!consumed && advanced > 0) {
+      const exDt = Math.min(advanced, 2) * SIM_STEP;
+      extrapolateTraffic(exDt);
+      extrapolatePeds(exDt);
+    }
   } else {
     if (!useWorker && !app.school) markSimWorkerDirty();
     advanced = simulateSteps(steps, true);
@@ -437,8 +445,8 @@ function advanceFrame(elapsed, useWorker = false) {
     perf.sec.steps += advanced;
     if (!app.school) perf.sec.farBatches += Math.ceil(advanced / 3);
   }
-  simTime = Math.max(0, simTime - advanced * SIM_STEP);
-  perf?.backlog(simTime * 1000);
+  simTime = Math.max(-0.002, simTime - advanced * SIM_STEP);
+  perf?.backlog(Math.max(0, simTime) * 1000);
 }
 
 const development = !!document.querySelector('meta[name="bus-simulator-env"][content="development"]');
