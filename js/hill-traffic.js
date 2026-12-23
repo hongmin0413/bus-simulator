@@ -43,8 +43,9 @@ export function hillSpeed(c, bus, nearby) {
   }
   const turn = Math.abs(s-holdUp-18)<25 || s>holdDown-5 && s<exit+50 || Math.abs(s-summit)<76;
   c.waiting=space<2;
-  c.mesh.userData.R.visible=s>holdUp-12 && s<holdUp+35;
-  c.mesh.userData.L.visible=s>holdDown && s<exit+30;
+  const rOn = s > holdUp - 12 && s < holdUp + 35, lOn = s > holdDown && s < exit + 30;
+  if (c.mesh) { c.mesh.userData.R.visible = rOn; c.mesh.userData.L.visible = lOn; }
+  else { c.sigR = rOn; c.sigL = lOn; }
   return Math.min(turn?4.1:7,c.vmax,Math.sqrt(6*Math.max(0,space)));
 }
 export function hillTrack(c) {
