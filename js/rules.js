@@ -155,7 +155,7 @@ function crossesTraffic(car, maxAhead) {
 // 自己的轉向：開著方向燈照方向燈，否則看車頭已經偏多少（沒打方向燈就轉的，當直行判，比較寬鬆）
 // 圓環（無號誌）：環內車優先，進環時切到環內車的路徑就扣分
 function checkYield(n, h) {
-  if (!h) { junction = null; return; }
+  if (!h || !n || n.arms.length < 3) { junction = null; return; }
   if (!junction || junction.n !== n) junction = { n, h, fined: false };
   const ex = -junction.h.armIn.u.x, ez = -junction.h.armIn.u.z, lit = n.signal;
   if (junction.fined || bus.v <= 0.25 || edgeOf(junction.h, nose[1], eTmp1).e > 0.5) return;
@@ -168,7 +168,7 @@ function checkYield(n, h) {
     for (let i = 0; i < near.length; i++) {
       const o = near[i];
       if (o.parked || !o.active || o.phase !== 1 || o.node !== n || o.hin === junction.h || o.v < 0.3) continue;
-      if (o.hf.armOut === junction.h.armIn && hypot2(o, junction.h) > 6) continue;
+      if (o.hf?.armOut === junction.h.armIn && hypot2(o, junction.h) > 6) continue;
       if (!ringComing(junction.h, o.x, o.z, o.fx, o.fz, o.v, true)) continue;
       addPoints(FINE.yield, '圓環未禮讓環內車輛'); junction.fined = true; break;
     }
@@ -178,11 +178,13 @@ function checkYield(n, h) {
   for (let i = 0; i < near.length; i++) {
     const o = near[i];
     if (o.parked || !o.active || o.phase === 3) continue;
-    const atJunction = o.phase === 1 ? o.node === n : o.hf.to === n;
+    const atJunction = o.phase === 1 ? o.node === n : o.hf?.to === n;
     if (!atJunction) continue;
+    const otherHalf = o.phase === 1 ? (o.hin ?? o.hf) : o.hf;
+    if (!otherHalf || !otherHalf.armIn || !junction.h?.armIn) continue;
     const along = o.fx * ex + o.fz * ez;
     const straight = along < -0.7 && (o.phase === 0 ? !o.turn : o.phase === 1 && !o.sig);
-    if (lit ? !straight : !yieldsTo(junction.h, myTurn, o.phase === 1 ? o.hin ?? o.hf : o.hf, o.turn)) continue;
+    if (lit ? !straight : !yieldsTo(junction.h, myTurn, otherHalf, o.turn)) continue;
     if (o.v < 0.3 && o.phase !== 1) continue;
     if (!crossesTraffic(o, 2 + Math.min(4, bus.v))) continue;
     addPoints(FINE.yield, lit ? '未禮讓對向直行車' : '無號誌路口未禮讓來車');
@@ -230,7 +232,7 @@ function enterJam(h, arrow) {
   const near = carsNear(h.to.x, h.to.z, h.to.radius + 25), need = dims.zf - dims.zr + 1;
   for (let i = 0; i < near.length; i++) {
     const o = near[i];
-    if (o.parked || !o.active || o.kind === 'scooter' || o.v > 2 || o.hf.from !== h.to) continue;
+    if (o.parked || !o.active || o.kind === 'scooter' || o.v > 2 || o.hf?.from !== h.to) continue;
     if (o.phase === 1 || o.phase === 0 && o.s - o.len / 2 < o.hf.sIn + need) jam.full.push([o.hf, o.lane]);
   }
   if (!jam.full.length) jam = null;

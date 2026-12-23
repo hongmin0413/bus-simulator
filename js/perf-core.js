@@ -57,6 +57,25 @@ class Perf {
     this.ui = null;
     this.selfMs = 0;   // 診斷本身每秒花的 JS 時間（自我量測，粗略）
     this.probeNext = 0;
+    this.errors = [];
+    this.errorKeys = new Set();
+    const recordError = (message, source = '', line = 0) => {
+      if (this.errors.length >= 20) return;
+      const msg = String(message ?? 'Unknown error'), src = String(source ?? ''), ln = line | 0;
+      const key = `${msg}|${src}|${ln}`;
+      if (this.errorKeys.has(key)) return;
+      this.errorKeys.add(key);
+      this.errors.push({
+        message: msg, source: src, line: ln,
+        atMs: Math.round(performance.now()),
+        busPose: [+bus.x.toFixed(1), +bus.z.toFixed(1), +bus.v.toFixed(1)],
+      });
+    };
+    window.addEventListener('error', (e) => recordError(e.error?.message ?? e.message, e.filename, e.lineno));
+    window.addEventListener('unhandledrejection', (e) => {
+      const r = e.reason;
+      recordError(r?.message ?? r, r?.fileName ?? 'unhandledrejection', r?.lineNumber ?? 0);
+    });
     this.battery = null; this.batteryStart = null;
     navigator.getBattery?.().then((b) => { this.battery = b; this.batteryStart = this.batteryNow(); }).catch(() => {});
     const canvas = renderer.domElement;
@@ -383,6 +402,7 @@ class Perf {
       summary,
       loads: this.loads,
       memoryEstimate: this.estimateMemory(),   // 匯出時一定重算一次（只掃一遍場景，不影響平常每格）
+      errors: this.errors,
       resources: { start: this.res.start, current: this.res.cur, max: this.res.max, note: 'renderer.info 的計數與趨勢，不等於 VRAM' },
       startup: startupTimes(),
       geometry: parkStats(),

@@ -3,7 +3,7 @@ import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, DEPOT } from './co
 import { hillY, worldHillY } from './hill.js';
 import { hillEntry, hillTrack, hillPose, onHill, startHill, hillSpeed } from './hill-traffic.js';
 import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
-import { NODES, HALVES, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft, junctionPath, laneCenter, offRoad, walkLeftOf } from './roadnet.js';
+import { NODES, HALVES, hillRoad, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft, junctionPath, laneCenter, offRoad, walkLeftOf } from './roadnet.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
 import { MAX_CARS, MAX_PEDS, CAR_FLOATS, CAR_META_STRIDE, PED_FLOATS, PED_FLAG_STRIDE, KIND_TO_ID, viewSnapshot } from './sim-layout.js';
 
@@ -20,8 +20,10 @@ const SIM_STEP = 1 / 60;
 
 const halfById = new Map();
 for (let i = 0; i < HALVES.length; i++) halfById.set(HALVES[i].id, HALVES[i]);
+for (let i = 0; i < hillRoad.halves.length; i++) halfById.set(hillRoad.halves[i].id, hillRoad.halves[i]);
 const nodeById = new Map();
 for (let i = 0; i < NODES.length; i++) nodeById.set(NODES[i].id, NODES[i]);
+if (hillRoad.b) nodeById.set(hillRoad.b.id, hillRoad.b);
 const armByKey = new Map();
 for (let i = 0; i < NODES.length; i++) {
   const n = NODES[i];
@@ -693,7 +695,7 @@ function updateHillCar(c, dt) {
   const want = hillSpeed(c, bg, carsNear(c.x, c.z, 26));
   const v = Math.max(0, c.v + clamp(want - c.v, -6 * dt, c.acc * dt));
   const next = c.hillS + v * dt, p = hillPose(next, c.mergeOffset, c.hillPose ??= {});
-  c.brake = want < c.v || v < 0.2; c.sigL = c.sigR = c.rev = false;
+  c.brake = want < c.v || v < 0.2; c.rev = false;
   if (v && gapAt(c, p.x, p.z, p.h, carBody(c), 0.08) < 0.08) { c.v = 0; c.waiting = true; c.brake = true; return; }
   c.v = v;
   if (!v) return;

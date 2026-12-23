@@ -3,7 +3,7 @@ import { hillY, worldHillY } from './hill.js';
 import { hillEntry, hillSeeds, hillTrack, hillPose, onHill, startHill, hillSpeed } from './hill-traffic.js';
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
 import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
-import { NODES, HALVES, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft, junctionPath, laneCenter } from './roadnet.js';
+import { NODES, HALVES, hillRoad, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft, junctionPath, laneCenter } from './roadnet.js';
 import { CAR_FLOATS, CAR_META_STRIDE, ID_TO_KIND, viewSnapshot } from './sim-layout.js';
 import { packGeometry } from './geometry-pack.js';
 import { cacheGet, cachePut, createBlobPacker, serializeGeometry, deserializeGeometry } from './geom-cache.js';
@@ -941,7 +941,9 @@ export const polesNear = (x, z, reach) => { ensurePoleGrid(); return poleGrid16.
 
 const halfById = new Map(), nodeById = new Map();
 for (let i = 0; i < HALVES.length; i++) halfById.set(HALVES[i].id, HALVES[i]);
+for (let i = 0; i < hillRoad.halves.length; i++) halfById.set(hillRoad.halves[i].id, hillRoad.halves[i]);
 for (let i = 0; i < NODES.length; i++) nodeById.set(NODES[i].id, NODES[i]);
+if (hillRoad.b) nodeById.set(hillRoad.b.id, hillRoad.b);
 const carById = new Map();
 let workerPending = -1, snapStamp = 0;
 export function addTrafficCar(c) {
