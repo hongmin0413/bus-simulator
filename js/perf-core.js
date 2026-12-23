@@ -17,15 +17,12 @@ const ROLL = 600;               // HUD 的分位數取最近 600 格（60 FPS �
 let rs = (performance.now() * 1000) >>> 0 || 1;
 const rnd = () => { rs ^= rs << 13; rs ^= rs >>> 17; rs ^= rs << 5; return (rs >>> 0) / 4294967296; };
 
-// 固定工作量，約 1 毫秒。取三次裡最快的，避開剛好被打斷的那次
+// 固定工作量（降為 1/10 且單次執行，避免手機降頻時自行製造 55 ms 假性卡頓），變慢代表發熱降頻
 function probeCpu() {
-  let best = Infinity;
-  for (let k = 0; k < 3; k++) {
-    const t = performance.now(); let x = 1;
-    for (let i = 0; i < 300000; i++) x = Math.imul(x ^ i, 1664525) + 1013904223 | 0;
-    probeCpu.sink = x; best = Math.min(best, performance.now() - t);
-  }
-  return +best.toFixed(3);
+  const t = performance.now(); let x = 1;
+  for (let i = 0; i < 30000; i++) x = Math.imul(x ^ i, 1664525) + 1013904223 | 0;
+  probeCpu.sink = x;
+  return +(performance.now() - t).toFixed(3);
 }
 
 class Perf {
@@ -69,11 +66,13 @@ class Perf {
   }
 
   batteryNow() { const b = this.battery; return b ? { level: b.level, charging: b.charging } : null; }
-  // 排在兩格之間執行，不算進遊戲的 CPU 工作
+  // 排在瀏覽器空檔執行，不算進遊戲的 CPU 工作
   probe(t) {
     if (t < this.probeNext || document.hidden) return;
     this.probeNext = t + PROBE_EVERY_MS;
-    setTimeout(() => { const ms = probeCpu(); if (this.last) this.last.cpuProbeMs = ms; }, 0);
+    const run = () => { if (document.hidden) return; const ms = probeCpu(); if (this.last) this.last.cpuProbeMs = ms; };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2000 });
+    else setTimeout(run, 0);
   }
 
   // view.js 建好鏡頭後交給診斷：鏡面（含倒車）與疊圖場景，用來判斷鏡頭有沒有在用、估算 RT 容量
@@ -378,15 +377,21 @@ class Perf {
     };
   }
   exportData() {
+    const summary = this.rec.summary();
     return {
-      meta: this.meta(), summary: this.rec.summary(), seconds: this.rec.seconds, loads: this.loads,
+      meta: this.meta(),
+      summary,
+      loads: this.loads,
+      memoryEstimate: this.estimateMemory(),   // 匯出時一定重算一次（只掃一遍場景，不影響平常每格）
       resources: { start: this.res.start, current: this.res.cur, max: this.res.max, note: 'renderer.info 的計數與趨勢，不等於 VRAM' },
-      startup: startupTimes(), geometry: parkStats(),
+      startup: startupTimes(),
+      geometry: parkStats(),
       battery: this.battery ? { start: this.batteryStart, end: this.batteryNow() } : 'N/A（瀏覽器不提供）',
       heap: performance.memory ? 'Chrome performance.memory（量化、非精確）' : 'N/A（瀏覽器不提供）',
       gc: 'N/A（網頁沒有可靠的 GC API；用 node tests/perf-diagnostics.cjs cpu 的 Chrome 追蹤量 GC）',
       categories: this.cat.frames ? this.categoryTable() : null,
-      memoryEstimate: this.estimateMemory(),   // 匯出時一定重算一次（只掃一遍場景，不影響平常每格）
+      longFrames: summary.longFrames,
+      seconds: this.rec.seconds,
     };
   }
   summaryText() {

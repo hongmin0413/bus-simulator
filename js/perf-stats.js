@@ -303,6 +303,6 @@ export class Recorder {
         fsd: fsdSummary,
       });
     }
-    return { window: this.winId, state: this.state, label: this.label, measuredSec: +(this.measuredMs / 1000).toFixed(2), skipped: this.skipped, gpu: this.gpu, transitions: this.transitions, transitionsLost: this.transitionsLost, longFrames: this.longFrames, longFramesLost: this.longFramesLost, segments: segs, secondsLost: this.secondsLost };
+    return { window: this.winId, state: this.state, label: this.label, measuredSec: +(this.measuredMs / 1000).toFixed(2), segments: segs, skipped: this.skipped, gpu: this.gpu, transitions: this.transitions, transitionsLost: this.transitionsLost, longFrames: this.longFrames, longFramesLost: this.longFramesLost, secondsLost: this.secondsLost };
   }
 }

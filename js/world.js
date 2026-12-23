@@ -504,7 +504,7 @@ export const OBSTACLES = [];
 // 樓（世界座標的中心與朝向、半寬 hw、半長 hl）：公車開上人行道時，依和畫面相同的輪廓擋住（bus.js）。
 export const BUILDINGS = [];
 // 道路平面上的一條線段（a → b），切成小段後各自擺到世界座標
-function seg(list, ax, az, bx, bz, wid, y = 0.001) {
+function seg(list, ax, az, bx, bz, wid, y = 0.012) {
   const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 8));
   for (let k = 0; k < n; k++) {
     const p = warp(ax + (bx - ax) * k / n, az + (bz - az) * k / n), q = warp(ax + (bx - ax) * (k + 1) / n, az + (bz - az) * (k + 1) / n);
@@ -1198,20 +1198,20 @@ const groundSurfaces = [];
   const yellow = [], white = [], icons = [], fillPos = [], words = [];
   {
     const M = buildMarkings(STOP_LAYOUT.phys);
-    for (const w of M.words) { const p = warp(w.x, w.z); words.push({ x: p.x, y: 0.003, z: p.z, sx: w.wid, sz: w.len, ry: warpH(w.x, w.z, w.h) + Math.PI }); }   // 禁行機車字樣
-    for (const f of M.fills) for (const [x, z] of f.pts) { const p = warp(x, z); fillPos.push(p.x, 0.002, p.z); }   // 指向線與待轉區的白色實心三角形
+    for (const w of M.words) { const p = warp(w.x, w.z); words.push({ x: p.x, y: 0.018, z: p.z, sx: w.wid, sz: w.len, ry: warpH(w.x, w.z, w.h) + Math.PI }); }   // 禁行機車字樣
+    for (const f of M.fills) for (const [x, z] of f.pts) { const p = warp(x, z); fillPos.push(p.x, 0.015, p.z); }   // 指向線與待轉區的白色實心三角形
     for (const q of M.white) seg(white, q.ax, q.az, q.bx, q.bz, q.wid);
     for (const q of M.yellow) seg(yellow, q.ax, q.az, q.bx, q.bz, q.wid);
     // 紅色路緣線跟黃線放在同一批（實例顏色分開），不多一次繪製
     for (const q of M.red) { const k = yellow.length; seg(yellow, q.ax, q.az, q.bx, q.bz, q.wid); for (let i = k; i < yellow.length; i++) yellow[i].c = CURB_COLOR.red; }
-    for (const c of M.icons) { const p = warp(c.x, c.z); icons.push({ x: p.x, y: 0.003, z: p.z, sx: 0.9, sz: 2.5, ry: warpH(c.x, c.z, c.h) + Math.PI }); }
+    for (const c of M.icons) { const p = warp(c.x, c.z); icons.push({ x: p.x, y: 0.018, z: p.z, sx: 0.9, sz: 2.5, ry: warpH(c.x, c.z, c.h) + Math.PI }); }
   }
   const markMat = (color, layer, extra) => basic(color, { ...markOffset(layer), ...extra });   // 深度分層見 markings.js MARK_LAYER
   {   // 總站車位維持七格，前牆中央留出共用出入口。
     const { xc, z0, A, D, bw, n } = DEPOT, th = DEPOT.th();
     const rseg = (list, ax, az, bx, bz, wid, y) => { const p = DEPOT.w(ax, az), q = DEPOT.w(bx, bz); list.push({ x: (p[0] + q[0]) / 2, y, z: (p[1] + q[1]) / 2, sx: wid, sz: Math.hypot(q[0] - p[0], q[1] - p[1]), ry: Math.atan2(q[0] - p[0], q[1] - p[1]) }); };
-    for (let k = 0; k <= n; k++) { const x = xc + (k - n / 2) * bw; rseg(k === (n - 1) / 2 || k === (n + 1) / 2 ? yellow : white, x, z0 + A, x, z0 + D - 0.3, 0.16, 0.001); }
-    rseg(white, xc - n * bw / 2, z0 + D - 0.35, xc + n * bw / 2, z0 + D - 0.35, 0.16, 0.001);
+    for (let k = 0; k <= n; k++) { const x = xc + (k - n / 2) * bw; rseg(k === (n - 1) / 2 || k === (n + 1) / 2 ? yellow : white, x, z0 + A, x, z0 + D - 0.3, 0.16, 0.012); }
+    rseg(white, xc - n * bw / 2, z0 + D - 0.35, xc + n * bw / 2, z0 + D - 0.35, 0.16, 0.012);
     // 參考光華巴士、大都會客運士林站：露天車坪、綠色浪板、混凝土牆與收合的伸縮門。
     const pieces = new Map();
     const piece = (color,x,y,z,sx,sy,sz,angle=0) => {
@@ -1243,13 +1243,13 @@ const groundSurfaces = [];
     const { left, right, north, south } = DEPOT.box;
     // 畫面上左右兩邊跟道路垂直：平面上的 x 照 z 挪（markings.js depotShift，紅線也在這裡斷開）
     const dseg = (ax, az, bx, bz, wid, y) => seg(yellow, ax + depotShift(az), az, bx + depotShift(bz), bz, wid, y);
-    for (const z of [north, south]) dseg(left, z, right, z, 0.14, 0.001);
-    for (const x of [left, right]) dseg(x, north, x, south, 0.14, 0.001);
+    for (const z of [north, south]) dseg(left, z, right, z, 0.14, 0.012);
+    for (const x of [left, right]) dseg(x, north, x, south, 0.14, 0.012);
     for (const s of [-1, 1]) for (let k = -Math.floor(south - north); k < right - left; k += 2) {
       const a = Math.max(0, -k), b = Math.min(south - north, right - left - k);
       if (a >= b) continue;
       const z = s === 1 ? north : south;
-      dseg(left + k + a, z + s * a, left + k + b, z + s * b, 0.1, 0.001);
+      dseg(left + k + a, z + s * a, left + k + b, z + s * b, 0.1, 0.012);
     }
 
     // 兩側站名靠門柱，速限牌靠外。四面招牌共用單張圖集與單一靜態網格，文字皆朝向道路。
@@ -2110,7 +2110,7 @@ const glassMat = lambert(0x8dc4d3, { transparent: true, opacity: 0.42 });
 // 整塊畫在一張貼圖上、一個平面（全城所有站合併為單一網格）。區域座標：+z 行駛方向、+x 車道那一側。停靠區中心離路緣 1.98（車道中心再往路緣 0.17，車道側的白線才不會壓到白虛線車道線，使用者），
 // 車道側白線外緣離路緣 3.73（車道線在 3.83～3.97），靠路緣那邊到 x = BAY_X0（離路緣 0.23，蓋到紅線內緣 0.25）
 const BAY_X0 = -1.75, BAY_X1 = 1.75, BAY_W = BAY_X1 - BAY_X0;
-const bayGeo0 = new THREE.PlaneGeometry(BAY_W, BAY_L, 1, 12).rotateX(-Math.PI / 2).rotateY(Math.PI).translate((BAY_X0 + BAY_X1) / 2, 0.0025, 0);   // 轉 180 度：貼圖上方朝行駛方向、貼圖左邊是車道那一側
+const bayGeo0 = new THREE.PlaneGeometry(BAY_W, BAY_L, 1, 12).rotateX(-Math.PI / 2).rotateY(Math.PI).translate((BAY_X0 + BAY_X1) / 2, 0.016, 0);   // 轉 180 度：貼圖上方朝行駛方向、貼圖左邊是車道那一側
 const bayMat = basic(0xffffff, { map: canvasTex(128, Math.round(128 * BAY_L / BAY_W), (g) => {
   const W = 128, H = Math.round(128 * BAY_L / BAY_W), k = W / BAY_W, lw = 0.15 * k;
   g.fillStyle = '#e2e2e2';

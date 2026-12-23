@@ -419,3 +419,6 @@
 - **待辦**　使用者用手機對照 main 與本分支的 1、3-2、3-3。
 - **遠燈轉向停等的駕駛（#12，已提交並推送）**　原本近燈與遠燈共用一個雙面燈箱，停等時遠燈偏 10 度左右，最多 27 度，秒數被帽簷擋住。使用者選擇拆成兩個單面燈箱：近燈不動，遠燈用短桿接在後面，正對停止線後 3 m；不規則路口與丁字路口的遠燈也改用同一個瞄準點。84 個進口都有一面遠燈，各車道偏角最多 6.5 度。駕駛座每格三角形增加：市區 59.2 萬變 59.8 萬（1.0%）、市中心 29.4 萬變 29.9 萬（1.6%）、自強路 0.2%、駕訓班不變。
 - **驗證**　Node 四組、scene（新增遠燈檢查）、hill-browser check 與 holes 158 點、collisions 市區與駕訓班、smallroad、trafficModels、顯示卡重置皆通過。rendering 會偶發失敗，修改前的版本也有：測試直接呼叫 loadLevel(0)，沒等背景建好駕訓班車。玩家進關會先建完，不受影響；測試已改為先建完再跑。這次沒有重跑 1×／2×／4× 效能計時。
+
+## 2026-12-23
+- **Phase 0 標線閃爍與效能診斷修正（已提交）**　依規格書修復標線深度偏移與高度（`markings.js` `markOffset` 改 `polygonOffsetFactor: -2, polygonOffsetUnits: -2 * layer`；`world.js`／`school.js` 路面標線與停靠區／貼花適度抬高；`hill-scene.js` 斜坡標線細分對齊 1 m 並補 `decal` 深度偏移），`geometry-pack.js` 確認未量化頂點座標、相機 `near = 0.3` 未過小。`perf-core.js`／`perf-stats.js` 調整 JSON 匯出鍵序（`meta`、`summary`、`loads`、`memoryEstimate` 置頂，`segments` 前置，`seconds` 放尾端），`probeCpu()` 改為 30,000 次單次並以 `requestIdleCallback` 排程，消除 `?performance` 每 10 秒假性卡頓。驗證：Node 測試（`perf-stats` 61/61、`junctions`、`city-roads`、`hill`、`traffic-path` 11/11）、`perf-diagnostics check`、`rendering.run`、`scene.run`（0 console/WebGL 錯誤）與市區／山坡／駕訓班三鏡截圖皆通過。

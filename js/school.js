@@ -187,7 +187,7 @@ const pipes = {};
 const CURBSEGS = [];   // 安全島的緣石線段 [x0, z0, x1, z1, 緣石編號]：只擋輪胎（schoolBlocked），車身離地比緣石高，從上面懸空過去
 const WHITE = [], YELLOW = [], BLACK = [], GREEN = [], GREY = [], DECK = [], ASPHALT = [];
 // 沿著折線鋪一條平貼地面的帶子
-const PAINT_Y = 0.002;
+const PAINT_Y = 0.012;
 function ribbon(list, pts, w, y = PAINT_Y) {
   const ay = typeof y === 'function' ? y : () => y;
   for (let k = 0; k + 1 < pts.length; k++) {

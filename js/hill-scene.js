@@ -114,7 +114,7 @@ export function buildHill(scene, asphalt, riderMap, obstacles, finishRoad) {
     for (let k=1;k<path.length;k++) {
       const a=path[k-1], b=path[k], dx=b[0]-a[0], dz=b[1]-a[1], l=Math.hypot(dx,dz);
       if (l < .001) continue;
-      const n=Math.ceil(l/1.2);
+      const n=Math.ceil(l/1);
       const edge=(t,r)=>point([a[0]+dx*t-dz*r/l,a[1]+dz*t+dx*r/l],y);
       for(let i=0;i<n;i++) quad(list===paint && tint!==white ? colorLines : list,edge(i/n,width/2),edge(i/n,-width/2),edge((i+1)/n,-width/2),edge((i+1)/n,width/2),tint);
     }
@@ -346,8 +346,8 @@ export function buildHill(scene, asphalt, riderMap, obstacles, finishRoad) {
     [...str].forEach((v,i)=>g.fillText(v,128,108+i*193));
     const map=new THREE.CanvasTexture(cv); map.colorSpace=THREE.SRGBColorSpace; return map;
   }
-  function sign(geo,map) {
-    const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide,transparent:true,alphaTest:.3}));
+  function sign(geo,map,extra=null) {
+    const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide,transparent:true,alphaTest:.3,...extra}));
     m.userData.perfCat='山坡路'; scene.add(m); return m;
   }
   const tower=sign(new THREE.BoxGeometry(1.45,5,1.45),label('關聖帝君'));
@@ -377,7 +377,7 @@ export function buildHill(scene, asphalt, riderMap, obstacles, finishRoad) {
       pos.setXYZ(i,...point([x+dx*b-dz*a,z+dz*b+dx*a],.045));
       uv.setXY(i,uv.getX(i)*u,1-(1-uv.getY(i))*v);
     }
-    sign(g,map);
+    sign(g,map,{depthWrite:false,...markOffset(MARK_LAYER.decal)});
   }
   decal(...crossing(3.25,lowerStop(0)+2.97),Math.sin(skew),-Math.cos(skew),.9,2.5,riderMap,100/196,277/368);
   for(const side of [-1,1]) {
