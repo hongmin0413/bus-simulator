@@ -146,9 +146,10 @@ function depotWallHit(x, z, h) {
 // 以前輪子中心要在路緣內 0.15 公尺，超過就跟撞牆一樣擋住，右轉的起轉時機只有幾公尺能過、轉進巷道幾乎轉不過去。
 // 現在輪子中心越過路緣線（輪胎有一半在路緣上）就算壓上：頓一下、扣分（每次壓上只扣一次，四輪都回到路面 1 秒後才重新算）。總站裡面不算
 const onCurb = [false, false, false, false], wheelY = [0, 0, 0, 0];   // wheelY：各輪底下的高度（壓上路緣時 0.2，爬上去要一點時間）
-let curbFined = false, curbClearT = 0;
+let curbFined = false, curbClearT = 0, curbX = NaN, curbZ = NaN, curbH = NaN, curbSteer = NaN, curbAny = false, curbKind = null;
 export function resetBusContacts() {
   contactY.fill(0); onCurb.fill(false); wheelY.fill(0); curbFined = false; curbClearT = 0;
+  curbX = curbZ = curbH = curbSteer = NaN; curbAny = false; curbKind = null;
   bus.obstructed = false; bus.impact = 0;
   pedCool = hitCooldown = peakP = prevBrk = 0;
 }
@@ -184,7 +185,18 @@ const roadContact = new Float64Array(4);
 const contactY = [0, 0, 0, 0];
 const curbL = { x: 0, z: 0 };
 function checkCurb(dt) {
-  const fx = Math.sin(bus.h), fz = Math.cos(bus.h), absV = Math.abs(bus.v);
+  const absV = Math.abs(bus.v), stepY = dt * (0.45 + absV * 0.5);
+  // 靜止且位姿與轉向皆未變動時，沿用上一步四輪路緣與高度快取，免重跑 unwarp()／isSolid()／tireHeight()
+  if (bus.x === curbX && bus.z === curbZ && bus.h === curbH && bus.steer === curbSteer) {
+    for (let k = 0; k < 4; k++) {
+      if (wheelY[k] !== contactY[k]) wheelY[k] += clamp(contactY[k] - wheelY[k], -stepY, stepY);
+    }
+    if (curbAny) { curbClearT = 0; if (!curbFined) { curbFined = true; addPoints(FINE.curb, curbKind === 'island' ? '壓上分隔島' : curbKind === 'rb' ? '壓上圓環中心島' : '壓到路緣石'); } }
+    else if (curbFined && (curbClearT += dt) > 1) curbFined = false;
+    return;
+  }
+  curbX = bus.x; curbZ = bus.z; curbH = bus.h; curbSteer = bus.steer;
+  const fx = Math.sin(bus.h), fz = Math.cos(bus.h);
   let any = false, kind = null;
   for (let k = 0; k < 4; k++) {
     const lx = WHEELS[k][0], lz = WHEELS[k][1];
@@ -196,8 +208,9 @@ function checkCurb(dt) {
     if (on !== onCurb[k] && absV > 0.3) { sfx.thump(on ? 0.22 : 0.15); if (on) bus.v *= 0.93; bus.impact = Math.max(bus.impact, on ? 1.6 : 1.15); }   // 爬上、掉下路緣：咚一聲，爬上去時被擋掉一點車速（車身抬高與傾斜見 syncBusMesh）
     onCurb[k] = on; any = any || on;
     contactY[k] = on ? 0.2 : tireHeight(wx, wz, bus.h - (k < 2 ? 0 : clamp(bus.steer, -0.55, 0.55)), k < 2 ? 0.24 : 0.16);
-    wheelY[k] += clamp(contactY[k] - wheelY[k], -dt * (0.45 + absV * 0.5), dt * (0.45 + absV * 0.5));
+    wheelY[k] += clamp(contactY[k] - wheelY[k], -stepY, stepY);
   }
+  curbAny = any; curbKind = kind;
   if (any) { curbClearT = 0; if (!curbFined) { curbFined = true; addPoints(FINE.curb, kind === 'island' ? '壓上分隔島' : kind === 'rb' ? '壓上圓環中心島' : '壓到路緣石'); } }   // 2026-12-08 使用者：撞到分隔島要寫對（以前分隔島、人行道都寫壓到路緣石）
   else if ((curbClearT += dt) > 1) curbFined = false;
 }
@@ -233,7 +246,7 @@ function syncBldGrid() {
 const slopePose = {};
 function slopeGap(actor, rail, limit) {
   const along=(rail.x-actor.x)*actor.fx+(rail.z-actor.z)*actor.fz;
-  const y=actor.y+clamp(dims.mid+along,dims.zr,dims.zf)*Math.tan(bus.pitch);
+  const y=actor.y+clamp(dims.mid+along,dims.zr,dims.zf)*(bus._tanPitch ?? Math.tan(bus.pitch));
   return gap(bodyIntoSC(slopePose,actor.parts,actor.x,actor.z,actor.fx,actor.fz,y),rail,limit);
 }
 // 靜態與動態障礙物分層，並在 / 0.15 細步迴圈前先以整步 Swept AABB 粗篩候選清單（零每步配置）
@@ -635,6 +648,7 @@ export function syncBusMesh() {
     bus.y = bus.pitch = 0;
     roadContact.fill(0);
   }
+  bus._tanPitch = bus.pitch ? Math.tan(bus.pitch) : 0;
   // 輪子壓上路緣（只有畫面）：照四個輪子底下的高度把車身抬高、前後仰、左右傾（不然輪子下緣陷進人行道裡；使用者）。WHEELS 順序：右後、左後、右前、左前
   const cy = app.school ? 0 : (wheelY[0] + wheelY[1]) / 2, cp = app.school ? 0 : Math.atan2((wheelY[2] + wheelY[3]) / 2 - cy, dims.wb), cr = app.school ? 0 : ((wheelY[0] + wheelY[2]) - (wheelY[1] + wheelY[3])) / 2 / 2.0;
   // 懸吊保留緩動，輪胎逐輪補回車身平均高度與接地點的落差。

@@ -660,6 +660,7 @@ function spawnCar(kind = 'car', minDist = 45) {
     if (polesNear(x, z, 5).some((p) => poleGap(A, p) < 0.4)) continue;
     c.x = x; c.z = z; c.h = hd; c.fx = Math.sin(hd); c.fz = Math.cos(hd);
     c.v = rand(4, 9); c.vmax = rand(K.vmax[0], K.vmax[1]); c.hf = h; c.s = s; c.lat = off; c.off = off;
+    c._syncLeft = 2;
     targetExit(c);
     syncWorld(c);
     cars.push(c);
@@ -685,7 +686,7 @@ function makeCar(init) {
     preview: null, slot: null, turnDistance: 0,
     wx: 0, wz: 0, wry: 0, wcs: 1, wsn: 0, elevation: 0, pitch: 0, bank: 0, contact: null,
     roll: 0, brake: false, sigL: false, sigR: false, rev: false,
-    hillS: undefined, mergeOffset: undefined, hillPose: undefined,
+    hillS: undefined, mergeOffset: undefined, hillPose: undefined, _syncLeft: 0,
     _k16: 0, _k32: 0, _tx: NaN, _tz: NaN, _thf: undefined, _lgCache: null,
   }, init);
 }
@@ -1245,10 +1246,18 @@ function packSnapshot(buf) {
   const ca = v.cars, cm = v.carMeta;
   for (let i = 0; i < nCars; i++) {
     const c = cars[i], o = i * CAR_FLOATS, m = i * CAR_META_STRIDE;
-    ca[o] = c.id; ca[o + 1] = c.x; ca[o + 2] = c.z; ca[o + 3] = c.h; ca[o + 4] = c.v;
+    const kId = KIND_TO_ID[c.kind] ?? 0;
+    const full = c.active || c._syncLeft > 0;
+    ca[o] = c.id;
+    if (!full) {
+      // 未啟用且主執行緒已有初始座標的休眠車：僅寫入 id 與精簡 flags（bit 13 = sparse），大幅縮減雙核心記憶體搬運
+      cm[m] = (c.parked ? 2 : 0) | ((kId & 7) << 10) | 8192;
+      continue;
+    }
+    if (c._syncLeft > 0) c._syncLeft--;
+    ca[o + 1] = c.x; ca[o + 2] = c.z; ca[o + 3] = c.h; ca[o + 4] = c.v;
     ca[o + 5] = c.wx; ca[o + 6] = c.wz; ca[o + 7] = c.wry;
     ca[o + 8] = c.elevation; ca[o + 9] = c.pitch; ca[o + 10] = c.bank; ca[o + 11] = c.roll;
-    const kId = KIND_TO_ID[c.kind] ?? 0;
     const flags = (c.active ? 1 : 0) | (c.parked ? 2 : 0) | (c.brake ? 4 : 0) | (c.sigL ? 8 : 0) |
       (c.sigR ? 16 : 0) | (c.rev ? 32 : 0) | (c.lwHold ? 64 : 0) | (c.crash ? 128 : 0) |
       (((c.phase ?? 0) & 3) << 8) | ((kId & 7) << 10);

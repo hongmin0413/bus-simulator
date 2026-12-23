@@ -56,26 +56,21 @@ function glyphAtlas() {
   return texture;
 }
 
-// 近景使用原本的車身批次。單車預覽用 uniform 讀取同一組字碼；DataTexture 管線從 uCarTex 第 3、4 列 .a 拆解。
-export function plateShader(shader, plate, fromCarTex = false) {
+// 近景使用原本的車身批次。單車預覽用 uniform 讀取同一組字碼。
+export function plateShader(shader, plate) {
   shader.uniforms.plateAtlas = { value: atlas ??= glyphAtlas() };
   if (plate) shader.uniforms.plateCodes = { value: plate.codes };
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>
-      ${fromCarTex ? '' : (plate ? 'uniform' : 'attribute') + ' vec4 plateCodes;'}
+      ${plate ? 'uniform' : 'attribute'} vec4 plateCodes;
       attribute vec3 aGlyph;
       varying vec2 plateUV;`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>
       plateUV = vec2(-1.0);
       if (aGlyph.z > 0.0) {
-        int k = int(aGlyph.z + 0.5) - 1;
-        ${fromCarTex ? `float pairPack = k < 4
-          ? texelFetch(uCarTex, ivec2(carIdx, 3), 0).a
-          : texelFetch(uCarTex, ivec2(carIdx, 4), 0).a;
-        int pairInt = int(pairPack + 0.5);
-        int pairCode = ((k >> 1) & 1) == 0 ? (pairInt & 4095) : (pairInt >> 12);
-        float code = float((k & 1) == 0 ? (pairCode >> 6) : (pairCode & 63));` : `float pairCode = plateCodes[k / 2];
-        float code = (k % 2 == 0) ? floor(pairCode / 64.0) : mod(pairCode, 64.0);`}
+        int k = int(aGlyph.z) - 1;
+        float pairCode = plateCodes[k / 2];
+        float code = (k % 2 == 0) ? floor(pairCode / 64.0) : mod(pairCode, 64.0);
         plateUV = (vec2(mod(code, 8.0), floor(code / 8.0)) + aGlyph.xy) / vec2(8.0, 5.0);
       }`);
   shader.fragmentShader = shader.fragmentShader
