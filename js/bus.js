@@ -7,6 +7,7 @@ import { vehicleShade, vehicleShadeInst } from './scenery.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
 import { cars, carsNear, polesNear, pedsNear, addTrafficCar } from './traffic.js';
+import { notifyWorkerCarStopped } from './sim-bridge.js';
 import { addPoints, FINE } from './ui.js';
 import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
@@ -504,7 +505,7 @@ export function updateBus(dt) {
   else if (hit && hit.ped) {   // 撞到行人：車停住（不會穿過去），重罰
     bus.v = 0; bus.obstructed = true;
     if (pedCool <= 0) { addPoints(FINE.hitPed, '撞到行人'); sfx.thump(0.5); pedCool = 4; }
-  } else if (hit) { if (hit.car && !hit.car.parked) hit.car.v = 0; crash(hit.text, !hit.car ? FINE.hitObject : hit.car.kind === 'scooter' ? FINE.hitScooter : FINE.hitCar); }
+  } else if (hit) { if (hit.car && !hit.car.parked) { hit.car.v = 0; notifyWorkerCarStopped(hit.car.id); } crash(hit.text, !hit.car ? FINE.hitObject : hit.car.kind === 'scooter' ? FINE.hitScooter : FINE.hitCar); }
   else if (moving) bus.obstructed = false;
   bus.impact = (bus.impact || 0) * Math.exp(-dt * 10);
   refreshGrid();   // 以下的判定都在格子座標上做（bg：車身中心與朝向）

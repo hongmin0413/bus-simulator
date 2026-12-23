@@ -2,11 +2,11 @@
 import { $, DEPOT, dims, clamp } from './config.js';
 import * as net from './roadnet.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
-import { renderer, scene, camera, updateLights, updateFigs, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
+import { renderer, scene, camera, updateLights, updateFigs, beam, stops, route, buildRoute, setCityVisible, setRouteLines, OBSTACLES } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
 import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts, buildNextBus, buildOtherBuses } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
-import { cars, resetTraffic, updateCars } from './traffic.js';
+import { cars, resetTraffic, updateCars, serializeTrafficForWorker, applyTrafficSnapshot, trafficTrace } from './traffic.js';
 import { setNextStop, updateService, toggleDoors } from './service.js';
 import { updateHud, resetHud, stopVoice } from './hud.js';
 import { resetRules } from './rules.js';
@@ -15,7 +15,8 @@ import { initAudio, updateAudio, setAudioPaused, setHorn } from './audio.js';
 import { enableTilt, updateKeys, resetDrivingInput } from './input.js';
 import { toggleHand, setSignal, toggleHazard } from './signals.js';
 import { LEVELS, levelButtons, showLevelPage } from './levels.js';
-import { peds, resetPeds, updatePeds } from './peds.js';
+import { peds, resetPeds, updatePeds, serializePedsForWorker, applyPedSnapshot } from './peds.js';
+import { initSimWorkerWorld, syncSimWorkerLevel, markSimWorkerDirty, isSimWorkerActive, consumeSimWorkerSnapshot, stepSimWorker } from './sim-bridge.js';
 import { perf } from './perf.js';
 
 // ───────── 紀錄與設定（存在這支手機的瀏覽器裡）─────────
@@ -84,6 +85,17 @@ function loadLevel(n, background = false) {
   syncBusMesh();
   resetHud();
   invalidateMirrors();
+  initSimWorkerWorld(OBSTACLES, (buf) => {
+    const detail = perf?.measuring;
+    let t = detail ? performance.now() : 0;
+    applyTrafficSnapshot(buf);
+    if (detail) t = perf.mark('vehiclesIncludingVisuals', t);
+    applyPedSnapshot(buf);
+    if (detail) perf.mark('pedestriansIncludingVisuals', t);
+  });
+  const initBus = new Float32Array([bus.x, bus.z, bus.h, bus.v, bus.y, bus.pitch, bg.x, bg.z, bg.fx, bg.fz, 0, app.time, 0, 0, dims.zr, dims.zf]);
+  if (!background && !app.school) syncSimWorkerLevel(false, L.range ?? 220, serializeTrafficForWorker(), serializePedsForWorker(), initBus);
+  else syncSimWorkerLevel(true, 220, [], [], initBus);
 }
 
 function renderRecords(box, n) {
@@ -386,13 +398,34 @@ function simulateSteps(count, stopAtResult) {
   return count;
 }
 
-function advanceFrame(elapsed) {
+function advanceFrame(elapsed, useWorker = false) {
   if (!app.running || app.paused || app.fsdRunning) { simTime = 0; return; }
   const want = simTime + elapsed;
   simTime = Math.min(want, MAX_STEPS * SIM_STEP);
   if (perf && want > simTime) perf.simDropped((want - simTime) * 1000);   // 一格最多補 6 步，超過的模擬時間丟掉（遊戲變慢）
   const steps = Math.floor((simTime + 1e-9) / SIM_STEP);
-  const advanced = simulateSteps(steps, true);
+  let advanced;
+  if (useWorker && !app.school && !trafficTrace.enabled && isSimWorkerActive()) {
+    const detail = perf?.measuring;
+    const consumed = consumeSimWorkerSnapshot();
+    if (detail && !consumed) {
+      const t = performance.now();
+      perf.mark('vehiclesIncludingVisuals', t);
+      perf.mark('pedestriansIncludingVisuals', t);
+    }
+    advanced = 0;
+    for (let i = 0; i < steps; i++) {
+      let tb = detail ? performance.now() : 0;
+      tick(SIM_STEP);
+      if (detail) perf.mark('busRulesService', tb);
+      advanced++;
+      if (game.lapDone || game.failPop) break;
+    }
+    if (advanced > 0) stepSimWorker(bus, bg, app.time, advanced, dims);
+  } else {
+    if (!useWorker && !app.school) markSimWorkerDirty();
+    advanced = simulateSteps(steps, true);
+  }
   if (perf) {
     perf.simSteps(advanced);
     perf.sec.steps += advanced;
@@ -451,7 +484,7 @@ function frame(now) {
       simTime = 0;
     } else {
       const t = perf ? performance.now() : 0;
-      advanceFrame(elapsed);
+      advanceFrame(elapsed, true);
       if (perf) simMs = performance.now() - t;
     }
     let t = perf?.measuring ? performance.now() : 0;
@@ -519,8 +552,8 @@ import('./autopilot.js').then((m) => { m.installAutopilot(window.__sim); $('fsdB
 window.__sim = {
   bus, bg, eng, game, zone, input, tilt, app, stops, cars, peds, shift, startEngine, toggleDoors, toggleHand, setSignal, toggleHazard,
   LEVELS, loadLevel, startLevel, openMenu, closeMenu, school, OX, OZ, net, route,
-  advanceFrame,
-  step(n) { simTime = 0; for (let k = 0; k < n; k++) simulateSteps(1, false); },
+  advanceFrame: (elapsed) => advanceFrame(elapsed, false),
+  step(n) { markSimWorkerDirty(); simTime = 0; for (let k = 0; k < n; k++) simulateSteps(1, false); },
   // 測試用的自動駕駛：沿著目前這條路走，保持離中線 lat 公尺（右側為正）。每格呼叫一次再 step(1)；路是彎的，不轉方向盤會撞上人行道
   hold(lat, straight = false) {   // straight：方向跟所在道路差太多（路口裡認成橫向道路）就回正直行；效能基準不開，路線才跟舊版一樣
     const at = net.locate(bg.x, bg.z, Math.atan2(bg.fx, bg.fz));

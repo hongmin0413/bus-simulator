@@ -3,7 +3,8 @@ import { hillY, worldHillY } from './hill.js';
 import { hillEntry, hillSeeds, hillTrack, hillPose, onHill, startHill, hillSpeed } from './hill-traffic.js';
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
 import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
-import { HALVES, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft, junctionPath, laneCenter } from './roadnet.js';
+import { NODES, HALVES, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft, junctionPath, laneCenter } from './roadnet.js';
+import { CAR_FLOATS, CAR_META_STRIDE, ID_TO_KIND, viewSnapshot } from './sim-layout.js';
 import { packGeometry } from './geometry-pack.js';
 import { THREE, scene, UNIT, boxGeo, multiTintMat, mergeParts, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry, instanceGeometry } from './world.js';
 import { app, bg, bus } from './state.js';
@@ -614,9 +615,16 @@ export const carsNear = (x, z, reach) => (reach > 20 ? carGrid32 : carGrid16).qu
 export const pedsNear = (x, z, reach) => pedGrid16.queryInto(pedRing[pedRingI = (pedRingI + 1) & 1], x, z, reach);
 export const polesNear = (x, z, reach) => { ensurePoleGrid(); return poleGrid16.queryInto(poleRing[poleRingI = (poleRingI + 1) & 1], x, z, reach); };
 
+const halfById = new Map(), nodeById = new Map();
+for (let i = 0; i < HALVES.length; i++) halfById.set(HALVES[i].id, HALVES[i]);
+for (let i = 0; i < NODES.length; i++) nodeById.set(NODES[i].id, NODES[i]);
+const carById = new Map();
+let workerPending = -1, snapStamp = 0;
 export function addTrafficCar(c) {
   c.fx = Math.sin(c.h); c.fz = Math.cos(c.h);
+  if (c.id == null) c.id = ++carId;
   cars.push(c);
+  carById.set(c.id, c);
   c._k16 = carGrid16.add(c);
   c._k32 = carGrid32.add(c);
 }
@@ -1070,8 +1078,8 @@ export function resetTraffic(level) {
     releaseSlot(c);
     if (c.mesh.parent) c.mesh.parent.remove(c.mesh);
   }
-  cars.length = 0; parked.length = 0; parkedByHalf.clear(); act.length = 0;
-  pendingCars.length = 0; retryTime = retryMisses = 0;
+  cars.length = 0; carById.clear(); parked.length = 0; parkedByHalf.clear(); act.length = 0;
+  pendingCars.length = 0; retryTime = retryMisses = 0; workerPending = -1;
   STATS.retries = STATS.failures = STATS.removed = STATS.windowHolds = STATS.deadHolds = 0;
   trafficTrace.events.length = 0;
   actT = unjamT = 0;
@@ -1252,7 +1260,7 @@ export const trafficTrace = {
 };
 // windowHolds 每次進入末段停等計一次；deadHolds 記連續 45 秒路口禮讓後交由 unjam 處理的次數。
 export const STATS = { blocks: 0, crashes: 0, removed: 0, retries: 0, failures: 0, windowHolds: 0, deadHolds: 0,
-  get pending() { return pendingCars.length; } };
+  get pending() { return workerPending >= 0 ? workerPending : pendingCars.length; } };
 let actT = 0;
 function moveIndex(c) {
   const k16 = carGrid16.keyOf(c.x, c.z), k32 = carGrid32.keyOf(c.x, c.z);
@@ -1292,6 +1300,7 @@ function updateHillCar(c, dt) {
 }
 
 export function updateCars(stepDt, farDt = stepDt, first = true) {
+  workerPending = -1;
   if (first) {
     if (actT <= 0) { actT = 0.2; refreshActive(); }
     flashOn = app.time % 0.9 < 0.45;
@@ -1782,6 +1791,7 @@ function unjam() {
     releaseSlot(c);
     carGrid16.remove(c, c._k16);
     carGrid32.remove(c, c._k32);
+    carById.delete(c.id);
     if (c.mesh.parent) c.mesh.parent.remove(c.mesh);
     cars.splice(k, 1);
     const active = act.indexOf(c);
@@ -1789,4 +1799,95 @@ function unjam() {
   }
   unjamBad.clear();
   unjamRing.length = 0;
+}
+
+// ── Sim Worker 序列化與雙緩衝快照套用（主執行緒零重算）──
+export function serializeTrafficForWorker() {
+  ensurePoleGrid();
+  const out = new Array(cars.length);
+  for (let i = 0; i < cars.length; i++) {
+    const c = cars[i];
+    out[i] = {
+      id: c.id, kind: c.kind, w: c.w, len: c.len, acc: c.acc ?? 2, vmax: c.vmax ?? 10,
+      parked: !!c.parked, active: !!c.active, x: c.x, z: c.z, h: c.h, v: c.v,
+      phase: c.phase ?? 0, hfId: c.hf ? c.hf.id : -1, nextId: c.next ? c.next.id : -1,
+      hinId: c.hin ? c.hin.id : -1, nodeId: c.node ? c.node.id : -1, lwHId: c.lwH ? c.lwH.id : -1,
+      lwHold: !!c.lwHold, leftGap: c.leftGap ?? 0, turn: c.turn ?? null, twoStage: !!c.twoStage,
+      s: c.s ?? 0, lat: c.lat ?? 0, off: c.off ?? 0, lane: c.lane ?? 0, wantLane: c.wantLane ?? 0,
+      tx: c.tx ?? 0, tz: c.tz ?? 0, ts: c.ts ?? 0, ts0: c.ts0 ?? 0, changeAt: c.changeAt ?? 40,
+      path: c.path ?? null, pi: c.pi ?? 0, go: !!c.go, pref: c.pref ?? 'edge',
+      roll: c.roll ?? 0, wx: c.wx ?? c.mesh.position.x, wz: c.wz ?? c.mesh.position.z, wry: c.wry ?? c.mesh.rotation.y,
+      elevation: c.elevation ?? 0, pitch: c.pitch ?? 0, bank: c.bank ?? 0,
+      hillS: c.hillS, mergeOffset: c.mergeOffset,
+    };
+  }
+  return out;
+}
+
+export function applyTrafficSnapshot(buf) {
+  const v = viewSnapshot(buf), hdr = v.hdr, ca = v.cars, cm = v.carMeta;
+  const nCars = hdr[0] | 0;
+  flashOn = hdr[2] > 0.5;
+  flasher.color.setHex(flashOn ? 0xff6800 : 0x592100);
+  STATS.blocks = hdr[3] | 0; STATS.crashes = hdr[4] | 0; STATS.removed = hdr[5] | 0;
+  STATS.retries = hdr[6] | 0; STATS.failures = hdr[7] | 0; workerPending = hdr[8] | 0;
+  STATS.windowHolds = hdr[9] | 0; STATS.deadHolds = hdr[10] | 0;
+  const stamp = ++snapStamp;
+  act.length = 0;
+  for (let i = 0; i < nCars; i++) {
+    const o = i * CAR_FLOATS, m = i * CAR_META_STRIDE;
+    const id = ca[o] | 0, flags = cm[m];
+    const active = (flags & 1) !== 0, isParked = (flags & 2) !== 0;
+    let c = carById.get(id);
+    if (!c) {
+      const kind = ID_TO_KIND[(flags >> 10) & 7] ?? 'car', K = KINDS[kind] ?? KINDS.car;
+      c = new Car({ id, kind, w: K.w, len: K.len, parked: isParked, active, ...makeInstProxy(kind) });
+      c.mesh.visible = active;
+      cars.push(c); carById.set(id, c);
+      c._k16 = carGrid16.add(c); c._k32 = carGrid32.add(c);
+    }
+    c._snap = stamp;
+    if (c.active !== active) { c.active = active; c.mesh.visible = active; }
+    if (!active) continue;
+    act.push(c);
+    if (isParked) continue;
+    const nx = ca[o + 1], nz = ca[o + 2], nh = ca[o + 3];
+    const moved = nx !== c.x || nz !== c.z || nh !== c.h;
+    c.x = nx; c.z = nz; c.h = nh; c.v = ca[o + 4];
+    c.wx = ca[o + 5]; c.wz = ca[o + 6]; c.wry = ca[o + 7];
+    c.elevation = ca[o + 8]; c.pitch = ca[o + 9]; c.bank = ca[o + 10];
+    const roll = ca[o + 11];
+    if (roll !== c.roll) { c.roll = roll; c.rollCos = Math.fround(Math.cos(roll)); c.rollSin = Math.fround(Math.sin(roll)); }
+    if (moved) {
+      c.fx = Math.sin(nh); c.fz = Math.cos(nh);
+      c.wcs = Math.cos(c.wry); c.wsn = Math.sin(c.wry);
+      if (c.pitch || c.bank) { c.cp = Math.cos(c.pitch); c.sp = Math.sin(c.pitch); c.cb = Math.cos(c.bank); c.sb = Math.sin(c.bank); }
+      else { c.cp = c.cb = 1; c.sp = c.sb = 0; }
+      c.mesh.position.x = c.wx; c.mesh.position.y = c.elevation; c.mesh.position.z = c.wz;
+      c.mesh.rotation.y = c.wry;
+      moveIndex(c);
+    }
+    const ud = c.mesh.userData;
+    if (ud.brake) ud.brake.visible = (flags & 4) !== 0;
+    if (ud.L) ud.L.visible = (flags & 8) !== 0;
+    if (ud.R) ud.R.visible = (flags & 16) !== 0;
+    if (ud.reverse) ud.reverse.visible = (flags & 32) !== 0;
+    c.lwHold = (flags & 64) !== 0;
+    c.crash = (flags & 128) !== 0;
+    c.phase = (flags >> 8) & 3;
+    const hfId = cm[m + 1], hinId = cm[m + 2], nodeId = cm[m + 3], lwHId = cm[m + 4];
+    c.hf = hfId >= 0 ? halfById.get(hfId) : null;
+    c.hin = hinId >= 0 ? halfById.get(hinId) : null;
+    c.node = nodeId >= 0 ? nodeById.get(nodeId) : null;
+    c.lwH = lwHId >= 0 ? halfById.get(lwHId) : null;
+    c.lane = cm[m + 5]; c.s = cm[m + 6] * 0.1; c.lat = cm[m + 7] * 0.01;
+  }
+  for (let i = cars.length - 1; i >= 0; i--) {
+    const c = cars[i];
+    if (c._snap === stamp) continue;
+    carGrid16.remove(c, c._k16); carGrid32.remove(c, c._k32);
+    carById.delete(c.id);
+    if (c.mesh.parent) c.mesh.parent.remove(c.mesh);
+    cars.splice(i, 1);
+  }
 }
