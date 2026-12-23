@@ -1805,8 +1805,8 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
         visors.push(part({ x: ox, y: ly, z: oz, ry: a + Math.PI }));   // 每顆燈上面都有帽簷
       });
     };
-    // 不規則路口（#11 追蹤項 17）：進口在停止線前是彎的（正面偏）、或對向進口跟這條路斜交（背面偏），偏超過 10 度就
-    // 改成兩個單面燈頭掛在同一支橫桿上，各自對準自己進口的駕駛（近燈停止線前 15 m，遠燈 3 m）
+    // 不規則路口（#11 追蹤項 17）：進口在停止線前是彎的（正面偏）、或對向進口跟這條路斜交（背面偏），偏超過 10 度時，
+    // 近燈也要轉向，對準停止線前 15 m 的駕駛
     const wrap = (x) => Math.abs(Math.atan2(Math.sin(x), Math.cos(x))), hp = Math.atan2(G.tx, G.tz), LIM = 10 * Math.PI / 180;
     const tanAt = (hh, s) => { const P = hh.P(s, 0); return Math.atan2(P.tx, P.tz); };
     const odd = wrap(tanAt(h, h.stopS(false) - 20) - hp) > LIM || (both && wrap(tanAt(opp, opp.stopS(false) - 5) - hp - Math.PI) > LIM);
@@ -1823,38 +1823,24 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       hangers.push({ x: cx, y: (HY + 0.675 * size + 6.5) / 2, z: cz, sy: 6.5 - HY - 0.675 * size });
     };
     let reach = arm;   // 橫桿從桿子伸到哪
-    if (!odd) {
+    if (!odd && !both) {
       const part = partAt(hx, hz);
       heads.push(part({ sx: front.length * 1.35 / 4.05, x: hx, y: 6.5, z: hz, ry: hd }));   // 燈頭放大（使用者：小螢幕看不清楚）；燈箱基本寬 4.05 放三顆
       emitFace(front, hx, hz, hd + Math.PI, part, 6.5, h);
-      if (both) {
-        // 停等時看的是路口對面的遠燈。遠燈自己一個燈箱，用短桿接在近燈後面，轉到正對停止線前的駕駛，秒數才不會被帽簷擋住（使用者 2026-12-22）
-        // 往後退到兩個燈箱不會互相穿過；轉角大多在 20 度以內
-        const half = back.length * 1.35 * size / 2;
-        let a = hd, d = 0, bx = hx, bz = hz;
-        for (let i = 0; i < 4; i++) {
-          a = aimFrom(opp, bx, bz, STOPPED);
-          d = half * Math.abs(Math.sin(a - hd)) + 0.6 * size;
-          bx = hx + fx * d; bz = hz + fz * d;
-        }
-        const rear = partAt(bx, bz);
-        heads.push(rear({ sx: back.length * 1.35 / 4.05, x: bx, y: 6.5, z: bz, ry: a }));
-        emitFace(back, bx, bz, a, rear, 6.5, opp);
-        farLights.push({ h: opp, x: bx, z: bz, a, turn: wrap(a - hd) });
-        arms.push({ x: hx + fx * d / 2, y: 6.5, z: hz + fz * d / 2, sx: d, ry: hd - Math.PI / 2 });
-      }
     } else {
-      // 單面燈頭：燈箱深度不變、燈只在一面；背面那個往橫桿外側掛，留出轉向後不互相碰到的空隙
-      hangHead(front, hx, hz, aimFrom(h, hx, hz), h);
+      // 近燈、遠燈各一個單面燈箱，並排吊在同一支橫桿下（使用者 2026-12-23）。遠燈往道路中央那側掛，正對停在停止線前的駕駛，留出轉向後不互相碰到的空隙。
+      // 直路的近燈跟橫桿平行，彎的進口才轉向停止線前 15 m 的駕駛
+      hangHead(front, hx, hz, odd ? aimFrom(h, hx, hz) : hd + Math.PI, h);
       if (both) {
         const t = (front.length + back.length) * 1.35 * size / 2 + 0.9, bx = hx + lx * t, bz = hz + lz * t;
         const a = aimFrom(opp, bx, bz, STOPPED);
         hangHead(back, bx, bz, a, opp);
-        farLights.push({ h: opp, x: bx, z: bz, a, turn: 0 });
+        farLights.push({ h: opp, x: bx, z: bz, a, turn: wrap(a - hd) });
         reach = arm + t;
       }
     }
-    arms.push({ x: p.x + lx * (reach + 1.6) / 2, y: 6.5, z: p.z + lz * (reach + 1.6) / 2, sx: reach + 1.6, ry: hd });   /* 橫桿尾端在燈箱裡面（燈箱半寬 2.025、圓角 0.16） */
+    const barLen = reach + (both ? 0.3 : 1.6);   // 並排時收在外側吊桿旁；只有一個燈箱時尾端在燈箱裡面（燈箱半寬 2.025、圓角 0.16）
+    arms.push({ x: p.x + lx * barLen / 2, y: 6.5, z: p.z + lz * barLen / 2, sx: barLen, ry: hd });
     // 遠端號誌：對面沒有同一組路臂（丁字路口的支路，例如海濱路）時，沒有別人的燈箱背面給它看，停在停止線前時近端燈頭在頭頂上、從駕駛座看不到。
     // 在正前方路口對面的路緣外立一根桿子，短橫桿伸回路面，吊一個單面燈頭對準這個進口的駕駛（2026-12-08 使用者：海堤那邊沒有遠紅綠燈）
     if (!both) {
