@@ -48,6 +48,10 @@
 - 可自行修正。
 - 修正後重整頁面即可（`server.js` 回應 `Cache-Control: no-store`，不會有快取）。改了 `server.js` 或 `start.bat` 才需要重新啟動。
 
+## IndexedDB 快取版號（`js/geom-cache.js`）
+- 僅在實際改動到會寫入 IndexedDB 的資料內容或序列化格式時才升 `CACHE_VER`（例如 `city-bundle` 內的靜態城市網格／`OBSTACLES`／`BUILDINGS`／`aoMap`／立面貼圖、`cells.js` `packCellData` 分格資料、`traffic-models` 車模幾何、`scenery.js` 快取貼圖）；純物理、規則、HUD、著色器或未入快取的網格改動不必升版，避免無謂清空手機快取。
+- 升版後須以原生 `Math.random` 連開兩次驗證：首開重建（`cityCacheHit: false`）、次開命中（`cityCacheHit: true`）且畫面像素與資料一致。
+
 ## 檔案格式
 - 所有檔案使用 UTF-8（不含 BOM）。`start.bat` 用 CRLF 換行，其餘用 LF。
 - 所有檔案（程式、設定檔、md、腳本，包含新建與修改的）的最後一行後面都不要多一個空白行，也不要補結尾換行；寫入或修改後檢查檔案尾端。
