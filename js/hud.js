@@ -1,7 +1,7 @@
 // 儀表、提示文字與小地圖
 import { WORLD, LIMIT_KMH, CLUTCH_BITE, warp, clamp, $ } from './config.js';
-import { EDGES, RB, detour, locate, turnOf, rbExitNo, junctionPath } from './roadnet.js';
-import { hillAxis, turnAround, CITY_EAST, alleyEnd, crossing } from './hill.js';
+import { EDGES, RB, detour, locate, turnOf, rbExitNo, junctionPath, hillRoad } from './roadnet.js';
+import { hillAxis, turnAround, CITY_EAST, alleyEnd, crossing, downhillStopLine, GATE } from './hill.js';
 import { cityBoundary, stops, route as busRoute, roundRect } from './world.js';
 import { bus, bg, eng, game, zone, input, busCenter } from './state.js';
 import { dims, DEPOT, angDiff } from './config.js';
@@ -248,6 +248,11 @@ export function resetHud() {
 
 // 原線與繞道共用同一組有方向的道路。只在換路、換站或錯過站牌時重新取樣。
 const at = {};
+// 自強路是單一路段，坡底的轉彎不在路段接點，另外給位置：上坡從 x=782 開始右轉並直接接髮夾彎，下坡在路口停止線左轉。
+const [hillUp, hillDown] = hillRoad.halves, [stopA, stopB] = downhillStopLine;
+const HILL_RIGHT = { side: 'R', sharp: true, key: 'hill-up', node: { x: 794, z: 119 } }, HILL_RIGHT_S = 782 - GATE;
+const HILL_LEFT = { side: 'L', key: 'hill-down', node: { x: 805, z: 114 } };
+const HILL_LEFT_S = hillRoad.len - hillRoad.line.project((stopA[0] + stopB[0]) / 2, (stopA[1] + stopB[1]) / 2, -1, {}).s;
 function navInfo(target, fromLeg) {
   const hs = busRoute.halves;
   if (!target || !hs.length) { plan = null; return null; }
@@ -256,9 +261,9 @@ function navInfo(target, fromLeg) {
     return null;
   }
   const h = at.half, goal = hs[target.leg], missed = h === goal && at.s > target.s + 12;
-  // 路口內定位可能跳到橫向道路，等車進入出口再換路。
+  // 路口內定位可能跳到橫向道路，等車進入出口再換路。北環大道接自強路上坡處是連續路段，不用等，提示才不會中斷。
   if (plan && plan.target === target.leg && plan.end === target.s &&
-      (at.s < h.sIn || at.s > h.sOut) && h !== plan.hs[0]) return null;
+      (at.s < h.sIn || at.s > h.sOut) && h !== plan.hs[0] && !(h === hillUp && plan.hs[1] === hillUp)) return null;
   if (!plan || plan.hs[0] !== h || plan.target !== target.leg || plan.end !== target.s || plan.missed !== missed) {
     const leg = hs.findIndex((q, i) => i >= fromLeg && i <= target.leg && q === h && !(i === target.leg && missed));
     const path = leg < 0 ? detour(h, goal) : hs.slice(leg, target.leg + 1);
@@ -279,7 +284,11 @@ function navInfo(target, fromLeg) {
   }
   plan.s = at.s;
   const next = plan.hs[1];
+  if (h === hillUp && at.s < HILL_RIGHT_S) return { ...HILL_RIGHT, dist: HILL_RIGHT_S - at.s };
+  if (next === hillUp) return { ...HILL_RIGHT, dist: h.len - at.s + HILL_RIGHT_S };
   if (!next) return null;
+  if (h === hillDown) return at.s < HILL_LEFT_S ? { ...HILL_LEFT, dist: HILL_LEFT_S - at.s } : null;   // 左轉後接回北環大道的接點不是路口，不報直行
+  if (h === hillUp) return { side: 'U', node: h.to, dist: h.sOut - at.s };
   return { side: turnOf(h, next), node: h.to, dist: h.sOut - at.s, exitNo: h.to.rb ? rbExitNo(h, next) : 0 };
 }
 
@@ -427,11 +436,12 @@ export function updateHud() {
     // 以畫面顯示的十公尺刻度判定，首次就顯示 30 公尺時只播近距離提示。
     let message = depText, direction = '', action = depText.replace(/^\d+公尺後/, ''), near = false;
     if (!depText) {
-      action = showStraight && !straight ? '出站直行' : plan.hs[0].id + '/' + plan.hs[1].id;
+      action = showStraight && !straight ? '出站直行' : nav.key ?? plan.hs[0].id + '/' + plan.hs[1].id;
       if (showStraight) message = '繼續直行';
+      else if (nav.side === 'U') message = '前方迴車圈迴轉';
       else {
         near = metres <= 30;
-        direction = nav.exitNo ? `進圓環，第 ${nav.exitNo} 個出口出去` : nav.side === 'L' ? '左轉' : '右轉';
+        direction = nav.exitNo ? `進圓環，第 ${nav.exitNo} 個出口出去` : nav.side === 'L' ? '左轉' : nav.sharp ? '右急彎' : '右轉';
         message = metres + '公尺後' + direction;
       }
     }
