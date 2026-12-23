@@ -1,7 +1,8 @@
 // 靜態大網格的分格裁切：三角形依水平小格重排，每個鏡頭只送出視野內的格子。頂點與材質不變，畫面相同。
 import * as THREE from '../lib/three.module.min.js';
-import { packGeometry } from './geometry-pack.js';
+import { indexGeometry, packGeometry } from './geometry-pack.js';
 import { parkAfterUpload, contextEpoch } from './geometry-park.js';
+import { runGeomBatch, releaseGeomPool } from './geom-cache.js';
 
 const planes = new Float32Array(42);
 let multi = null, multiEpoch = -1, hasMulti = true;
@@ -211,6 +212,61 @@ function drawFallbackBatched(gl, rawIndex, starts, counts, runs, bytes, total, t
 
 // 網格必須固定不動（座標就是世界座標）。首次繪製後 array 會清空，之後不能再讀頂點。
 // school：駕訓班離開時會釋放顯示卡資料、下次再上傳，所以頂點要留在主記憶體。
+export function attachCellCull(mesh, school, rawCell, alreadyPacked = true) {
+  const g = mesh.geometry;
+  if (g.groups.length) return mesh;
+  const group = GROUPS[school ? 1 : 0];
+  if (!alreadyPacked) packGeometry(g);
+  const { n, keys, start, count, totalCount } = rawCell;
+  // rawCell.box / meshBox 保留為 min/max（便於快取序列化），內部複製後轉為中心＋半邊長
+  const box = rawCell.box.slice(), meshBox = rawCell.meshBox.slice();
+  const ids = Int32Array.from(keys, (key, i) => addToSquare(group, key, box, i * 6));
+  centered(box);
+  centered(meshBox);
+  const rawIndex = !hasMulti ? g.index.array : null;
+  if (!school) {
+    if (hasMulti) parkAfterUpload(g);
+    else {
+      // 裝置不支援 WEBGL_multi_draw 時保留索引供單次合併繪製，僅壓縮頂點屬性
+      const savedIndex = g.index;
+      g.index = null;
+      parkAfterUpload(g);
+      g.index = savedIndex;
+    }
+  }
+  const starts = new Int32Array(n), counts = new Int32Array(n), offsets = new Int32Array(n), bytes = g.index.array.BYTES_PER_ELEMENT;
+  let runs = 0;
+  const cull = (seen) => {
+    const ms = classify(meshBox, 0);
+    if (ms === 0) { runs = 0; g.setDrawRange(0, 0); return false; }
+    if (ms === 2) { runs = 1; starts[0] = 0; counts[0] = totalCount; g.setDrawRange(0, totalCount); return true; }
+    runs = 0;
+    for (let i = 0; i < n; i++) {
+      const s = seen[ids[i]];
+      if (s === 0 || (s === 1 && outside(box, i * 6))) continue;
+      const end = runs ? starts[runs - 1] + counts[runs - 1] : 0;
+      if (runs && start[i] - end <= GAP) counts[runs - 1] = start[i] + count[i] - starts[runs - 1];
+      else { starts[runs] = start[i]; counts[runs++] = count[i]; }
+    }
+    g.setDrawRange(runs ? starts[0] : 0, runs ? counts[0] : 0);
+    return runs > 0;
+  };
+  group.tracked.push({ mesh, cull });
+  // 第一段由 Three.js 畫。其餘沿用同一組著色器與頂點設定，一次送出。
+  mesh.onAfterRender = (renderer) => {
+    if (runs < 2) return;
+    const gl = renderer.getContext(), type = bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+    if (multiEpoch !== contextEpoch) { multiEpoch = contextEpoch; multi = gl.getExtension('WEBGL_multi_draw'); hasMulti = !!multi; }
+    let total = 0;
+    for (let i = 1; i < runs; i++) { total += counts[i]; offsets[i] = starts[i] * bytes; }
+    if (multi) multi.multiDrawElementsWEBGL(gl.TRIANGLES, counts, 1, type, offsets, 1, runs - 1);
+    else if (rawIndex && rawIndex.length) drawFallbackBatched(gl, rawIndex, starts, counts, runs, bytes, total, type);
+    else for (let i = 1; i < runs; i++) gl.drawElements(gl.TRIANGLES, counts[i], type, offsets[i]);
+    renderer.info.update(total, gl.TRIANGLES, 1);
+  };
+  return mesh;
+}
+
 export function cellCull(mesh, school = false) {
   const g = mesh.geometry;
   if (g.groups.length) return mesh;
@@ -259,6 +315,70 @@ export function cellCull(mesh, school = false) {
     renderer.info.update(total, gl.TRIANGLES, 1);
   };
   return mesh;
+}
+
+const pendingBatch = [];
+export function queueCellCull(mesh, { school = false, doIndex = false, onDone = null } = {}) {
+  const g = mesh.geometry;
+  if (g.groups.length) return mesh;
+  pendingBatch.push({ mesh, school, doIndex, onDone });
+  return mesh;
+}
+
+export async function flushCellCullBatch(release = false) {
+  if (!pendingBatch.length) { if (release) releaseGeomPool(); return; }
+  const items = pendingBatch.splice(0);
+  const tasks = [];
+  for (let i = 0; i < items.length; i++) {
+    const g = items[i].mesh.geometry;
+    const attrs = {}, xfer = [], seen = new Set();
+    const pushBuf = (arr) => {
+      if (arr?.buffer && arr.byteOffset === 0 && arr.byteLength === arr.buffer.byteLength && !seen.has(arr.buffer)) {
+        seen.add(arr.buffer); xfer.push(arr.buffer);
+      }
+    };
+    for (const name in g.attributes) {
+      const a = g.attributes[name];
+      if (a.isInterleavedBufferAttribute) {
+        const arr = a.data.array;
+        attrs[name] = { interleaved: true, array: arr, stride: a.data.stride, itemSize: a.itemSize, offset: a.offset, normalized: a.normalized };
+        pushBuf(arr);
+      } else {
+        const arr = a.array;
+        attrs[name] = { interleaved: false, array: arr, itemSize: a.itemSize, normalized: a.normalized };
+        pushBuf(arr);
+      }
+    }
+    const index = g.index ? g.index.array : null;
+    pushBuf(index);
+    tasks.push({ payload: { attrs, index, doIndex: items[i].doIndex, doPack: true, doRegroup: true }, xfer });
+  }
+  const results = await runGeomBatch(tasks);
+  if (results) {
+    for (let i = 0; i < items.length; i++) {
+      const { mesh, school, onDone } = items[i], res = results[i], g = mesh.geometry;
+      for (const name in res.attrs) {
+        const a = res.attrs[name];
+        if (a.interleaved) {
+          g.setAttribute(name, new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(a.array, a.stride), a.itemSize, a.offset, a.normalized));
+        } else {
+          g.setAttribute(name, new THREE.BufferAttribute(a.array, a.itemSize, a.normalized));
+        }
+      }
+      if (res.index) g.setIndex(new THREE.BufferAttribute(res.index, 1));
+      if (onDone) onDone(mesh, res.cell);
+      attachCellCull(mesh, school, res.cell, true);
+    }
+  } else {
+    // Worker 不可用時退回主執行緒同步處理
+    for (let i = 0; i < items.length; i++) {
+      const { mesh, school, doIndex, onDone } = items[i];
+      if (doIndex) indexGeometry(mesh.geometry);
+      cellCull(mesh, school);
+      if (onDone) onDone(mesh, null);
+    }
+  }
+  if (release) releaseGeomPool();
 }
 // 散在全城的實例（標線、號誌、站牌）：實例順序不動，只判斷整批是否都看不到。
 export function trackInstances(mesh) {

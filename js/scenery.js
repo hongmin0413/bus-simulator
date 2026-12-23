@@ -1,6 +1,28 @@
 // 天空、地表、植栽與接地陰影。畫布只在建立場景時繪製，主畫面與後照鏡共用。
 import * as THREE from '../lib/three.module.min.js';
 import { WORLD, warp, warpH } from './config.js';
+import { cacheGet, cachePut } from './geom-cache.js';
+
+const texCache = (await cacheGet('scenery-tex')) || {};
+let texCacheDirty = false;
+function flushTexCache() {
+  if (!texCacheDirty) return;
+  texCacheDirty = false;
+  cachePut('scenery-tex', texCache);
+}
+function cachedPaint(key, w, h, draw) {
+  const cached = texCache[key];
+  if (cached && cached.byteLength === w * h * 4) {
+    return paint(w, h, (g) => { g.putImageData(new ImageData(new Uint8ClampedArray(cached), w, h), 0, 0); });
+  }
+  const tex = paint(w, h, draw);
+  try {
+    texCache[key] = tex.userData.g.getImageData(0, 0, w, h).data.slice().buffer;
+    texCacheDirty = true;
+    setTimeout(flushTexCache, 0);
+  } catch {}
+  return tex;
+}
 
 export function paint(w, h, draw, k = 1) {   // k：解析度倍數（畫的時候還是用 w×h 的座標）
   const cv = document.createElement('canvas');
@@ -87,7 +109,7 @@ export function skyDome() {
 // 小幅、可平鋪的砂石色差。細顆粒交給 mipmap 濾掉，遠處保留大片深淺。
 function paving(tiles) {
   const n = 256, random = noise(92);
-  const map = paint(n, n, (g) => {
+  const map = cachedPaint(tiles ? 'sidewalk' : 'asphalt', n, n, (g) => {
     const pixels = g.createImageData(n, n), d = pixels.data;
     for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < n; x++) {
       const u = x * Math.PI * 2 / n, v = y * Math.PI * 2 / n;
@@ -178,7 +200,7 @@ export const sidewalk = paving(true);
 // ShapeGeometry 保留水平面旋轉前的 x、z 公尺座標。細碎反光只在近處可見，遠處由 mipmap 自然混色。
 export function seaSurface(geo) {
   const random = noise(183);
-  const map = paint(256, 256, g => {
+  const map = cachedPaint('sea', 256, 256, g => {
     g.fillStyle = '#55929f'; g.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 1900; i++) {
       const x = random() * 256, y = random() * 256, w = 2 + 14 * random(), h = 0.6 + random() * 1.4;
@@ -277,7 +299,7 @@ export const vehicleShade = new THREE.MeshBasicMaterial({
 export const vehicleShadeInst = vehicleShade.clone();   // 只分開實例與一般網格的著色器快取，貼圖共用
 
 // 共用枝葉貼圖。小葉群沿枝梢散開，外緣留空隙，避免整片不透明輪廓。
-export const foliage = paint(256,256,g => {
+export const foliage = cachedPaint('foliage', 256, 256, g => {
   const random = noise(317);
   for (let j=0;j<48;j++) {
     const a = j*2.4, d = Math.sqrt(random())*102;

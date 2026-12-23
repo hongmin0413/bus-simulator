@@ -11,8 +11,9 @@ import { LEVELS } from './levels.js';
 import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy, foliage, branches } from './scenery.js';
 import { instanceGlow } from './lamp-glow.js';
 import { cityFacades } from './facades.js';
-import { cellCull, trackInstances, prepareCells, initCells } from './cells.js';
+import { cellCull, attachCellCull, queueCellCull, flushCellCullBatch, trackInstances, prepareCells, initCells } from './cells.js';
 import { indexGeometry } from './geometry-pack.js';
+import { cacheGet, cachePut, createBlobPacker, unpackView, serializeGeometry, deserializeGeometry, packCellData, unpackCellData, isSeededRandom } from './geom-cache.js';
 export { indexGeometry };
 
 export { THREE };
@@ -96,7 +97,7 @@ function markMesh(items, material) {
   g.setIndex(idx);
   const m = new THREE.Mesh(g, material);
   m.frustumCulled = false;
-  return freezeStatic(cellCull(m));
+  return freezeStatic(queueCellCull(m));
 }
 export const lambert = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
 export const basic = (color, extra) => new THREE.MeshBasicMaterial({ color, ...extra });
@@ -926,7 +927,7 @@ function makeChunkBuilder(chunkSize) {
       }
       g.dispose();
     },
-    flush() {
+    flush(skipIndex = false) {
       const out = [], material = basic(0xffffff, { vertexColors: true });
       for (const b of chunks.values()) {
         if (!b.pos.length) continue;
@@ -934,9 +935,10 @@ function makeChunkBuilder(chunkSize) {
         g.setAttribute('position', new THREE.BufferAttribute(b.pos.done(), 3));
         g.setAttribute('normal', new THREE.BufferAttribute(b.nor.done(), 3));
         g.setAttribute('color', new THREE.BufferAttribute(b.col.done(), 3));
-        const m = new THREE.Mesh(indexGeometry(bakeDaylight(g, hemi, sun)), material);
-        g.computeBoundingBox();   // 取完整網格，涵蓋跨格的樹冠、牆與號誌臂
-        g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());   // Three.js 排序只取球心，避免首次繪製逐頂點掃描
+        const baked = bakeDaylight(g, hemi, sun);
+        const m = new THREE.Mesh(skipIndex ? baked : indexGeometry(baked), material);
+        baked.computeBoundingBox();   // 取完整網格，涵蓋跨格的樹冠、牆與號誌臂
+        baked.boundingSphere = baked.boundingBox.getBoundingSphere(new THREE.Sphere());   // Three.js 排序只取球心，避免首次繪製逐頂點掃描
         m.frustumCulled = false;   // prepareCityForCamera 用世界座標包圍盒裁切
         freezeStatic(m);
         scene.add(m);
@@ -947,17 +949,81 @@ function makeChunkBuilder(chunkSize) {
     },
   };
 }
-const cityChunker = makeChunkBuilder(CITY_CHUNK);
+const cityBundle = !isSeededRandom ? await cacheGet('city-bundle') : null;
+const cityMeta = cityBundle ? JSON.parse(cityBundle.meta) : null;
+const cityBuf = cityBundle ? cityBundle.buf : null;
+const citySave = !isSeededRandom && !cityBundle ? { buildings: null, treeObs: null, aoTex: null, housesTex: null, grounds: [], houses: null, canopies: [], chunks: [] } : null;
+const rawCityChunker = makeChunkBuilder(CITY_CHUNK);
+const cityChunker = cityMeta ? {
+  addGeo(geo, _c, opts = {}) { if (opts.dispose !== false) geo.dispose(); },
+  addInstances(geo, _c, _items, opts = {}) { if (opts.dispose !== false) geo.dispose(); },
+  flush() {
+    const out = [], material = basic(0xffffff, { vertexColors: true });
+    for (const rec of cityMeta.chunks) {
+      const m = new THREE.Mesh(deserializeGeometry(rec.geo, cityBuf), material);
+      m.frustumCulled = false;
+      freezeStatic(m);
+      attachCellCull(m, false, unpackCellData(rec.cell, cityBuf), true);
+      scene.add(m);
+      out.push(m);
+    }
+    return out;
+  },
+} : rawCityChunker;
 let cityUploaded = false;
 const canopyChunks = [];
 const groundSurfaces = [];
 
 {
   // 柏油底板、城外與公園草地合併為單一靜態頂點色網格
-  const perimeter = cityWallGeo(), road = warpPoly(OUTLINE.pts);
-  // 形狀的局部 y 對應世界 -z，轉平後正面朝上，單面柏油與往下量燈桿的射線才看得到。
   const flat = (pts, y) => new THREE.ShapeGeometry(new THREE.Shape(pts.map(p => new THREE.Vector2(p.x, -p.y)))).rotateX(-Math.PI / 2).translate(0, y, 0);
   const limit = WORLD + 700;
+  // 水面與南側圍牆共用岸線，向東、西、南延展到鏡頭遠裁切面以外。
+  const shore = wallPaths.shore.map(([x, z]) => [x, z]);
+  shore.push([CITY_EAST+.3,shore.at(-1)[1]]);
+  const sea = flat(warpPoly([[-700, shore[0][1]], ...shore, [limit, shore.at(-1)[1]], [limit, limit], [-700, limit]], 6), -0.03);
+  scene.add(freezeStatic(seaSurface(sea)));
+
+  if (cityMeta) {
+    for (const b of cityMeta.buildings) BUILDINGS.push(b);
+    for (const o of cityMeta.treeObs) OBSTACLES.push(o);
+    const ao = cityMeta.ao, aoR = unpackView(cityBuf, ao.r);
+    const aoMap = paint(ao.w, ao.h, (g) => {
+      const img = g.createImageData(ao.w, ao.h), d = img.data;
+      for (let i = 0, p = 0; i < aoR.length; i++, p += 4) { const v = aoR[i]; d[p] = v; d[p + 1] = v; d[p + 2] = v; d[p + 3] = 255; }
+      g.putImageData(img, 0, 0);
+    });
+    aoMap.colorSpace = THREE.NoColorSpace; aoMap.channel = 1;
+    if (renderer.capabilities.isWebGL2) aoMap.format = THREE.RedFormat;
+    for (let gi = 0; gi < cityMeta.grounds.length; gi++) {
+      const rec = cityMeta.grounds[gi], map = gi === 0 ? asphalt : sidewalk;
+      const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true });
+      if (gi === 0) roadMaterial(material);
+      const m = new THREE.Mesh(deserializeGeometry(rec.geo, cityBuf), material);
+      m.renderOrder = 2;
+      scene.add(freezeStatic(attachCellCull(m, false, unpackCellData(rec.cell, cityBuf), true)));
+      groundSurfaces.push(m);
+    }
+    tagNew('地面');
+    const hm = cityMeta.housesMap, hmData = unpackView(cityBuf, hm.rgba);
+    const housesTex = paint(hm.w, hm.h, (g) => { g.putImageData(new ImageData(new Uint8ClampedArray(hmData.buffer, hmData.byteOffset, hmData.byteLength), hm.w, hm.h), 0, 0); });
+    housesTex.anisotropy = 4;
+    const housesMat = basic(0xffffff, { map: housesTex, vertexColors: true });
+    const houses = new THREE.Mesh(deserializeGeometry(cityMeta.houses.geo, cityBuf), housesMat);
+    houses.frustumCulled = false;
+    scene.add(freezeStatic(attachCellCull(houses, false, unpackCellData(cityMeta.houses.cell, cityBuf), true)));
+    tagNew('建築');
+    const leaves = basic(0xffffff, { map: foliage, alphaTest: .38, vertexColors: true, side: THREE.DoubleSide });
+    for (const rec of cityMeta.canopies) {
+      const m = new THREE.Mesh(deserializeGeometry(rec.geo, cityBuf), leaves);
+      m.frustumCulled = false; m.renderOrder = 1; m.userData.perfCat = '樹葉';
+      freezeStatic(attachCellCull(m, false, unpackCellData(rec.cell, cityBuf), true));
+      scene.add(m);
+      canopyChunks.push(m);
+    }
+  } else {
+  const treeObsStart = OBSTACLES.length;
+  const perimeter = cityWallGeo(), road = warpPoly(OUTLINE.pts);
   const bgParts = [[flat(road, 0), new THREE.Color(0x555960)],
     [new THREE.PlaneGeometry(WORLD + 1400, WORLD + 1400).rotateX(-Math.PI / 2).translate(WORLD / 2, -0.08, WORLD / 2), new THREE.Color(0xa09a8e)]];
   // 北環大道東端銜接山路，外圈人行道在此開口，避免橫跨車道。
@@ -966,11 +1032,6 @@ const groundSurfaces = [];
     return [...pts.slice(i+1), ...pts.slice(0,i+1)];
   };
   const outer = new THREE.Shape(warpPoly([...openAtHill(perimeter.outer), ...openAtHill(OUTLINE.pts).reverse()], 6));
-  // 水面與南側圍牆共用岸線，向東、西、南延展到鏡頭遠裁切面以外。
-  const shore = perimeter.shore.map(([x, z]) => [x, z]);
-  shore.push([CITY_EAST+.3,shore.at(-1)[1]]);
-  const sea = flat(warpPoly([[-700, shore[0][1]], ...shore, [limit, shore.at(-1)[1]], [limit, limit], [-700, limit]], 6), -0.03);
-  scene.add(freezeStatic(seaSurface(sea)));
   cityChunker.addGeo(perimeter.geometry, null, { splitTris: true });
 
   // 沿用原本 6×12 窗戶的亂數量；增加立面樣式不會改變後面的街廓抽樣。
@@ -1133,25 +1194,33 @@ const groundSurfaces = [];
   parks.push(flat(warpPoly(arc(LOOP.x,LOOP.z,LOOP.inner,0,Math.PI*2,100)),LOOP.lawnY));
   plantForest(tree);
   const aoMap = groundShade(buildings, crowns, STOP_LAYOUT.phys, sun.position, renderer.capabilities.isWebGL2);
+  if (citySave) {
+    citySave.treeObs = OBSTACLES.slice(treeObsStart);
+    citySave.aoTex = aoMap;
+  }
   for (const g of parks) bgParts.push([g, new THREE.Color(0x80af62)]);
-  const ground = (parts, map, size) => {
+  const ground = (parts, map, size, gi) => {
     const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true });
     if (map === asphalt) roadMaterial(material);
     const geo = bakeDaylight(mergeColored(parts), hemi, sun);
-    const m = new THREE.Mesh(indexGeometry(groundUV(geo, size, true)), material);
+    const m = new THREE.Mesh(groundUV(geo, size, true), material);
     m.renderOrder = 2;   // 先畫建物，省去被遮住的地表取樣
-    scene.add(freezeStatic(cellCull(m)));
+    scene.add(freezeStatic(queueCellCull(m, { doIndex: true, onDone: citySave ? (mesh, cell) => { if (cell) citySave.grounds[gi] = { mesh, cell }; } : null })));
     groundSurfaces.push(m);
   };
-  ground(bgParts, asphalt, 8);
+  ground(bgParts, asphalt, 8, 0);
   const stone = new THREE.Color(0xbebbb1);
-  ground(paved.map(g => [g, stone]), sidewalk, 4);
+  ground(paved.map(g => [g, stone]), sidewalk, 4, 1);
   tagNew('地面');
   medianParts.push(...depotDriveway());
   for (const [g, c] of medianParts) cityChunker.addGeo(g, c);
   const houses = cityFacades(buildings, STOP_LAYOUT.phys, variations);
   bakeDaylight(houses.geometry, hemi, sun);
-  scene.add(freezeStatic(cellCull(houses)));
+  if (citySave) {
+    citySave.buildings = BUILDINGS.slice();
+    citySave.housesTex = houses.material.map;
+  }
+  scene.add(freezeStatic(queueCellCull(houses, { onDone: citySave ? (mesh, cell) => { if (cell) citySave.houses = { mesh, cell }; } : null })));
   tagNew('建築');
   if (trunks.length) {
     const fine = (it) => it.full !== false;
@@ -1183,7 +1252,7 @@ const groundSurfaces = [];
       g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
       g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
-      const m = new THREE.Mesh(indexGeometry(g), leaves);
+      const m = new THREE.Mesh(g, leaves);
       m.geometry.computeBoundingBox();
       m.geometry.boundingSphere = m.geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
       m.frustumCulled = false;
@@ -1191,8 +1260,10 @@ const groundSurfaces = [];
       m.userData.perfCat = '樹葉';
       freezeStatic(m);
       scene.add(m);
+      queueCellCull(m, { doIndex: true, onDone: citySave ? (mesh, cell) => { if (cell) citySave.canopies.push({ mesh, cell }); } : null });
       canopyChunks.push(m);
     }
+  }
   }
 
   // ── 標線（線段在 markings.js，道路平面座標；這裡擺到世界座標）──
@@ -1334,10 +1405,11 @@ const groundSurfaces = [];
     for (const it of words) quad(it, ATLAS.word);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    const m = new THREE.Mesh(indexGeometry(g), markMat(0xffffff, MARK_LAYER.decal, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
-    freezeStatic(cellCull(m));
+    const m = new THREE.Mesh(g, markMat(0xffffff, MARK_LAYER.decal, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
+    freezeStatic(queueCellCull(m, { doIndex: true }));
     scene.add(m);
   }
+  await flushCellCullBatch(false);
   tagNew('標線');
 }
 // 到這裡為止加進場景的都是城市的東西（地面、街廓、標線）；駕訓班關卡會把它們全部藏起來
@@ -1901,7 +1973,48 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     hood.clearGroups(); hood.setIndex(idx);
     cityChunker.addInstances(hood, HOUSING, pedHoods);
   }
-  for (const m of [...cityChunker.flush(), ...canopyChunks]) cellCull(m);   // 號誌桿件加完後才合併，所有市區關卡共用
+  if (cityMeta) {
+    cityChunker.flush();
+  } else {
+    for (const m of cityChunker.flush(true)) {
+      queueCellCull(m, { doIndex: true, onDone: citySave ? (mesh, cell) => { if (cell) citySave.chunks.push({ mesh, cell }); } : null });
+    }
+  }
+  await flushCellCullBatch(true);
+  if (citySave && citySave.grounds.length === 2 && citySave.houses && citySave.housesTex && citySave.chunks.length && citySave.aoTex) {
+    // 先把所有幾何與分格表打包進單一扁平 ArrayBuffer，背景一次寫入 IndexedDB（避免 5000+ 巢狀物件結構化複製）
+    const snapEntry = (item) => ({ g: serializeGeometry(item.mesh.geometry), c: item.cell });
+    const rawGrounds = citySave.grounds.map(snapEntry);
+    const rawHouses = snapEntry(citySave.houses);
+    const rawCanopies = citySave.canopies.map(snapEntry);
+    const rawChunks = citySave.chunks.map(snapEntry);
+    cachePut('city-bundle', () => {
+      const packer = createBlobPacker();
+      const repack = ({ g, c }) => {
+        const attrs = {};
+        for (const k in g.attrs) attrs[k] = { ...g.attrs[k], a: packer.add(g.attrs[k].a) };
+        return {
+          geo: { ...g, attrs, idx: packer.add(g.idx) },
+          cell: packCellData(c, packer),
+        };
+      };
+      const aCv = citySave.aoTex.image, aRgba = citySave.aoTex.userData.g.getImageData(0, 0, aCv.width, aCv.height).data;
+      const aoR = new Uint8Array(aCv.width * aCv.height);
+      for (let i = 0, p = 0; i < aoR.length; i++, p += 4) aoR[i] = aRgba[p];
+      const hCv = citySave.housesTex.image, hRgba = citySave.housesTex.userData.g.getImageData(0, 0, hCv.width, hCv.height).data;
+      const meta = {
+        buildings: citySave.buildings,
+        treeObs: citySave.treeObs,
+        ao: { w: aCv.width, h: aCv.height, r: packer.add(aoR) },
+        housesMap: { w: hCv.width, h: hCv.height, rgba: packer.add(hRgba) },
+        grounds: rawGrounds.map(repack),
+        houses: repack(rawHouses),
+        canopies: rawCanopies.map(repack),
+        chunks: rawChunks.map(repack),
+      };
+      return { meta: JSON.stringify(meta), buf: packer.finish() };
+    });
+  }
   tagNew('城市分塊');   // 同一網格含植栽、分隔島、牆面、燈桿及燈殼。
 
   // 燈框與燈面同為圓形 Basic 實例，合併為單一 InstancedMesh（2 → 1 次繪製）

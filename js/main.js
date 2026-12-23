@@ -169,9 +169,12 @@ async function startLevel(n) {
     buildOtherBuses();
     if (LEVELS[n].school) prepareSchoolScene();
     loadLevel(n);
-    // 進關時預編譯場景著色器並觸發 uniform 解析，避免行駛中首次出現車種／行人／動畫件時同步編譯卡頓。
-    renderer.compile(scene, camera);
-    for (const p of renderer.info.programs) p.getUniforms();
+    // 進關時預編譯場景著色器並觸發 uniform 解析（背景預熱已完成該模式時略過重複同步編譯）。
+    if (!compiledModes.has(app.school)) {
+      renderer.compile(scene, camera);
+      for (const p of renderer.info.programs) p.getUniforms();
+      compiledModes.add(app.school);
+    }
     perf?.loadEnd(n);
     cover.hidden = true;
   } catch (error) {
@@ -528,7 +531,12 @@ levelButtons.forEach((button, n) => button.addEventListener('click', () => start
 performance.mark('app-ready');
 dispatchEvent(new Event('app-ready'));   // boot.js：拿掉「載入中…」，關卡可以按了   // 量測用：載入中…消失的時間點（performance.getEntriesByName('app-ready')）
 // 先讓選單顯示出來，再畫背後的城市。第一格要編譯著色器，手機上很久；先在背景編譯，選單才不會卡在「載入中…」
-let looping = false;
+let looping = false, prewarmStage = 0;
+const compiledModes = new Set();
+function scheduleIdle(fn) {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 60 });
+  else setTimeout(fn, 16);
+}
 function startLoop() {
   if (looping) return;
   looping = true;
@@ -536,14 +544,26 @@ function startLoop() {
   requestAnimationFrame(frame);
   buildLater();
 }
-requestAnimationFrame(() => setTimeout(() => { if (!looping) renderer.compileAsync(scene, camera).then(startLoop, startLoop); }, 0));
-// 其餘公車一次建一台，中間讓選單有機會回應
+requestAnimationFrame(() => setTimeout(() => {
+  if (!looping) renderer.compileAsync(scene, camera).then(() => { compiledModes.add(false); startLoop(); }, startLoop);
+}, 0));
+// 選單背景預熱（維持固定順序：市區公車 → 駕訓班車 → 總站停放車 → 駕訓班場景 → 非同步預編譯）
 function buildLater() {
-  requestAnimationFrame(() => setTimeout(() => {
-    if (app.running || levelLoading) return;   // 進關時會一次建完
-    if (!buildNextBus()) buildLater();
-    else setupDepot(!app.school);
-  }, 100));
+  if (prewarmStage >= 3 || app.running || levelLoading) return;
+  scheduleIdle(() => {
+    if (app.running || levelLoading) return;
+    if (prewarmStage < 2) {
+      const done = buildNextBus();
+      prewarmStage = done ? 2 : 1;
+      if (done) setupDepot(!app.school);
+      buildLater();
+    } else if (prewarmStage === 2) {
+      prewarmStage = 3;
+      prepareSchoolScene();
+      // 駕訓班物件先隱藏不佔 GPU，待背景 compileAsync 完成後切入 L1 可免同步編譯
+      renderer.compileAsync(scene, camera).catch(() => {});
+    }
+  });
 }
 
 import('./autopilot.js').then((m) => { m.installAutopilot(window.__sim); $('fsdBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); window.__sim.ap.fsdToggle(); }); $('fsdSpd').addEventListener('pointerdown', (e) => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); const ap = window.__sim.ap; ap.timeScale = +b.dataset.s; ap.clk = 0; $('fsdSpd').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); }); });   // FSD 倍速鈕：三個小圓鈕 1×／2×／4×，只有 FSD 開著才顯示、每次開啟回到 1×   // 測試用的自動駕駛（__sim.ap）

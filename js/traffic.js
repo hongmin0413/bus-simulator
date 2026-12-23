@@ -6,6 +6,7 @@ import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
 import { NODES, HALVES, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft, junctionPath, laneCenter } from './roadnet.js';
 import { CAR_FLOATS, CAR_META_STRIDE, ID_TO_KIND, viewSnapshot } from './sim-layout.js';
 import { packGeometry } from './geometry-pack.js';
+import { cacheGet, cachePut, createBlobPacker, serializeGeometry, deserializeGeometry } from './geom-cache.js';
 import { THREE, renderer, scene, UNIT, boxGeo, multiTintMat, mergeParts, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry, instanceGeometry } from './world.js';
 import { app, bg, bus } from './state.js';
 import { peds, curbHeight } from './peds.js';
@@ -224,10 +225,44 @@ function makeTexPool(base, mat, renderOrder = 0) {
 }
 const KIND_LIST = ['car', 'taxi', 'truck', 'scooter'];
 const BODY_BASE_GEOS = {};
-for (const kind of KIND_LIST) {
-  const hi = vehicleModel(kind, KINDS[kind].len, LAMP_SPECS[kind], true);
-  const lo = vehicleModel(kind, KINDS[kind].len, LAMP_SPECS[kind], false);
-  BODY_BASE_GEOS[kind] = { hi: packGeometry(hi.body), lo: packGeometry(lo.body), hiCount: hi.baseCount, loCount: lo.baseCount, lenses: hi.lenses, glass: kind === 'taxi' ? BODY_BASE_GEOS.car.glass : hi.glass };
+const cachedModels = await cacheGet('traffic-models');
+if (cachedModels?.meta && cachedModels?.buf) {
+  const meta = JSON.parse(cachedModels.meta), buf = cachedModels.buf;
+  for (const kind of KIND_LIST) {
+    const rec = meta[kind];
+    const lenses = {};
+    for (const dir in rec.lenses) lenses[dir] = deserializeGeometry(rec.lenses[dir], buf);
+    BODY_BASE_GEOS[kind] = {
+      hi: deserializeGeometry(rec.hi, buf),
+      lo: deserializeGeometry(rec.lo, buf),
+      hiCount: rec.hiCount,
+      loCount: rec.loCount,
+      lenses,
+      glass: kind === 'taxi' ? BODY_BASE_GEOS.car.glass : (rec.glass ? deserializeGeometry(rec.glass, buf) : null),
+    };
+  }
+} else {
+  for (const kind of KIND_LIST) {
+    const hi = vehicleModel(kind, KINDS[kind].len, LAMP_SPECS[kind], true);
+    const lo = vehicleModel(kind, KINDS[kind].len, LAMP_SPECS[kind], false);
+    BODY_BASE_GEOS[kind] = { hi: packGeometry(hi.body), lo: packGeometry(lo.body), hiCount: hi.baseCount, loCount: lo.baseCount, lenses: hi.lenses, glass: kind === 'taxi' ? BODY_BASE_GEOS.car.glass : hi.glass };
+  }
+  cachePut('traffic-models', () => {
+    const packer = createBlobPacker(), meta = {};
+    for (const kind of KIND_LIST) {
+      const entry = BODY_BASE_GEOS[kind], lensRec = {};
+      for (const dir in entry.lenses) lensRec[dir] = serializeGeometry(entry.lenses[dir], packer);
+      meta[kind] = {
+        hi: serializeGeometry(entry.hi, packer),
+        lo: serializeGeometry(entry.lo, packer),
+        hiCount: entry.hiCount,
+        loCount: entry.loCount,
+        lenses: lensRec,
+        glass: kind === 'taxi' || !entry.glass ? null : serializeGeometry(entry.glass, packer),
+      };
+    }
+    return { meta: JSON.stringify(meta), buf: packer.finish() };
+  });
 }
 const sedanGlassGeo = BODY_BASE_GEOS.car.glass, truckGlassGeo = BODY_BASE_GEOS.truck.glass;
 const lampBasicMat = basic(0xffffff);
