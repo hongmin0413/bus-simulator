@@ -11,7 +11,7 @@ import { LEVELS } from './levels.js';
 import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy, foliage, branches } from './scenery.js';
 import { instanceGlow } from './lamp-glow.js';
 import { cityFacades } from './facades.js';
-import { cellCull, trackInstances, prepareCells } from './cells.js';
+import { cellCull, trackInstances, prepareCells, initCells } from './cells.js';
 import { indexGeometry } from './geometry-pack.js';
 export { indexGeometry };
 
@@ -19,6 +19,7 @@ export { THREE };
 
 // 手機很容易發燙，所以解析度不開太高（上限在 main.js 設定）
 export const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
+initCells(renderer.getContext());
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 export const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xd4e2e6, 160, 520);

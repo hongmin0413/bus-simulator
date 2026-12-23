@@ -125,16 +125,21 @@ const depotWalls = [
   ...DEPOT.walls.map(({x,z,len,angle}) => body({hw:len/2, hl:.15, r:0, y0:0, y1:2.39}, x,z,angle)),
   ...[-1, 1].map((sign) => body({hw:.2, hl:.2, r:0, y0:0, y1:2.5}, DEPOT.xc + sign * (DEPOT.gateHalf + .2), DEPOT.wallZ, 0)),
 ];
-const depotNext = {}, depotPrev = {};
+for (const w of depotWalls) {
+  w._hx = Math.abs(w.fz) * w.bounds.hw + Math.abs(w.fx) * w.bounds.hl;
+  w._hz = Math.abs(w.fx) * w.bounds.hw + Math.abs(w.fz) * w.bounds.hl;
+}
+const depotNext = {}, depotPrev = {}, depotL0 = { x: 0, z: 0 }, depotL1 = { x: 0, z: 0 };
+const sweptDepotWalls = [];
 function depotWallHit(x, z, h) {
-  const at = (out, px, pz, ph) => {
-    const [lx, lz] = DEPOT.local(px + Math.sin(ph) * dims.mid, pz + Math.cos(ph) * dims.mid);
-    return bodyInto(out, busShape(dims.zr, dims.zf), lx, lz, ph - DEPOT.th());
-  };
-  const next = at(depotNext, x, z, h);
-  if (Math.abs(next.x - DEPOT.xc) > DEPOT.hw + 10 || next.z < DEPOT.wallZ - 10 || next.z > DEPOT.z0 + DEPOT.D + 10) return false;
-  const prev = at(depotPrev, bus.x, bus.z, bus.h);
-  return depotWalls.some((wall) => { const g = gap(next, wall); return g < 0 && g < gap(prev, wall) - 1e-5; });
+  if (!sweptDepotWalls.length) return false;
+  const L = DEPOT.localInto(x + Math.sin(h) * dims.mid, z + Math.cos(h) * dims.mid, depotL1);
+  const next = bodyInto(depotNext, busShape(dims.zr, dims.zf), L.x, L.z, h - DEPOT.th());
+  for (let i = 0; i < sweptDepotWalls.length; i++) {
+    const wall = sweptDepotWalls[i], g = gap(next, wall);
+    if (g < 0 && g < gap(depotPrev, wall) - 1e-5) return true;
+  }
+  return false;
 }
 // 輪子壓上路緣：路緣石只有約 20 公分高，大客車的輪子爬得上去，真實不會被擋住，但算違規（2026-12-03 使用者：照真實改）。
 // 以前輪子中心要在路緣內 0.15 公尺，超過就跟撞牆一樣擋住，右轉的起轉時機只有幾公尺能過、轉進巷道幾乎轉不過去。
@@ -230,34 +235,141 @@ function slopeGap(actor, rail, limit) {
   const y=actor.y+clamp(dims.mid+along,dims.zr,dims.zf)*Math.tan(bus.pitch);
   return gap(bodyIntoSC(slopePose,actor.parts,actor.x,actor.z,actor.fx,actor.fz,y),rail,limit);
 }
-function bodyHit(x, z, h) {
-  const worse = (g, g0) => g < 0 && (g0 >= 0 || g < g0 - 1e-5);
-  const S = busShape(dims.zr, dims.zf);
-  const N = bodyInto(hitN, S, x + Math.sin(h) * dims.mid, z + Math.cos(h) * dims.mid, h, bus.y);
-  const O = bodyInto(hitO, S, bus.x + Math.sin(bus.h) * dims.mid, bus.z + Math.cos(bus.h) * dims.mid, bus.h, bus.y);
-  // 原來的 16 m 粗篩以模型原點為準。再涵蓋總站公車後軸與中心的距離及 warp 偏移。
-  let carHit = null;
-  const school = app.school, nearCars = school ? coachCars() : carsNear(bg.x, bg.z, 29);
+// 靜態與動態障礙物分層，並在 / 0.15 細步迴圈前先以整步 Swept AABB 粗篩候選清單（零每步配置）
+const sweptCars = [], sweptCarBodies = [], sweptPoles = [], sweptBlds = [], sweptSchoolObs = [], sweptPeds = [], sweptPedBodies = [];
+let swBusShape = null;
+function bodyExtent(B) {
+  if (B._hx === undefined) {
+    B._hx = Math.abs(B.fz) * B.bounds.hw + Math.abs(B.fx) * B.bounds.hl;
+    B._hz = Math.abs(B.fx) * B.bounds.hw + Math.abs(B.fz) * B.bounds.hl;
+  }
+}
+function prepareStepSweep(nx, nz, nh) {
+  const school = app.school;
+  const S = swBusShape = busShape(dims.zr, dims.zf);
+  const sn0 = Math.sin(bus.h), cs0 = Math.cos(bus.h), sn1 = Math.sin(nh), cs1 = Math.cos(nh);
+  const ox0 = bus.x + sn0 * dims.mid, oz0 = bus.z + cs0 * dims.mid;
+  const ox1 = nx + sn1 * dims.mid, oz1 = nz + cs1 * dims.mid;
+  const O = bodyIntoSC(hitO, S, ox0, oz0, sn0, cs0, bus.y);
+  const bhw = O.bounds.hw, bhl = O.bounds.hl, dh = Math.abs(nh - bus.h);
+  const rotPad = dh * (bhw + bhl) + 0.05;
+  const hx = Math.max(Math.abs(cs0) * bhw + Math.abs(sn0) * bhl, Math.abs(cs1) * bhw + Math.abs(sn1) * bhl) + rotPad;
+  const hz = Math.max(Math.abs(sn0) * bhw + Math.abs(cs0) * bhl, Math.abs(sn1) * bhw + Math.abs(cs1) * bhl) + rotPad;
+  const minX = (ox0 < ox1 ? ox0 : ox1) - hx, maxX = (ox0 > ox1 ? ox0 : ox1) + hx;
+  const minZ = (oz0 < oz1 ? oz0 : oz1) - hz, maxZ = (oz0 > oz1 ? oz0 : oz1) + hz;
+
+  // 1. 總站外牆靜態層：先在總站座標做 Swept AABB 粗篩
+  sweptDepotWalls.length = 0;
+  if (!school) {
+    const L0 = DEPOT.localInto(ox0, oz0, depotL0), L1 = DEPOT.localInto(ox1, oz1, depotL1);
+    const lhx = Math.hypot(bhw, bhl) + 0.05;
+    const lMinX = (L0.x < L1.x ? L0.x : L1.x) - lhx, lMaxX = (L0.x > L1.x ? L0.x : L1.x) + lhx;
+    const lMinZ = (L0.z < L1.z ? L0.z : L1.z) - lhx, lMaxZ = (L0.z > L1.z ? L0.z : L1.z) + lhx;
+    if (lMaxX >= DEPOT.xc - DEPOT.hw - 2 && lMinX <= DEPOT.xc + DEPOT.hw + 2 && lMaxZ >= DEPOT.wallZ - 2 && lMinZ <= DEPOT.z0 + DEPOT.D + 2) {
+      for (let i = 0; i < depotWalls.length; i++) {
+        const w = depotWalls[i];
+        if (w.x + w._hx < lMinX || w.x - w._hx > lMaxX || w.z + w._hz < lMinZ || w.z - w._hz > lMaxZ) continue;
+        sweptDepotWalls.push(w);
+      }
+      if (sweptDepotWalls.length) bodyInto(depotPrev, S, L0.x, L0.z, bus.h - DEPOT.th());
+    }
+  }
+
+  // 2. 動態車輛層（含總站停放車與駕訓班教練車）
+  sweptCars.length = 0;
+  const nearCars = school ? coachCars() : carsNear(bg.x, bg.z, 29);
   for (let i = 0; i < nearCars.length; i++) {
     const car = nearCars[i], cx = school ? car.x : car.mesh.position.x, cz = school ? car.z : car.mesh.position.z;
-    if (Math.abs(cx - O.x) > 16 || Math.abs(cz - O.z) > 16) continue;
+    if (Math.abs(cx - ox0) > 16 || Math.abs(cz - oz0) > 16) continue;
     const heading = school ? car.h : car.mesh.rotation.y;
     const center = car.kind === 'bus' ? (CITY.zr + CITY.zf) / 2 : 0;
-    const B = bodyInto(hitB, school ? S : SHAPES[car.kind], cx + Math.sin(heading) * center, cz + Math.cos(heading) * center, heading, school ? 0 : car.elevation ?? 0);
+    const idx = sweptCars.length;
+    const B = bodyInto(sweptCarBodies[idx] ??= {}, school ? S : SHAPES[car.kind], cx + Math.sin(heading) * center, cz + Math.cos(heading) * center, heading, school ? 0 : car.elevation ?? 0);
+    const chx = Math.abs(B.fz) * B.bounds.hw + Math.abs(B.fx) * B.bounds.hl;
+    const chz = Math.abs(B.fx) * B.bounds.hw + Math.abs(B.fz) * B.bounds.hl;
+    if (B.x + chx < minX || B.x - chx > maxX || B.z + chz < minZ || B.z - chz > maxZ) continue;
+    sweptCars.push(car);
+  }
+
+  // 3. 靜態障礙物層：駕訓班障礙、市區柱子／護欄／外牆分段、建築與店面雨遮
+  sweptSchoolObs.length = 0;
+  sweptPoles.length = 0;
+  sweptBlds.length = 0;
+  if (school) {
+    for (let i = 0; i < SCHOOL_OBSTACLES.length; i++) {
+      const p = SCHOOL_OBSTACLES[i], B = p.collision;
+      bodyExtent(B);
+      if (B.x + B._hx < minX || B.x - B._hx > maxX || B.z + B._hz < minZ || B.z - B._hz > maxZ) continue;
+      sweptSchoolObs.push(p);
+    }
+  } else {
+    const nearPoles = polesNear(bg.x, bg.z, 14);
+    for (let i = 0; i < nearPoles.length; i++) {
+      const p = nearPoles[i];
+      if (p.collision) {
+        const B = p.collision;
+        bodyExtent(B);
+        if (B.x + B._hx < minX || B.x - B._hx > maxX || B.z + B._hz < minZ || B.z - B._hz > maxZ) continue;
+        sweptPoles.push(p);
+      } else {
+        const wx = p.wx ?? warp(p.x, p.z, tmpG).x, wz = p.wz ?? tmpG.z, pr = p.r;
+        if (wx + pr < minX || wx - pr > maxX || wz + pr < minZ || wz - pr > maxZ) continue;
+        sweptPoles.push(p);
+      }
+    }
+    syncBldGrid();
+    const x0 = Math.max(0, Math.floor(minX / BLD_CELL) + BLD_PAD), x1 = Math.min(BLD_STRIDE - 1, Math.floor(maxX / BLD_CELL) + BLD_PAD);
+    const z0 = Math.max(0, Math.floor(minZ / BLD_CELL) + BLD_PAD), z1 = Math.min(BLD_STRIDE - 1, Math.floor(maxZ / BLD_CELL) + BLD_PAD);
+    const stamp = ++bldStamp;
+    for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) {
+      const cell = bldGrid[ix * BLD_STRIDE + iz];
+      if (!cell) continue;
+      for (let i = 0; i < cell.length; i++) {
+        const b = cell[i];
+        if (b._s === stamp) continue;
+        b._s = stamp;
+        if (b.wx + b.reach < minX || b.wx - b.reach > maxX || b.wz + b.reach < minZ || b.wz - b.reach > maxZ) continue;
+        const B = b.collision ??= body(bldShape(b), b.wx, b.wz, b.heading);
+        bodyExtent(B);
+        if (B.x + B._hx < minX || B.x - B._hx > maxX || B.z + B._hz < minZ || B.z - B._hz > maxZ) continue;
+        sweptBlds.push(B);
+      }
+    }
+  }
+
+  // 4. 動態行人層
+  sweptPeds.length = 0;
+  if (!school) {
+    const nearPeds = pedsNear(bg.x, bg.z, 10);
+    for (let i = 0; i < nearPeds.length; i++) {
+      const p = nearPeds[i], w = warp(p.x, p.z, tmpG);
+      if (w.x + 0.6 < minX || w.x - 0.6 > maxX || w.z + 0.6 < minZ || w.z - 0.6 > maxZ) continue;
+      const idx = sweptPeds.length;
+      bodyInto(sweptPedBodies[idx] ??= {}, SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), curbHeight(p, p.s));
+      sweptPeds.push(p);
+    }
+  }
+}
+
+function bodyHit(x, z, h) {
+  if (!sweptCars.length && !sweptPoles.length && !sweptBlds.length && !sweptSchoolObs.length && !sweptPeds.length) return null;
+  const worse = (g, g0) => g < 0 && (g0 >= 0 || g < g0 - 1e-5);
+  const N = bodyInto(hitN, swBusShape, x + Math.sin(h) * dims.mid, z + Math.cos(h) * dims.mid, h, bus.y);
+  const O = hitO, school = app.school;
+  let carHit = null;
+  for (let i = 0; i < sweptCars.length; i++) {
+    const car = sweptCars[i], B = sweptCarBodies[i];
     const distance = !school && bus.pitch ? slopeGap : gap;
     const g = distance(N, B, 0);
     if (g < 0 && worse(g, distance(O, B)) && (!carHit || cars.indexOf(car) < cars.indexOf(carHit))) carHit = car;
   }
   if (carHit) return { text: carHit.kind === 'scooter' ? '碰撞機車' : '碰撞車輛', car: carHit };
-  if (school) for (let i = 0; i < SCHOOL_OBSTACLES.length; i++) {
-    const p = SCHOOL_OBSTACLES[i];
-    if (Math.abs(p.x - x) > 14 || Math.abs(p.z - z) > 14) continue;
-    const g = gap(N, p.collision, 0);
+  for (let i = 0; i < sweptSchoolObs.length; i++) {
+    const p = sweptSchoolObs[i], g = gap(N, p.collision, 0);
     if (g < 0 && worse(g, gap(O, p.collision))) return { text: p.name };
   }
-  const nearPoles = school ? NONE : polesNear(bg.x, bg.z, 14);
-  for (let i = 0; i < nearPoles.length; i++) {
-    const p = nearPoles[i];
+  for (let i = 0; i < sweptPoles.length; i++) {
+    const p = sweptPoles[i];
     if (p.collision) {
       const distance = p.rail && bus.pitch ? slopeGap : gap;
       const g = distance(N, p.collision, 0);
@@ -267,29 +379,13 @@ function bodyHit(x, z, h) {
       if (g < 0 && worse(g, postGap(O, wx, wz, p.r))) return { text: p.name ?? '撞到柱子' };
     }
   }
-  if (!school) {
-    syncBldGrid();
-    const ix = Math.floor(x / BLD_CELL) + BLD_PAD, iz = Math.floor(z / BLD_CELL) + BLD_PAD;
-    if (ix >= 0 && ix < BLD_STRIDE && iz >= 0 && iz < BLD_STRIDE) {
-      const cell = bldGrid[ix * BLD_STRIDE + iz];
-      if (cell) {
-        const stamp = ++bldStamp;
-        for (let i = 0; i < cell.length; i++) {
-          const b = cell[i];
-          if (b._s === stamp) continue;
-          b._s = stamp;
-          if (Math.abs(b.wx - x) > b.reach || Math.abs(b.wz - z) > b.reach) continue;
-          const B = b.collision ??= body(bldShape(b), b.wx, b.wz, b.heading), g = gap(N, B, 0);
-          if (g < 0 && worse(g, gap(O, B))) return { text: '撞到建築' };
-        }
-      }
-    }
+  for (let i = 0; i < sweptBlds.length; i++) {
+    const B = sweptBlds[i], g = gap(N, B, 0);
+    if (g < 0 && worse(g, gap(O, B))) return { text: '撞到建築' };
   }
   let pedHit = null;
-  const nearPeds = pedsNear(bg.x, bg.z, 10);
-  for (let i = 0; i < nearPeds.length; i++) {
-    const p = nearPeds[i], w = warp(p.x, p.z, tmpG);
-    const B = bodyInto(hitB, SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), curbHeight(p, p.s)), g = gap(N, B, 0);
+  for (let i = 0; i < sweptPeds.length; i++) {
+    const p = sweptPeds[i], B = sweptPedBodies[i], g = gap(N, B, 0);
     if (g < 0 && worse(g, gap(O, B)) && (!pedHit || peds.indexOf(p) < peds.indexOf(pedHit))) pedHit = p;
   }
   return pedHit ? { ped: pedHit } : null;
@@ -382,6 +478,7 @@ export function updateBus(dt) {
   const moving = Math.abs(bus.v) > 1e-5;
   let hit = null, wall = false, safeX = bus.x, safeZ = bus.z, safeH = bus.h;
   if (moving) {
+    prepareStepSweep(nx, nz, nh);
     const steps = Math.max(1, Math.ceil((Math.hypot(nx - bus.x, nz - bus.z) + Math.abs(nh - bus.h) * (dims.zf + 1)) / 0.15));
     const tryPose = (t) => {
       const x = bus.x + (nx - bus.x) * t, z = bus.z + (nz - bus.z) * t, h = bus.h + (nh - bus.h) * t;
