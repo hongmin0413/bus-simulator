@@ -951,6 +951,7 @@ function makeChunkBuilder(chunkSize) {
 }
 const cityBundle = !isSeededRandom ? await cacheGet('city-bundle') : null;
 const cityMeta = cityBundle ? JSON.parse(cityBundle.meta) : null;
+export const cityCacheHit = !!cityMeta;
 const cityBuf = cityBundle ? cityBundle.buf : null;
 const citySave = !isSeededRandom && !cityBundle ? { buildings: null, treeObs: null, aoTex: null, housesTex: null, grounds: [], houses: null, canopies: [], chunks: [] } : null;
 const rawCityChunker = makeChunkBuilder(CITY_CHUNK);

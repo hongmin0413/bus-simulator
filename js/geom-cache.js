@@ -14,18 +14,28 @@ export function openGeomCache() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve) => {
     let settled = false;
-    const done = (val) => { if (!settled) { settled = true; dbReady = val; if (!val) dbFailed = true; resolve(val); } };
-    const timer = setTimeout(() => done(null), 350);
+    const done = (val, permanent = false) => {
+      if (val) dbReady = val;
+      if (!settled) {
+        settled = true;
+        if (!val) {
+          if (permanent) dbFailed = true;
+          else dbPromise = null;   // 超時不永久停用，後續可再試
+        }
+        resolve(val);
+      }
+    };
+    const timer = setTimeout(() => done(null, false), 1500);
     try {
       const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
       };
-      req.onsuccess = () => { clearTimeout(timer); done(req.result); };
-      req.onerror = () => { clearTimeout(timer); done(null); };
-      req.onblocked = () => { clearTimeout(timer); done(null); };
-    } catch { clearTimeout(timer); done(null); }
+      req.onsuccess = () => { clearTimeout(timer); done(req.result, false); };
+      req.onerror = () => { clearTimeout(timer); done(null, true); };
+      req.onblocked = () => { clearTimeout(timer); done(null, false); };
+    } catch { clearTimeout(timer); done(null, true); }
   });
   return dbPromise;
 }

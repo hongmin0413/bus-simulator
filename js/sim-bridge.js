@@ -72,6 +72,10 @@ export function markSimWorkerDirty() {
   dirty = true;
 }
 
+export function isSimWorkerDirty() {
+  return dirty && !failed && ready && !!worker;
+}
+
 export function notifyWorkerCarStopped(id) {
   if (id != null && stopQueue.length < 16) stopQueue.push(id);
 }

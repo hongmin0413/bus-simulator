@@ -280,7 +280,9 @@ function prepareStepSweep(nx, nz, nh) {
   sweptCars.length = 0;
   const nearCars = school ? coachCars() : carsNear(bg.x, bg.z, 29);
   for (let i = 0; i < nearCars.length; i++) {
-    const car = nearCars[i], cx = school ? car.x : car.mesh.position.x, cz = school ? car.z : car.mesh.position.z;
+    const car = nearCars[i];
+    if (!school && !car.active && !car.parked) continue;
+    const cx = school ? car.x : car.mesh.position.x, cz = school ? car.z : car.mesh.position.z;
     if (Math.abs(cx - ox0) > 16 || Math.abs(cz - oz0) > 16) continue;
     const heading = school ? car.h : car.mesh.rotation.y;
     const center = car.kind === 'bus' ? (CITY.zr + CITY.zf) / 2 : 0;
@@ -346,7 +348,7 @@ function prepareStepSweep(nx, nz, nh) {
       const p = nearPeds[i], w = warp(p.x, p.z, tmpG);
       if (w.x + 0.6 < minX || w.x - 0.6 > maxX || w.z + 0.6 < minZ || w.z - 0.6 > maxZ) continue;
       const idx = sweptPeds.length;
-      bodyInto(sweptPedBodies[idx] ??= {}, SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), curbHeight(p, p.s));
+      bodyInto(sweptPedBodies[idx] ??= {}, SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), p.wy);
       sweptPeds.push(p);
     }
   }

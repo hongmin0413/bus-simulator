@@ -16,7 +16,7 @@ import { enableTilt, updateKeys, resetDrivingInput } from './input.js';
 import { toggleHand, setSignal, toggleHazard } from './signals.js';
 import { LEVELS, levelButtons, showLevelPage } from './levels.js';
 import { peds, resetPeds, updatePeds, serializePedsForWorker, applyPedSnapshot } from './peds.js';
-import { initSimWorkerWorld, syncSimWorkerLevel, markSimWorkerDirty, isSimWorkerActive, consumeSimWorkerSnapshot, stepSimWorker } from './sim-bridge.js';
+import { initSimWorkerWorld, syncSimWorkerLevel, markSimWorkerDirty, isSimWorkerDirty, isSimWorkerActive, consumeSimWorkerSnapshot, stepSimWorker } from './sim-bridge.js';
 import { perf } from './perf.js';
 
 // ───────── 紀錄與設定（存在這支手機的瀏覽器裡）─────────
@@ -93,9 +93,7 @@ function loadLevel(n, background = false) {
     applyPedSnapshot(buf);
     if (detail) perf.mark('pedestriansIncludingVisuals', t);
   });
-  const initBus = new Float32Array([bus.x, bus.z, bus.h, bus.v, bus.y, bus.pitch, bg.x, bg.z, bg.fx, bg.fz, 0, app.time, 0, 0, dims.zr, dims.zf]);
-  if (!background && !app.school) syncSimWorkerLevel(false, L.range ?? 220, serializeTrafficForWorker(), serializePedsForWorker(), initBus);
-  else syncSimWorkerLevel(true, 220, [], [], initBus);
+  resyncSimWorker(background);
 }
 
 function renderRecords(box, n) {
@@ -134,7 +132,12 @@ function saveBest(score, count) {
   return true;
 }
 
-// wantFull：使用者想不想要全螢幕。自己按切換鈕退出就記成不要，之後不會再自動進去
+function resyncSimWorker(background = false) {
+  const L = LEVELS[app.level];
+  const initBus = new Float32Array([bus.x, bus.z, bus.h, bus.v, bus.y, bus.pitch, bg.x, bg.z, bg.fx, bg.fz, bus.signal === 'L' ? 1 : bus.signal === 'R' ? 2 : 0, app.time, 0, 0, dims.zr, dims.zf]);
+  if (!background && !app.school) syncSimWorkerLevel(false, L?.range ?? 220, serializeTrafficForWorker(), serializePedsForWorker(), initBus);
+  else syncSimWorkerLevel(true, 220, [], [], initBus);
+}
 let tiltReady = false, wasFull = false, wantFull = true;
 const canFull = !!document.documentElement.requestFullscreen && document.fullscreenEnabled !== false;
 document.documentElement.classList.toggle('nofs', !canFull);
@@ -463,7 +466,7 @@ if (development) {
 }
 
 const SIM_STEP = 1 / 60, MAX_STEPS = 6;
-let last = performance.now(), due = 0, simTime = 0;
+let last = performance.now(), due = 0, simTime = 0, wasFsd = false;
 function resetFrameClock() {
   last = performance.now();
   due = simTime = 0;
@@ -482,10 +485,14 @@ function frame(now) {
   const dt = Math.min(0.05, elapsed);
   last = now;
   if (app.running && !app.paused) {
-    // FSD／測試自行步進，交還控制時清掉累積時間。
+    // FSD／測試自行步進，交還控制時清掉累積時間並重新同步 Sim Worker。
     if (app.fsdRunning || now - (window.__apOwnT || -Infinity) < 300) {
+      wasFsd = true;
       simTime = 0;
     } else {
+      const needResync = wasFsd || isSimWorkerDirty();
+      wasFsd = false;
+      if (needResync && !app.school && !trafficTrace.enabled) resyncSimWorker(false);
       const t = perf ? performance.now() : 0;
       advanceFrame(elapsed, true);
       if (perf) simMs = performance.now() - t;
@@ -561,7 +568,7 @@ function buildLater() {
       prewarmStage = 3;
       prepareSchoolScene();
       // 駕訓班物件先隱藏不佔 GPU，待背景 compileAsync 完成後切入 L1 可免同步編譯
-      renderer.compileAsync(scene, camera).catch(() => {});
+      renderer.compileAsync(scene, camera).then(() => { compiledModes.add(true); }, () => {});
     }
   });
 }

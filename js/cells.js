@@ -5,8 +5,7 @@ import { parkAfterUpload, contextEpoch } from './geometry-park.js';
 import { runGeomBatch, releaseGeomPool } from './geom-cache.js';
 
 const planes = new Float32Array(42);
-let multi = null, multiEpoch = -1, hasMulti = true;
-let fbBuf = null, fbEpoch = -1, fbU32 = new Uint32Array(0), fbU16 = new Uint16Array(0), fbCapBytes = 0;
+let multi = null, multiEpoch = -1;
 
 // 兩組完全分離的方格與網格列表：0 = 市區、1 = 駕訓班（駕訓班不再掃描全城 48 m 方格）
 const SIZE = 48;
@@ -20,7 +19,6 @@ const GROUPS = [makeGroup(), makeGroup()];
 export function initCells(gl) {
   multiEpoch = contextEpoch;
   multi = gl?.getExtension?.('WEBGL_multi_draw') ?? null;
-  hasMulti = !!multi;
 }
 
 function rebuildGroup(g) {
@@ -172,46 +170,43 @@ function regroup(g, group) {
   return { n, start, count, box, ids, meshBox, totalCount: index.length };
 }
 
-function drawFallbackBatched(gl, rawIndex, starts, counts, runs, bytes, total, type) {
-  if (fbEpoch !== contextEpoch || !fbBuf) {
-    fbEpoch = contextEpoch;
-    fbBuf = gl.createBuffer();
-    fbCapBytes = 0;
-  }
-  const needBytes = total * bytes;
-  let view;
-  if (bytes === 4) {
-    if (fbU32.length < total) fbU32 = new Uint32Array(Math.max(total, fbU32.length * 2, 4096));
-    let dst = 0;
-    for (let i = 1; i < runs; i++) {
-      const s = starts[i], c = counts[i];
-      fbU32.set(rawIndex.subarray(s, s + c), dst);
-      dst += c;
-    }
-    view = fbU32.subarray(0, total);
-  } else {
-    if (fbU16.length < total) fbU16 = new Uint16Array(Math.max(total, fbU16.length * 2, 4096));
-    let dst = 0;
-    for (let i = 1; i < runs; i++) {
-      const s = starts[i], c = counts[i];
-      fbU16.set(rawIndex.subarray(s, s + c), dst);
-      dst += c;
-    }
-    view = fbU16.subarray(0, total);
-  }
-  const prev = gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, fbBuf);
-  if (needBytes > fbCapBytes) {
-    fbCapBytes = Math.max(needBytes, fbCapBytes * 2, 16384);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, fbCapBytes, gl.DYNAMIC_DRAW);
-  }
-  gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, view);
-  gl.drawElements(gl.TRIANGLES, total, type, 0);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, prev);
-}
-
 // 網格必須固定不動（座標就是世界座標）。首次繪製後 array 會清空，之後不能再讀頂點。
 // school：駕訓班離開時會釋放顯示卡資料、下次再上傳，所以頂點要留在主記憶體。
+function bindCellCull(mesh, school, group, n, start, count, box, ids, meshBox, totalCount) {
+  const g = mesh.geometry;
+  if (!school) parkAfterUpload(g);
+  const starts = new Int32Array(n), counts = new Int32Array(n), offsets = new Int32Array(n), bytes = g.index.array.BYTES_PER_ELEMENT;
+  let runs = 0;
+  const cull = (seen) => {
+    const ms = classify(meshBox, 0);
+    if (ms === 0) { runs = 0; g.setDrawRange(0, 0); return false; }
+    if (ms === 2) { runs = 1; starts[0] = 0; counts[0] = totalCount; g.setDrawRange(0, totalCount); return true; }
+    runs = 0;
+    for (let i = 0; i < n; i++) {
+      const s = seen[ids[i]];
+      if (s === 0 || (s === 1 && outside(box, i * 6))) continue;
+      const end = runs ? starts[runs - 1] + counts[runs - 1] : 0;
+      if (runs && start[i] - end <= GAP) counts[runs - 1] = start[i] + count[i] - starts[runs - 1];
+      else { starts[runs] = start[i]; counts[runs++] = count[i]; }
+    }
+    g.setDrawRange(runs ? starts[0] : 0, runs ? counts[0] : 0);
+    return runs > 0;
+  };
+  group.tracked.push({ mesh, cull });
+  // 第一段由 Three.js 畫。其餘沿用同一組著色器與頂點設定，一次送出。
+  mesh.onAfterRender = (renderer) => {
+    if (runs < 2) return;
+    const gl = renderer.getContext(), type = bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+    if (multiEpoch !== contextEpoch) { multiEpoch = contextEpoch; multi = gl.getExtension('WEBGL_multi_draw'); }
+    let total = 0;
+    for (let i = 1; i < runs; i++) { total += counts[i]; offsets[i] = starts[i] * bytes; }
+    if (multi) multi.multiDrawElementsWEBGL(gl.TRIANGLES, counts, 1, type, offsets, 1, runs - 1);
+    else for (let i = 1; i < runs; i++) gl.drawElements(gl.TRIANGLES, counts[i], type, offsets[i]);
+    renderer.info.update(total, gl.TRIANGLES, 1);
+  };
+  return mesh;
+}
+
 export function attachCellCull(mesh, school, rawCell, alreadyPacked = true) {
   const g = mesh.geometry;
   if (g.groups.length) return mesh;
@@ -223,48 +218,7 @@ export function attachCellCull(mesh, school, rawCell, alreadyPacked = true) {
   const ids = Int32Array.from(keys, (key, i) => addToSquare(group, key, box, i * 6));
   centered(box);
   centered(meshBox);
-  const rawIndex = !hasMulti ? g.index.array : null;
-  if (!school) {
-    if (hasMulti) parkAfterUpload(g);
-    else {
-      // 裝置不支援 WEBGL_multi_draw 時保留索引供單次合併繪製，僅壓縮頂點屬性
-      const savedIndex = g.index;
-      g.index = null;
-      parkAfterUpload(g);
-      g.index = savedIndex;
-    }
-  }
-  const starts = new Int32Array(n), counts = new Int32Array(n), offsets = new Int32Array(n), bytes = g.index.array.BYTES_PER_ELEMENT;
-  let runs = 0;
-  const cull = (seen) => {
-    const ms = classify(meshBox, 0);
-    if (ms === 0) { runs = 0; g.setDrawRange(0, 0); return false; }
-    if (ms === 2) { runs = 1; starts[0] = 0; counts[0] = totalCount; g.setDrawRange(0, totalCount); return true; }
-    runs = 0;
-    for (let i = 0; i < n; i++) {
-      const s = seen[ids[i]];
-      if (s === 0 || (s === 1 && outside(box, i * 6))) continue;
-      const end = runs ? starts[runs - 1] + counts[runs - 1] : 0;
-      if (runs && start[i] - end <= GAP) counts[runs - 1] = start[i] + count[i] - starts[runs - 1];
-      else { starts[runs] = start[i]; counts[runs++] = count[i]; }
-    }
-    g.setDrawRange(runs ? starts[0] : 0, runs ? counts[0] : 0);
-    return runs > 0;
-  };
-  group.tracked.push({ mesh, cull });
-  // 第一段由 Three.js 畫。其餘沿用同一組著色器與頂點設定，一次送出。
-  mesh.onAfterRender = (renderer) => {
-    if (runs < 2) return;
-    const gl = renderer.getContext(), type = bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-    if (multiEpoch !== contextEpoch) { multiEpoch = contextEpoch; multi = gl.getExtension('WEBGL_multi_draw'); hasMulti = !!multi; }
-    let total = 0;
-    for (let i = 1; i < runs; i++) { total += counts[i]; offsets[i] = starts[i] * bytes; }
-    if (multi) multi.multiDrawElementsWEBGL(gl.TRIANGLES, counts, 1, type, offsets, 1, runs - 1);
-    else if (rawIndex && rawIndex.length) drawFallbackBatched(gl, rawIndex, starts, counts, runs, bytes, total, type);
-    else for (let i = 1; i < runs; i++) gl.drawElements(gl.TRIANGLES, counts[i], type, offsets[i]);
-    renderer.info.update(total, gl.TRIANGLES, 1);
-  };
-  return mesh;
+  return bindCellCull(mesh, school, group, n, start, count, box, ids, meshBox, totalCount);
 }
 
 export function cellCull(mesh, school = false) {
@@ -273,48 +227,7 @@ export function cellCull(mesh, school = false) {
   const group = GROUPS[school ? 1 : 0];
   const { n, start, count, box, ids, meshBox, totalCount } = regroup(g, group);
   packGeometry(g);
-  const rawIndex = !hasMulti ? g.index.array : null;
-  if (!school) {
-    if (hasMulti) parkAfterUpload(g);
-    else {
-      // 裝置不支援 WEBGL_multi_draw 時保留索引供單次合併繪製，僅壓縮頂點屬性
-      const savedIndex = g.index;
-      g.index = null;
-      parkAfterUpload(g);
-      g.index = savedIndex;
-    }
-  }
-  const starts = new Int32Array(n), counts = new Int32Array(n), offsets = new Int32Array(n), bytes = g.index.array.BYTES_PER_ELEMENT;
-  let runs = 0;
-  const cull = (seen) => {
-    const ms = classify(meshBox, 0);
-    if (ms === 0) { runs = 0; g.setDrawRange(0, 0); return false; }
-    if (ms === 2) { runs = 1; starts[0] = 0; counts[0] = totalCount; g.setDrawRange(0, totalCount); return true; }
-    runs = 0;
-    for (let i = 0; i < n; i++) {
-      const s = seen[ids[i]];
-      if (s === 0 || (s === 1 && outside(box, i * 6))) continue;
-      const end = runs ? starts[runs - 1] + counts[runs - 1] : 0;
-      if (runs && start[i] - end <= GAP) counts[runs - 1] = start[i] + count[i] - starts[runs - 1];
-      else { starts[runs] = start[i]; counts[runs++] = count[i]; }
-    }
-    g.setDrawRange(runs ? starts[0] : 0, runs ? counts[0] : 0);
-    return runs > 0;
-  };
-  group.tracked.push({ mesh, cull });
-  // 第一段由 Three.js 畫。其餘沿用同一組著色器與頂點設定，一次送出。
-  mesh.onAfterRender = (renderer) => {
-    if (runs < 2) return;
-    const gl = renderer.getContext(), type = bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-    if (multiEpoch !== contextEpoch) { multiEpoch = contextEpoch; multi = gl.getExtension('WEBGL_multi_draw'); hasMulti = !!multi; }
-    let total = 0;
-    for (let i = 1; i < runs; i++) { total += counts[i]; offsets[i] = starts[i] * bytes; }
-    if (multi) multi.multiDrawElementsWEBGL(gl.TRIANGLES, counts, 1, type, offsets, 1, runs - 1);
-    else if (rawIndex && rawIndex.length) drawFallbackBatched(gl, rawIndex, starts, counts, runs, bytes, total, type);
-    else for (let i = 1; i < runs; i++) gl.drawElements(gl.TRIANGLES, counts[i], type, offsets[i]);
-    renderer.info.update(total, gl.TRIANGLES, 1);
-  };
-  return mesh;
+  return bindCellCull(mesh, school, group, n, start, count, box, ids, meshBox, totalCount);
 }
 
 const pendingBatch = [];

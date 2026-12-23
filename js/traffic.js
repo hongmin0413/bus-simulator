@@ -119,7 +119,7 @@ carTex.unpackAlignment = 1;
 carTex.needsUpdate = true;
 
 const CAR_TEX_COMMON = `
-uniform sampler2D uCarTex;
+uniform highp sampler2D uCarTex;
 attribute float aCarIdx;
 vec3 carTransformVec(vec3 v, vec4 p0, vec4 p1) {
   float cs = p0.w, sn = p1.x, pitch = p1.y, bank = p1.z;
@@ -270,7 +270,7 @@ const shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 
 // WebGL2：5 鏡頭（mirL/mirR/mirC/monitor/main）各持獨立極小 Uint16 索引表；WebGL1：降級 2-pass VBO
 function makeTrafficPass(isMain = false) {
-  const maxLamps = USE_CAR_TEX ? (isMain ? 2400 : 600) : MAX_LAMPS;
+  const maxLamps = USE_CAR_TEX ? (isMain ? 2400 : 1600) : MAX_LAMPS;
   const lamp = makePool(instanceGeometry(UNIT), lampBasicMat, maxLamps);
   lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(maxLamps * 3), 3).setUsage(THREE.DynamicDrawUsage);
   if (USE_CAR_TEX) {
@@ -2162,10 +2162,25 @@ export function applyTrafficSnapshot(buf) {
     const o = i * CAR_FLOATS, m = i * CAR_META_STRIDE;
     const id = ca[o] | 0, flags = cm[m];
     const active = (flags & 1) !== 0, isParked = (flags & 2) !== 0;
+    const nx = ca[o + 1], nz = ca[o + 2], nh = ca[o + 3], nv = ca[o + 4];
+    const nwx = ca[o + 5], nwz = ca[o + 6], nwry = ca[o + 7];
+    const nel = ca[o + 8], npitch = ca[o + 9], nbank = ca[o + 10], nroll = ca[o + 11];
     let c = carById.get(id);
     if (!c) {
       const kind = ID_TO_KIND[(flags >> 10) & 7] ?? 'car', K = KINDS[kind] ?? KINDS.car;
-      c = new Car({ id, kind, w: K.w, len: K.len, parked: isParked, active, ...makeInstProxy(kind) });
+      const wcs = Math.cos(nwry), wsn = Math.sin(nwry);
+      const hasTilt = !!(npitch || nbank);
+      c = new Car({
+        id, kind, w: K.w, len: K.len, parked: isParked, active,
+        x: nx, z: nz, h: nh, v: nv, fx: Math.sin(nh), fz: Math.cos(nh),
+        wx: nwx, wz: nwz, wry: nwry, wcs, wsn, elevation: nel, pitch: npitch, bank: nbank,
+        cp: hasTilt ? Math.cos(npitch) : 1, sp: hasTilt ? Math.sin(npitch) : 0,
+        cb: hasTilt ? Math.cos(nbank) : 1, sb: hasTilt ? Math.sin(nbank) : 0,
+        roll: nroll, rollCos: Math.fround(Math.cos(nroll)), rollSin: Math.fround(Math.sin(nroll)),
+        ...makeInstProxy(kind),
+      });
+      c.mesh.position.set(nwx, nel, nwz);
+      c.mesh.rotation.y = nwry;
       c.mesh.visible = active;
       cars.push(c); carById.set(id, c);
       c._k16 = carGrid16.add(c); c._k32 = carGrid32.add(c);
@@ -2175,13 +2190,11 @@ export function applyTrafficSnapshot(buf) {
     if (!active) continue;
     act.push(c);
     if (isParked) continue;
-    const nx = ca[o + 1], nz = ca[o + 2], nh = ca[o + 3];
     const moved = nx !== c.x || nz !== c.z || nh !== c.h;
-    c.x = nx; c.z = nz; c.h = nh; c.v = ca[o + 4];
-    c.wx = ca[o + 5]; c.wz = ca[o + 6]; c.wry = ca[o + 7];
-    c.elevation = ca[o + 8]; c.pitch = ca[o + 9]; c.bank = ca[o + 10];
-    const roll = ca[o + 11];
-    if (roll !== c.roll) { c.roll = roll; c.rollCos = Math.fround(Math.cos(roll)); c.rollSin = Math.fround(Math.sin(roll)); }
+    c.x = nx; c.z = nz; c.h = nh; c.v = nv;
+    c.wx = nwx; c.wz = nwz; c.wry = nwry;
+    c.elevation = nel; c.pitch = npitch; c.bank = nbank;
+    if (nroll !== c.roll) { c.roll = nroll; c.rollCos = Math.fround(Math.cos(nroll)); c.rollSin = Math.fround(Math.sin(nroll)); }
     if (moved) {
       c.fx = Math.sin(nh); c.fz = Math.cos(nh);
       c.wcs = Math.cos(c.wry); c.wsn = Math.sin(c.wry);
