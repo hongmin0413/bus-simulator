@@ -5,7 +5,7 @@ import { geometryReady, watchContext } from './geometry-park.js';
 import { rig, rigs, prepareDepot } from './bus.js';
 import { bus, bg, eng, app, busCenter } from './state.js';
 import { preparePedsForCamera } from './peds.js';
-import { prepareTrafficForCamera } from './traffic.js';
+import { prepareTrafficForCamera, beginTrafficFrame, endTrafficFrame } from './traffic.js';
 import { setGlowVisible } from './lamp-glow.js';
 import { perf } from './perf.js';
 
@@ -45,10 +45,10 @@ function updateCamera(dt) {
 // ───────── 後照鏡 ─────────
 // pos / look 為車身座標 [左(+)右(-), 高度, 前(+)後(-)]（車身從 z = -3 到 9；實際位置還要加 BODY_Z）
 const MIRRORS = [
-  { id: 'mirL', keyOnBus: 'L', res: [160, 260], fov: rigs.city.mirrorViews.L.fov },
-  { id: 'mirR', keyOnBus: 'R', res: [160, 260], fov: rigs.city.mirrorViews.R.fov },
+  { id: 'mirL', keyOnBus: 'L', slot: 0, res: [160, 260], fov: rigs.city.mirrorViews.L.fov },
+  { id: 'mirR', keyOnBus: 'R', slot: 1, res: [160, 260], fov: rigs.city.mirrorViews.R.fov },
   // 車頭右前角的廣角圓鏡（大客車的前方下視鏡）：拍攝位置就是模型上圓鏡的位置（前門柱旁、車身外側），往左前下方看；真的鏡子不可能從車頭前面拍到自己，只拍得到車頭的右前角、保險桿一小段和正前方、右前方的死角
-  { id: 'mirC', keyOnBus: 'C', res: [144, 144], fov: 105, pos: [-1.38, 2.03, 9.32], look: [0.2, 0.4, 8.7], round: true },   // 圓鏡隨右鏡改成牛角鏡：往內 0.08、往上 0.23、往後 0.02（busmodel.js RX／RDY／RDZ，原本 [-1.46, 1.8, 9.34]），瞄準點不變
+  { id: 'mirC', keyOnBus: 'C', slot: 2, res: [144, 144], fov: 105, pos: [-1.38, 2.03, 9.32], look: [0.2, 0.4, 8.7], round: true },   // 圓鏡隨右鏡改成牛角鏡：往內 0.08、往上 0.23、往後 0.02（busmodel.js RX／RDY／RDZ，原本 [-1.46, 1.8, 9.34]），瞄準點不變
 ];
 // 行車視野輔助畫面（真車的倒車顯影）：只在倒車時顯示車後，其他時候不顯示、也不拍。
 // 以前打方向燈時也會顯示那一側的畫面，但畫面在正中間，左轉時會擋住對向來車，所以拿掉了
@@ -61,13 +61,13 @@ const overlay = new THREE.Scene();
 const ortho = new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1);
 // 攝影機繪製前更新實例池視錐裁切（pass 0 = 鏡子、1 = 主畫面，各用獨立 VBO 消除同格 bufferSubData 管線停頓）
 const frustum = new THREE.Frustum(), projectionView = new THREE.Matrix4();
-function prepareCamera(cam, pass) {
+function prepareCamera(cam, pass, trafficSlot = pass === 1 ? 4 : 0) {
   cam.updateMatrixWorld();   // Camera 同步更新 matrixWorldInverse
   frustum.setFromProjectionMatrix(projectionView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
   let t = perf?.measuring ? performance.now() : 0;
   preparePedsForCamera(cam, pass, frustum);
   if (perf?.measuring) t = perf.mark('pedestrianVisuals', t);
-  prepareTrafficForCamera(cam, pass, frustum);
+  prepareTrafficForCamera(cam, trafficSlot, frustum);
   if (perf?.measuring) t = perf.mark('vehicleVisuals', t);
   prepareCityForCamera(frustum, pass);
   prepareDepot(frustum);
@@ -217,69 +217,76 @@ export function render(dt) {
   }
   if (perf?.measuring) perf.mark('cameraLayout', detailStart);
   const drawMirrors = app.running && app.camMode === 0;
+  let tv = perf?.measuring ? performance.now() : 0;
+  beginTrafficFrame();
+  if (perf?.measuring) perf.mark('vehicleVisuals', tv);
   let t0 = performance.now();
-  if (drawMirrors) {
-    rig.ext.visible = true; rig.cabin.visible = false;
-    renderer.autoClear = true;   // 上一格最後疊鏡面時關掉了；畫天空前每個目標都要清除舊深度
-    const frame = frameNo++;
-    if (mode && mon.quad.visible && (mon.dirty || (!app.paused && frame % 2 === 1))) {
-      local(MONITOR[mode].pos, mon.cam.position);
-      mon.cam.lookAt(local(MONITOR[mode].look, tmpV));
-      rig.cabGrp.visible = false; rig.wheel.visible = false;
-      renderer.setRenderTarget(mon.rt);
-      perf?.passBegin('monitor');
-      try { prepareCamera(mon.cam, 0); renderer.render(scene, mon.cam); }
-      finally { rig.cabGrp.visible = true; rig.wheel.visible = true; perf?.passEnd(); }
-      mon.dirty = false;
-    }
-    const turn = ORDER[frame % ORDER.length];
-    // 車底的假影子是平面，貼著車身一起俯仰；上坡時它會穿出路面，在鏡子裡變成一大塊黑色，所以鏡子畫面不畫它
-    for (const s of shadows()) s.visible = false;
-    for (const m of MIRRORS) {
-      if (m.monitor || !m.quad.visible || (!m.dirty && (app.paused || m.id !== turn))) continue;
-      const side = rig.mirrorViews[m.keyOnBus];
-      if (side) {
-        if (m.cam.fov !== side.fov) { m.cam.fov = side.fov; m.cam.updateProjectionMatrix(); }
-        // 側鏡隨車身在坡道上轉動，位置與方向使用鏡殼的同一組座標。
-        m.cam.position.copy(side.pos).applyMatrix4(rig.ext.matrixWorld);
-        m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
-        m.cam.lookAt(tmpV.copy(side.look).applyMatrix4(rig.ext.matrixWorld));
-      } else {
-        // 圓鏡跟左右鏡一樣固定在車身上：位置、瞄準點、上方向都用車身座標換算，上下坡時車頭在鏡中的位置不變（2026-12-05 使用者；以前瞄準點維持水平，車頭會在鏡裡上下跑）
-        m.cam.position.set(m.pos[0], m.pos[1], bodyZ(m.pos[2])).applyMatrix4(rig.ext.matrixWorld);
-        m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
-        m.cam.lookAt(tmpV.set(m.look[0], m.look[1], bodyZ(m.look[2])).applyMatrix4(rig.ext.matrixWorld));
+  try {
+    if (drawMirrors) {
+      rig.ext.visible = true; rig.cabin.visible = false;
+      renderer.autoClear = true;   // 上一格最後疊鏡面時關掉了；畫天空前每個目標都要清除舊深度
+      const frame = frameNo++;
+      if (mode && mon.quad.visible && (mon.dirty || (!app.paused && frame % 2 === 1))) {
+        local(MONITOR[mode].pos, mon.cam.position);
+        mon.cam.lookAt(local(MONITOR[mode].look, tmpV));
+        rig.cabGrp.visible = false; rig.wheel.visible = false;
+        renderer.setRenderTarget(mon.rt);
+        perf?.passBegin('monitor');
+        try { prepareCamera(mon.cam, 0, 3); renderer.render(scene, mon.cam); }
+        finally { rig.cabGrp.visible = true; rig.wheel.visible = true; perf?.passEnd(); }
+        mon.dirty = false;
       }
-      // 左右側鏡向後看，不涵蓋駕駛座骨架與方向盤（圓鏡看車頭死角仍保留）。
-      const hideCab = m.keyOnBus === 'L' || m.keyOnBus === 'R';
-      if (hideCab) { rig.cabGrp.visible = false; rig.wheel.visible = false; }
-      renderer.setRenderTarget(m.rt);
-      perf?.passBegin(m.id);
-      try { prepareCamera(m.cam, 0); renderer.render(scene, m.cam); }
-      finally { if (hideCab) { rig.cabGrp.visible = true; rig.wheel.visible = true; } perf?.passEnd(); }
-      m.dirty = false;
+      const turn = ORDER[frame % ORDER.length];
+      // 車底的假影子是平面，貼著車身一起俯仰；上坡時它會穿出路面，在鏡子裡變成一大塊黑色，所以鏡子畫面不畫它
+      for (const s of shadows()) s.visible = false;
+      for (const m of MIRRORS) {
+        if (m.monitor || !m.quad.visible || (!m.dirty && (app.paused || m.id !== turn))) continue;
+        const side = rig.mirrorViews[m.keyOnBus];
+        if (side) {
+          if (m.cam.fov !== side.fov) { m.cam.fov = side.fov; m.cam.updateProjectionMatrix(); }
+          // 側鏡隨車身在坡道上轉動，位置與方向使用鏡殼的同一組座標。
+          m.cam.position.copy(side.pos).applyMatrix4(rig.ext.matrixWorld);
+          m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
+          m.cam.lookAt(tmpV.copy(side.look).applyMatrix4(rig.ext.matrixWorld));
+        } else {
+          // 圓鏡跟左右鏡一樣固定在車身上：位置、瞄準點、上方向都用車身座標換算，上下坡時車頭在鏡中的位置不變（2026-12-05 使用者；以前瞄準點維持水平，車頭會在鏡裡上下跑）
+          m.cam.position.set(m.pos[0], m.pos[1], bodyZ(m.pos[2])).applyMatrix4(rig.ext.matrixWorld);
+          m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
+          m.cam.lookAt(tmpV.set(m.look[0], m.look[1], bodyZ(m.look[2])).applyMatrix4(rig.ext.matrixWorld));
+        }
+        // 左右側鏡向後看，不涵蓋駕駛座骨架與方向盤（圓鏡看車頭死角仍保留）。
+        const hideCab = m.keyOnBus === 'L' || m.keyOnBus === 'R';
+        if (hideCab) { rig.cabGrp.visible = false; rig.wheel.visible = false; }
+        renderer.setRenderTarget(m.rt);
+        perf?.passBegin(m.id);
+        try { prepareCamera(m.cam, 0, m.slot); renderer.render(scene, m.cam); }
+        finally { if (hideCab) { rig.cabGrp.visible = true; rig.wheel.visible = true; } perf?.passEnd(); }
+        m.dirty = false;
+      }
+      renderer.setRenderTarget(null);
     }
-    renderer.setRenderTarget(null);
-  }
-  const t1 = performance.now();
-  renderTime.mirrors = t1 - t0;
-  // 駕駛座視角看不到車底地面假影子，僅在車外視角繪製。
-  const showShadow = app.camMode !== 0;
-  for (const s of shadows()) s.visible = showShadow;
-  if (app.camMode === 0) rig.setDriverView(true);
-  else { rig.ext.visible = true; rig.cabin.visible = false; }
-  renderer.autoClear = true;
-  perf?.passBegin('main');
-  prepareCamera(camera, 1);
-  renderer.render(scene, camera);
-  if (app.camMode === 0) rig.setDriverView(false);
-  perf?.passEnd();
-  if (drawMirrors) {
-    renderer.autoClear = false;
-    perf?.passBegin('overlay');
-    renderer.clearDepth();
-    renderer.render(overlay, ortho);
+    const t1 = performance.now();
+    renderTime.mirrors = t1 - t0;
+    // 駕駛座視角看不到車底地面假影子，僅在車外視角繪製。
+    const showShadow = app.camMode !== 0;
+    for (const s of shadows()) s.visible = showShadow;
+    if (app.camMode === 0) rig.setDriverView(true);
+    else { rig.ext.visible = true; rig.cabin.visible = false; }
+    renderer.autoClear = true;
+    perf?.passBegin('main');
+    prepareCamera(camera, 1, 4);
+    renderer.render(scene, camera);
+    if (app.camMode === 0) rig.setDriverView(false);
     perf?.passEnd();
+    if (drawMirrors) {
+      renderer.autoClear = false;
+      perf?.passBegin('overlay');
+      renderer.clearDepth();
+      renderer.render(overlay, ortho);
+      perf?.passEnd();
+    }
+    renderTime.main = performance.now() - t1;
+  } finally {
+    endTrafficFrame();
   }
-  renderTime.main = performance.now() - t1;
 }

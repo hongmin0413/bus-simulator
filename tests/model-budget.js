@@ -56,7 +56,7 @@ export function modelBudget() {
 
 // 限遊戲測試分頁使用。以各車種的實例資料隔離檢查兩個渲染批次，不推進模擬。
 export async function trafficModels(){
-  const {act,prepareTrafficForCamera}=await import('../js/traffic.js');
+  const {act,prepareTrafficForCamera,carTex}=await import('../js/traffic.js');
   const {THREE,scene}=await import('../js/world.js');
   const sim=window.__sim;
   await sim.startLevel(4);
@@ -80,20 +80,32 @@ export async function trafficModels(){
         for(const state of ['L','R','brake','reverse','off']){
           for(const name in lamp) lamp[name].visible=state===name;
           prepareTrafficForCamera(camera,pass,frustum);
-          const meshes=scene.children.filter(o=>o.visible&&o.isInstancedMesh&&o.userData.perfCat==='車流');
-          const total=meshes.reduce((v,o)=>v+o.count*(o.geometry.index||o.geometry.attributes.position).count/3,0);
+          const meshes=scene.children.filter(o=>o.visible&&(o.isInstancedMesh||o.geometry?.isInstancedBufferGeometry)&&o.userData.perfCat==='車流');
+          const total=meshes.reduce((v,o)=>v+(o.isInstancedMesh?o.count:o.geometry.instanceCount)*(o.geometry.index||o.geometry.attributes.position).count/3,0);
           const sedan=kind==='car'||kind==='taxi';
           const lights=state==='off'?0:state==='reverse'?(kind==='scooter'?0:2):
             state==='brake'?(sedan?3:kind==='truck'?2:1):kind==='truck'?3:2;
           const expected=budget[kind+(near?'Near':'Far')]+lights*12;
           if(total!==expected) throw Error([kind,pass,near,state,total,expected].join(' '));
-          const color=meshes.find(o=>o.geometry.attributes.aC1).geometry.attributes;
-          const {aAxle,aRoll}=color;
-          if(aRoll.getX(0)!==0||aRoll.getY(0)!==1||new Set(aAxle.array.filter((v,i)=>i%2)).size!==3)
-            throw Error('前後輪與車身分組或旋轉錯誤 '+kind);
-          if(sedan){
-            if((color.aC1.getX(0)>1)!==(state==='L')||(color.aC2.getX(0)>1)!==(state==='R'))
-              throw Error('外鏡燈色錯誤 '+kind+' '+state);
+          const bodyMesh=meshes.find(o=>o.geometry.attributes.aAxle);
+          const attrs=bodyMesh.geometry.attributes;
+          if(attrs.aCarIdx){
+            const idx=attrs.aCarIdx.getX(0), d=carTex.image.data, W=carTex.image.width;
+            const r2=(2*W+idx)*4, r4=(4*W+idx)*4, r5=(5*W+idx)*4;
+            if(d[r2]!==0||d[r2+1]!==1||new Set(attrs.aAxle.array.filter((v,i)=>i%2)).size!==3)
+              throw Error('前後輪與車身分組或旋轉錯誤 '+kind);
+            if(sedan){
+              if((d[r4]>1)!==(state==='L')||(d[r5]>1)!==(state==='R'))
+                throw Error('外鏡燈色錯誤 '+kind+' '+state);
+            }
+          } else {
+            const {aAxle,aRoll}=attrs;
+            if(aRoll.getX(0)!==0||aRoll.getY(0)!==1||new Set(aAxle.array.filter((v,i)=>i%2)).size!==3)
+              throw Error('前後輪與車身分組或旋轉錯誤 '+kind);
+            if(sedan){
+              if((attrs.aC1.getX(0)>1)!==(state==='L')||(attrs.aC2.getX(0)>1)!==(state==='R'))
+                throw Error('外鏡燈色錯誤 '+kind+' '+state);
+            }
           }
           checks++;
         }

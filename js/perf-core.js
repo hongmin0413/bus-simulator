@@ -278,7 +278,7 @@ class Perf {
     const dr = geometry.drawRange;
     start = Math.max(start, dr.start); count = Math.min(count, dr.start + dr.count) - start;
     if (group) { const gs = Math.max(start, group.start), ge = Math.min(start + count, group.start + group.count); count = Math.max(0, ge - gs); }
-    const inst = object.isInstancedMesh ? object.count : 1;
+    const inst = object.isInstancedMesh ? object.count : geometry.isInstancedBufferGeometry ? geometry.instanceCount : 1;
     const by = this.cat.byPass[pass] ??= {}, c = by[cat] ??= { draws: 0, tris: 0, instances: 0 };
     c.draws++; c.tris += Math.floor(count / 3) * inst; c.instances += inst;
   }
