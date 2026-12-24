@@ -454,8 +454,9 @@
   - 新增 `js/environment.js`、`js/street-lamps.js`、`js/rain.js`、`tests/environment.js`。路燈 350 支含碰撞；其他車開近光燈、雨天開雨刷；新增「未依規定使用燈光」扣 30；濕路煞車距離變長；選關與「下一關」先選時段、天氣。
   - `CACHE_VER` 升為 `p3c-v9`（v8 與 astra worktree 撞號，且燈桿後來移過），首開重建、次開命中，像素差 0。
   - 驗證：與 main 比對白天晴天，駕訓班像素差 0，市區差異只有路燈。FSD 晴、雨皆 100 分、0 扣分。collisions、scene、rendering、traffic、right-of-way、turn-areas、model-budget、city-roads、junctions、hill、traffic-path 通過；routes、smallroad 與 main 結果相同。雨夜尖峰模擬 95 秒，車流擦撞 0。
-  - `tests/hill-browser.js` 的 `check()` 回報「路面缺口 740,112」，main 也同樣失敗，非本次造成，未處理。
+  - `tests/hill-browser.js` 的 `check()` 回報「路面缺口 740,112」，main 也同樣失敗；後來查明是測試誤報，見下方。
   - 未測：效能（Issue 指定先不測）、手機手感與雨聲。
   - 交接與待辦寫在 project-status.md 最上方；移動巷道路燈後的回歸已全部重跑通過。本機測試伺服器已關閉。
   - 使用者回報車流卡住：與 main 對照沒有重現，使用者重看後目前沒再看到，原因未找到，細節見 project-status.md。
   - 使用者回報其他車的雨刷動作很怪：原本刷片只平移不旋轉、沿固定斜面擺而插進轎車玻璃、轉軸在乘客側、同色車同步。改成繞駕駛側轉軸旋轉並貼著玻璃弧面，整趟離玻璃 0～3.6 公分（含刷片厚度）。`CACHE_VER` 升為 `p3c-v11`。
+- **修正山坡測試誤報**　公車不在附近時，山坡路面的分格不畫（drawRange 為 0），射線打不到，`hill-browser.js` 因此在第一個檢查點 (740,112) 報缺口。改成檢查時先顯示整片路面、量完還原。1,020 點都打得到路面，高度最多差 0.5 公分；`check()` 完整通過，含上下山、會車停讓與進站。沒有改遊戲程式。
