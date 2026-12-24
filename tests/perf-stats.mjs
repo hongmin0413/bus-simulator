@@ -221,5 +221,21 @@ function fakeGl({ ext = true, lost = false } = {}) {
   check('處理器降速會提醒', text.includes('修改後') && text.includes('發熱降頻'));
 }
 
+// ── 下載的 .md 報告 ──
+{
+  const { reportMarkdown, parseReport } = await import('../js/perf-report.js');
+  const r = new Recorder(), pass = (id) => ({ id, cpu: 1, draws: 10, tris: 1000, rendered: 1 });
+  let now = 0;
+  for (let i = 0; i < 200; i++) { now += i === 100 ? 60 : 16; r.frame({ now, key: 'drive|L3-2|1x', meta: { state: 'drive', level: 'L3-2', speed: 1 }, cpu: 5, sim: 1, mirrors: 2, main: 1, draws: 20, tris: 2000, simDt: 1 / 60, droppedMs: i === 100 ? 7 : 0, backlogMs: 0, passes: [pass('main'), pass('mirL')] }); }
+  for (let t = 1; t <= 3; t++) r.addSecond({ t, key: 'drive|L3-2|1x', fps: 60, note: '```json | 換行\n' });
+  const summary = r.summary(), data = JSON.parse(JSON.stringify({ meta: { level: 'L3-2', levelName: '市區環線', time: '2026-12-23T19:29:38.115Z' }, summary, loads: [{ level: 'L3-2', ms: 12, at: '2026-12-23T19:00:00Z' }], errors: [{ message: 'a|b\nc' }], resources: {}, longFrames: summary.longFrames, seconds: r.seconds }));
+  const md = reportMarkdown(data), seg = summary.segments[0], body = md.slice(md.lastIndexOf('\n```json\n'));
+  check('.md 讀回與原始資料相同', JSON.stringify(parseReport(md)) === JSON.stringify(data));
+  check('舊 .json 也能讀', JSON.stringify(parseReport(JSON.stringify(data, null, 1))) === JSON.stringify(data));
+  check('seconds 每秒一行', data.seconds.every((s) => body.split('\n').filter((l) => l.replace(/,$/, '') === JSON.stringify(s)).length === 1));
+  check('摘要與 JSON 一致', md.includes(`| 行駛平均 FPS | ${seg.fps} |`) && md.includes('| droppedMs 合計 | 7 ms |') && md.includes(`>50 ms：${seg.long50} 格`) && md.includes('| errors 數量 | 1 |') && md.includes('2026-12-24 03:29:38'), md.slice(0, 900));
+  check('有長格與錯誤才列明細', md.includes('## 長格明細') && md.includes('## 錯誤紀錄') && !reportMarkdown({ ...data, errors: [], longFrames: [], summary: { ...summary, longFrames: [] } }).includes('明細'));
+}
+
 console.log(`perf-stats：${passed} 通過、${failed} 失敗`);
 if (failed) process.exitCode = 1;

@@ -125,6 +125,16 @@ async function runCheck() {
     out.cpu = { steps, farBatches, simMsPerStep, simMsPerSecond, cpuPartsMsPerFrame };
   }
   out.export = { format: exp.meta.format, segments: exp.summary.segments.length, seconds: exp.seconds.length, loads: exp.loads.length, hasGpu: !!exp.meta.gpuTimer, json: JSON.stringify(exp).length };
+  {   // 按下載按鈕，攔下檔案確認是 .md、底部 JSON 可解析、摘要與資料一致
+    const { parseReport } = await import('./js/perf-report.js'), create = URL.createObjectURL, click = HTMLAnchorElement.prototype.click;
+    let blob = null, name = '';
+    URL.createObjectURL = (b) => { blob = b; return 'blob:test'; };
+    HTMLAnchorElement.prototype.click = function () { name = this.download; };
+    try { [...document.querySelectorAll('#perfPanel button')].find((b) => b.textContent === '下載量測結果')?.click(); }
+    finally { URL.createObjectURL = create; HTMLAnchorElement.prototype.click = click; }
+    const text = blob ? await blob.text() : '', data = text ? parseReport(text) : null, long50 = data?.summary.segments.reduce((a, s) => a + s.long50, 0);
+    out.download = { name, type: blob?.type, kb: Math.round((blob?.size ?? 0) / 1024), seconds: data?.seconds.length, sameSegments: JSON.stringify(data?.summary.segments) === JSON.stringify(exp.summary.segments), summary: text.includes(`>50 ms：${long50} 格`) && text.includes(`| errors 數量 | ${data?.errors.length} |`) };
+  }
   out.memory = P.estimateMemory();
   out.text = P.text().split('\n').slice(0, 4);
   renderer.render = render;
@@ -355,6 +365,7 @@ async function main() {
         expect('GPU query 沒有重疊、全部回收', r.queryLog.overlap === 0 && r.queryLog.created - r.queryLog.deleted === r.gpuTimer.pending && r.gpuTimer.pending <= 48, { log: r.queryLog, timer: r.gpuTimer });
       } else console.log('（這台瀏覽器不支援 GPU 計時，GPU 項目標 N/A：' + r.gpuTimer.reason + '）');
       expect('匯出 JSON', r.export.format === 'bus-simulator-perf/1' && r.export.segments >= 3 && r.export.loads >= 1, r.export);
+      expect('下載量測結果是 .md，內容與匯出一致', /^perf-L\d[\d-]*\.md$/.test(r.download.name) && r.download.type.startsWith('text/markdown') && r.download.seconds >= 1 && r.download.sameSegments && r.download.summary, r.download);
       const parts = ['busRulesService', 'vehiclesIncludingVisuals', 'pedestriansIncludingVisuals', 'hudMap', 'audio', 'lights', 'worldMatrix', 'cameraLayout', 'pedestrianVisuals', 'vehicleVisuals', 'cityVisuals'];
       expect('詳細模式：物理步、遠距批次及 CPU 分項', r.cpu && r.cpu.steps >= r.cpu.farBatches && r.cpu.steps <= 3 * r.cpu.farBatches &&
         Number.isFinite(r.cpu.simMsPerStep) && Number.isFinite(r.cpu.simMsPerSecond) && parts.every((key) => Number.isFinite(r.cpu.cpuPartsMsPerFrame[key])), r.cpu);

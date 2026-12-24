@@ -53,7 +53,7 @@
 
 ## 其他
 - 測結算畫面會寫入 localStorage 的最佳紀錄；駕訓班的 `bus-best2` 不用刪（使用者說的），`bus-best`（舊）的假資料要刪。
-- 更新 og-image 時固定沿用中央車站原構圖、站旁公園及標題，不隨新增道路改拍攝地點。直接呼叫 view.render 拍攝前要先跑 world.updateLights()，否則車用號誌仍是初始全暗狀態。
+- 更新 og-image 時固定沿用中央車站原構圖、站旁公園及標題，不隨新增道路改拍攝地點。站旁是不是公園由亂數決定（約 13%），要在載入前固定 `Math.random` 種子，挑 `BUILDINGS` 在 x 112～205、z 108～150 沒有房子的城市。用真實影格推進，不要呼叫 `__sim.step()`：背景 Worker 的快照不含車輛路徑，接著同步步進會在 `updateCars` 丟例外。直接呼叫 view.render 拍攝前要先跑 world.updateLights()，否則車用號誌仍是初始全暗狀態。
 - 要把畫面存成圖檔：較簡單的做法是 Playwright 把視窗設成 1200×630、隱藏 `#hud` 並觸發 resize（後照鏡跟著關）、`world.js` 的 `beam.scale` 設成極小藏光柱、`app.camMode = 1` 調 `app.orbit`，標題用 DOM 疊上後直接 `page.screenshot`（2026-12-04 重拍 og-image 用這個）；2026-12-07 新路網重拍：新手練習第 1 站、orbit { yaw: -2.88, pitch: 0.34, dist: 16 }、左側深藍漸層＋白色大標＋黃色副標（startLevel 後公車在總站，要用 state.js 的 placeBusAt(warp(149, 111.17)，朝 +x) 放到中央車站站位），直接用 browser_take_screenshot 的 filename 存到 images/og-image.png（2026-12-18 改用無頭 Chrome CDP：`Emulation.setDeviceMetricsOverride` 1200×630，`placeBusAt(149, 111.17, Math.PI / 2)` 不要 warp，其餘同上，`Page.captureScreenshot` png）。另一種：把 `app.running` 暫時設成 false 後呼叫 `view.render(0)`，同一段程式裡立刻把 WebGL 畫布畫到另一張 2D 畫布，再用 fetch 把 data URL 送到暫時開的本機 Node 接收程式存檔。
 
 - 單看某車種外觀（2026-12-18）：在無頭 Chrome 裡 `__sim.app.running = false`，用 `world.js` 的 `THREE` 與 `renderer` 另建場景（半球光加平行光）、加 `traffic.buildMesh(kind)`，`renderer.render(場景, 自己的鏡頭)` 後同一段程式立刻 `drawImage` 到 2D 畫布取 dataURL。把 `buildMesh` 的車加進主場景不會畫出來。
@@ -133,5 +133,5 @@
 ## 兩版比較工具（2026-12-22）
 
 - `tests/version-compare.cjs`：電腦上比兩版的效能、像素、記憶體、顯示卡重置、開頁與長跑，用法在檔案開頭。像素比對要駕訓班與市區都跑；先拿同一版自比，駕訓班應為 0。
-- `tests/perf-compare.mjs`：使用者在手機用 `?performance` 下載修改前後的 JSON，用它直接比較。條件不同（充電、起始處理器速度、畫布）時會先警告。
+- `tests/perf-compare.mjs`：使用者在手機用 `?performance` 按「下載量測結果」得到修改前後的 `.md`（2026-12-24 起；舊 `.json` 也能讀），用它直接比較。舊 JSON 轉 `.md` 用 `tests/perf-report.mjs`，格式由 `js/perf-report.js` 產生與讀回。條件不同（充電、起始處理器速度、畫布）時會先警告。
 - 山坡路破洞檢查：`tests/hill-browser.js` 的 `holes(from, to)` 沿自強路 158 點，用第一視角與車外四個方向找看得到底面的地方，可分段平行跑，跑完重新整理頁面。改路面、坡面、路肩或減少三角形後都要跑，並另外看第一視角截圖；只看車外俯視圖會漏掉裂縫。

@@ -1,6 +1,7 @@
-// Node：node tests/perf-compare.mjs 修改前.json 修改後.json
-// 比較手機用 ?performance 下載的兩份 JSON：先檢查條件是否相同，再依段落列出差異，最後看長時間有沒有變慢。做法見 tests/performance.md。
+// Node：node tests/perf-compare.mjs 修改前.md 修改後.md（舊的 .json 也能讀，可以混用）
+// 比較手機用 ?performance 下載的兩份量測結果：先檢查條件是否相同，再依段落列出差異，最後看長時間有沒有變慢。做法見 tests/performance.md。
 import fs from 'node:fs';
+import { parseReport } from '../js/perf-report.js';
 
 // 處理器探針、FPS 等取頭尾各四分之一的中位數，看發熱與長時間變化。用中位數，進關那一下才不會拉高開頭
 export function trend(seconds, key) {
@@ -64,6 +65,6 @@ export function compare(a, b) {
 }
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replaceAll('\\', '/').split('/').at(-1))) {
   const [, , x, y] = process.argv;
-  if (!x || !y) { console.error('用法：node tests/perf-compare.mjs 修改前.json 修改後.json'); process.exitCode = 1; }
-  else console.log(compare(...[x, y].map(p => JSON.parse(fs.readFileSync(p, 'utf8')))));
+  if (!x || !y) { console.error('用法：node tests/perf-compare.mjs 修改前.md 修改後.md'); process.exitCode = 1; }
+  else console.log(compare(...[x, y].map(p => parseReport(fs.readFileSync(p, 'utf8')))));
 }

@@ -224,7 +224,7 @@ export function installAutopilot(s) {
       this.lastDir = dir;
       this.chk();
       const P = rs?.path?.points ?? this.dense(path);
-      let steerRate = 0, idx = 0, n = 0, bestGap = Infinity, lastProgress = 0, progressIdx = -1;
+      let steerRate = 0, centered = false, idx = 0, n = 0, bestGap = Infinity, lastProgress = 0, progressIdx = -1;
       this.activePath = { points: P, off, dir, parking };
       {   // 起點：車子如果已經在路線前段的某處（例如停在坡上再起步），從最近的點開始追，不然永遠追不到、走不完
         const b0 = s.bus, rx = b0.x - s.OX + Math.sin(b0.h) * off, rz = b0.z - s.OZ + Math.cos(b0.h) * off;
@@ -254,7 +254,9 @@ export function installAutopilot(s) {
         }
         const dx = tx - x, dz = tz - z, d = Math.hypot(dx, dz);
         if (idx === P.length - 1 && (d < 0.5 || (dx * fx + dz * fz) * dir < 0.3)) break;
-        const l = dx * fz - dz * fx, delta = Math.atan(2 * dims.wb * (-l) / (d * d));
+        const l = dx * fz - dz * fx;
+        if (parking && dir < 0) centered = Math.abs(l) < (centered ? this.deadOut : this.deadIn);   // 倒車入庫的死區：目標點偏差小於 deadIn 就回正直退，超過 deadOut 才再修，不為小偏差來回打
+        const delta = centered ? 0 : Math.atan(2 * dims.wb * (-l) / (d * d));
         // 方向盤每秒最多打約 1.8 圈，轉速也漸增漸減。還沒打到位就先放慢車速，路線才不會偏
         const turn = Math.sign(delta) * Math.min(1, (Math.abs(delta) * (1 + speed * 0.045) / 0.85) ** (1 / 1.15)) - s.input.drag;
         steerRate += clamp(clamp(turn * 0.12, -STEER_RATE, STEER_RATE) - steerRate, -0.0008, 0.0008);
@@ -283,7 +285,7 @@ export function installAutopilot(s) {
       this.activePath = null;
       if (!this.cont) { s.input.brake = 1; s.bus.v = 0; s.input.drag = 0; await this.steps(50); s.input.brake = 0; }
     },
-    bxA: 8, bxS: 4, bxLd: 4, parkLd: 6, alleyLd: 4, garageLd: 1.0, garDz: 0, garR: 5, garN: 0, sbR: 0.3, sjN: 10, sjA: 3.5, outR: 4.45, revDx: 0.6, alleyDx: -0.3, alleyDz: 0.8, sRd: 0, sX0: 0, sRevLz: 0.6, sRevX: 14,   // 第一關倒退出來往右靠多少、曲巷出口往右靠多少（公尺）
+    bxA: 8, bxS: 4, bxLd: 4, parkLd: 6, alleyLd: 4, garageLd: 1.6, garDz: 1.2, garR: 4.8, garIn: 1.2, garOut: 2.5, garV: 1.2, deadIn: 0.005, deadOut: 0.05, sbR: 0.3, sjN: 10, sjA: 3.5, outR: 4.45, revDx: 0.6, alleyDx: -0.3, alleyDz: 0.8, sRd: 0, sX0: 0, sRevLz: 0.6, sRevX: 14,   // 第一關倒退出來往右靠多少、曲巷出口往右靠多少（公尺）
     // 沿車道中線走的路線，離某一邊白線不到 need 公尺的地方往另一邊挪（2026-12-01 曲線進退入口下面的安全島往車道伸、教練車加長後，沿中線走車身右側會擦到）
     // 沿車道中線的路線改成走兩條白線的正中間（2026-12-01 南端內線往車道收、外線平移之後，中線不在兩條白線中間）
     mid(path, wOf = () => 1) { const C = M.CENTER, L = M.LAYOUT; const sh = path.map(([x, z]) => { const c = C.reduce((b, q) => ((q[0] - x) ** 2 + (q[1] - z) ** 2 < (b[0] - x) ** 2 + (b[1] - z) ** 2 ? q : b)), d = ((L.LW.get(c) ?? 1.75) - (L.RW.get(c) ?? 1.75)) / 2; return [Math.cos(c[2]) * d, -Math.sin(c[2]) * d]; });
@@ -380,6 +382,17 @@ export function installAutopilot(s) {
       await this.follow([[cx - R3, z], [XF + R4, z]], 1, 1.5, 3, 0);
       await this.follow([[XF + R4, z], ...A([XF + R4, z - R4], R4, PI / 2, PI), [XF, z - R4 - 3], [XA2, z - R4 - 6], [XA2, gz - 6 - this.garDz]], 1, 1.2, 3, 0); this.mark('alley-out');   // 轉完沿車道中線直走（2026-12-01 教練車加長後，原本轉完偏右，車頭右前角擦到車庫北邊的路邊緣石）
     },
+    // 從 +z 方向轉 90 度到 +x 的路線（起點為原點）：曲率在 dIn 公尺內從 0 增到 1/r，維持一段，再於 dOut 公尺內減回 0
+    easeTurn(r, dIn, dOut, step = 0.05) {
+      const hold = Math.max(0, r * PI / 2 - (dIn + dOut) / 2), n = Math.round((dIn + hold + dOut) / step), ds = (dIn + hold + dOut) / n, P = [[0, 0]];
+      let x = 0, z = 0, a = 0;
+      for (let i = 0; i < n; i++) {
+        const q = (i + 0.5) * ds, k = Math.max(0, Math.min(1, q / dIn, (dIn + hold + dOut - q) / dOut)) / r;
+        a += k * ds / 2; x += Math.sin(a) * ds; z += Math.cos(a) * ds; a += k * ds / 2;
+        if ((i + 1) % 5 === 0 || i === n - 1) P.push([x, z]);
+      }
+      return P;
+    },
     // 倒車入庫：往前開過車庫、倒車一次進去、打右燈駛出
     async runGarage() { await this.runGarageIn(); await this.runGarageOut(); },
     // 倒車進去、停妥（使用者要求：示範時先停在這裡，說 ok 才繼續出去）
@@ -388,7 +401,10 @@ export function installAutopilot(s) {
       this.sig('R');   // 倒車進去之前要打右燈
       // 2026-12-01 照車庫位置與車長算（原本座標照舊車道與 9.2 公尺的車寫死）：從車道中線（後軸）倒車、半徑 GR 轉 90 度進車庫，停在車尾離後牆 0.3
       const GR = this.garR, xs = L.XA2, xe = g.x1 - 0.2 + dims.zr;   // 車尾離後牆 0.3，車頭才在白線內 0.75 以上（判定 nosePast）
-      await this.follow([[xs, gz - GR - 1 - this.garDz], [xs, gz - GR + this.garN], ...A([xs + GR, gz - GR + this.garN], GR, PI, PI / 2), [xs + GR + 1, gz + this.garN * 0.5], [xe + 0.15, gz]], -1, 1.2, this.garageLd, 0, 6000, null, null, { parking: true }); await this.wait(60); this.mark('garage-in');   /* 終點多給 0.15（試過 0.3 會退到黑管正上方）：追蹤到終點前會早一點停（2026-12-02 車庫縮短 0.25 後車頭差一點過不了白線） */   // 車頭要退到過了車庫口的白線（車庫長 10.5、車長 9.2，後面只剩一點點空間） this.mark('garage-in');
+      // 曲率漸增、維持、漸減（2026-12-24）：原本圓弧直接接直線，方向盤轉速追不上，過頭後反打兩次、停妥還打著方向。
+      // 漸變長度 garIn、garOut 讓方向盤一次打進去、一次回正；路線多畫到停車點後 3 公尺，用 until 停，終點前目標點才不會太近而猛修。停車點扣掉 wait 減速滑行的距離
+      const turn = this.easeTurn(GR, this.garIn, this.garOut), [ex, ez] = turn.at(-1), stop = [xe + 0.1 - this.garV ** 2 / 3.2, gz], z0 = gz - ez;
+      await this.follow([[xs, Math.min(z0 - 0.5, gz - 6 - this.garDz)], ...turn.map(([x, z]) => [xs + x, z0 + z]), [Math.max(xs + ex + 0.1, stop[0]), gz], [stop[0] + 3, gz]], -1, this.garV, this.garageLd, 0, 6000, stop, null, { parking: true }); await this.wait(60); this.mark('garage-in');   /* 終點多給 0.15（試過 0.3 會退到黑管正上方）：追蹤到終點前會早一點停（2026-12-02 車庫縮短 0.25 後車頭差一點過不了白線） */   // 車頭要退到過了車庫口的白線（車庫長 10.5、車長 9.2，後面只剩一點點空間） this.mark('garage-in');
     },
     async runGarageOut() {
       const { L, A } = this.P, g = L.GARAGE, gz = (g.z0 + g.z1) / 2;

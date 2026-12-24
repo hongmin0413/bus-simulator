@@ -153,7 +153,7 @@ addEventListener('keyup', (e) => {
   if (e.code === 'KeyG') { keyboardHorn = false; syncHorn(); }
   if (heldIgnitionKeys.delete(code) && !heldIgnitionKeys.size) endIgnition();
 });
-const resetListeners = [];
+const resetListeners = [], pointerDrops = [];
 export function resetDrivingInput(preserve = false) {
   drivingKeys.clear();
   numpadDigits.clear();
@@ -170,6 +170,10 @@ export function resetDrivingInput(preserve = false) {
   resetListeners.forEach((fn) => fn());
   syncHorn();
 }
+// 全螢幕切換、系統提示可能讓手指的放開事件送不到：丟掉踏板、排檔與畫面拖曳記住的手指。手指其實還按著的話，下一次移動就會接回來
+const dropPointers = () => pointerDrops.forEach((fn) => fn());
+document.addEventListener('fullscreenchange', dropPointers);
+for (const type of ['touchend', 'touchcancel']) addEventListener(type, (e) => { if (!e.touches.length) dropPointers(); });
 addEventListener('blur', () => { resetDrivingInput(app.fsdRunning); ignition(false); setHorn(false); });
 
 // 鍵盤踩踏板：按住越久踩越深，放開後慢慢回彈（每秒變化量：[踩下, 放開]）
@@ -195,6 +199,13 @@ export function updateKeys(dt) {
   }
 }
 document.addEventListener('contextmenu', (e) => e.preventDefault());
+// 手機長按時瀏覽器會震動、反藍、跳選單：在 touchstart 就取消。只擋 3D 畫面、HUD 背景與用 pointerdown 的駕駛控制；
+// 用 click 的按鈕（暫停、全螢幕）與選單、設定、效能面板不擋，否則會按不動或捲不動
+{
+  const CLICK = '#pauseBtn, .fsToggle';
+  const block = (e) => { if (e.cancelable && !e.target.closest(CLICK)) e.preventDefault(); };
+  for (const id of ['c', 'hud']) $(id).addEventListener('touchstart', block, { passive: false });
+}
 
 // ───────── 不讓頁面被放大 ─────────
 // 有些手機瀏覽器（尤其 iPhone）不理會「禁止縮放」的設定，連點兩下或兩指張開還是會把整個網頁放大，而且全螢幕時縮不回去
@@ -229,10 +240,14 @@ function bindPedal(elementId, name, min) {
     if (name === 'clutch') input.clutchSlow = false;
   };
   let id = null;
+  const press = (e) => { id = e.pointerId; touchPedals.add(name); set(e); };
+  const release = () => { id = null; touchPedals.delete(name); if (manual()) input[name] = 0; };
   resetListeners.push(() => { id = null; });
-  el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!manual() || id !== null) return; id = e.pointerId; touchPedals.add(name); el.setPointerCapture(id); set(e); });
-  el.addEventListener('pointermove', (e) => { if (manual() && e.pointerId === id) set(e); });
-  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, (e) => { if (e.pointerId !== id) return; id = null; touchPedals.delete(name); if (manual()) input[name] = 0; });
+  pointerDrops.push(() => { if (id !== null) release(); });
+  // 新按下的手指一律接手，舊的那根就算沒收到放開事件，也不會擋住下一次踩踏板
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!manual()) return; press(e); try { el.setPointerCapture(id); } catch { /* 手指已離開 */ } });
+  el.addEventListener('pointermove', (e) => { if (!manual()) return; if (e.pointerId === id) set(e); else if (id === null && e.pointerType === 'touch' && e.buttons) press(e); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, (e) => { if (e.pointerId === id) release(); });
 }
 // 三個踏板都從 0 開始：第一下按在哪裡就是多深，按在最下面幾乎沒踩
 bindPedal('gas', 'gas', 0);
@@ -269,11 +284,16 @@ bindPedal('clutch', 'clutch', 0);
     draw();
   };
   onGear(() => { if (knob.id === null) settle(); });
-  resetListeners.push(() => { knob.id = null; knob.warned = false; knobEl.classList.remove('drag'); settle(); });
+  const drop = () => { knob.id = null; knob.warned = false; knobEl.classList.remove('drag'); settle(); };
+  resetListeners.push(drop);
+  pointerDrops.push(() => { if (knob.id !== null) drop(); });
+  // 一定要按到圓球才能拖（2026-12-24 使用者）；手指的觸點是接觸面中心，球緣外多留 6 px
+  const onKnob = (e) => { const r = knobEl.getBoundingClientRect(); return Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) <= r.width / 2 + 6; };
   gate.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    if (!manual() || knob.id !== null) return;
-    gate.setPointerCapture(e.pointerId);
+    if (!manual() || !onKnob(e)) return;
+    if (knob.id !== null) drop();
+    try { gate.setPointerCapture(e.pointerId); } catch { /* 手指已離開 */ }
     knob.id = e.pointerId; knob.px = e.clientX; knob.py = e.clientY;
     knob.tx = knob.x; knob.ty = knob.y; knob.col = Math.round(knob.x);
     knob.push = 0; knob.rOpen = knob.x < 0.5; knob.warnedR = false;   // 已經在 R 那一排的話，擋塊算是開著的
@@ -317,10 +337,7 @@ bindPedal('clutch', 'clutch', 0);
     draw();
   });
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) gate.addEventListener(ev, (e) => {
-    if (e.pointerId !== knob.id) return;
-    knob.id = null; knob.warned = false;
-    knobEl.classList.remove('drag');
-    settle();
+    if (e.pointerId === knob.id) drop();
   });
   draw();
 }
@@ -412,9 +429,11 @@ tap($('calBtn'), () => calibrate(false));
   const spread = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
   let sx = 0, id = null, pinch = 0;
   resetListeners.push(() => { id = null; pts.clear(); app.orbit.drag = false; });
+  pointerDrops.push(() => { pts.clear(); app.orbit.drag = false; if (id !== null) { id = null; input.drag = null; } });
   cv.addEventListener('pointerdown', (e) => {
     if (!app.running || app.paused) return;
-    cv.setPointerCapture(e.pointerId);
+    if (e.isPrimary) { pts.clear(); id = null; }   // 畫面上的第一根手指：之前記住的都已失效
+    try { cv.setPointerCapture(e.pointerId); } catch { /* 手指已離開 */ }
     if (app.camMode === 1) {
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       app.orbit.drag = true;

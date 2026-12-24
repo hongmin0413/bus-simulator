@@ -143,13 +143,21 @@ const canFull = !!document.documentElement.requestFullscreen && document.fullscr
 document.documentElement.classList.toggle('nofs', !canFull);
 // 沒有觸控螢幕的裝置不會有傾斜感應，「校正」按鈕就不顯示
 document.documentElement.classList.toggle('notouch', !(navigator.maxTouchPoints > 0));
+// 從主畫面圖示開啟（manifest 的 display）時本來就沒有網址列，不用再要求全螢幕
+const isPwa = () => matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+// 只在進關與按全螢幕鈕時呼叫：Android 每次進全螢幕都會跳「從頂端向下拖曳」提示，行駛中跳出來會吃掉煞車
 async function goFull() {
   if (!canFull) return;
-  try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch { /* 非必要 */ }
-  try { await screen.orientation.lock('landscape'); } catch { /* 非必要 */ }
-  try { await navigator.wakeLock.request('screen'); } catch { /* 非必要 */ }
+  try { if (!document.fullscreenElement && !isPwa()) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch { /* 非必要 */ }
+  await holdScreen();
   layout();
   setTimeout(layout, 400); // 進入全螢幕、轉向後版面會再變一次
+}
+// 鎖橫向、螢幕不熄滅（切到背景後會失效，回來要重新要求）
+async function holdScreen() {
+  if (!canFull) return;
+  try { await screen.orientation.lock('landscape'); } catch { /* 非必要 */ }
+  try { await navigator.wakeLock.request('screen'); } catch { /* 非必要 */ }
 }
 
 let startId = 0, levelLoading = false;
@@ -234,7 +242,7 @@ function closeMenu() {
   if (tilt.active) { tilt.wait = 1e-6; tilt.ease = 0; tilt.val = 0; }
   setAudioPaused(false);
   resetFrameClock();
-  if (wantFull) goFull();
+  if (wantFull) holdScreen();   // 不重進全螢幕，要的話按全螢幕鈕
 }
 function addResRow(box, label, val, cls = '') {
   const row = document.createElement('div');
@@ -361,7 +369,7 @@ addEventListener('keydown', (e) => {
   if ($('settings').open || e.code !== 'KeyP' || e.repeat || !app.running || !$('start').classList.contains('hide') || !$('result').hidden) return;
   if (app.paused) closeMenu(); else openMenu('pause');
 });
-// 退出全螢幕或切到別的 App 時自動暫停；按「繼續」會再進全螢幕
+// 退出全螢幕或切到別的 App 時自動暫停；按「繼續」不會再進全螢幕（提示會吃掉煞車），要按全螢幕鈕
 document.addEventListener('fullscreenchange', () => {
   const on = !!document.fullscreenElement;
   syncFullscreenIcon();
@@ -409,8 +417,10 @@ function advanceFrame(elapsed, useWorker = false) {
   const want = simTime + elapsed;
   simTime = Math.min(want, MAX_STEPS * SIM_STEP);
   if (perf && want > simTime) perf.simDropped((want - simTime) * 1000);   // 一格最多補 6 步，超過的模擬時間丟掉（遊戲變慢）
-  // 容許 2 ms 相位鎖定借用（與 frame() 的 due - 2 一致），避免 90 Hz（11.1/22.2 ms 交替）出現 0/2 步抖動與 farBatches 腰斬，長期步率維持 1.000×
-  const steps = Math.floor((simTime + 0.002) / SIM_STEP);
+  // 90 Hz 限成 60 格時，間隔是 11.1／22.2 ms 交替，短格比一步少 5.56 ms。第一步可先借 6 ms，累積時間歸零時短格也走得動；
+  // 第二步起要等時間真的滿了才走，留下的不到一步由後面的短格用掉。走一步的範圍 22.7 ms 大於交替所需的 22.2 ms，
+  // 掉格後相位改變也不會鎖進 0/2 步；長期步率維持 1.000×
+  const steps = Math.max(simTime + PHASE_BORROW >= SIM_STEP ? 1 : 0, Math.floor(simTime / SIM_STEP + 1e-6));
   let advanced;
   if (useWorker && !app.school && !trafficTrace.enabled && isSimWorkerActive()) {
     const detail = perf?.measuring;
@@ -445,7 +455,7 @@ function advanceFrame(elapsed, useWorker = false) {
     perf.sec.steps += advanced;
     if (!app.school) perf.sec.farBatches += Math.ceil(advanced / 3);
   }
-  simTime = Math.max(-0.002, simTime - advanced * SIM_STEP);
+  simTime = Math.max(-PHASE_BORROW, simTime - advanced * SIM_STEP);
   perf?.backlog(Math.max(0, simTime) * 1000);
 }
 
@@ -473,7 +483,7 @@ if (development) {
   });
 }
 
-const SIM_STEP = 1 / 60, MAX_STEPS = 6;
+const SIM_STEP = 1 / 60, MAX_STEPS = 6, PHASE_BORROW = 0.006;
 let last = performance.now(), due = 0, simTime = 0, wasFsd = false;
 function resetFrameClock() {
   last = performance.now();

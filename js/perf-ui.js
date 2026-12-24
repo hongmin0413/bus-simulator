@@ -1,4 +1,5 @@
 // 效能診斷的畫面：上方中央的精簡數字（約每秒更新，點一下開詳細頁），詳細頁有各鏡頭、資源、分類與記錄／匯出按鈕。只在 ?performance 時載入
+import { reportMarkdown } from './perf-report.js';
 const SIZE_KEY = 'bus-perf-hud';
 const fmt = (v, d = 1) => (v === null || v === undefined ? 'N/A' : v === 'inactive' ? '—' : typeof v === 'number' ? v.toFixed(d) : String(v));
 const big = (v) => (v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(0) + 'k' : String(v));
@@ -29,11 +30,11 @@ export function installUi(p) {
       try { await navigator.clipboard.writeText(text); say('已複製'); }
       catch { const t = document.createElement('textarea'); t.value = text; panel.append(t); t.select(); try { document.execCommand('copy'); say('已複製'); } catch { say('無法複製，請手動選取下方文字'); } t.remove(); }
     }),
-    btn('下載 JSON', () => {
-      const data = p.exportData(), blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), a = document.createElement('a');
-      // 檔名：perf-關卡-本機日期-時分（例 perf-L3-3-20261209-1638.json），關卡取格數最多的那一段；版本由分析時依 meta.url 與 meta.time 對 git 紀錄
+    btn('下載量測結果', () => {
+      const data = p.exportData(), blob = new Blob([reportMarkdown(data)], { type: 'text/markdown;charset=utf-8' }), a = document.createElement('a');
+      // 檔名：perf-關卡-本機日期-時分（例 perf-L3-3-20261209-1638.md），關卡取格數最多的那一段；版本由分析時依 meta.url 與 meta.time 對 git 紀錄
       const seg = [...data.summary.segments].sort((x, y) => y.frames - x.frames)[0], lv = seg?.key.match(/\|(L\d+(?:-\d+)?)\|/)?.[1], d = new Date(), z = (n) => String(n).padStart(2, '0');
-      a.href = URL.createObjectURL(blob); a.download = `perf-${lv ? lv + '-' : ''}${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.json`; a.click();
+      a.href = URL.createObjectURL(blob); a.download = `perf-${lv ? lv + '-' : ''}${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.md`; a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     }),
     btn('估算容量', () => { p.estimateMemory(); say('容量估算已顯示在下方細項'); }),   // 細項在詳細文字「JS Heap」下一行；按鈕列下方先給回應，詳細頁很長時才不會以為沒反應

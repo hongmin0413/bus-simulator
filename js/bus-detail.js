@@ -290,9 +290,10 @@ function plateFace(c,n,city){
  text(c,n,.39/2,.092,.344,.115,ink,'Arial');
  for(const x of [.092,.298]){c.fillStyle='#4e5458';c.beginPath();c.arc(x,.017,.006,0,7);c.fill()}
 }
+// 牌架整片落在保險桿面上，只露出約 1 公分，其餘埋進保險桿（2026-12-24 使用者：車牌太厚）
 function plate(p,y,z,n,city){
- panel(p,0,y,z,.422,.197,.087,.017,dark);
- if(Array.isArray(n)){n.push({p,x:0,y,z:z+.012,w:.39,h:.17,plate:true});return;}
+ panel(p,0,y,z,.402,.18,.04,.017,dark);
+ if(Array.isArray(n)){n.push({p,x:0,y,z:z+.009,w:.39,h:.17,plate:true});return;}
  const key='plate|'+city+'|'+n;
  if(!texCache.has(key)){
   const a=document.createElement('canvas');a.width=1024;a.height=Math.round(1024*.17/.39);
@@ -301,7 +302,7 @@ function plate(p,y,z,n,city){
   const t=new T.CanvasTexture(a);t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;
   texCache.set(key,new T.MeshBasicMaterial({map:t,transparent:true,depthWrite:false}));
  }
- const m=add(p,new T.PlaneGeometry(.39,.17),texCache.get(key),0,y,z+.012);m.renderOrder=5;return m;
+ const m=add(p,new T.PlaneGeometry(.39,.17),texCache.get(key),0,y,z+.009);m.renderOrder=5;return m;
 }
 // 圓面細節：燈罩共圖集、輪面共圖集，減少材質與繪製次數。
 const reliefSlots=new Map();
@@ -424,7 +425,7 @@ function fascia(parent,s,n,rig){
    lens(g,a*.155,0,.029,.057,0x622402,rig.sigMat[a>0?'L':'R']);
    lens(f,a*.988,.615,.096,.052,0xe0e4df);
   }
-  plate(f,.643,.153,n,true);
+  plate(f,.613,.116,n,true);
   panel(r,0,2.087,.025,2.24,1.17,.078,.04,dark);
   label(r,0,2.612,.04,.819,.124,'青 禾 客 運','#f0f5f6');
   label(r,0,2.38,.04,1.14,.235,'行車請保持安全距離','#ffe8aa');
@@ -446,7 +447,7 @@ function fascia(parent,s,n,rig){
   panel(f,.846,1.758,-.096,.415,.16,.025,.012,0xede9de);
   label(f,.846,1.758,-.073,.397,.158,'教 練 車','#ba2422');
   chrome(f,0,.565,.124,2.48,.191);
-  plate(f,.527,.163,n,false);
+  plate(f,.565,.14,n,false);
   panel(r,0,1.83,.022,2.275,.837,.095,.043,s.paint);
   ring(r,0,2.649,.022,2.293,.841,.093,.039,black);
   label(r,0,1.963,.04,1.43,.311,'青 峰 高 中',s.ink ?? '#114e47','DFKai-SB');
@@ -463,7 +464,7 @@ function fascia(parent,s,n,rig){
   [0x622402,0x8f1215,0xe8e6d9].forEach((col,i)=>lens(r,a*.989,1.34-.21*i,.061,.072,col,i===0?rig.sigMat[a>0?'R':'L']:i===1?rig.brakeMat:rig.reverseMat));
   for(const g of [r,f])lens(g,a*1.033,3.155,.024,.034,g===r?0xc0231d:0xff9d21);
  }
- plate(r,.647,.14,n,city);
+ plate(r,city?.564:.536,city?.085:.113,n,city);
 }
 function sides(parent,s,n,rig){
  const city=!s.oneDoor;
