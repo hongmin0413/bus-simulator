@@ -450,3 +450,12 @@
 - **排檔要按到圓球才能拖（已提交並推送）**　原本按在排檔框內任何位置都能拖，依使用者要求改為按下點須在圓球上，球緣外留 6 px 容差；按到之後手指可離開圓球繼續拖。模擬觸控驗證按框內空白處不動、按圓球可入檔與回空檔、第二指誤碰不影響。手機手感待使用者實測。
 - **車牌貼近車身（已提交並推送）**　使用者反映車牌太厚。小車車牌與牌架往車身移，大客車牌架外框 0.422×0.197 縮為 0.402×0.18，高度移到整片落在保險桿面上（原本車尾跨在保險桿上緣，上半截懸空）。牌面凸出量：轎車、計程車由 5～6 公分、大客車由 4.5～7 公分，都降為約 1.3 公分。三角形與網格數不變。車流模型在快取內，`CACHE_VER` 升為 `p3c-v7`，首開重建、次開命中。`trafficModels` 80 項、rendering 通過，6～50 公尺微移鏡頭沒有閃爍。og-image 同種子重拍。碰撞用 `collide.js` 的簡化外形，與車牌無關，不用改。提交前補跑 perf-diagnostics check、collisions、scene 通過；城市碰撞以相同種子對照舊版，結果相同。
 - **#12 合併**　feat/issue-12 共 40 個 commit 以 squash merge 併入 main（未推送）。
+- **#33 環境條件（分支 `feat/issue-33-opus`）**　新增傍晚、晚上、雨天，共六種；駕訓班只有白天的晴、雨兩種。做法、法規依據與數值來源見 reference-environment.md。
+  - 新增 `js/environment.js`、`js/street-lamps.js`、`js/rain.js`、`tests/environment.js`。路燈 350 支含碰撞；其他車開近光燈、雨天開雨刷；新增「未依規定使用燈光」扣 30；濕路煞車距離變長；選關與「下一關」先選時段、天氣。
+  - `CACHE_VER` 升為 `p3c-v9`（v8 與 astra worktree 撞號，且燈桿後來移過），首開重建、次開命中，像素差 0。
+  - 驗證：與 main 比對白天晴天，駕訓班像素差 0，市區差異只有路燈。FSD 晴、雨皆 100 分、0 扣分。collisions、scene、rendering、traffic、right-of-way、turn-areas、model-budget、city-roads、junctions、hill、traffic-path 通過；routes、smallroad 與 main 結果相同。雨夜尖峰模擬 95 秒，車流擦撞 0。
+  - `tests/hill-browser.js` 的 `check()` 回報「路面缺口 740,112」，main 也同樣失敗，非本次造成，未處理。
+  - 未測：效能（Issue 指定先不測）、手機手感與雨聲。
+  - 交接與待辦寫在 project-status.md 最上方；移動巷道路燈後的回歸已全部重跑通過。本機測試伺服器已關閉。
+  - 使用者回報車流卡住：與 main 對照沒有重現，使用者重看後目前沒再看到，原因未找到，細節見 project-status.md。
+  - 使用者回報其他車的雨刷動作很怪：原本刷片只平移不旋轉、沿固定斜面擺而插進轎車玻璃、轉軸在乘客側、同色車同步。改成繞駕駛側轉軸旋轉並貼著玻璃弧面，整趟離玻璃 0～3.6 公分（含刷片厚度）。`CACHE_VER` 升為 `p3c-v11`。

@@ -16,6 +16,7 @@ import { SHAPES, busShape, rect, body, bodyInto, bodyIntoSC, gap, postGap } from
 import { updateRules, updateComfort, checkDoors } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES, SCHOOL_OBSTACLES } from './school.js';
 import { setRoadBeams } from './scenery.js';
+import { setEnvBeam, gripFactor } from './environment.js';
 import { packMerged } from './geometry-pack.js';
 import { buildBus, CITY, SCHOOL_BUS, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
 function prepareRig(spec) {
@@ -466,7 +467,9 @@ export function updateBus(dt) {
   // 煞車的力道是固定的，車越重減速越慢；輪胎抓地力有上限，所以空車踩到八成多就到頂（6 m/s²），載滿時踩到底約 5.3
   const load = loadFactor();
   const pedalBrake = brk * (1 - 0.55 * (1 - brk) ** 2);
-  const brakeA = Math.min(6, pedalBrake * 7.2 * load) + (hand ? (Math.abs(bus.v) > 0.5 ? 3.5 * load : 8) : 0);
+  // 雨天抓地力變差（environment.js 的 WET_GRIP），腳煞車與手煞車的上限跟著降低
+  const grip = gripFactor();
+  const brakeA = Math.min(6 * grip, pedalBrake * 7.2 * load) + (hand ? (Math.abs(bus.v) > 0.5 ? 3.5 * load * grip : 8) : 0);
   // 坡道：重力沿著車身方向的分量（上坡時往後拉），市區山路及駕訓班共用
   const grav = -9.81 * Math.sin(bus.pitch), drive = engA + grav;
   let a = drive;
@@ -684,4 +687,5 @@ export function syncBusMesh() {
   axles.rotation.x = bus.drivePitch - bus.impact * 0.004;
   axles.rotation.z = bus.roll;
   ext.rotation.z = cabin.rotation.z = doorRoot.rotation.z = -bus.viewRoll;   // 整個車身繞著地面的縱軸傾斜
+  setEnvBeam(bus, dims.zf, dims.zf - dims.zr);
 }

@@ -273,10 +273,16 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #menuBtns #mResume { grid-column: span 2; }
 #menuBtns button.main { background: #2f8cff; border-color: #2f8cff; font-size: 15px; }
 .card.small.result #menuBtns button.main { font-size: 13.5px; }
-#settings { margin: auto; padding: 16px; width: min(322px, 90vw); background: #18202c; color: white; border: 1px solid #405068; border-radius: 14px; }
-#settings::backdrop { background: rgba(8,12,18,.86); }
+#settings, #envPick { margin: auto; padding: 16px; width: min(322px, 90vw); background: #18202c; color: white; border: 1px solid #405068; border-radius: 14px; }
+#settings::backdrop, #envPick::backdrop { background: rgba(8,12,18,.86); }
 #settings form { display: flex; align-items: center; justify-content: space-between; }
 #settings h1 { margin: 0; font-size: 24px; }
+#envPick h1 { margin: 0; font-size: 20px; }
+#envPick .setName { width: 2.4em; }
+#envPick .setTabs button[hidden] { display: none; }
+.pickBtns { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 14px; }
+.pickBtns button { padding: 9px 0; border: 1px solid rgba(255,255,255,.2); border-radius: 10px; background: #223046; color: #fff; font-size: 15px; font-weight: 700; }
+.pickBtns button.main { background: #2f8cff; border-color: #2f8cff; }
 /* 設定、全螢幕圖示鈕用中性灰，跟藍色的操作說明、深藍底的卡片分開 */
 #startHead .iconBtn, #menuHead .iconBtn { color: #f0f0f0; background: #4a4d52; border-color: #9a9ea5; padding: 0 9px; display: grid; place-items: center; }
 .iconBtn svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }

@@ -1,7 +1,7 @@
 // 幾何二進位 IndexedDB 快取與多執行緒平行建置 Worker Pool（免 SharedArrayBuffer，異常或無痕模式自動優雅降級）
 import * as THREE from '../lib/three.module.min.js';
 
-export const CACHE_VER = 'p3c-v7';
+export const CACHE_VER = 'p3c-v11';
 export const isSeededRandom = !String(Math.random).includes('[native code]');
 
 const DB_NAME = 'bus-sim-geom-cache';

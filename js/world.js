@@ -9,8 +9,10 @@ import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, 
 import { body as collideBody, rect as collideRect, capsule as collideCapsule } from './collide.js';
 import { LEVELS } from './levels.js';
 import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy, foliage, branches } from './scenery.js';
-import { initSharedGlow, setSharedGlowSource } from './lamp-glow.js';
-import { cityFacades } from './facades.js';
+import { initSharedGlow, setSharedGlowSource, streetLampGlow } from './lamp-glow.js';
+import { bindEnvironment, setLampMap, glowing, trackShade, onEnvironment } from './environment.js';
+import { lampSites, LAMP_R } from './street-lamps.js';
+import { cityFacades, facadeMaterial } from './facades.js';
 import { cellCull, attachCellCull, queueCellCull, flushCellCullBatch, trackInstances, prepareCells, initCells } from './cells.js';
 import { indexGeometry } from './geometry-pack.js';
 import { cacheGet, cachePut, createBlobPacker, unpackView, serializeGeometry, deserializeGeometry, packCellData, unpackCellData, isSeededRandom } from './geom-cache.js';
@@ -32,6 +34,7 @@ const sun = new THREE.DirectionalLight(0xffefd9, 1.9);
 sun.position.set(120, 200, 60);
 sun.updateMatrixWorld(true); sun.matrixAutoUpdate = false;
 scene.add(sun);
+bindEnvironment(scene, hemi, sun);
 
 export function freezeStatic(obj) {
   obj.updateMatrixWorld(true);
@@ -1018,6 +1021,7 @@ const groundSurfaces = [];
       const rec = cityMeta.grounds[gi], map = gi === 0 ? asphalt : sidewalk;
       const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true });
       if (gi === 0) roadMaterial(material);
+      trackShade(material);
       const m = new THREE.Mesh(deserializeGeometry(rec.geo, cityBuf), material);
       m.renderOrder = 2;
       scene.add(freezeStatic(attachCellCull(m, false, unpackCellData(rec.cell, cityBuf), true)));
@@ -1027,7 +1031,7 @@ const groundSurfaces = [];
     const hm = cityMeta.housesMap, hmData = unpackView(cityBuf, hm.rgba);
     const housesTex = paint(hm.w, hm.h, (g) => { g.putImageData(new ImageData(new Uint8ClampedArray(hmData.buffer, hmData.byteOffset, hmData.byteLength), hm.w, hm.h), 0, 0); });
     housesTex.anisotropy = 4;
-    const housesMat = basic(0xffffff, { map: housesTex, vertexColors: true });
+    const housesMat = facadeMaterial(housesTex);
     const houses = new THREE.Mesh(deserializeGeometry(cityMeta.houses.geo, cityBuf), housesMat);
     houses.frustumCulled = false;
     scene.add(freezeStatic(attachCellCull(houses, false, unpackCellData(cityMeta.houses.cell, cityBuf), true)));
@@ -1221,6 +1225,7 @@ const groundSurfaces = [];
   const ground = (parts, map, size, gi) => {
     const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true });
     if (map === asphalt) roadMaterial(material);
+    trackShade(material);
     const geo = bakeDaylight(mergeColored(parts), hemi, sun);
     const m = new THREE.Mesh(groundUV(geo, size, true), material);
     m.renderOrder = 2;   // 先畫建物，省去被遮住的地表取樣
@@ -1376,7 +1381,7 @@ const groundSurfaces = [];
       sg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       sg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       sg.setIndex(idx);
-      scene.add(freezeStatic(new THREE.Mesh(sg, basic(0xffffff, { map: signAtlas }))));
+      scene.add(freezeStatic(new THREE.Mesh(sg, glowing(basic(0xffffff, { map: signAtlas }), 0.35))));
     }
   }
   tagNew('總站');
@@ -1438,7 +1443,7 @@ const groundSurfaces = [];
 }
 // 到這裡為止加進場景的都是城市的東西（地面、街廓、標線）；駕訓班關卡會把它們全部藏起來
 const cityObjs = scene.children.filter((o) => o.isMesh);
-export function setCityVisible(on) { for (const o of cityObjs) o.visible = on; beam.visible = on; if (!on) setSharedGlowSource(0, null, null, 0, 0); }
+export function setCityVisible(on) { for (const o of cityObjs) o.visible = on && o.userData.lit !== false; beam.visible = on; if (!on) setSharedGlowSource(0, null, null, 0, 0); }
 export const LAMP_ON = [0xff1408, 0xffaa00, 0x00f0a8], LAMP_OFF = [0x1e0705, 0x201705, 0x03201a];   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）。沒亮的燈壓暗、亮的燈更飽和，對比大才不會糊（使用者：顏色有點糊）   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）
 export const HOUSING = 0x1e4a3a;   // 號誌外殼是深綠色
 const arrowSlots = {}, lampSets = {}, countSlots = {}, pedNumSlots = {}, pedManSlots = {};
@@ -1888,8 +1893,8 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
 function makeSignalAtlasMesh(items, tex, transparent, uUv, uTint) {
   const N = uUv.length;
   const g = new THREE.PlaneGeometry(1, 1);
-  const mat = basic(0xffffff, { map: tex, transparent, depthWrite: !transparent,
-    ...markOffset(transparent ? 5 : 2) });
+  const mat = glowing(basic(0xffffff, { map: tex, transparent, depthWrite: !transparent,
+    ...markOffset(transparent ? 5 : 2) }));
   mat.customProgramCacheKey = () => 'sigAtlas_' + N + '_' + (transparent ? 1 : 0);
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uUv = { value: uUv };
@@ -2133,6 +2138,28 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       for (const hy of [3.26, 2.68]) pedHoods.push(pedPart({ x: q.x + nx * 0.11, y: hy, z: q.z + nz * 0.11, ry: a }));   /* 罩子根部插進外殼 4 公分 */
     }
   }
+  // 路燈：最後才放，避開號誌桿、行道樹、圍牆與候車亭。桿件併入城市靜態網格，發光的部分另用一次繪製畫完全部
+  {
+    const sites = lampSites(OBSTACLES, STOP_LAYOUT.phys), poles = [], arms = [], caps = [], pools = [], bulbs = [];
+    for (const l of sites) {
+      OBSTACLES.push({ x: l.x, z: l.z, r: LAMP_R, name: '撞到路燈' });
+      const w = warp(l.x, l.z), a = warpH(l.x, l.z, Math.atan2(l.ax, l.az)), along = warpH(l.x, l.z, Math.atan2(l.tx, l.tz));
+      const ux = Math.sin(a), uz = Math.cos(a), top = l.y + l.h, foot = l.y - 1.2, bulb = l.arm + 0.3;
+      poles.push({ x: w.x, y: (top + foot) / 2, z: w.z, sy: top - foot });
+      arms.push({ x: w.x + ux * l.arm / 2, y: top - 0.06, z: w.z + uz * l.arm / 2, sx: 0.07, sy: 0.07, sz: l.arm, ry: a });
+      caps.push({ x: w.x + ux * bulb, y: top - 0.03, z: w.z + uz * bulb, sx: 0.3, sy: 0.12, sz: 0.72, ry: a });
+      bulbs.push([w.x + ux * bulb, top - 0.11, w.z + uz * bulb]);
+      const reach = bulb + 1.8;
+      pools.push({ x: w.x + ux * reach, z: w.z + uz * reach, tx: Math.sin(along), tz: Math.cos(along), y: top, long: l.h * 2.35, wide: l.wide });
+    }
+    cityChunker.addInstances(new THREE.CylinderGeometry(0.06, 0.1, 1, 6, 1, true), 0x8b9297, poles);
+    cityChunker.addInstances(UNIT, 0x8b9297, arms, { dispose: false });
+    cityChunker.addInstances(UNIT, 0x6d757b, caps, { dispose: false });
+    setLampMap(pools);
+    const glow = freezeStatic(streetLampGlow(bulbs));
+    scene.add(glow);
+    onEnvironment((e) => { glow.userData.lit = e.time !== 'day'; glow.visible = glow.userData.lit && !app.school; });
+  }
   // 燈頭、行人號誌外殼、遮陽罩與桿件全併入城市靜態網格（省 8+ 次繪製，並使後照鏡可裁切視野外號誌）
   const openBelow = (g) => { const [side, top] = g.groups; g.setIndex([...g.index.array.slice(0, side.count + top.count)]); return g; };   // 桿底埋在地下，不畫
   const rb = (w2, h2, d2, r, detail) => boxGeo([[w2, h2, d2, 0, 0, 0, HOUSING, r]], detail);
@@ -2202,7 +2229,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   for (const id in lamps) { const [key, k] = id.split(':'); for (const it of lamps[id]) circleItems.push({ ...it, sx: (it.sx ?? 1) * 0.48, sy: (it.sy ?? 1) * 0.48, c: LAMP_OFF[+k], key, k: +k }); }
   const disc = new THREE.CircleGeometry(1, 22);
   disc.setIndex(Array.from({ length: 20 }, (_, i) => [i + 2, i + 3, 1]).flat());   // 從圓周上一點展開，不需要圓心，少兩個三角形
-  const lampPool = createSignalPool(disc, ledFace(basic(0xffffff, markOffset(2))), circleItems, { hasColor: true, glow: true });
+  const lampPool = createSignalPool(disc, ledFace(glowing(basic(0xffffff, markOffset(2)))), circleItems, { hasColor: true, glow: true });
   for (let i = lampStart; i < circleItems.length; i++) { const it = circleItems[i], set = lampSets[it.key] ||= []; (set[it.k] ||= []).push([lampPool, i]); }
 
   // 各組紅燈倒數和三種箭頭共用圖集，箭頭依方向與時相分配著色槽。
@@ -2690,7 +2717,7 @@ export function setRouteLines() {
   glMesh.frustumCulled = false; freezeStatic(cellCull(glMesh)); scene.add(glMesh);
   const bdGeo = mergeParts(boardGeos);
   for (const [g] of boardGeos) g.dispose();
-  const bdMesh = new THREE.Mesh(bdGeo, basic(0xffffff, { map: boardTex }));
+  const bdMesh = new THREE.Mesh(bdGeo, glowing(basic(0xffffff, { map: boardTex }), 0.6));
   bdMesh.frustumCulled = false; freezeStatic(cellCull(bdMesh)); scene.add(bdMesh);
   // 公車停靠區標線併入統一透明標線圖集網格（moto / 禁行機車 / 指向線 / 公車停靠區 1 次繪製）
   const { pos: dPos, uv: dUv, bayRect: [bu0, bu1, bv0, bv1], mat: dMat } = decalAtlasPending;
@@ -2739,7 +2766,7 @@ export function buildRoute(level) {
 // 下一站的指示光柱：青色跟號誌、黃線、街景暖色都分得開（2026-12-14 使用者嫌原本的琥珀色不明顯）
 export const beam = new THREE.Mesh(
   new THREE.CylinderGeometry(0.72, 1.1, 50, 16, 1, true),
-  basic(0x2ee8ff, { transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
+  glowing(basic(0x2ee8ff, { transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })),
 );
 freezeStatic(beam);
 beam.userData.perfCat = '站牌';   // 效能診斷分類用

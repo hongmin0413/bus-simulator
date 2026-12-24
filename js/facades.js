@@ -153,6 +153,38 @@ function entrance(g, i, name, color) {
   g.restore();
 }
 
+// 建築材質。天色暗時，依圖集座標把部分窗戶、店面與招牌點亮，不另存發光貼圖。
+export function facadeMaterial(map) {
+  const material = new THREE.MeshBasicMaterial({ map, vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      if (uEnv.x > 0.5 && uEnvAmb.r < 0.5) {
+        vec2 size = vec2(textureSize(map, 0)), px = vec2(vMapUv.x, 1.0 - vMapUv.y) * size;
+        vec2 lot = floor(vEnvP.xz / 17.0);
+        float dim = 1.0 - smoothstep(0.05, 0.45, uEnvAmb.r) * 0.6;
+        if (px.y >= ${UPPER}.0) {
+          // 一樓：有招牌的店面開著，空店面與側牆不亮
+          float shop = floor(px.x / ${SHOP_W}.0) + 8.0 * floor((px.y - ${UPPER}.0) / ${SHOP_H}.0);
+          float open = shop > 9.5 && shop < 11.5 ? 0.0 : step(0.3, fract(sin(dot(lot, vec2(12.99, 78.23)) + shop) * 43758.5));
+          outgoingLight = max(outgoingLight, diffuseColor.rgb * vec3(1.0, 0.9, 0.74) * 0.62 * open * dim);
+        } else if (px.x >= ${FLAG_X}.0) {
+          if (px.x < ${FLAG_X + 192}.0) outgoingLight = max(outgoingLight, diffuseColor.rgb * 0.7 * dim);
+        } else {
+          // 樓上：每扇窗各自決定亮不亮；遠看窗格比像素小時改用平均值，避免閃爍
+          vec2 cell = vec2(${WALL_W / 8}.0, 32.0), id = floor(px / cell), at = fract(px / cell);
+          float lit = step(0.7, fract(sin(dot(id + lot * 7.0, vec2(41.3, 17.7))) * 9631.7));
+          float pane = step(0.17, at.x) * step(at.x, 0.83) * step(0.22, at.y) * step(at.y, 0.66);
+          float far = smoothstep(7.0, 20.0, max(fwidth(px.x), fwidth(px.y)));
+          vec3 warm = mix(vec3(1.0, 0.74, 0.42), vec3(0.82, 0.92, 1.0), step(0.62, fract(id.x * 0.37 + id.y * 0.61)));
+          outgoingLight += warm * mix(lit * pane, 0.06, far) * 0.55 * dim;
+        }
+      }
+      #include <opaque_fragment>`);
+  };
+  material.customProgramCacheKey = () => 'facades';
+  return material;
+}
+
 // 一個地標只指定給一棟臨街樓；隨機公園可能在站後，找不到合適正面時保留站牌即可。
 function landmarks(buildings, stops) {
   const found = new Map();
@@ -235,5 +267,5 @@ export function cityFacades(buildings, stops, variations) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices); geo.computeVertexNormals();
-  return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map, vertexColors: true }));
+  return new THREE.Mesh(geo, facadeMaterial(map));
 }

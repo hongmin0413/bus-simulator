@@ -5,10 +5,11 @@ import { LIMIT_KMH, DEPOT, dims, STOP_LINE, EDGE, unwarp } from './config.js';
 import { locate, nodeNear, turnOf, laneAllows, leftGuide, guideSide, yieldsTo, ringComing, motoSide, lwaitPos, hillRoad } from './roadnet.js';
 const hypot2 = (o, h) => { const E = h.P(h.sOut, 0); return Math.hypot(o.x - E.x, o.z - E.z); };
 import { lightFor } from './world.js';
-import { bus, bg, app, game } from './state.js';
-import { addPoints, FINE } from './ui.js';
+import { bus, bg, eng, app, game } from './state.js';
+import { addPoints, toast, FINE } from './ui.js';
 import { schoolTech } from './school.js';
 import { act, carsNear, lwaitUsed } from './traffic.js';
+import { env } from './environment.js';
 
 const NEAR = 14;   // 離路口邊緣這麼近就算「正在過路口」：大客車轉彎要甩很大，這一段不判逆向與變換車道
 let approach = null, junction = null, depotFined = false, depotDeparture = false;
@@ -53,7 +54,43 @@ let rPoseX = NaN, rPoseZ = NaN, rPoseH = NaN;
 let cAt = null, cNode = null, cFresh = false, cLotNearby = false, cInLot = false, cLotZ = Infinity, cInside = null, cNearNose = false;
 let appEdgeH = null, appEdgeX = NaN, appEdgeZ = NaN, appEdgeHd = NaN;
 
+// ── 燈光與雨刷 ──
+// 道路交通安全規則第 109 條：夜間、雨天、天色昏暗要開頭燈；夜間會車，或同向前方 100 公尺內有車行駛時要用近光燈。處罰條例第 42 條與未打方向燈同一條，扣分也相同
+// 雨刷沒有對應的行駛中罰則（第 89 條只要求行車前檢查），所以只提示
+const DARK_GRACE = 6, HIGH_GRACE = 3, LIGHT_REPEAT = 30, HIGH_RANGE = 100;
+let darkT = 0, highT = 0, wiperNag = 0, lightHint = false;
+function highBeamDazzles() {
+  const fx = bg.fx, fz = bg.fz;
+  return act.some((c) => {
+    if (c.parked) return false;
+    const dx = c.x - bg.x, dz = c.z - bg.z, ahead = dx * fx + dz * fz;
+    // 只看前方同一條路上的車：同向或對向，橫越路口的車不算
+    return ahead > 6 && ahead < HIGH_RANGE && Math.abs(dx * fz - dz * fx) < 4 + ahead * 0.12 && Math.abs(Math.sin(c.h) * fx + Math.cos(c.h) * fz) > 0.8;
+  });
+}
+export function checkLights(dt) {
+  if (!env.dark || !eng.on) return;
+  if (app.fsdRunning) { if (!bus.headlights) bus.headlights = 1; if (env.rain) bus.wiper = true; return; }   // FSD 自己開近光燈與雨刷
+  const moving = Math.abs(bus.v) > 0.5;
+  if (!lightHint) { lightHint = true; if (!bus.headlights || env.rain && !bus.wiper) toast(env.rain ? '雨天行車，請開大燈與雨刷' : '天色昏暗，請開大燈'); }
+  if (bus.headlights) darkT = Math.min(darkT, 0);
+  else if (moving && (darkT += dt) > DARK_GRACE) {
+    // 駕訓班的評分表沒有燈光項目，只提示
+    if (app.school) toast('請開大燈', 'bad'); else addPoints(FINE.lights, '未依規定使用燈光（未開頭燈）');
+    darkT = DARK_GRACE - LIGHT_REPEAT;
+  }
+  if (!app.school && env.time !== 'day') {
+    if (bus.headlights !== 2) highT = Math.min(highT, 0);
+    else if (highT < 0) highT += dt;
+    else if (moving && highBeamDazzles()) { if ((highT += dt) > HIGH_GRACE) { addPoints(FINE.lights, '未依規定使用燈光（未改用近光燈）'); highT = -LIGHT_REPEAT; } }
+    else highT = 0;
+  }
+  if (env.rain && !bus.wiper && moving) { if ((wiperNag += dt) > 5) { toast('雨天視線不良，請開雨刷'); wiperNag = -20; } }
+  else wiperNag = Math.min(wiperNag, 0);
+}
+
 export function resetRules() {
+  darkT = highT = wiperNag = 0; lightHint = false;
   resetWheelTrace();
   rPoseX = rPoseZ = rPoseH = NaN;
   cAt = cNode = cInside = null; cFresh = cLotNearby = cInLot = cNearNose = false; cLotZ = Infinity;

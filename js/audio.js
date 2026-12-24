@@ -1,6 +1,7 @@
 // 合成音效：柴油引擎、路噪、風切、氣煞洩氣、換檔、倒車警示
 import { clamp, SIGNAL_PERIOD, ALERT_BEEP_DURATION } from './config.js';
 import { bus, eng, app } from './state.js';
+import { env } from './environment.js';
 
 const WARNING_HZ = 1280;
 const TURN_ALERT_HZ = 1300;
@@ -192,6 +193,10 @@ export function initAudio() {
     const rolling = noiseSource();
     rolling.connect(roadLP);
     rolling.connect(filter('bandpass', 160, 1.3, gainNode(0.45, roadGain)));
+    // 雨聲：打在車頂的低頻加上地面的沙沙聲，車廂內經過 cabinLP 變悶
+    const rainGain = gainNode(0, cabinLP), rain = noiseSource();
+    rain.connect(filter('bandpass', 1900, 0.4, rainGain));
+    rain.connect(filter('bandpass', 420, 0.8, gainNode(0.6, rainGain)));
     const windGain = gainNode(0, cabinLP);
     noiseSource().connect(filter('bandpass', 780, 0.45, windGain));
     const wiperGain = gainNode(0, mix);
@@ -220,7 +225,7 @@ export function initAudio() {
     sq.type = 'sine'; sq.frequency.value = 2150; sq.connect(gainNode(0.55, squealGain)); sq.start();
     noiseSource().connect(filter('bandpass', 2600, 6, gainNode(0.5, squealGain)));
 
-    n = { engine, roadGain, roadLP, windGain, wiperGain, doorGain, doorAir, starterGain, starterMotors, starterChop: lfo, squealGain, squeal: sq, gearing, gearTone };
+    n = { engine, roadGain, roadLP, windGain, rainGain, wiperGain, doorGain, doorAir, starterGain, starterMotors, starterChop: lfo, squealGain, squeal: sq, gearing, gearTone };
   } catch { ctx = null; n = null; }
 }
 
@@ -273,6 +278,7 @@ export function updateAudio(dt) {
   set(n.roadGain.gain, clamp(v / 18, 0, 1) ** 0.85 * 0.085, 0.1);
   set(n.roadLP.frequency, 120 + v * 28, 0.1);
   set(n.windGain.gain, clamp(v / 25, 0, 1) ** 2 * 0.061, 0.1);
+  set(n.rainGain.gain, env.rain ? (inside ? 0.11 : 0.075) : 0, 0.2);
   const sweep = bus.wiper || bus.wiperT > 0 ? Math.abs(Math.sin(bus.wiperT * 2 * Math.PI)) : 0;
   set(n.wiperGain.gain, sweep * (inside ? 0.032 : 0.016), 0.055);
 

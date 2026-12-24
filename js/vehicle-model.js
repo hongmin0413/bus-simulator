@@ -160,6 +160,9 @@ class Surface {
       // 輪軸半徑為正，乘客用負值標記座位，靜態車身維持零。
       for (const { start, end, bit } of this.seats ?? [])
         for (let i = start; i < end; i++) centers.setX(i, -bit);
+      // 雨刷：X 為零，Y 的大小是第幾支（1、2），正負代表車種的擋風玻璃
+      for (const { start, end, code } of this.wipers ?? [])
+        for (let i = start; i < end; i++) centers.setY(i, code);
       g.setAttribute('aAxle', centers);
     }
     if (this.plates) {
@@ -605,13 +608,40 @@ function sedanTrim(m, hl) {
   m.hull([[0.209,0.7,-hl,-hl+0.258,0.101],[0.314,0.804,-hl-0.012,-hl+0.271,0.139]],trim);
   m.hull([[0.206,0.781,hl-0.32,hl+0.023,0.128],[0.265,0.812,hl-0.316,hl+0.034,0.147]],black);
   // 雨刷貼著擋風玻璃最下面那段躺著：玻璃下緣 z 0.988、y 0.969 加橫向拱起 0.052，往後每公尺升約 0.4；刷片中心離下緣約 2 公分、離玻璃一個半徑（2026-12-18 使用者：放在引擎蓋上太前面，最早貼玻璃但往中間翹太高）
-  wipers(m, (x) => [0.969+0.052*(1-(x/0.881)**2)+0.018, 0.974]);
+  wipers(m, (x) => [0.969+0.052*(1-(x/0.881)**2)+0.018, 0.974], 1);
 }
 
 // 雨刷（轎車、計程車、貨車共用）：同向式兩支，關閉時平放；at(x) 回傳該車擋風玻璃下緣在 x 處的雨刷高度與前後位置
-function wipers(m, at) {
-  for (const x of [-0.36,0.28]) { const a = x-0.251, b = x+0.342; m.tube([a,...at(a)],[b,...at(b)],0.012,black); }
+// lean：車種代號（1 轎車、-1 貨車）。左駕車的轉軸在駕駛側（+X）那一端，雨天由 WIPER_GLSL 繞轉軸擺動
+const WIPER_PIVOTS = [-0.018, 0.622], WIPER_LENGTH = 0.593;
+function wipers(m, at, lean) {
+  const parts = m.hi ? 3 : 2;   // 刷片順著玻璃弧度微彎，分段才不會切進玻璃
+  WIPER_PIVOTS.forEach((pivot, k) => {
+    const start = m.slots.length;
+    m.line(Array.from({ length: parts + 1 }, (_, i) => { const x = pivot - WIPER_LENGTH * (1 - i / parts); return [x, ...at(x)]; }), 0.012, black, 4);
+    (m.wipers ??= []).push({ start, end: m.slots.length, code: (k + 1) * lean });
+  });
 }
+// 雨刷擺動的頂點著色器。wiperGlass(x, t)：刷片中心在橫向 x、沿玻璃往上 t 公尺處的位置，數值照上面兩種擋風玻璃的曲面
+// swing 是離平躺位置的角度：刷片平躺時指向乘客側（-X），立起時沿玻璃朝上，整支含厚度一起轉
+export const WIPER_GLSL = `
+vec3 wiperGlass(float x, float t, bool truck) {
+  float a = abs(x);
+  if (truck) {
+    float u = min(a / 0.615, 1.0), v = max(a - 0.615, 0.0) / 0.271;
+    return vec3(x, 1.205 + 0.004 * u + 0.018 * v + 0.9026 * t, 2.4915 - 0.03 * u - 0.074 * v - 0.4305 * t);
+  }
+  float k = x / (0.881 - 0.158 * t);
+  return vec3(x, 0.987 + 0.052 * (1.0 - k * k) + t * (0.376 + 0.132 * t), 0.974 - t * (0.93 - 0.069 * t));
+}
+vec3 wiperPose(vec3 p, float code, float swing) {
+  bool truck = code < 0.0;
+  float pivot = abs(code) < 1.5 ? ${WIPER_PIVOTS[0]} : ${WIPER_PIVOTS[1]}, r = pivot - p.x, c = cos(swing), s = sin(swing);
+  vec3 up = truck ? vec3(0.0, 0.9026, -0.4305) : vec3(0.0, 0.43, -0.903), n = vec3(0.0, -up.z, up.y);
+  vec3 e = p - wiperGlass(p.x, 0.0, truck);
+  float eu = dot(e, up);
+  return wiperGlass(pivot - r * c, r * s, truck) + vec3(eu * s, 0.0, 0.0) + up * eu * c + n * (dot(e, n) + 0.006 * s);
+}`;
 
 function truckBody(m, glass) {
   m.hull([[0.778,0.949,0.99,2.544,0.16],[0.816,0.949,0.99,2.544,0.16],
@@ -668,7 +698,7 @@ function truckBody(m, glass) {
     for (const axle of [-1.53,1.63]) truckArch(m,s,axle);
   }
   // 雨刷：跟小車共用同向式，平放在擋風玻璃上、窗框上緣之上（下緣往上約 6.7 公分、玻璃每升 1 公尺往後 0.48；2026-12-18 使用者：原本對向式、中間往上翹；台灣常見的平頭小貨車多是同向式）
-  wipers(m, (x) => { const r = Math.max(1, wind.findIndex(([px])=>px>=x)), [ax,ay,az] = wind[r-1], [bx,by,bz] = wind[r], u = (x-ax)/(bx-ax); return [ay+(by-ay)*u+0.067, az+(bz-az)*u-0.0145]; });
+  wipers(m, (x) => { const r = Math.max(1, wind.findIndex(([px])=>px>=x)), [ax,ay,az] = wind[r-1], [bx,by,bz] = wind[r], u = (x-ax)/(bx-ax); return [ay+(by-ay)*u+0.067, az+(bz-az)*u-0.0145]; }, -1);
   cabin(m,true);
 }
 

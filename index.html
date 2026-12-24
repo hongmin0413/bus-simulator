@@ -64,6 +64,9 @@
 <link rel="modulepreload" href="js/vehicle-model.js">
 <link rel="modulepreload" href="js/vehicle-plates.js">
 <link rel="modulepreload" href="js/perf.js">
+<link rel="modulepreload" href="js/environment.js">
+<link rel="modulepreload" href="js/street-lamps.js">
+<link rel="modulepreload" href="js/rain.js">
 </head>
 <body>
 <svg class="iconDefs" width="0" height="0" aria-hidden="true">
@@ -197,6 +200,13 @@
     <button id="levelCancel" hidden>取消，回到暫停選單</button>
   </div>
 </div>
+<!-- 點關卡後選時段與天氣（選項由 main.js 產生） -->
+<dialog id="envPick" aria-labelledby="envTitle">
+  <h1 id="envTitle"></h1>
+  <div class="setRow" data-env="time"><span id="envTime" class="setName">時段</span><span class="setTabs" role="radiogroup" aria-labelledby="envTime"></span></div>
+  <div class="setRow" data-env="weather"><span id="envWeather" class="setName">天氣</span><span class="setTabs" role="radiogroup" aria-labelledby="envWeather"></span></div>
+  <div class="pickBtns"><button id="envCancel">返回</button><button id="envGo" class="main" autofocus>開始</button></div>
+</dialog>
 <dialog id="settings" aria-labelledby="settingsTitle">
   <form method="dialog"><h1 id="settingsTitle">設定</h1><button id="settingsClose">關閉</button></form>
   <div class="setRow" data-set="quality" role="radiogroup" aria-labelledby="setQuality"><span id="setQuality" class="setName">畫質</span><span class="setTabs"><button role="radio" data-v="0">低</button><button role="radio" data-v="1">中</button><button role="radio" data-v="2">高</button></span></div>
@@ -214,7 +224,8 @@
       <li><b>起步</b>：踩離合器，拖排檔桿進 1 或 2 檔，按「P」放開手煞車，離合器慢慢放，同時補油門。放太快車身會前後頓，甚至熄火。停車前要先踩離合器，不然也會熄火。</li>
       <li><b>換檔</b>：離合器踩到底才推得進檔。拖到中間是空檔；R 檔要停車後從空檔往左多推一點才進得去。高檔低速硬拖，車身會一直抖，要退檔。</li>
       <li><b>方向燈</b>：轉彎與變換車道前按 ◀ 或 ▶。進站打右燈，出站起步打左燈。</li>
-      <li><b>大燈</b>：按「大燈」依序切換近光、遠光、關閉。</li>
+      <li><b>大燈</b>：按「大燈」依序切換近光、遠光、關閉。傍晚、晚上、雨天行車要開大燈；傍晚與晚上對向有車或前方 100 公尺內有車時要用近光，否則扣分。</li>
+      <li><b>雨刷</b>：雨天要開，沒開會提示，玻璃上的水珠越積越多。雨天路滑，煞車距離變長，要提早煞車。</li>
       <li><b>到站</b>：停進白線標示的公車停靠區，按「車門」讓乘客上下車。等上下車完，再按一次關門。</li>
       <li><b>回總站</b>：末站下客後，在前方路口左轉，再從黃網線左轉進總站。打雙黃燈，倒進中間車位，換 N 檔、拉手煞車、熄火後結算。</li>
       <li><b>交通規則</b>：紅燈時車頭要停在停止線前，駛入機車停等區會扣分。綠燈和黃燈時駛入停等區不扣這項。有左轉箭頭的路口要等箭頭亮才左轉，箭頭熄滅後亮 3 秒黃燈再轉紅。沒有箭頭的路口左轉要讓對向直行車，出總站和通過無號誌路口時先禮讓來車。闖紅燈、超速、逆向、未禮讓行人及碰撞都會扣分。</li>

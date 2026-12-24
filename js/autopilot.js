@@ -321,7 +321,7 @@ export function installAutopilot(s) {
       await this.steps(Math.max(0, n - 10)); this.chk(); s.input.brake = 0;
     },
     // 開始駕訓班並讓引擎直接運轉、打左燈起步
-    async begin() { this.lpDec = undefined; await s.startLevel(0); s.app.camMode = 0; s.eng.on = true; s.eng.rpm = 600; s.bus.hand = false; s.step(5); this.sig('L'); s.bus.v = 0.6; s.step(40); this.out = []; this.hits = []; this.lastDir = 0; this.gearOverride = null; this.shiftT = 0; },
+    async begin(when) { this.lpDec = undefined; await s.startLevel(0, when); s.app.camMode = 0; s.eng.on = true; s.eng.rpm = 600; s.bus.hand = false; s.step(5); this.sig('L'); s.bus.v = 0.6; s.step(40); this.out = []; this.hits = []; this.lastDir = 0; this.gearOverride = null; this.shiftT = 0; },
     // ───────── 駕訓班整條路線（依 school.js 的 LAYOUT 與 SFRAME 算座標，場地改了會跟著動；一段一段驗證過再加）─────────
     get P() {
       const L = M.LAYOUT, { W, S } = M.SFRAME, A = (c, r, a0, a1) => this.arc(c, r, a0, a1);

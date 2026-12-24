@@ -1,5 +1,6 @@
 // 柔光面片與燈具一起做深度測試，不照亮牆後的物件，也不需要全螢幕後製。
 import * as T from '../lib/three.module.min.js';
+import { envGlow } from './environment.js';
 
 // 預烘焙徑向衰減查表，取代 fragment shader 每像素 exp() 運算。
 const glowLutData = new Uint8Array(64 * 4);
@@ -25,8 +26,9 @@ export function initSharedGlow(scene, max = 3072) {
   const mat = new T.ShaderMaterial({
     transparent: true, blending: T.AdditiveBlending, depthWrite: false,
     side: T.FrontSide,
-    uniforms: { glowLut: { value: glowLut } },
+    uniforms: { glowLut: { value: glowLut }, envGlow },
     vertexShader: `
+      uniform float envGlow;
       attribute float aGlowMode;
       varying vec2 vRadial;
       varying vec3 vLight;
@@ -39,12 +41,13 @@ export function initSharedGlow(scene, max = 3072) {
         if(vPower==0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
         vec4 p;
         if(aGlowMode>.5){
-          vPower*=.32;
+          // 天色越暗光暈越大越亮；白天 envGlow 為 0，維持原樣
+          vPower*=mix(.32,.8,envGlow);
           p=modelViewMatrix*instanceMatrix[3];
-          p.xy+=position.xy*clamp(length(instanceMatrix[0])*.62,.085,.19);
+          p.xy+=position.xy*clamp(length(instanceMatrix[0])*.62,.085,.19)*(1.+1.1*envGlow)*(level>1.2 ? 1.+1.2*envGlow : 1.);   // 亮度超過 1.2 的是頭燈
           p.z+=.025;
         }else{
-          p=modelViewMatrix*instanceMatrix*vec4(position.xy*2.0,.006,1.);
+          p=modelViewMatrix*instanceMatrix*vec4(position.xy*(2.0+.7*envGlow),.006,1.);
         }
         gl_Position=projectionMatrix*p;
       }`,
@@ -139,8 +142,9 @@ function glowMesh(count, traffic=false) {
     transparent:true, blending:T.AdditiveBlending, depthWrite:false,
     side:T.FrontSide,
     defines:traffic ? {VEHICLE_BOX:1} : {},
-    uniforms:{ glowLut:{ value:glowLut } },
+    uniforms:{ glowLut:{ value:glowLut }, envGlow },
     vertexShader:`
+      uniform float envGlow;
       varying vec2 vRadial;
       varying vec3 vLight;
       varying float vPower;
@@ -157,7 +161,7 @@ function glowMesh(count, traffic=false) {
           p.xy+=position.xy*clamp(length(instanceMatrix[0])*.62,.085,.19);
           p.z+=.025;
         #else
-          vec4 p=modelViewMatrix*instanceMatrix*vec4(position.xy,.006,1.);
+          vec4 p=modelViewMatrix*instanceMatrix*vec4(position.xy*(1.+.5*envGlow),.006,1.);
         #endif
         gl_Position=projectionMatrix*p;
       }`,
@@ -180,6 +184,45 @@ function glowMesh(count, traffic=false) {
   mesh.frustumCulled=false;
   mesh.renderOrder=3;
   glowMeshes.push(mesh);
+  return mesh;
+}
+
+// 路燈的發光面：全部燈頭一次繪製。面片永遠朝向鏡頭，越遠相對越大，遠處仍看得到一排燈。
+// points：[x, y, z]，世界座標
+export function streetLampGlow(points) {
+  const geo = new T.InstancedBufferGeometry(), plane = new T.PlaneGeometry(2, 2);
+  geo.index = plane.index; geo.setAttribute('position', plane.attributes.position);
+  geo.setAttribute('aLamp', new T.InstancedBufferAttribute(new Float32Array(points.flat()), 3));
+  geo.instanceCount = points.length;
+  const mat = new T.ShaderMaterial({
+    transparent: true, blending: T.AdditiveBlending, depthWrite: false, uniforms: { envGlow },
+    vertexShader: `
+      uniform float envGlow;
+      attribute vec3 aLamp;
+      varying vec2 vRadial;
+      varying float vPower;
+      void main(){
+        vRadial=position.xy;
+        vec4 p=viewMatrix*vec4(aLamp,1.);
+        float far=-p.z;
+        vPower=envGlow*(1.-smoothstep(170.,420.,far));
+        p.xy+=position.xy*(.75+.006*far);
+        gl_Position=vPower<=0. ? vec4(2.,2.,2.,1.) : projectionMatrix*p;
+      }`,
+    fragmentShader: `
+      varying vec2 vRadial;
+      varying float vPower;
+      void main(){
+        float d=length(vRadial);
+        if(d>=1.) discard;
+        float core=1.-smoothstep(.14,.27,d), halo=(1.-d)*(1.-d)*.34;
+        gl_FragColor=vec4(mix(vec3(1.,.78,.5),vec3(1.,.95,.86),core),min(1.,core+halo)*vPower);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new T.Mesh(geo, mat);
+  mesh.name = 'streetLampGlow'; mesh.userData.perfCat = '路燈';
+  mesh.frustumCulled = false; mesh.renderOrder = 3;
   return mesh;
 }
 

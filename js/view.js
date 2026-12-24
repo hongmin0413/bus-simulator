@@ -8,6 +8,7 @@ import { preparePedsForCamera } from './peds.js';
 import { prepareTrafficForCamera, beginTrafficFrame, endTrafficFrame } from './traffic.js';
 import { setGlowVisible } from './lamp-glow.js';
 import { perf } from './perf.js';
+import { showRain, updateRain } from './rain.js';
 
 // ───────── 主鏡頭：0 = 駕駛座（左駕）, 1 = 車外（可拖曳繞著看、捏合縮放） ─────────
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tmpV = new THREE.Vector3();
@@ -72,6 +73,7 @@ function prepareCamera(cam, pass, trafficSlot = pass === 1 ? 4 : 0) {
   prepareCityForCamera(frustum, pass, trafficSlot, cam);
   prepareDepot(frustum);
   setGlowVisible(pass === 1 && app.quality > 0);
+  showRain(rig, pass === 1);
   if (perf?.measuring) perf.mark('cityVisuals', t);
 }
 // 直接輸出已含 sRGB 的後照鏡貼圖（不重複做線性→sRGB 轉換）
@@ -198,6 +200,7 @@ export const renderTime = { mirrors: 0, main: 0 };
 watchContext(renderer.domElement);
 export function render(dt) {
   if (!geometryReady()) return;
+  if (app.running && !app.paused) updateRain(dt);
   const camChanged = app.camMode !== lastCam;
   if (camChanged) {
     layout();

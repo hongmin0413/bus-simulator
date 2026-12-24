@@ -1,5 +1,6 @@
 // 主執行緒與 Sim Worker 之間的雙緩衝 Transferable ArrayBuffer 橋接器（零 GC、零複製，免 SharedArrayBuffer，支援優雅降級）
 import { warp } from './config.js';
+import { gripFactor } from './environment.js';
 import { SNAP_BYTES, BUS_FLOATS } from './sim-layout.js';
 
 let worker = null, ready = false, failed = false, worldSent = false;
@@ -86,7 +87,7 @@ export function syncSimWorkerLevel(school, range, carsData, pedsData, bus16) {
   if (latestBuf) { freeBufs.push(latestBuf); latestBuf = null; }
   if (!worker || failed) return;
   inFlight = true;
-  worker.postMessage({ type: 'level', epoch: levelEpoch, school, range, cars: carsData, peds: pedsData, bus: bus16 });
+  worker.postMessage({ type: 'level', epoch: levelEpoch, school, range, cars: carsData, peds: pedsData, bus: bus16, grip: gripFactor() });
 }
 
 export function markSimWorkerDirty() {

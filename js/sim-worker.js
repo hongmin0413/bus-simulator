@@ -35,6 +35,7 @@ const bus = { x: 0, z: 0, h: 0, v: 0, y: 0, pitch: 0, signal: null };
 const bg = { x: 0, z: 0, fx: 0, fz: 1 };
 let simTime = 0, range = 220, carId = 100000, actT = 0, unjamT = 0, retryTime = 0, retryMisses = 0, stepSeq = 0;
 let schoolMode = false;
+let grip = 1;   // 雨天的抓地力比例（environment.js 的 gripFactor），緊急煞車的上限跟著降低
 
 const cars = [], parkedByHalf = new Map(), act = [], pendingCars = [], peds = [], obstacles = [];
 const STATS = { blocks: 0, crashes: 0, removed: 0, retries: 0, failures: 0, windowHolds: 0, deadHolds: 0 };
@@ -693,7 +694,7 @@ function makeCar(init) {
 function updateHillCar(c, dt) {
   if (c.hillS == null) startHill(c);
   const want = hillSpeed(c, bg, carsNear(c.x, c.z, 26));
-  const v = Math.max(0, c.v + clamp(want - c.v, -6 * dt, c.acc * dt));
+  const v = Math.max(0, c.v + clamp(want - c.v, -6 * grip * dt, c.acc * dt));
   const next = c.hillS + v * dt, p = hillPose(next, c.mergeOffset, c.hillPose ??= {});
   c.brake = want < c.v || v < 0.2; c.rev = false;
   if (v && gapAt(c, p.x, p.z, p.h, carBody(c), 0.08) < 0.08) { c.v = 0; c.waiting = true; c.brake = true; return; }
@@ -950,7 +951,7 @@ function updateCars(stepDt, farDt, first) {
       if (hit >= 0) { const gp = hit - c.len / 2; if (gp < look + 3) want = Math.min(want, Math.max(busPass === null ? 0 : 0.75, (gp - 2.4) * 1.2)); }
     }
 
-    const speed = Math.max(0, c.v), stopTime = speed / 9 + 0.15;
+    const speed = Math.max(0, c.v), stopTime = speed / (9 * grip) + 0.15;
     const lookPed = c.len / 2 + Math.max(5, speed * stopTime / 2 + 2), pedReach = lookPed + 5;
     let yielding = false, retreat = false;
     let pi0 = Math.floor((cx0 - pedReach) / 16) + wpp16, pi1 = Math.floor((cx0 + pedReach) / 16) + wpp16;
@@ -1041,7 +1042,7 @@ function updateCars(stepDt, farDt, first) {
       if (!o.active || gx * gx + gz * gz > 100 || gx * o.fx + gz * o.fz > o.len + c.len / 2) c.giveT = 0;
       else { want = Math.min(want, 0); c.waiting = true; }
     }
-    c.v += clamp(want - c.v, -9 * dt, c.acc * dt);
+    c.v += clamp(want - c.v, -9 * grip * dt, c.acc * dt);
     const ox = c.x, oz = c.z, oh = c.h;
     const previous = Math.abs(c.v) > 1e-5 ? copyBody(prevBody, carBody(c)) : null;
     if (c.v > 0) {
@@ -1306,6 +1307,7 @@ self.onmessage = ({ data }) => {
   if (data.type === 'level') {
     schoolMode = !!data.school;
     range = data.range ?? 220;
+    grip = data.grip ?? 1;
     cars.length = 0; parkedByHalf.clear(); act.length = 0; pendingCars.length = 0; peds.length = 0;
     carGrid16.clear(); carGrid32.clear(); pedGrid16.clear(); walkPedGrid16.clear();
     actT = unjamT = retryTime = retryMisses = 0;
