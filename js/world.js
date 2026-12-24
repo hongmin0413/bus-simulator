@@ -1,5 +1,6 @@
 // 場景、城市（道路、標線、街廓，路網在 roadnet.js）、紅綠燈與行人號誌、路線與站牌
 import * as THREE from '../lib/three.module.min.js';   // three 0.160.0 壓縮版（2026-12-04 換掉 1.2 MB 的未壓縮版，約 0.67 MB），直接放在版本庫裡，GitHub Pages 才載得到
+import { buildStreetlights, rememberDaylight, setWeather } from './environment.js';
 import { buildHill, plantForest } from './hill-scene.js';
 import { GATE, hillY, CITY_EAST, northCurb, walkBack, LOOP, arc } from './hill.js';
 import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, unwarp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
@@ -1438,6 +1439,8 @@ const groundSurfaces = [];
 }
 // 到這裡為止加進場景的都是城市的東西（地面、街廓、標線）；駕訓班關卡會把它們全部藏起來
 const cityObjs = scene.children.filter((o) => o.isMesh);
+rememberDaylight(cityObjs);
+export function applyEnvironment(options, school) { setWeather(scene, hemi, sun, options, school); }
 export function setCityVisible(on) { for (const o of cityObjs) o.visible = on; beam.visible = on; if (!on) setSharedGlowSource(0, null, null, 0, 0); }
 export const LAMP_ON = [0xff1408, 0xffaa00, 0x00f0a8], LAMP_OFF = [0x1e0705, 0x201705, 0x03201a];   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）。沒亮的燈壓暗、亮的燈更飽和，對比大才不會糊（使用者：顏色有點糊）   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）
 export const HOUSING = 0x1e4a3a;   // 號誌外殼是深綠色
@@ -2712,6 +2715,8 @@ export function setRouteLines() {
   decalMesh.frustumCulled = false; freezeStatic(cellCull(decalMesh)); scene.add(decalMesh);
   decalMesh.userData.perfCat = '標線';
   cityObjs.push(decalMesh);
+  rememberDaylight([shMesh, bdMesh, decalMesh]);
+  cityObjs.push(...buildStreetlights(OBSTACLES, instanced, UNIT, renderer.capabilities.isWebGL2));
 
   const maxFigs = N * FIGS;
   stopFigHi = standingCrowd(buildStandingFigGeo(2), maxFigs);

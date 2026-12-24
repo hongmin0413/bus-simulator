@@ -30,6 +30,8 @@
 - 觸控的離合器完全跟手指，沒有任何輔助。
 
 ## 阻力、煞車、載重（js/bus.js）
+
+- #33 濕地用摩擦圓限制縱向驅動、煞車及轉向合力，WET_GRIP 取 4.2 m/s² 再乘坡度餘弦。數值參考 [FHWA 濕地減速資料](https://highways.fhwa.dot.gov/safety/speed-management/guidelines-use-variable-speed-limit-systems-wet-weather/chapter-2-driver) 的 13.8 ft/s²，作為模擬近似，未以特定巴士輪胎實測校準。36 km/h 空車全煞，乾地 8.95 m、濕地 12.15 m。車流雨天巡航上限降至三分之二、市區跟車間隔加大，主執行緒與 Worker 要同步修改。
 - 滾動阻力 0.09 m/s²（係數約 0.008 加傳動損耗）；風阻 0.000244 × v² × 載重係數（風阻係數 0.65、迎風面積 7.5 m²）。
 - 載重係數 `loadFactor()` = 12000 ÷ (12000 + 乘客數 × 65)，載客上限 65 人（滿載約 0.74）。
 - 煞車：氣壓 `bus.brakeP` 跟著踏板，升 5／秒、降 7／秒。減速度 = min(6, brakeP × 7.2 × 載重係數)。手煞車行進間 3.5 × 載重係數，停住後 8。

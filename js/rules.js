@@ -7,7 +7,7 @@ const hypot2 = (o, h) => { const E = h.P(h.sOut, 0); return Math.hypot(o.x - E.x
 import { lightFor } from './world.js';
 import { bus, bg, app, game } from './state.js';
 import { addPoints, FINE } from './ui.js';
-import { schoolTech } from './school.js';
+import { schoolTech, schoolLights } from './school.js';
 import { act, carsNear, lwaitUsed } from './traffic.js';
 
 const NEAR = 14;   // 離路口邊緣這麼近就算「正在過路口」：大客車轉彎要甩很大，這一段不判逆向與變換車道
@@ -55,6 +55,7 @@ let appEdgeH = null, appEdgeX = NaN, appEdgeZ = NaN, appEdgeHd = NaN;
 
 export function resetRules() {
   resetWheelTrace();
+  lightTime = 0; lightFined = false;
   rPoseX = rPoseZ = rPoseH = NaN;
   cAt = cNode = cInside = null; cFresh = cLotNearby = cInLot = cNearNose = false; cLotZ = Infinity;
   appEdgeH = null; appEdgeX = appEdgeZ = appEdgeHd = NaN;
@@ -77,6 +78,36 @@ export function startDepart() { departT = app.time; }
 export const waitingDepart = () => departT !== null;
 // 這一側的方向燈現在是不是亮著（提示用）
 export const signalOn = (side) => bus.signal === side && !bus.hazard;
+
+// 道路交通安全規則第 109 條。以車頭至前車車尾的距離判斷，排除橫向車流與停放車。
+let lightTime = 0, lightFined = false;
+const lightRoad = {};
+function needsLowBeam() {
+  const fx = Math.sin(bus.h), fz = Math.cos(bus.h);
+  const at = locate(bg.x, bg.z, bg.h, lightRoad);
+  for (const c of act) {
+    if (c.parked || !c.active) continue;
+    const dx = c.wx-bus.x, dz = c.wz-bus.z;
+    const dot = fx*c.wsn + fz*c.wcs, ahead = dx*fx + dz*fz - dims.zf;
+    if (ahead < -c.len/2 || ahead > 100+c.len/2 || Math.abs(dot) < .75) continue;
+    const lateral = Math.abs(dx*fz-dz*fx);
+    if (at && c.hf && c.hf !== at.half && c.hf !== at.half.rev && lateral > 4) continue;
+    if (lateral > (at?.half.type.half ?? 6)*2) continue;
+    if (dot > 0 ? c.v > 0 : app.environment.period === 'night') return true;
+  }
+  return false;
+}
+export function checkLights(dt) {
+  const invalid = bus.headlights === 0 ? app.environment?.lights :
+    bus.headlights === 2 && !app.school && needsLowBeam();
+  if (!invalid) { lightTime = 0; lightFined = false; return; }
+  if (Math.abs(bus.v) <= .3) { lightTime = 0; return; }
+  lightTime += dt;
+  if (lightFined || lightTime < 2 - 1e-8) return;
+  lightFined = true;
+  if (app.school) schoolLights();
+  else addPoints(FINE.lights, '未依規定使用燈光');
+}
 
 // 車門沒關就起步（真實的車開著門也開得動，所以不擋，只扣分）：車子動起來（超過 1 km/h）時車門還開著，每次開門只扣一次。駕訓班也要判，所以獨立出來
 export function checkDoors() {

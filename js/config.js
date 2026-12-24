@@ -5,6 +5,7 @@ export const WHEELBASE = 6, LIMIT_KMH = 50;
 // BODY_Z 是車身模型（照 z = -3 ~ 9 寫的）要往後移多少，後懸才會是 3.3
 export const BODY_MID = 2.7, BODY_Z = -0.3;
 // 目前這台車的尺寸（城市是 12 公尺公車，駕訓班是教練車；換關卡時 bus.js 的 setBusModel 會改）：軸距、車尾與車頭的 z、車身中心離後軸多遠
+export const WET_GRIP = 4.2;   // 濕地輪胎加速度上限（m/s²），見 bus.js
 export const dims = { wb: 6, zr: -3.3, zf: 8.7, mid: 2.7 };
 // 載重：空車 12 噸，每位乘客 65 公斤（載滿約 16 噸）。乘客越多，同樣的油門加速越慢、同樣的煞車力道減速也越慢
 export const BUS_MASS = 12000, PAX_MASS = 65;

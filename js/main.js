@@ -2,7 +2,7 @@
 import { $, DEPOT, dims, clamp } from './config.js';
 import * as net from './roadnet.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
-import { renderer, scene, camera, updateLights, updateFigs, beam, stops, route, buildRoute, setCityVisible, setRouteLines, OBSTACLES } from './world.js';
+import { applyEnvironment, renderer, scene, camera, updateLights, updateFigs, beam, stops, route, buildRoute, setCityVisible, setRouteLines, OBSTACLES } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
 import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts, buildNextBus, buildOtherBuses } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
@@ -44,7 +44,7 @@ const stars = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
 // 載入關卡：重建路線與車流，所有狀態歸零
 // background：選單背後的場景。被半透明選單蓋住，不產生車流與行人，點關卡時才依關卡產生（以前會先產生一份、點關卡再整份重做）
 setRouteLines();   // 站牌上寫會停這一站的各關路線
-function loadLevel(n, background = false) {
+function loadLevel(n, background = false, conditions) {
   const L = LEVELS[n], crowd = background ? { ...L, cars: 0, scooters: 0, parked: 0, peds: 0 } : L;
   app.level = n;
   app.school = !!L.school;
@@ -57,6 +57,7 @@ function loadLevel(n, background = false) {
   setCityVisible(!app.school);
   setSchoolVisible(app.school);
   buildRoute(L);
+  applyEnvironment(conditions, app.school);
   Object.assign(game, { score: 0, serviced: new Set(), served: 0, onboard: [], service: null, timeMul: L.timeMul, lapDone: false, failPop: false, started: false, final: false, finalT: 0, stats: emptyStats(stops.length) });
   Object.assign(bus, { doors: false, doorT: 0, jolt: 0, harsh: 0, drivePitch: 0, roll: 0, brakeP: 0, headlights: 0, wiper: false, wiperT: 0, steerFrac: 0, hand: true, signal: null, hazard: false, blink: false });
   Object.assign(eng, { clutch: 0, rpm: 0, on: false, thr: 0, crank: 0, lug: 0, buck: 0, buckV: 0, buckDv: 0, push: 0, lead: 0, wheelDa: 0, grip: 0, tq: 0, stalls: 0 });   // 開場引擎是熄火的，要踩離合器按「發動」
@@ -135,7 +136,7 @@ function saveBest(score, count) {
 function resyncSimWorker(background = false) {
   const L = LEVELS[app.level];
   const initBus = new Float32Array([bus.x, bus.z, bus.h, bus.v, bus.y, bus.pitch, bg.x, bg.z, bg.fx, bg.fz, bus.signal === 'L' ? 1 : bus.signal === 'R' ? 2 : 0, app.time, 0, 0, dims.zr, dims.zf]);
-  if (!background && !app.school) syncSimWorkerLevel(false, L?.range ?? 220, serializeTrafficForWorker(), serializePedsForWorker(), initBus);
+  if (!background && !app.school) syncSimWorkerLevel(false, L?.range ?? 220, serializeTrafficForWorker(), serializePedsForWorker(), initBus, app.environment.rain);
   else syncSimWorkerLevel(true, 220, [], [], initBus);
 }
 let tiltReady = false, wasFull = false, wantFull = true;
@@ -161,7 +162,7 @@ async function holdScreen() {
 }
 
 let startId = 0, levelLoading = false;
-async function startLevel(n) {
+async function startLevel(n, conditions) {
   if (levelLoading) return;   // 載入中再點按鈕不重複進關（含等傾斜權限的時候）
   levelLoading = true;
   initAudio();
@@ -179,7 +180,7 @@ async function startLevel(n) {
     startLoop();   // 選單一出現就點關卡時，背景可能還沒開始畫
     buildOtherBuses();
     if (LEVELS[n].school) prepareSchoolScene();
-    loadLevel(n);
+    loadLevel(n, false, conditions);
     // 進關時預編譯場景著色器並觸發 uniform 解析（背景預熱已完成該模式時略過重複同步編譯）。
     if (!compiledModes.has(app.school)) {
       renderer.compile(scene, camera);
@@ -318,8 +319,23 @@ function showResult(cont = false) {
 
 $('pauseBtn').addEventListener('click', () => openMenu('pause'));
 $('mResume').addEventListener('click', closeMenu);
-$('mNext').addEventListener('click', () => startLevel(app.level + 1));
-$('mRestart').addEventListener('click', () => startLevel(app.level));
+const weather = $('weather'), weatherForm = weather.querySelector('form');
+function chooseWeather(n) {
+  weatherForm.reset();
+  weatherForm.dataset.index = n;
+  $('weatherTitle').textContent = LEVELS[n].name;
+  $('period').hidden = $('period').disabled = !!LEVELS[n].school;
+  weather.showModal();
+}
+$('weatherBack').onclick = () => weather.close();
+weatherForm.onsubmit = e => {
+  e.preventDefault();
+  const data = new FormData(weatherForm);
+  weather.close();
+  startLevel(+weatherForm.dataset.index, { period: data.get('period') || 'day', rain: data.get('sky') === 'rain' });
+};
+$('mNext').addEventListener('click', () => chooseWeather(app.level + 1));
+$('mRestart').addEventListener('click', () => startLevel(app.level, app.environment));
 // 從暫停選單去選關卡：遊戲維持暫停，選了才真的換；按取消就回到原本的選單，進度不變
 $('mLevels').addEventListener('click', () => {
   $('menu').hidden = true;
@@ -366,7 +382,7 @@ document.querySelectorAll('.settingsBtn').forEach((button) => button.addEventLis
   $('settings').showModal();
 }));
 addEventListener('keydown', (e) => {
-  if ($('settings').open || e.code !== 'KeyP' || e.repeat || !app.running || !$('start').classList.contains('hide') || !$('result').hidden) return;
+  if (weather.open || $('settings').open || e.code !== 'KeyP' || e.repeat || !app.running || !$('start').classList.contains('hide') || !$('result').hidden) return;
   if (app.paused) closeMenu(); else openMenu('pause');
 });
 // 退出全螢幕或切到別的 App 時自動暫停；按「繼續」不會再進全螢幕（提示會吃掉煞車），要按全螢幕鈕
@@ -552,7 +568,7 @@ function frame(now) {
 loadLevel(LEVELS.findIndex((L) => !L.school && !L.free), true);   // 選單後面先放一個城市的場景當背景（第 1 關是駕訓班，背景還是用城市）
 layout();
 updateLevelRecords();
-levelButtons.forEach((button, n) => button.addEventListener('click', () => startLevel(n)));
+levelButtons.forEach((button, n) => button.addEventListener('click', () => chooseWeather(n)));
 performance.mark('app-ready');
 dispatchEvent(new Event('app-ready'));   // boot.js：拿掉「載入中…」，關卡可以按了   // 量測用：載入中…消失的時間點（performance.getEntriesByName('app-ready')）
 // 先讓選單顯示出來，再畫背後的城市。第一格要編譯著色器，手機上很久；先在背景編譯，選單才不會卡在「載入中…」

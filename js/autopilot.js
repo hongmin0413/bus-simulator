@@ -41,6 +41,8 @@ export function installAutopilot(s) {
     async fsdRun() {
       const btn = document.getElementById('fsdBtn'); if (!s.app.running || !s.app.fsdEnabled || s.app.paused || s.school.done || this.runGen !== undefined) return;
       resetDrivingInput(); this.activePath = null;
+      if (s.app.environment?.lights) s.bus.headlights = 1;
+      if (s.app.environment?.rain) s.bus.wiper = true;
       s.app.fsdRunning = true; this.stage = 0; this.curStep = 0; this.curLen = 0; this.curIdx = 0; this.fsdSkip = 0; this.lastT = s.school.time; this.fsdOn = true; this.fsdStop = false;   /* 先清掉上一次的進度（不然在起步階段就暫停，存到的是舊的項目與動作編號，繼續後整段被略過只會直走） */ this.pace = 1; btn.classList.add('on'); { this.timeScale = 1; const sp = document.getElementById('fsdSpd'); if (sp) { sp.hidden = false; sp.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.s === '1')); } }   // 每次開啟都回到 1 倍（使用者）
       this.gearOverride = null; this.noGas = false; this.out = []; this.hits = []; this.lastDir = 0; this.shiftT = 0;
       this.runGen = this.gen = this.gen || 0; let aborted = false;   // 換關卡（resetFsd）時 gen 加一，舊的這一輪在下一次 steps 就丟 fsd-abort 結束，不會接著在新關卡裡亂開（使用者：開著 FSD 換關卡會有問題）
@@ -380,7 +382,8 @@ export function installAutopilot(s) {
         await this.follow([...bz, [cx, z + 6.5]], -1, 1.0, 2.5, 0); this.mark('alley-south'); }   // 最後再直直退 2.5 公尺把車身擺正（車尾離南端黑管約 0.5）
       await this.follow([[cx, z + 6.5], [cx, z + 5], ...A([cx - R3, z + 5], R3, 0, -PI / 2)], 1, 1.5, 3, 0); this.sig('R');   // 左彎回到直巷就先打右燈（使用者：出巷的右燈太晚）
       await this.follow([[cx - R3, z], [XF + R4, z]], 1, 1.5, 3, 0);
-      await this.follow([[XF + R4, z], ...A([XF + R4, z - R4], R4, PI / 2, PI), [XF, z - R4 - 3], [XA2, z - R4 - 6], [XA2, gz - 6 - this.garDz]], 1, 1.2, 3, 0); this.mark('alley-out');   // 轉完沿車道中線直走（2026-12-01 教練車加長後，原本轉完偏右，車頭右前角擦到車庫北邊的路邊緣石）
+      // 濕地出巷先放慢，讓方向盤在前輪到達白線前轉到位。
+      await this.follow([[XF + R4, z], ...A([XF + R4, z - R4], R4, PI / 2, PI), [XF, z - R4 - 3], [XA2, z - R4 - 6], [XA2, gz - 6 - this.garDz]], 1, s.app.environment?.rain ? 1 : 1.2, 3, 0); this.mark('alley-out');   // 轉完沿車道中線直走（2026-12-01 教練車加長後，原本轉完偏右，車頭右前角擦到車庫北邊的路邊緣石）
     },
     // 從 +z 方向轉 90 度到 +x 的路線（起點為原點）：曲率在 dIn 公尺內從 0 增到 1/r，維持一段，再於 dOut 公尺內減回 0
     easeTurn(r, dIn, dOut, step = 0.05) {

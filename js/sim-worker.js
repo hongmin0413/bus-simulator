@@ -1,5 +1,5 @@
 // 專屬 Sim Worker（獨立執行緒 60 Hz 模擬車流、行人、山路車、解卡與空間分桶），以雙緩衝 Transferable ArrayBuffer 與主執行緒乒乓交換
-import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, DEPOT } from './config.js';
+import { WET_GRIP, dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, DEPOT } from './config.js';
 import { hillY, worldHillY } from './hill.js';
 import { hillEntry, hillTrack, hillPose, onHill, startHill, hillSpeed } from './hill-traffic.js';
 import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
@@ -692,8 +692,8 @@ function makeCar(init) {
 
 function updateHillCar(c, dt) {
   if (c.hillS == null) startHill(c);
-  const want = hillSpeed(c, bg, carsNear(c.x, c.z, 26));
-  const v = Math.max(0, c.v + clamp(want - c.v, -6 * dt, c.acc * dt));
+  const want = hillSpeed(c, bg, carsNear(c.x, c.z, 26), wetRoad);
+  const v = Math.max(0, c.v + clamp(want - c.v, (wetRoad ? -WET_GRIP : -6) * dt, c.acc * dt));
   const next = c.hillS + v * dt, p = hillPose(next, c.mergeOffset, c.hillPose ??= {});
   c.brake = want < c.v || v < 0.2; c.rev = false;
   if (v && gapAt(c, p.x, p.z, p.h, carBody(c), 0.08) < 0.08) { c.v = 0; c.waiting = true; c.brake = true; return; }
@@ -779,6 +779,7 @@ function unjam() {
   unjamBad.clear(); unjamRing.length = 0;
 }
 
+let wetRoad = false;
 function updateCars(stepDt, farDt, first) {
   if (first && actT <= 0) { actT = 0.2; refreshActive(); }
   actT -= stepDt;
@@ -819,6 +820,7 @@ function updateCars(stepDt, farDt, first) {
     const dx = c.tx - c.x, dz = c.tz - c.z, dist = Math.sqrt(dx * dx + dz * dz);
     const fx = c.fx, fz = c.fz;
     let want = c.phase === 1 ? Math.min(c.vmax, 6.5) : c.phase === 2 ? Math.min(5, 0.2 + dist * 1.3) : c.vmax;
+    if (wetRoad) want = Math.min(want, c.vmax * 2/3);
     const alignExit = c.phase === 1 && c.kind === 'scooter' && c.pref === 'split' && c.hf.type.name === 'L';
     const arrived = c.go && c.phase === 0 ? c.s >= c.ts0 - 2.5 : (c.phase !== 1 || c.pi >= c.path.length - 1) && (dist < (c.phase === 2 ? 0.08 : alignExit ? 0.5 : 2.5) || (dist < (c.phase === 2 ? 0.8 : 10) && dx * fx + dz * fz < 0));
     if (c.phase === 0 && dist < 20 && c.wantLane !== c.lane && c.kind !== 'scooter') {
@@ -923,7 +925,7 @@ function updateCars(stepDt, farDt, first) {
           const fwd = rx * fx + rz * fz, gp = (o.len + c.len) * 0.5 + 2.6;
           const side = c.phase === 1 && o.phase === 1 && o.node === c.node ? (c.kind === 'scooter' || o.kind === 'scooter' ? 0.1 : 0.4) : c.phase === 0 && o.phase === 0 && o.hf === c.hf ? 0.12 : -0.1;
           if (fwd <= 0 || fwd > gp + look || Math.abs(-rx * fz + rz * fx) > (o.w + c.w) * 0.5 + side) continue;
-          const w2 = Math.max(0, fwd - gp) * 1.2;
+          const w2 = Math.max(0, fwd - gp) * (wetRoad ? .75 : 1.2);
           if (w2 < want) { want = w2; c.lead = o; if (!want) break follow; }
         }
       }
@@ -1041,7 +1043,7 @@ function updateCars(stepDt, farDt, first) {
       if (!o.active || gx * gx + gz * gz > 100 || gx * o.fx + gz * o.fz > o.len + c.len / 2) c.giveT = 0;
       else { want = Math.min(want, 0); c.waiting = true; }
     }
-    c.v += clamp(want - c.v, -9 * dt, c.acc * dt);
+    c.v += clamp(want - c.v, (wetRoad ? -WET_GRIP : -9) * dt, c.acc * dt);
     const ox = c.x, oz = c.z, oh = c.h;
     const previous = Math.abs(c.v) > 1e-5 ? copyBody(prevBody, carBody(c)) : null;
     if (c.v > 0) {
@@ -1304,6 +1306,7 @@ self.onmessage = ({ data }) => {
     return;
   }
   if (data.type === 'level') {
+    wetRoad = !!data.rain;
     schoolMode = !!data.school;
     range = data.range ?? 220;
     cars.length = 0; parkedByHalf.clear(); act.length = 0; pendingCars.length = 0; peds.length = 0;

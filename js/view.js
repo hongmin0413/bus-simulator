@@ -1,4 +1,5 @@
 // 鏡頭與後照鏡。後照鏡是另外從鏡子位置往後拍一張，再左右翻轉貼到畫面上方。
+import { updateRain } from './environment.js';
 import { $, dims } from './config.js';
 import { THREE, renderer, scene, camera, prepareCityForCamera } from './world.js';
 import { geometryReady, watchContext } from './geometry-park.js';
@@ -207,6 +208,7 @@ export function render(dt) {
   rig.mesh.updateMatrixWorld(true);
   if (perf?.measuring) detailStart = perf.mark('worldMatrix', detailStart);
   updateCamera(dt);
+  updateRain(dims, rig);
   // 每格輪流拍一面，主畫面 60 Hz 時左右各 24 Hz，圓鏡 12 Hz。車外視角不顯示、也不繪製鏡子。
   const mode = monitorMode();
   if (mode !== mon.mode) {

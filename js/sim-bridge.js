@@ -76,7 +76,7 @@ export function initSimWorkerWorld(obstacles, applyFn) {
   worker.postMessage({ type: 'world', obstacles: obs });
 }
 
-export function syncSimWorkerLevel(school, range, carsData, pedsData, bus16) {
+export function syncSimWorkerLevel(school, range, carsData, pedsData, bus16, rain = false) {
   ensureWorker();
   levelEpoch++;
   dirty = false;
@@ -86,7 +86,7 @@ export function syncSimWorkerLevel(school, range, carsData, pedsData, bus16) {
   if (latestBuf) { freeBufs.push(latestBuf); latestBuf = null; }
   if (!worker || failed) return;
   inFlight = true;
-  worker.postMessage({ type: 'level', epoch: levelEpoch, school, range, cars: carsData, peds: pedsData, bus: bus16 });
+  worker.postMessage({ type: 'level', epoch: levelEpoch, school, rain, range, cars: carsData, peds: pedsData, bus: bus16 });
 }
 
 export function markSimWorkerDirty() {

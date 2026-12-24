@@ -1,7 +1,7 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在道路平面座標上沿路網（roadnet.js）移動，畫的時候才轉成世界座標
 import { hillY, worldHillY } from './hill.js';
 import { hillEntry, hillSeeds, hillTrack, hillPose, onHill, startHill, hillSpeed } from './hill-traffic.js';
-import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
+import { WET_GRIP, dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
 import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
 import { NODES, HALVES, hillRoad, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft, junctionPath, laneCenter } from './roadnet.js';
 import { CAR_FLOATS, CAR_META_STRIDE, ID_TO_KIND, viewSnapshot } from './sim-layout.js';
@@ -63,17 +63,26 @@ glassDS.forceSinglePass = true;
 const glassDSInst = glassDS.clone();
 const carMat = new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide, shininess: 42, specular: 0x292c31 });
 const carInst = carMat.clone();
+const sweep = { value: new THREE.Vector2(1,0) };
 // 輪胎與輪圈保留在車身批次，局部 X 軸為輪軸。法線和位置同步旋轉。
 carInst.onBeforeCompile = shader => {
   multiTintMat.onBeforeCompile(shader);
+  shader.uniforms.sweep = sweep;
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute vec2 aAxle;\nattribute vec3 aRoll;')
+    .replace('#include <common>', '#include <common>\nattribute vec2 aAxle;\nattribute vec3 aRoll; uniform vec2 sweep;')
     .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
       mat2 spin = mat2(aRoll.x, aRoll.y, -aRoll.y, aRoll.x);
       if (aAxle.x > 0.0) objectNormal.yz = spin * objectNormal.yz;`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>
       if (aAxle.x > 0.0) transformed.yz = aAxle + spin * (transformed.yz - aAxle);
-      else if (aAxle.x < 0.0 && mod(floor(aRoll.z / -aAxle.x), 2.0) == 0.0) transformed = vec3(0.0);`);
+      else if (aAxle.x < 0.0 && mod(floor(max(0.,aRoll.z) / -aAxle.x), 2.0) == 0.0) transformed = vec3(0.0);
+      else if (aAxle.x == 0. && aAxle.y != 0. && aRoll.z >= 0. && sweep.y > 0.) {
+        // 刷片沿著前擋的傾斜面擺動。
+        float reach = position.x - aAxle.y;
+        vec2 slope = position.z > 2. ? vec2(.902,-.433) : vec2(.371,-.928);
+        transformed.x += reach*(sweep.x-1.);
+        transformed.yz += reach*sweep.y*slope;
+      }`);
 };
 carInst.customProgramCacheKey = () => 'vehicleTintRoll';
 const nearCarInst = carInst.clone();
@@ -100,7 +109,9 @@ function lampSpecs(kind) {
   if (truck) for (const side of [1,-1]) {
     (side>0 ? L : R).push([0.025,0.067,0.144,side*0.958,0.918,2.167]);
   }
-  return { brake, reverse, L, R, flash: [...L, ...R] };
+  const low = bike ? pair(.108,.053,.113,.889,.889)
+    : truck ? pair(.206,.13,.701,.919,2.581) : pair(.252,.064,.54,.661,hl+.051);
+  return { low, tail: bike || truck ? brake : brake.slice(0,2), brake, reverse, L, R, flash: [...L, ...R] };
 }
 const LAMP_SPECS = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, lampSpecs(kind)]));
 // ── GPU Instancing 車流批次池：5 鏡頭獨立輕量 VBO（mirL/mirR/mirC/monitor/main 互不覆寫）+ 世界座標 32 m 活躍格視錐剔除，僅局部上傳可見車輛 ──
@@ -163,7 +174,7 @@ const shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 // 5 鏡頭（mirL/mirR/mirC/monitor/main）各自獨立輕量 VBO，消除同格覆寫造成的 Mali 管線停頓且免每頂點浮點貼圖取樣
 function makeTrafficPass(isMain = false) {
   const maxCars = isMain ? MAX_CARS : MIRROR_MAX_CARS;
-  const maxLamps = isMain ? 2400 : 1600;
+  const maxLamps = maxCars * 13;   // 貨車含雙黃燈、近光、煞車與倒車燈
   const lamp = makePool(instanceGeometry(UNIT), lampBasicMat, maxLamps);
   lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(maxLamps * 3), 3).setUsage(THREE.DynamicDrawUsage);
   const bodies = {};
@@ -350,6 +361,9 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   let sedanMoved = false, truckMoved = false, shadeMoved = false;
   let nSedanGl = 0, nTruckGl = 0, nLamp = 0, nShade = 0;
 
+  const environment = app.environment;
+  const angle = environment?.rain ? .67 * (1-Math.cos(app.time*2*Math.PI/1.3)) : 0;
+  sweep.value.set(Math.cos(angle),Math.sin(angle));
   const visitCar = (c) => {
     const wx = c.wx, wz = c.wz, dx = wx - cx, dz = wz - cz, d2 = dx * dx + dz * dz;
     if (d2 > farLim2) return;
@@ -370,7 +384,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
       slot.replate = true;
     }
     const rc = Math.fround(c.rollCos ?? 1), rs = Math.fround(c.rollSin ?? 0), ra = slot.roll.array;
-    const r3 = idx * 3, seats = c.seats ?? 0;
+    const r3 = idx * 3, seats = c.parked ? -1 : c.seats ?? 0;
     if (ra[r3] !== rc || ra[r3 + 1] !== rs || ra[r3 + 2] !== seats) {
       ra[r3] = rc; ra[r3 + 1] = rs; ra[r3 + 2] = seats;
       slot.rolled = true;
@@ -399,6 +413,10 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     if (c.parked) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.flash, wx, wz, cs, sn, fR, fG, fB);
     else {
       const ud = c.mesh.userData;
+      if (environment?.lights) {
+        nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.low, wx, wz, cs, sn, 1, .89, .65);
+        if (!ud.brake.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.tail, wx, wz, cs, sn, .33, .009, .007);
+      }
       if (ud.reverse?.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.reverse, wx, wz, cs, sn, 1, 1, 1);
       if (ud.brake.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.brake, wx, wz, cs, sn, BRAKE_RGB[0], BRAKE_RGB[1], BRAKE_RGB[2]);
       if (ud.L.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.L, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
@@ -1384,8 +1402,8 @@ function spawnHillCar(s, kind) {
 }
 function updateHillCar(c, dt) {
   if (c.hillS == null) startHill(c);
-  const want = hillSpeed(c, bg, carsNear(c.x,c.z,26));
-  const v = Math.max(0,c.v + clamp(want-c.v,-6*dt,c.acc*dt));
+  const want = hillSpeed(c, bg, carsNear(c.x, c.z, 26), app.environment?.rain);
+  const v = Math.max(0,c.v + clamp(want-c.v,(app.environment?.rain ? -WET_GRIP : -6) * dt, c.acc * dt));
   const next = c.hillS + v*dt, p = hillPose(next,c.mergeOffset,c.hillPose);
   c.mesh.userData.brake.visible = want < c.v || v < .2;
   if (v && gapAt(c,p.x,p.z,p.h,carBody(c),.08) < .08) {
@@ -1406,6 +1424,7 @@ function updateHillCar(c, dt) {
 }
 
 export function updateCars(stepDt, farDt = stepDt, first = true) {
+  const wetRoad = app.environment?.rain;
   workerPending = -1;
   if (first) {
     if (actT <= 0) { actT = 0.2; refreshActive(); }
@@ -1453,6 +1472,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     const dx = c.tx - c.x, dz = c.tz - c.z, dist = Math.sqrt(dx * dx + dz * dz);
     const fx = c.fx, fz = c.fz;
     let want = c.phase === 1 ? Math.min(c.vmax, 6.5) : c.phase === 2 ? Math.min(5, 0.2 + dist * 1.3) : c.vmax;
+    if (wetRoad) want = Math.min(want, c.vmax * 2/3);
     // 鑽車縫的機車靠近禁行車道，轉進大道要對準出口才改看遠方，否則會切進內側。待轉格位也要停準，才不會擋到下一格。
     const alignExit = c.phase === 1 && c.kind === 'scooter' && c.pref === 'split' && c.hf.type.name === 'L';
     const arrived = c.go && c.phase === 0 ? c.s >= c.ts0 - 2.5 : (c.phase !== 1 || c.pi >= c.path.length - 1) && (dist < (c.phase === 2 ? 0.08 : alignExit ? 0.5 : 2.5) || (dist < (c.phase === 2 ? 0.8 : 10) && dx * fx + dz * fz < 0));
@@ -1583,7 +1603,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
           // 路口裡併排靠攏、同路段靠攏繞違停車時，落後的那台先讓。機車仍可貼近鑽行
           const side = c.phase === 1 && o.phase === 1 && o.node === c.node ? (c.kind === 'scooter' || o.kind === 'scooter' ? 0.1 : 0.4) : c.phase === 0 && o.phase === 0 && o.hf === c.hf ? 0.12 : -0.1;
           if (fwd <= 0 || fwd > gp + look || Math.abs(-rx * fz + rz * fx) > (o.w + c.w) * 0.5 + side) continue;
-          const w2 = Math.max(0, fwd - gp) * 1.2;
+          const w2 = Math.max(0, fwd - gp) * (wetRoad ? .75 : 1.2);
           if (w2 < want) { want = w2; c.lead = o; if (!want) break follow; }
         }
       }
@@ -1719,7 +1739,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       if (!o.active || gx * gx + gz * gz > 100 || gx * o.fx + gz * o.fz > o.len + c.len / 2) c.giveT = 0;
       else { want = Math.min(want, 0); c.waiting = true; }
     }
-    c.v += clamp(want - c.v, -9 * dt, c.acc * dt);
+    c.v += clamp(want - c.v, (wetRoad ? -WET_GRIP : -9) * dt, c.acc * dt);
     const ox = c.x, oz = c.z, oh = c.h;
     const previous = Math.abs(c.v) > 1e-5 ? copyBody(prevBody, carBody(c)) : null;
     if (c.v > 0) {

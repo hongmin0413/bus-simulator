@@ -273,6 +273,18 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #menuBtns #mResume { grid-column: span 2; }
 #menuBtns button.main { background: #2f8cff; border-color: #2f8cff; font-size: 15px; }
 .card.small.result #menuBtns button.main { font-size: 13.5px; }
+#weather { margin: auto; width: min(420px, 94vw); padding: 16px; color: #fff; background: #18202c; border: 1px solid #405068; border-radius: 14px; }
+#weather::backdrop { background: #080c12db; }
+#weather h1 { font-size: 21px; margin: 0 0 12px; }
+#weather fieldset, #weather footer { display: flex; gap: 8px; border: 0; padding: 0; margin: 8px 0 0; }
+#weather fieldset[hidden] { display: none; }
+#weather legend { float: left; line-height: 42px; color: #b6c6d9; }
+#weather label, #weather button { flex: 1; text-align: center; padding: 10px 0; background: #2b394d; color: white; border: 1px solid #526581; border-radius: 9px; font: bold 16px/20px sans-serif; }
+#weather input { position: absolute; opacity: 0; }
+#weather label:has(:focus-visible) { outline: 2px solid white; }
+#weather label:has(:checked) { background: #124c56; color: #8df5df; border-color: #51dfbe; }
+#weather p { color: #c2d4ea; font-size: 13px; margin: 12px 0; }
+#weather button[type=submit] { flex: 2; background: #60e5be; color: #102438; }
 #settings { margin: auto; padding: 16px; width: min(322px, 90vw); background: #18202c; color: white; border: 1px solid #405068; border-radius: 14px; }
 #settings::backdrop { background: rgba(8,12,18,.86); }
 #settings form { display: flex; align-items: center; justify-content: space-between; }

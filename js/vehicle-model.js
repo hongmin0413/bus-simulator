@@ -610,7 +610,12 @@ function sedanTrim(m, hl) {
 
 // 雨刷（轎車、計程車、貨車共用）：同向式兩支，關閉時平放；at(x) 回傳該車擋風玻璃下緣在 x 處的雨刷高度與前後位置
 function wipers(m, at) {
-  for (const x of [-0.36,0.28]) { const a = x-0.251, b = x+0.342; m.tube([a,...at(a)],[b,...at(b)],0.012,black); }
+  for (const x of [-0.36,0.28]) {
+    const a = x-0.251, b = x+0.342, start = m.slots.length;
+    m.tube([a,...at(a)],[b,...at(b)],0.012,black);
+    // aAxle.x 為零時用 y 存刷片支點的局部 x，與靜態車身 (0,0) 分開。
+    m.markWheel(start, 0, a);
+  }
 }
 
 function truckBody(m, glass) {

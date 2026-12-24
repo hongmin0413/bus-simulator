@@ -1,5 +1,6 @@
 // 天空、地表、植栽與接地陰影。畫布只在建立場景時繪製，主畫面與後照鏡共用。
 import * as THREE from '../lib/three.module.min.js';
+import { lightMap, lampPower, skyTint } from './environment.js';
 import { WORLD, warp, warpH } from './config.js';
 import { cacheGet, cachePut } from './geom-cache.js';
 
@@ -90,15 +91,15 @@ export function skyDome() {
   for (let i = 0; i < uv.count; i++) uv.setY(i, (H - horizon + position.getY(i) * W / (2 * Math.PI)) / H);
   // 只套旋轉，深度固定在裁切面最遠端。最後才填沒有被建物擋住的天空，鏡頭 far 不影響山景。
   const sky = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, uniforms: { panorama: { value: map } },
+    side: THREE.BackSide, depthWrite: false, uniforms: { skyTint, panorama: { value: map } },
     vertexShader: `varying vec2 vUv;
       void main() {
         vUv = uv;
         gl_Position = (projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0)).xyww;
       }`,
-    fragmentShader: `uniform sampler2D panorama; varying vec2 vUv;
+    fragmentShader: `uniform vec3 skyTint; uniform sampler2D panorama; varying vec2 vUv;
       void main() {
-        gl_FragColor = texture2D(panorama, vUv);
+        gl_FragColor = texture2D(panorama, vUv) * vec4(skyTint,1.);
         #include <colorspace_fragment>
       }`,
   }));
@@ -166,28 +167,34 @@ export function roadMaterial(material) {
   material.onBeforeCompile = shader => {
     shader.uniforms.beamPose = { value: beamPose };
     shader.uniforms.beamMode = beamMode;
+    shader.uniforms.streetMap = lightMap;
+    shader.uniforms.lampPower = lampPower;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         uniform vec4 beamPose;
-        varying vec2 vBeam;`)
+        varying vec2 vBeam, streetUV;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vec2 delta = (modelMatrix * vec4(position,1.0)).xz - beamPose.xy;
+        vec2 groundXZ = (modelMatrix * vec4(position,1.0)).xz;
+        streetUV = (groundXZ + 64.5)/1024.;
+        vec2 delta = groundXZ - beamPose.xy;
         vBeam = vec2(dot(delta,vec2(beamPose.w,-beamPose.z)), dot(delta,beamPose.zw));`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform float beamMode;
-        varying vec2 vBeam;`)
+        uniform float beamMode, lampPower;
+        uniform sampler2D streetMap;
+        varying vec2 vBeam, streetUV;`)
       .replace('#include <opaque_fragment>', `
+        if (lampPower > 0.) outgoingLight += vec3(.063,.047,.022)*texture2D(streetMap,streetUV).r;
         float ahead = vBeam.y;
         if (beamMode > 0.5 && ahead > 0.0 && ahead < 50.0) {
           float lat = abs(vBeam.x);
           float low = (1.0 - smoothstep(0.95 + ahead*0.12, 1.85 + ahead*0.35, lat))
-                    * smoothstep(0.2, 3.0, ahead) * (1.0 - smoothstep(7.0, 22.0, ahead));
-          outgoingLight += vec3(0.032,0.028,0.018) * low;
+                    * smoothstep(0.2, 3.0, ahead) * (1.0 - smoothstep(10.0, 32.0, ahead));
+          outgoingLight += vec3(0.102,0.092,0.067) * low;
           if (beamMode > 1.5) {
             float high = (1.0 - smoothstep(0.85 + ahead*0.09, 1.85 + ahead*0.24, lat))
                        * smoothstep(3.0, 11.0, ahead) * (1.0 - smoothstep(18.0, 50.0, ahead));
-            outgoingLight += vec3(0.038,0.042,0.048) * high;
+            outgoingLight += vec3(0.091,0.104,0.118) * high;
           }
         }
         #include <opaque_fragment>`);

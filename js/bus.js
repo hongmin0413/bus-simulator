@@ -1,5 +1,5 @@
 // 公車模型與行駛物理
-import { dims, clamp, angDiff, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
+import { WET_GRIP, dims, clamp, angDiff, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
 import { worldHillY } from './hill.js';
 import { isSolid, solidKind, offRoad } from './roadnet.js';
 import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic, fixGlassSides, instanceGeometry } from './world.js';
@@ -13,7 +13,7 @@ import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
 import { peds, curbHeight } from './peds.js';
 import { SHAPES, busShape, rect, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
-import { updateRules, updateComfort, checkDoors } from './rules.js';
+import { updateRules, updateComfort, checkDoors, checkLights } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES, SCHOOL_OBSTACLES } from './school.js';
 import { setRoadBeams } from './scenery.js';
 import { packMerged } from './geometry-pack.js';
@@ -469,10 +469,19 @@ export function updateBus(dt) {
   const brakeA = Math.min(6, pedalBrake * 7.2 * load) + (hand ? (Math.abs(bus.v) > 0.5 ? 3.5 * load : 8) : 0);
   // 坡道：重力沿著車身方向的分量（上坡時往後拉），市區山路及駕訓班共用
   const grav = -9.81 * Math.sin(bus.pitch), drive = engA + grav;
-  let a = drive;
+  // 濕地用摩擦圓限制驅動、煞車和轉彎的合力。參考 FHWA 濕地緊急減速度 13.8 ft/s²，
+  // 以 4.2 m/s² 作為本遊戲平路輪胎加速度上限。坡度重力與空阻不消耗輪胎抓地力。
+  let grip = 1;
+  if (app.environment?.rain) {
+    const longitudinal = engA - Math.sign(v0)*brakeA;
+    const lateral = v0*v0*Math.tan(bus.steer)/dims.wb;
+    const demand = Math.hypot(longitudinal, lateral);
+    if (demand > 0) grip = Math.min(1, WET_GRIP*Math.cos(bus.pitch)/demand);
+  }
+  let a = grip === 1 ? drive : grav + grip*engA;
   // 滾動阻力：大客車輪胎的滾動阻力係數約 0.008，加上軸承與傳動的損耗，約 0.09 m/s²（跟車重成正比，所以減速度不受載重影響）
   // 風阻：風阻係數 0.65、迎風面積 7.5 平方公尺，力道 = 2.93 × v²，除以空車 12 噸；車越重越不容易被風拖慢
-  if (v0 !== 0) a -= Math.sign(bus.v) * (brakeA + 0.09) + bus.v * Math.abs(bus.v) * 0.000244 * load;
+  if (v0 !== 0) a -= Math.sign(bus.v) * (grip*brakeA + 0.09) + bus.v * Math.abs(bus.v) * 0.000244 * load;
   bus.v += a * dt;
   const braking = brk > 0.02 || hand;
   if (v0 !== 0 && v0 * bus.v < 0 && (braking || Math.abs(drive) < 0.09)) bus.v = 0;
@@ -488,7 +497,7 @@ export function updateBus(dt) {
   const drivePitch = clamp(bus.jolt * (0.0035 + 0.00065 * Math.min(4, Math.abs(bus.jolt))), -0.031, 0.031);
   bus.drivePitch += (drivePitch - bus.drivePitch) * Math.min(1, dt * 6);
   // 轉彎時車身往外側傾斜：側向加速度每 1 m/s² 傾約 0.7 度，最多 2.5 度（右轉時往左倒，roll 為正）
-  const latAcc = (bus.v * bus.v / dims.wb) * Math.tan(bus.steer);
+  const latAcc = grip * (bus.v * bus.v / dims.wb) * Math.tan(bus.steer);
   bus.roll += (clamp(latAcc * 0.012, -0.045, 0.045) - bus.roll) * Math.min(1, dt * 4);
   // 放開煞車踏板：煞車氣室的氣從排氣閥噴出來，「嘶」一聲，踩得越重聲音越大
   peakP = Math.max(peakP, brk);
@@ -496,7 +505,7 @@ export function updateBus(dt) {
   prevBrk = input.brake;
   updateComfort(dt, hitCooldown > 1.3);
 
-  const nh = bus.h - (bus.v / dims.wb) * Math.tan(bus.steer) * dt;
+  const nh = bus.h - grip * (bus.v / dims.wb) * Math.tan(bus.steer) * dt;
   const nx = bus.x + Math.sin(nh) * bus.v * dt, nz = bus.z + Math.cos(nh) * bus.v * dt;
   const moving = Math.abs(bus.v) > 1e-5;
   let hit = null, wall = false, safeX = bus.x, safeZ = bus.z, safeH = bus.h;
@@ -532,6 +541,7 @@ export function updateBus(dt) {
   bus.impact = (bus.impact || 0) * Math.exp(-dt * 10);
   refreshGrid();   // 以下的判定都在格子座標上做（bg：車身中心與朝向）
   checkDoors();
+  checkLights(dt);
   if (app.school) { updateModel(dt, braking); return; }
   checkCurb(dt);   // 駕訓班：沒有車流、行人與站牌，項目的判定在 school.js
 

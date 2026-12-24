@@ -1307,6 +1307,7 @@ export function schoolTech(why) {
   st.tech += 2;
   pen(2, why, 'tech', 0);
 }
+export function schoolLights() { pen(2, '未依規定使用燈光'); }
 // 擦撞圍牆
 export function schoolCrash() { pen(16, '擦撞場地設施', 'crash', 3); }
 

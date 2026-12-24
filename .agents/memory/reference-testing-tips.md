@@ -18,6 +18,11 @@
 - 碰撞形狀對實際模型：機車等模型用 `traffic.buildMesh` 擺到同位置，用頂點到三角形的距離算實際間隙，跟 `collide.gap` 比。公車外殼含地上的假影子平面，y 約 0.02 的最近點是影子，要忽略。
 - 量效能：`await import('/js/world.js')` 拿到同一個 renderer（同網址同一份模組），`renderer.info.autoReset = false` 後連續呼叫 view.js 的 `render` 量每格繪製次數與三角形數；`renderer.info.memory` 連續換幾輪關卡看幾何與貼圖數有沒有一直漲（新車色第一次出現會小幅增加，屬正常）。
 
+## #33 環境測試
+
+- 遊戲主控台載入 const env = await import('./tests/environment.js')，執行 await env.verify()、await env.drivingSchool()。後者走正式 FSD 起步至結算，晴雨各一次。
+- 山坡射線測試要在首幀渲染前執行。CDP 開頁前攔住名為 frame 的 requestAnimationFrame，其他回呼照常。渲染後的裁切範圍及上傳後壓縮的幾何可能讓 hill-browser.js 在 740,112 報路面缺口，需用新頁重測。
+
 ## 自動化分頁的更新率很低
 - 分頁通常不在前景，`requestAnimationFrame` 每秒約 1 格，遊戲時間幾乎不前進。改用 `window.__sim`（`js/main.js` 最下面）：`__sim.step(n)` 同步推進 n 格（每格 1/60 秒），直接設 `__sim.input.gas / brake / clutch`，呼叫 `shift`、`startEngine`、`toggleDoors`、`toggleHand`、`setSignal`，再讀 `bus`、`bg`、`eng`、`game`、`zone`。
 - `step` 不會更新 HUD 文字與聲音；要看畫面就等 1 秒左右再截圖。
