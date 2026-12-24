@@ -18,6 +18,7 @@
 | reference-driving-school-rules | 駕訓班畫法規則與硬性要求：安全島／黃線配黑管／白線分工、各項目現行尺寸、還不確定的；重做場地前必讀 | [reference-driving-school-rules.md](reference-driving-school-rules.md) |
 | reference-driving-school-level | 駕訓班關卡做法：教練車、架構與座標、判定與扣分、坡道起步、測試方法 | [reference-driving-school-level.md](reference-driving-school-level.md) |
 | reference-autopilot | FSD 自動駕駛：按鈕行為、輸入接管、停穩關門與起步檢查、暫停與手動移動後續接、各段路線、整條重跑驗證、示範方式、追蹤演算法、最佳紀錄分類 | [reference-autopilot.md](reference-autopilot.md) |
+| reference-environment | #33 環境條件：六種時段與天氣、使用者決定的燈光與雨刷扣分、路燈與碰撞、濕地抓地力、夜間材質登記方式、測試注意 | [reference-environment.md](reference-environment.md) |
 | reference-game-engine-skill | 每次需要時讀取本機 game-engine 技能，並依本專案架構與手機需求調整做法 | [reference-game-engine-skill.md](reference-game-engine-skill.md) |
 | reference-codebase-memory | 程式碼知識圖譜（可選）：何時用與不用、索引設定與排除項、確認索引狀態、自動更新、手動重新索引、不開 persistence 的原因 | [reference-codebase-memory.md](reference-codebase-memory.md) |
 | reference-traffic-performance | 車輪滾動與轉彎碰撞回歸、四車種與人物正式整合、滿載效能、GC 和切關、方格裁切與記憶體、頂點壓縮與圖集限制、開頁時間、對照 main 的結果、人物減面、三角形上限、junctionJams 超時追查與直行讓機車回歸、#16 與 #14 基準、圓環與計分板效能、鏡面與主畫面 VAO 共用緩衝、遠距行人與碰撞回歸、台灣街景 CPU／GPU 與緩衝對照、單左轉及 #11、#22 同步前後量測、同車流重播與五種子長跑、逐鏡像素、切關與實機待驗項目 | [reference-traffic-performance.md](reference-traffic-performance.md) |

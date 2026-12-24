@@ -11,7 +11,78 @@ const fareboxGlass=new T.MeshPhongMaterial({color:0xb3e1e9,transparent:true,opac
 const doorGlass=new T.MeshPhongMaterial({color:0x224052,opacity:1-.48**2,transparent:true,depthWrite:false,side:T.DoubleSide});
 doorGlass.forceSinglePass=true;
 const dividerGlass=new T.MeshPhongMaterial({color:0x34556b,transparent:true,opacity:.48});
-const windshieldGlass=new T.MeshPhongMaterial({color:0x6b90a3,side:T.DoubleSide,transparent:true,opacity:.20,depthWrite:false});
+export const windshieldRainUniforms = {
+ uRain: { value: 0 },
+ uWet: { value: 0 },
+ uTime: { value: 0 },
+ uWiperS: { value: 0 },
+ uWiperOn: { value: 0 },
+};
+function makeWindshieldMat(coach, centerY){
+ const m=new T.MeshPhongMaterial({color:0x6b90a3,side:T.DoubleSide,transparent:true,opacity:.20,depthWrite:false});
+ m.onBeforeCompile=shader=>{
+  shader.uniforms.uRain=windshieldRainUniforms.uRain;
+  shader.uniforms.uWet=windshieldRainUniforms.uWet;
+  shader.uniforms.uTime=windshieldRainUniforms.uTime;
+  shader.uniforms.uWiperS=windshieldRainUniforms.uWiperS;
+  shader.uniforms.uWiperOn=windshieldRainUniforms.uWiperOn;
+  shader.vertexShader=shader.vertexShader
+   .replace('#include <common>','#include <common>\nvarying vec2 vGlassPos;')
+   .replace('#include <begin_vertex>',`#include <begin_vertex>\nvGlassPos=vec2(position.x,position.y+${centerY.toFixed(4)});`);
+  const sweepLogic = coach ? `
+   float ax = abs(vGlassPos.x);
+   float inX = smoothstep(0.08, 0.14, ax) * (1.0 - smoothstep(1.03, 1.11, ax));
+   float inY = smoothstep(1.56, 1.63, vGlassPos.y) * (1.0 - smoothstep(2.63, 2.71, vGlassPos.y));
+   float swept = inX * inY;
+   float normPos = clamp((1.06 - ax) / 0.94, 0.0, 1.0);
+   float bladeDist = abs(normPos - (1.0 - uWiperS));` : `
+   float sideSign = vGlassPos.x >= 0.0 ? 1.0 : -1.0;
+   float dx = -sideSign * (vGlassPos.x - sideSign * 1.03);
+   float dy = vGlassPos.y - 1.425;
+   float r = length(vec2(dx, dy));
+   float ang = atan(dy, max(0.001, dx));
+   float swept = smoothstep(0.15, 0.21, r) * (1.0 - smoothstep(0.98, 1.04, r))
+               * smoothstep(0.17, 0.23, ang) * (1.0 - smoothstep(1.64, 1.71, ang));
+   float normPos = clamp((ang - 0.20) / 1.48, 0.0, 1.0);
+   float bladeDist = abs(normPos - uWiperS);`;
+  shader.fragmentShader=shader.fragmentShader
+   .replace('#include <common>',`#include <common>
+    uniform float uRain;
+    uniform float uWet;
+    uniform float uTime;
+    uniform float uWiperS;
+    uniform float uWiperOn;
+    varying vec2 vGlassPos;
+    float wsHash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+    float wsDrops(vec2 p, float scale, float speed, float density){
+     vec2 g = p * scale;
+     g.y += uTime * speed;
+     vec2 id = floor(g);
+     vec2 f = fract(g) - 0.5;
+     float h = wsHash(id);
+     if(h > density) return 0.0;
+     vec2 ofs = vec2(fract(h*17.3)-0.5, fract(h*31.7)-0.5)*0.44;
+     vec2 d = (f - ofs) * vec2(1.0, 0.68);
+     return 1.0 - smoothstep(0.06, 0.22, length(d));
+    }`)
+   .replace('#include <opaque_fragment>',`
+    if(uRain > 0.001){
+     ${sweepLogic}
+     float wipedWet = mix(uWet, 0.05 + 0.14 * clamp(bladeDist * 0.85, 0.0, 1.0), uWiperOn);
+     float localWet = mix(0.86, wipedWet, swept) * uRain;
+     float d1 = wsDrops(vGlassPos, 24.0, 0.42, 0.72 * localWet);
+     float d2 = wsDrops(vGlassPos + vec2(3.7, 1.9), 46.0, 0.18, 0.82 * localWet);
+     float d3 = wsDrops(vGlassPos * vec2(1.5, 0.35), 18.0, 0.95, 0.46 * localWet);
+     float drop = clamp(d1 * 0.9 + d2 * 0.65 + d3 * 0.55, 0.0, 1.0);
+     float mist = localWet * 0.22;
+     outgoingLight = mix(outgoingLight, outgoingLight * 1.18 + vec3(0.32, 0.38, 0.44), clamp(drop * 0.62 + mist, 0.0, 0.72));
+     diffuseColor.a = clamp(diffuseColor.a + localWet * 0.21 + drop * 0.25, 0.0, 0.72);
+    }
+    #include <opaque_fragment>`);
+ };
+ m.customProgramCacheKey=()=>'windshieldRain_'+(coach?1:0);
+ return m;
+}
 const unifiedGlass=new T.MeshPhongMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,transparent:true,depthWrite:false,specular:0x59788d,shininess:40});
 unifiedGlass.forceSinglePass=true;
 function makeBusLampMat(rig){
@@ -921,7 +992,7 @@ function finishInterior(p,s,rig){
  const driverPosts=rig.driverPosts=group(p,0,0,zf);
  driverPosts.visible=false;
  const glassTop=rig.glassTop;
- const glass=add(driverPosts,new T.PlaneGeometry(2.466,glassTop-1.493),windshieldGlass,0,(glassTop+1.493)/2,.02);
+ const glass=add(driverPosts,new T.PlaneGeometry(2.466,glassTop-1.493),makeWindshieldMat(!city,(glassTop+1.493)/2),0,(glassTop+1.493)/2,.02);
  glass.renderOrder=2;
  for(const a of [-1,1]){
   box(driverPosts,a*1.244,2.272,-.057,.043,1.58,.162,city?dark:s.paint);

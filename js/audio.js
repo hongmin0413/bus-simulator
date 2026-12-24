@@ -220,7 +220,14 @@ export function initAudio() {
     sq.type = 'sine'; sq.frequency.value = 2150; sq.connect(gainNode(0.55, squealGain)); sq.start();
     noiseSource().connect(filter('bandpass', 2600, 6, gainNode(0.5, squealGain)));
 
-    n = { engine, roadGain, roadLP, windGain, wiperGain, doorGain, doorAir, starterGain, starterMotors, starterChop: lfo, squealGain, squeal: sq, gearing, gearTone };
+    // 雨聲與濕地輪胎水花聲：經過車廂低通濾波，車內聽見車頂與前擋悶雨聲，開門或切車外時更清亮
+    const rainGain = gainNode(0, cabinLP), wetGain = gainNode(0, cabinLP);
+    const rainSrc = noiseSource();
+    rainSrc.connect(filter('bandpass', 1550, 0.55, gainNode(0.72, rainGain)));
+    rainSrc.connect(filter('bandpass', 470, 0.9, gainNode(0.42, rainGain)));
+    rainSrc.connect(filter('bandpass', 2450, 0.7, wetGain));
+
+    n = { engine, roadGain, roadLP, windGain, wiperGain, doorGain, doorAir, starterGain, starterMotors, starterChop: lfo, squealGain, squeal: sq, gearing, gearTone, rainGain, wetGain };
   } catch { ctx = null; n = null; }
 }
 
@@ -275,6 +282,9 @@ export function updateAudio(dt) {
   set(n.windGain.gain, clamp(v / 25, 0, 1) ** 2 * 0.061, 0.1);
   const sweep = bus.wiper || bus.wiperT > 0 ? Math.abs(Math.sin(bus.wiperT * 2 * Math.PI)) : 0;
   set(n.wiperGain.gain, sweep * (inside ? 0.032 : 0.016), 0.055);
+  const raining = app.weather === 'rain';
+  set(n.rainGain.gain, raining ? 0.072 * (inside ? 0.85 + 0.3 * bus.doorT : 1.15) : 0, 0.18);
+  set(n.wetGain.gain, raining ? clamp(v / 16, 0, 1) ** 0.9 * 0.068 : 0, 0.12);
 
   const doorTravel = bus.doors ? bus.doorT : 1 - bus.doorT;
   const airFlow = doorTravel < 1 ? 0.54 + 0.46 * Math.sin(Math.PI * doorTravel) : 0;

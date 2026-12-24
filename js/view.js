@@ -1,6 +1,6 @@
 // 鏡頭與後照鏡。後照鏡是另外從鏡子位置往後拍一張，再左右翻轉貼到畫面上方。
 import { $, dims } from './config.js';
-import { THREE, renderer, scene, camera, prepareCityForCamera } from './world.js';
+import { THREE, renderer, scene, camera, prepareCityForCamera, rainSystem } from './world.js';
 import { geometryReady, watchContext } from './geometry-park.js';
 import { rig, rigs, prepareDepot } from './bus.js';
 import { bus, bg, eng, app, busCenter } from './state.js';
@@ -71,7 +71,8 @@ function prepareCamera(cam, pass, trafficSlot = pass === 1 ? 4 : 0) {
   if (perf?.measuring) t = perf.mark('vehicleVisuals', t);
   prepareCityForCamera(frustum, pass, trafficSlot, cam);
   prepareDepot(frustum);
-  setGlowVisible(pass === 1 && app.quality > 0);
+  rainSystem.update(cam, bus, dims, app.time, app.weather === 'rain' && (pass === 1 || app.quality > 0));
+  setGlowVisible(pass === 1 && (app.quality > 0 || app.tod !== 'day'));
   if (perf?.measuring) perf.mark('cityVisuals', t);
 }
 // 直接輸出已含 sRGB 的後照鏡貼圖（不重複做線性→sRGB 轉換）

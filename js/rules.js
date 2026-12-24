@@ -5,7 +5,7 @@ import { LIMIT_KMH, DEPOT, dims, STOP_LINE, EDGE, unwarp } from './config.js';
 import { locate, nodeNear, turnOf, laneAllows, leftGuide, guideSide, yieldsTo, ringComing, motoSide, lwaitPos, hillRoad } from './roadnet.js';
 const hypot2 = (o, h) => { const E = h.P(h.sOut, 0); return Math.hypot(o.x - E.x, o.z - E.z); };
 import { lightFor } from './world.js';
-import { bus, bg, app, game } from './state.js';
+import { bus, bg, eng, app, game, needHeadlights } from './state.js';
 import { addPoints, FINE } from './ui.js';
 import { schoolTech } from './school.js';
 import { act, carsNear, lwaitUsed } from './traffic.js';
@@ -27,6 +27,7 @@ let jam = null;         // 綠燈進號誌路口時記下的壅塞出口車道�
 let pausedT = -99, laneHalf = null;   // 上次幾乎停下的時間；上一格所在的半邊道路，用來認出在路段中間迴轉
 let doorFined = false;  // 這次開門已經因為開著門行駛扣過錢（關門後重置）
 let departT = null;     // 在站牌乘客上下車完的時間；之後起步時要檢查有沒有打左燈。不在等起步時為 null
+let noLightT = 0, highBeamT = 0, wiperRuleT = 0;   // 環境條件燈光與駕訓班雨刷操作計時器
 
 // ── 行車平順度：車上有站著的乘客，頓一下就會站不穩 ──
 // 數值是參考一般說法估的：公車平常的加減速約 1～1.5 m/s²，超過 2.5～3 站著的人就抓不住
@@ -61,6 +62,7 @@ export function resetRules() {
   depotEntryFined = boxFined = false; boxStopped = 0;
   hardT = 0; comfortCool = 0; prevV = 0; prevA = 0;
   approach = junction = redPending = lw = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; lastLane = null; departT = null; wasInLot = true; doorFined = false; pausedT = -99; laneHalf = null; innerT = 0; dodge = null; jam = null; limitKmh = LIMIT_KMH;
+  noLightT = 0; highBeamT = 0; wiperRuleT = 0;
   sigT.L = sigT.R = -99;
 }
 
@@ -82,6 +84,71 @@ export const signalOn = (side) => bus.signal === side && !bus.hazard;
 export function checkDoors() {
   if (!bus.doors) doorFined = false;
   else if (!doorFined && Math.abs(bus.v) > 0.3) { doorFined = true; if (app.school) schoolTech('車門未關起步'); else addPoints(FINE.doorOpen, '車門未關起步'); }
+}
+
+// 道路交通安全規則第 109 條、道路交通管理處罰條例第 42 條：
+// 1. 夜間、天色昏暗（傍晚）或遇雨行駛時應開亮頭燈（市區 −30 分，駕訓班雨天列其他技術操作 −2 分）。
+// 2. 會車或同向前方 100 公尺內有車輛行駛時應使用近光燈，不得開遠光燈（市區 −30 分）。
+// 3. 雨刷：一般道路法規無操作罰則（僅前擋雨水影響視線）；駕訓班場考列其他技術操作，雨天未開或晴天未關扣 2 分。
+// 行駛中違規滿 3 秒扣一次，未改善每 15 秒再扣。
+const envAtTmp = { half: null, s: 0, lat: 0 };
+function hasDazzledTraffic() {
+  const frontOff = dims.zf - dims.mid, fx = bg.fx, fz = bg.fz;
+  const bx = bg.x + fx * frontOff, bz = bg.z + fz * frontOff;
+  const curAt = cAt ?? locate(bg.x, bg.z, Math.atan2(fx, fz), envAtTmp);
+  const curHalf = curAt?.half ?? null;
+  const near = carsNear(bx + fx * 50, bz + fz * 50, 62);
+  for (let i = 0; i < near.length; i++) {
+    const o = near[i];
+    if (o.parked || !o.active) continue;
+    const dx = o.x - bx, dz = o.z - bz;
+    const ahead = dx * fx + dz * fz;
+    if (ahead <= 0 || ahead > 100) continue;
+    const align = fx * o.fx + fz * o.fz;
+    if (Math.abs(align) < 0.45) continue;
+    const lat = Math.abs(dx * fz - dz * fx);
+    const sameRoad = (curHalf && (o.hf === curHalf || o.hf === curHalf.rev)) || (o.hillS != null && bg.x > 730);
+    if (sameRoad ? lat < 26 : lat < 10.5 + ahead * 0.14) return true;
+  }
+  return false;
+}
+export function checkEnvRules(dt) {
+  const driving = eng.on && Math.abs(bus.v) > 0.5 && !app.fsdPause;
+  const missHead = needHeadlights() && bus.headlights === 0;
+  if (!missHead) noLightT = noLightT > 0 ? 0 : Math.min(0, noLightT + dt);
+  else if (driving) {
+    noLightT += dt;
+    if (noLightT >= 3) {
+      if (app.school) schoolTech('未依規定使用燈光（雨天未開頭燈）');
+      else addPoints(FINE.light, '未依規定使用燈光（未開頭燈）');
+      noLightT = -12;
+    }
+  } else if (noLightT < 0) noLightT = Math.min(0, noLightT + dt);
+
+  if (!app.school) {
+    const badHigh = bus.headlights === 2 && driving && hasDazzledTraffic();
+    if (bus.headlights !== 2 || (driving && !badHigh)) {
+      highBeamT = highBeamT > 0 ? 0 : Math.min(0, highBeamT + dt);
+    } else if (badHigh) {
+      highBeamT += dt;
+      if (highBeamT >= 3) {
+        addPoints(FINE.light, '未依規定使用燈光（會車或跟車開遠光燈）');
+        highBeamT = -12;
+      }
+    } else if (highBeamT < 0) highBeamT = Math.min(0, highBeamT + dt);
+  }
+
+  if (app.school) {
+    const badWiper = app.weather === 'rain' ? !bus.wiper : bus.wiper;
+    if (!badWiper) wiperRuleT = wiperRuleT > 0 ? 0 : Math.min(0, wiperRuleT + dt);
+    else if (driving) {
+      wiperRuleT += dt;
+      if (wiperRuleT >= 3) {
+        schoolTech(app.weather === 'rain' ? '雨天未開雨刷（操作不當）' : '晴天未關雨刷（操作不當）');
+        wiperRuleT = -12;
+      }
+    } else if (wiperRuleT < 0) wiperRuleT = Math.min(0, wiperRuleT + dt);
+  }
 }
 
 // 依車頭邊緣判定標線。世界座標先轉回道路平面，才會跟著彎路。

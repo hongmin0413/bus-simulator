@@ -2,7 +2,7 @@
 import { dims, clamp, angDiff, unwarp, unwarpH, warp, warpH, DEPOT } from './config.js';
 import { worldHillY } from './hill.js';
 import { isSolid, solidKind, offRoad } from './roadnet.js';
-import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic, fixGlassSides, instanceGeometry } from './world.js';
+import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic, fixGlassSides, instanceGeometry, syncBusHeadSpot } from './world.js';
 import { vehicleShade, vehicleShadeInst } from './scenery.js';
 import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
 import { updateEngine } from './engine.js';
@@ -13,11 +13,12 @@ import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
 import { peds, curbHeight } from './peds.js';
 import { SHAPES, busShape, rect, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
-import { updateRules, updateComfort, checkDoors } from './rules.js';
+import { updateRules, updateComfort, checkDoors, checkEnvRules } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES, SCHOOL_OBSTACLES } from './school.js';
 import { setRoadBeams } from './scenery.js';
 import { packMerged } from './geometry-pack.js';
 import { buildBus, CITY, SCHOOL_BUS, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
+import { windshieldRainUniforms } from './bus-detail.js';
 function prepareRig(spec) {
   const r = buildBus(spec);
   // 不透明的車身與車內最先畫，被擋住的街景就不必計算像素
@@ -464,11 +465,13 @@ export function updateBus(dt) {
   const engA = updateEngine(dt);
   // 手煞車只作用在後軸（開門不會自動煞車，開著門起步另外扣分，見 rules.js）：行進間拉起的減速度比腳煞車小，車停住後才鎖得住引擎的推力
   // 煞車的力道是固定的，車越重減速越慢；輪胎抓地力有上限，所以空車踩到八成多就到頂（6 m/s²），載滿時踩到底約 5.3
-  const load = loadFactor();
+  const load = loadFactor(), wet = app.weather === 'rain';
   const pedalBrake = brk * (1 - 0.55 * (1 - brk) ** 2);
-  const brakeA = Math.min(6, pedalBrake * 7.2 * load) + (hand ? (Math.abs(bus.v) > 0.5 ? 3.5 * load : 8) : 0);
-  // 坡道：重力沿著車身方向的分量（上坡時往後拉），市區山路及駕訓班共用
-  const grav = -9.81 * Math.sin(bus.pitch), drive = engA + grav;
+  // 雨天柏油摩擦係數下降：最大煞車抓地力由 6.0 降至 4.35 m/s²，煞車距離拉長；靜止手煞車仍足以在 15% 坡道鎖車
+  const maxGrip = wet ? 4.35 : 6, brakeGain = wet ? 5.9 : 7.2;
+  const brakeA = Math.min(maxGrip, pedalBrake * brakeGain * load) + (hand ? (Math.abs(bus.v) > 0.5 ? (wet ? 2.7 : 3.5) * load : (wet ? 6.4 : 8)) : 0);
+  // 坡道：重力沿著車身方向的分量（上坡時往後拉），市區山路及駕訓班共用；雨天驅動輪最大牽引力亦受濕地抓地力上限限制
+  const grav = -9.81 * Math.sin(bus.pitch), tractionA = wet ? clamp(engA, -2.8, 2.65) : engA, drive = tractionA + grav;
   let a = drive;
   // 滾動阻力：大客車輪胎的滾動阻力係數約 0.008，加上軸承與傳動的損耗，約 0.09 m/s²（跟車重成正比，所以減速度不受載重影響）
   // 風阻：風阻係數 0.65、迎風面積 7.5 平方公尺，力道 = 2.93 × v²，除以空車 12 噸；車越重越不容易被風拖慢
@@ -488,7 +491,15 @@ export function updateBus(dt) {
   const drivePitch = clamp(bus.jolt * (0.0035 + 0.00065 * Math.min(4, Math.abs(bus.jolt))), -0.031, 0.031);
   bus.drivePitch += (drivePitch - bus.drivePitch) * Math.min(1, dt * 6);
   // 轉彎時車身往外側傾斜：側向加速度每 1 m/s² 傾約 0.7 度，最多 2.5 度（右轉時往左倒，roll 為正）
-  const latAcc = (bus.v * bus.v / dims.wb) * Math.tan(bus.steer);
+  const steerTan = Math.tan(bus.steer);
+  const rawLatAcc = (bus.v * bus.v / dims.wb) * steerTan;
+  // 雨天高速過彎超過濕地側向抓地力（3.5 m/s²）時產生推頭（轉向不足），低速轉彎幾何半徑不變
+  const latAcc = wet && Math.abs(rawLatAcc) > 3.5
+    ? Math.sign(rawLatAcc) * (3.5 + (Math.abs(rawLatAcc) - 3.5) * 0.35)
+    : rawLatAcc;
+  const yawStep = wet && Math.abs(rawLatAcc) > 3.5 && Math.abs(bus.v) > 0.1
+    ? (latAcc / bus.v) * dt
+    : (bus.v / dims.wb) * steerTan * dt;
   bus.roll += (clamp(latAcc * 0.012, -0.045, 0.045) - bus.roll) * Math.min(1, dt * 4);
   // 放開煞車踏板：煞車氣室的氣從排氣閥噴出來，「嘶」一聲，踩得越重聲音越大
   peakP = Math.max(peakP, brk);
@@ -496,7 +507,7 @@ export function updateBus(dt) {
   prevBrk = input.brake;
   updateComfort(dt, hitCooldown > 1.3);
 
-  const nh = bus.h - (bus.v / dims.wb) * Math.tan(bus.steer) * dt;
+  const nh = bus.h - yawStep;
   const nx = bus.x + Math.sin(nh) * bus.v * dt, nz = bus.z + Math.cos(nh) * bus.v * dt;
   const moving = Math.abs(bus.v) > 1e-5;
   let hit = null, wall = false, safeX = bus.x, safeZ = bus.z, safeH = bus.h;
@@ -532,6 +543,7 @@ export function updateBus(dt) {
   bus.impact = (bus.impact || 0) * Math.exp(-dt * 10);
   refreshGrid();   // 以下的判定都在格子座標上做（bg：車身中心與朝向）
   checkDoors();
+  checkEnvRules(dt);
   if (app.school) { updateModel(dt, braking); return; }
   checkCurb(dt);   // 駕訓班：沒有車流、行人與站牌，項目的判定在 school.js
 
@@ -604,18 +616,27 @@ function updateModel(dt, braking) {
   // 雨刷：開著就一直來回擺；關掉後擺完這一趟回到原位才停
   const wiperActive = bus.wiper || bus.wiperT > 0;
   rig.setWipersActive?.(wiperActive);
+  let wiperS = 0;
   if (wiperActive) {
     const before = bus.wiperT;
     bus.wiperT += dt / 1.3;
     if (before < 0.5 && bus.wiperT >= 0.5) sfx.wiper();
     if (bus.wiperT >= 1) { bus.wiperT = bus.wiper ? bus.wiperT - 1 : 0; sfx.wiper(); }
-    const s = (1 - Math.cos(bus.wiperT * 2 * Math.PI)) / 2;   // 0 = 站著（停放），1 = 擺到最外側
+    wiperS = (1 - Math.cos(bus.wiperT * 2 * Math.PI)) / 2;   // 0 = 站著（停放），1 = 擺到最外側
     for (const wp of wipers) {
       const u = wp.userData;
-      wp.rotation.z = u.dir * s * u.sweep;
+      wp.rotation.z = u.dir * wiperS * u.sweep;
       if (wp.parallel) wp.parallel.rotation.z = -wp.rotation.z;
     }
   }
+  if (app.weather === 'rain') {
+    bus.wetGlass = wiperActive ? Math.max(0.06, bus.wetGlass - dt * 1.4) : Math.min(0.96, bus.wetGlass + dt * 0.28);
+  } else bus.wetGlass = 0;
+  windshieldRainUniforms.uRain.value = app.weather === 'rain' ? 1 : 0;
+  windshieldRainUniforms.uWet.value = bus.wetGlass;
+  windshieldRainUniforms.uTime.value = app.time;
+  windshieldRainUniforms.uWiperS.value = wiperS;
+  windshieldRainUniforms.uWiperOn.value = wiperActive ? 1 : 0;
   const c = rig.controls;
   rig.setControlsActive?.(
     Math.abs(c.headlights.position.z - 0.044) > 1e-4 ||
@@ -641,6 +662,7 @@ export function syncBusMesh() {
   }
   rig.glow.sync();
   setRoadBeams(bus, rig.zf);
+  syncBusHeadSpot(bus, rig.zf);
   const { mesh: busMesh, ext, cabin, doorRoot, axles } = rig;
   // 坡道：前後軸所在的地面高度決定車身的高度與仰角（靜止且位姿未變時沿用快取）
   if (bus.x !== meshX || bus.z !== meshZ || bus.h !== meshH || app.school !== meshSchool) {

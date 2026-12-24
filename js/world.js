@@ -1,16 +1,16 @@
 // 場景、城市（道路、標線、街廓，路網在 roadnet.js）、紅綠燈與行人號誌、路線與站牌
 import * as THREE from '../lib/three.module.min.js';   // three 0.160.0 壓縮版（2026-12-04 換掉 1.2 MB 的未壓縮版，約 0.67 MB），直接放在版本庫裡，GitHub Pages 才載得到
 import { buildHill, plantForest } from './hill-scene.js';
-import { GATE, hillY, CITY_EAST, northCurb, walkBack, LOOP, arc } from './hill.js';
+import { GATE, hillY, CITY_EAST, northCurb, walkBack, LOOP, arc, ridge, ridgeWidth } from './hill.js';
 import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, unwarp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
-import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, ringPoints, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, arrowYellow, redLeftOf, walkLeftOf } from './roadnet.js';
-import { app } from './state.js';
+import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, ringPoints, EXT_LANE, hillRoad, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, arrowYellow, redLeftOf, walkLeftOf } from './roadnet.js';
+import { app, bus, streetLightsOn } from './state.js';
 import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from './markings.js';
 import { body as collideBody, rect as collideRect, capsule as collideCapsule } from './collide.js';
 import { LEVELS } from './levels.js';
-import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy, foliage, branches } from './scenery.js';
-import { initSharedGlow, setSharedGlowSource } from './lamp-glow.js';
-import { cityFacades } from './facades.js';
+import { paint, skyDome, updateSkyDome, asphalt, roadMaterial, envLitMaterial, setEnvShaderState, SL_MIN_X, SL_MIN_Z, SL_SPAN_X, SL_SPAN_Z, createRainSystem, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy, foliage, branches } from './scenery.js';
+import { initSharedGlow, setSharedGlowSource, setGlowEnv } from './lamp-glow.js';
+import { cityFacades, facadeEmitMap } from './facades.js';
 import { cellCull, attachCellCull, queueCellCull, flushCellCullBatch, trackInstances, prepareCells, initCells } from './cells.js';
 import { indexGeometry } from './geometry-pack.js';
 import { cacheGet, cachePut, createBlobPacker, unpackView, serializeGeometry, deserializeGeometry, packCellData, unpackCellData, isSeededRandom } from './geom-cache.js';
@@ -32,6 +32,20 @@ const sun = new THREE.DirectionalLight(0xffefd9, 1.9);
 sun.position.set(120, 200, 60);
 sun.updateMatrixWorld(true); sun.matrixAutoUpdate = false;
 scene.add(sun);
+// 玩家大客車頭燈的動態聚光燈（常駐場景，白天晴天強度 0 免動態重編著色器；傍晚、夜間與雨天照亮車前動態車輛與行人）
+export const busHeadSpot = new THREE.SpotLight(0xfff1d6, 0, 48, 0.62, 0.56, 1.25);
+busHeadSpot.castShadow = false;
+scene.add(busHeadSpot);
+scene.add(busHeadSpot.target);
+export const rainSystem = createRainSystem();
+scene.add(rainSystem.mesh);
+const cityEnvMats = [];
+const housesEmitGain = { value: 0 };
+function registerEnvMat(mat, baseHex = 0xffffff, scale = 1) {
+  const c = new THREE.Color(baseHex);
+  cityEnvMats.push({ mat, r: c.r, g: c.g, b: c.b, scale });
+  return mat;
+}
 
 export function freezeStatic(obj) {
   obj.updateMatrixWorld(true);
@@ -945,7 +959,7 @@ function makeChunkBuilder(chunkSize) {
       g.dispose();
     },
     flush(skipIndex = false) {
-      const out = [], material = basic(0xffffff, { vertexColors: true });
+      const out = [], material = registerEnvMat(envLitMaterial(basic(0xffffff, { vertexColors: true }), { cacheKey: 'envCityChunk' }));
       for (const b of chunks.values()) {
         if (!b.pos.length) continue;
         const g = new THREE.BufferGeometry();
@@ -977,7 +991,7 @@ const cityChunker = cityMeta ? {
   addGeo(geo, _c, opts = {}) { if (opts.dispose !== false) geo.dispose(); },
   addInstances(geo, _c, _items, opts = {}) { if (opts.dispose !== false) geo.dispose(); },
   flush() {
-    const out = [], material = basic(0xffffff, { vertexColors: true });
+    const out = [], material = registerEnvMat(envLitMaterial(basic(0xffffff, { vertexColors: true }), { cacheKey: 'envCityChunk' }));
     for (const rec of cityMeta.chunks) {
       const m = new THREE.Mesh(deserializeGeometry(rec.geo, cityBuf), material);
       m.frustumCulled = false;
@@ -1001,7 +1015,9 @@ const groundSurfaces = [];
   const shore = wallPaths.shore.map(([x, z]) => [x, z]);
   shore.push([CITY_EAST+.3,shore.at(-1)[1]]);
   const sea = flat(warpPoly([[-700, shore[0][1]], ...shore, [limit, shore.at(-1)[1]], [limit, limit], [-700, limit]], 6), -0.03);
-  scene.add(freezeStatic(queueCellCull(seaSurface(sea), { doIndex: true })));
+  const seaMesh = seaSurface(sea);
+  registerEnvMat(seaMesh.material, 0xffffff, 0.92);
+  scene.add(freezeStatic(queueCellCull(seaMesh, { doIndex: true })));
 
   if (cityMeta) {
     for (const b of cityMeta.buildings) BUILDINGS.push(b);
@@ -1016,8 +1032,9 @@ const groundSurfaces = [];
     if (renderer.capabilities.isWebGL2) aoMap.format = THREE.RedFormat;
     for (let gi = 0; gi < cityMeta.grounds.length; gi++) {
       const rec = cityMeta.grounds[gi], map = gi === 0 ? asphalt : sidewalk;
-      const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true });
+      const material = registerEnvMat(basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true }));
       if (gi === 0) roadMaterial(material);
+      else envLitMaterial(material, { cacheKey: 'envSidewalk' });
       const m = new THREE.Mesh(deserializeGeometry(rec.geo, cityBuf), material);
       m.renderOrder = 2;
       scene.add(freezeStatic(attachCellCull(m, false, unpackCellData(rec.cell, cityBuf), true)));
@@ -1027,12 +1044,14 @@ const groundSurfaces = [];
     const hm = cityMeta.housesMap, hmData = unpackView(cityBuf, hm.rgba);
     const housesTex = paint(hm.w, hm.h, (g) => { g.putImageData(new ImageData(new Uint8ClampedArray(hmData.buffer, hmData.byteOffset, hmData.byteLength), hm.w, hm.h), 0, 0); });
     housesTex.anisotropy = 4;
-    const housesMat = basic(0xffffff, { map: housesTex, vertexColors: true });
+    const housesMat = registerEnvMat(envLitMaterial(basic(0xffffff, { map: housesTex, vertexColors: true }), {
+      cacheKey: 'envHouses', emitMap: facadeEmitMap(STOP_LAYOUT.phys.length), emitGain: housesEmitGain,
+    }));
     const houses = new THREE.Mesh(deserializeGeometry(cityMeta.houses.geo, cityBuf), housesMat);
     houses.frustumCulled = false;
     scene.add(freezeStatic(attachCellCull(houses, false, unpackCellData(cityMeta.houses.cell, cityBuf), true)));
     tagNew('建築');
-    const leaves = basic(0xffffff, { map: foliage, alphaTest: .38, vertexColors: true, side: THREE.DoubleSide });
+    const leaves = registerEnvMat(envLitMaterial(basic(0xffffff, { map: foliage, alphaTest: .38, vertexColors: true, side: THREE.DoubleSide }), { cacheKey: 'envCanopy' }));
     for (const rec of cityMeta.canopies) {
       const m = new THREE.Mesh(deserializeGeometry(rec.geo, cityBuf), leaves);
       m.frustumCulled = false; m.renderOrder = 1; m.userData.perfCat = '樹葉';
@@ -1219,8 +1238,9 @@ const groundSurfaces = [];
   }
   for (const g of parks) bgParts.push([g, new THREE.Color(0x80af62)]);
   const ground = (parts, map, size, gi) => {
-    const material = basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true });
+    const material = registerEnvMat(basic(0xffffff, { map, aoMap, aoMapIntensity: 0.63, vertexColors: true }));
     if (map === asphalt) roadMaterial(material);
+    else envLitMaterial(material, { cacheKey: 'envSidewalk' });
     const geo = bakeDaylight(mergeColored(parts), hemi, sun);
     const m = new THREE.Mesh(groundUV(geo, size, true), material);
     m.renderOrder = 2;   // 先畫建物，省去被遮住的地表取樣
@@ -1234,6 +1254,9 @@ const groundSurfaces = [];
   medianParts.push(...depotDriveway());
   for (const [g, c] of medianParts) cityChunker.addGeo(g, c);
   const houses = cityFacades(buildings, STOP_LAYOUT.phys, variations);
+  registerEnvMat(envLitMaterial(houses.material, {
+    cacheKey: 'envHouses', emitMap: facadeEmitMap(STOP_LAYOUT.phys.length), emitGain: housesEmitGain,
+  }));
   bakeDaylight(houses.geometry, hemi, sun);
   if (citySave) {
     citySave.buildings = BUILDINGS.slice();
@@ -1246,7 +1269,7 @@ const groundSurfaces = [];
     cityChunker.addInstances(TRUNK, 0x70533f, trunks.filter(fine), { dispose: false });
     cityChunker.addInstances(TRUNK_FAR, 0x70533f, trunks.filter(it => !fine(it)));
     cityChunker.addInstances(branches(),0x634733,crowns.filter(fine));
-    const leaves = basic(0xffffff,{map:foliage,alphaTest:.38,vertexColors:true,side:THREE.DoubleSide});
+    const leaves = registerEnvMat(envLitMaterial(basic(0xffffff,{map:foliage,alphaTest:.38,vertexColors:true,side:THREE.DoubleSide}), { cacheKey: 'envCanopy' }));
     const templates = [0, 1, 2].map((k) => canopy(k));
     const clampCell = (v,max) => Math.max(0,Math.min(max,Math.floor(v/CITY_CHUNK)));
     const buckets = new Map();
@@ -1376,7 +1399,7 @@ const groundSurfaces = [];
       sg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       sg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       sg.setIndex(idx);
-      scene.add(freezeStatic(new THREE.Mesh(sg, basic(0xffffff, { map: signAtlas }))));
+      scene.add(freezeStatic(new THREE.Mesh(sg, registerEnvMat(envLitMaterial(basic(0xffffff, { map: signAtlas }), { cacheKey: 'envSignAtlas' })))));
     }
   }
   tagNew('總站');
@@ -1416,9 +1439,10 @@ const groundSurfaces = [];
     g.restore();
   }, 2);
   {
-    const hillParts = buildHill(scene, asphalt, atlas, OBSTACLES, (g, m) => { bakeDaylight(g, hemi, sun); roadMaterial(m); });
+    const hillParts = buildHill(scene, asphalt, atlas, OBSTACLES, (g, m) => { bakeDaylight(g, hemi, sun); registerEnvMat(roadMaterial(m)); });
     hillSolidPending = hillParts.solid;
-    scene.add(markMesh([...white, ...yellow], markMat(0xffffff, MARK_LAYER.curb, { vertexColors: true, side: THREE.DoubleSide }), [hillParts.paint, hillParts.colorLines]));
+    const markM = registerEnvMat(envLitMaterial(markMat(0xffffff, MARK_LAYER.curb, { vertexColors: true, side: THREE.DoubleSide }), { cacheKey: 'envMarkings' }));
+    scene.add(markMesh([...white, ...yellow], markM, [hillParts.paint, hillParts.colorLines]));
     const pos = [], uv = [], rect = ([px, py, w, h]) => [px / ATLAS.w, (px + w) / ATLAS.w, 1 - (py + h) / ATLAS.h, 1 - py / ATLAS.h];
     const [s0, s1, t0, t1] = rect(ATLAS.solid), su = (s0 + s1) / 2, sv = (t0 + t1) / 2;
     for (let k = 0; k < fillPos.length; k += 3) { pos.push(fillPos[k], fillPos[k + 1], fillPos[k + 2]); uv.push(su, sv); }
@@ -1431,14 +1455,17 @@ const groundSurfaces = [];
     };
     for (const it of icons) quad(it, ATLAS.moto);
     for (const it of words) quad(it, ATLAS.word);
-    decalAtlasPending = { pos, uv, bayRect: rect(ATLAS.bay), mat: markMat(0xffffff, MARK_LAYER.decal, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }) };
+    decalAtlasPending = { pos, uv, bayRect: rect(ATLAS.bay), mat: registerEnvMat(envLitMaterial(markMat(0xffffff, MARK_LAYER.decal, { map: atlas, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }), { cacheKey: 'envDecal' })) };
   }
   await flushCellCullBatch(false);
   tagNew('標線');
 }
 // 到這裡為止加進場景的都是城市的東西（地面、街廓、標線）；駕訓班關卡會把它們全部藏起來
+export const STREET_LIGHTS = [];
+const streetLampMat = basic(0x8e969e, { side: THREE.DoubleSide });
+let streetLightTex = null, streetGlowMat = null, streetGlowCol = null, streetLampLensMesh = null;
 const cityObjs = scene.children.filter((o) => o.isMesh);
-export function setCityVisible(on) { for (const o of cityObjs) o.visible = on; beam.visible = on; if (!on) setSharedGlowSource(0, null, null, 0, 0); }
+export function setCityVisible(on) { for (const o of cityObjs) o.visible = on; beam.visible = on; if (!on) { setSharedGlowSource(0, null, null, 0, 0); setSharedGlowSource(2, null, null, 0, 2); } }
 export const LAMP_ON = [0xff1408, 0xffaa00, 0x00f0a8], LAMP_OFF = [0x1e0705, 0x201705, 0x03201a];   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）。沒亮的燈壓暗、亮的燈更飽和，對比大才不會糊（使用者：顏色有點糊）   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）
 export const HOUSING = 0x1e4a3a;   // 號誌外殼是深綠色
 const arrowSlots = {}, lampSets = {}, countSlots = {}, pedNumSlots = {}, pedManSlots = {};
@@ -2151,6 +2178,8 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     hood.clearGroups(); hood.setIndex(idx);
     cityChunker.addInstances(hood, HOUSING, pedHoods);
   }
+  // ── 路燈（市區道路、圓環、北環東延段、自強路山坡、迴車圈與青禾總站；確定性配置，快取命中與重建一致）──
+  buildCityStreetLights(cityChunker, openBelow, groundAt);
   if (cityMeta) {
     cityChunker.flush();
   } else {
@@ -2547,6 +2576,7 @@ export function prepareCityForCamera(frustum, pass, slot = pass === 1 ? 4 : 0, c
   const warmup = pass === 1 && !cityUploaded;
   prepareCells(frustum, warmup, false, slot);
   for (let i = 0; i < signalPools.length; i++) signalPools[i].prepare(cam, frustum, pass, warmup);
+  if (pass === 1) prepareStreetLightGlow(cam, frustum);
   if (warmup) cityUploaded = true;
   if (!stopFigHi) return;
   // 細節仍依主鏡頭距離切換，不能因後照鏡輪拍而變動。
@@ -2684,13 +2714,13 @@ export function setRouteLines() {
   const combGeo = new THREE.BufferGeometry();
   combGeo.setAttribute('position', new THREE.BufferAttribute(combPos, 3));
   combGeo.setAttribute('color', new THREE.BufferAttribute(combCol, 3));
-  const shMesh = new THREE.Mesh(indexGeometry(combGeo), basic(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
+  const shMesh = new THREE.Mesh(indexGeometry(combGeo), registerEnvMat(envLitMaterial(basic(0xffffff, { vertexColors: true, side: THREE.DoubleSide }), { cacheKey: 'envShelterHill' })));
   shMesh.frustumCulled = false; freezeStatic(cellCull(shMesh)); scene.add(shMesh);
   const glMesh = new THREE.Mesh(mergeParts(glGeos), glassMat);
   glMesh.frustumCulled = false; freezeStatic(cellCull(glMesh)); scene.add(glMesh);
   const bdGeo = mergeParts(boardGeos);
   for (const [g] of boardGeos) g.dispose();
-  const bdMesh = new THREE.Mesh(bdGeo, basic(0xffffff, { map: boardTex }));
+  const bdMesh = new THREE.Mesh(bdGeo, registerEnvMat(envLitMaterial(basic(0xffffff, { map: boardTex }), { cacheKey: 'envStopBoard' })));
   bdMesh.frustumCulled = false; freezeStatic(cellCull(bdMesh)); scene.add(bdMesh);
   // 公車停靠區標線併入統一透明標線圖集網格（moto / 禁行機車 / 指向線 / 公車停靠區 1 次繪製）
   const { pos: dPos, uv: dUv, bayRect: [bu0, bu1, bv0, bv1], mat: dMat } = decalAtlasPending;
@@ -2744,3 +2774,327 @@ export const beam = new THREE.Mesh(
 freezeStatic(beam);
 beam.userData.perfCat = '站牌';   // 效能診斷分類用
 scene.add(beam);
+
+// ───────── 路燈模型、碰撞、地表光區貼圖與環境光影切換 ─────────
+
+function buildCityStreetLights(chunker, openBelow, groundAt) {
+  const ARM_REACH = 1.92, POLE_H = 7.05, LUM_Y = 7.12;
+  const existingObs = OBSTACLES.slice();
+  const stopBays = STOP_LAYOUT.phys;
+  const canPlace = (x, z, checkOffRoad = true) => {
+    if (checkOffRoad && offRoad(x, z) < 0.68) return false;
+    // 避開測試用的東側與北環東段林帶直撞走廊
+    if (x > 598 && x < 616) return false;
+    if (x > 663 && x < 677 && z > 78 && z < 122) return false;
+    const w = warp(x, z);
+    for (let i = 0; i < BUILDINGS.length; i++) {
+      const b = BUILDINGS[i], dx = w.x - b.wx, dz = w.z - b.wz;
+      if (Math.abs(dx) > 48 || Math.abs(dz) > 48) continue;
+      const cs = Math.cos(b.heading), sn = Math.sin(b.heading);
+      const lx = dx * cs - dz * sn, lz = dx * sn + dz * cs;
+      if (Math.abs(lx) < b.hw + 0.9 && Math.abs(lz) < b.hl + 0.9) return false;
+    }
+    for (let i = 0; i < stopBays.length; i++) {
+      const st = stopBays[i], sp = st.half.P(st.s, st.half.type.half + 2.1);
+      if (Math.hypot(x - sp.x, z - sp.z) < 6.5) return false;
+    }
+    for (let i = 0; i < existingObs.length; i++) {
+      const o = existingObs[i];
+      if (Math.hypot(x - o.x, z - o.z) < (o.r ?? 0.25) + 3.6) return false;
+    }
+    for (let i = 0; i < STREET_LIGHTS.length; i++) {
+      const s = STREET_LIGHTS[i];
+      if (Math.hypot(x - s.x, z - s.z) < 13.5) return false;
+    }
+    return true;
+  };
+  const addLamp = (x, z, ry, wy = null, hillCollision = false) => {
+    const w = warp(x, z);
+    const base = wy != null ? wy : groundAt(w.x, w.z);
+    const lumX = w.x + Math.sin(ry) * ARM_REACH;
+    const lumZ = w.z + Math.cos(ry) * ARM_REACH;
+    const lumY = base + LUM_Y;
+    STREET_LIGHTS.push({ x, z, wx: w.x, wz: w.z, wy: base, ry, lumX, lumY, lumZ });
+    const obs = { x, z, wx: w.x, wz: w.z, r: 0.12, name: '撞到路燈' };
+    if (hillCollision) {
+      obs.collision = collideBody([collideCapsule(0, 0, 0, 0, 0.12, -0.6, POLE_H)], w.x, w.z, 0, base);
+    }
+    OBSTACLES.push(obs);
+  };
+
+  // 1. 市區各級道路：沿人行道外側交錯設置，燈臂伸向車道中央
+  for (const edge of EDGES) {
+    if (edge === hillRoad) continue;
+    const isAve = edge.type.name === 'L', isMed = edge.type.name === 'M';
+    const step = isAve ? 34 : 32;
+    edge.halves.forEach((h, sideIdx) => {
+      if (!isAve && !isMed && sideIdx === 1) return;   // 巷道單側設燈
+      const sStart = Math.max(h.sIn, 12) + 8 + (sideIdx ? step * 0.5 : 0);
+      const sEnd = Math.min(h.sOut, h.len - 12) - 7;
+      for (let s = sStart; s <= sEnd; s += step) {
+        if (stopBays.some((st) => st.half === h && Math.abs(st.s - s) < 12.5)) continue;
+        const P = h.P(s, curbLat(h, s) + 0.88);
+        if (!canPlace(P.x, P.z, true)) continue;
+        const ry = warpH(P.x, P.z, Math.atan2(P.tz, -P.tx));
+        addLamp(P.x, P.z, ry);
+      }
+    });
+  }
+
+  // 2. 市中心圓環：中心島內圈四支朝外照亮環道
+  for (const n of NODES) if (n.rb) {
+    const r = RB.island - 2.6;
+    for (let k = 0; k < 4; k++) {
+      const a = 0.38 + k * Math.PI / 2;
+      const x = n.x + Math.cos(a) * r, z = n.z + Math.sin(a) * r;
+      if (!canPlace(x, z, true)) continue;
+      addLamp(x, z, warpH(x, z, Math.atan2(Math.cos(a), Math.sin(a))));
+    }
+  }
+
+  // 3. 青禾總站：迴轉空地左右兩側牆邊各一支場內照明燈（避開車格與進出動線）
+  for (const side of [-1, 1]) {
+    const lx = DEPOT.xc + side * (DEPOT.hw - 0.85), lz = DEPOT.z0 + 12.5;
+    const [wx, wz] = DEPOT.w(lx, lz), g = unwarp(wx, wz);
+    if (existingObs.some((o) => Math.hypot(g.x - o.x, g.z - o.z) < 2.5)) continue;
+    const ry = DEPOT.th() + (side < 0 ? Math.PI / 2 : -Math.PI / 2);
+    addLamp(g.x, g.z, ry, 0);
+  }
+
+  // 4. 北環大道東延段、自強路山坡與山頂迴車圈
+  for (const x of [632, 696, 736, 772, 812, 846]) {
+    const zN = 85.9;
+    if (!existingObs.some((o) => Math.hypot(x - o.x, zN - o.z) < 2.2)) {
+      addLamp(x, zN, warpH(x, zN, 0), hillY(x, zN), true);
+    }
+    if (x < 705) {
+      const zS = 114.1;
+      if (!existingObs.some((o) => Math.hypot(x - o.x, zS - o.z) < 2.2)) {
+        addLamp(x, zS, warpH(x, zS, Math.PI), hillY(x, zS), true);
+      }
+    }
+  }
+  for (const [idx, s] of [20, 50, 80, 112, 144, 174].entries()) {
+    const side = idx % 2 === 0 ? 1 : -1;
+    const [px, pz] = ridge(s, side * (ridgeWidth(s) + 0.86));
+    const [ax, az] = ridge(Math.max(0, s - 0.5), 0), [bx, bz] = ridge(s + 0.5, 0);
+    const tx = bx - ax, tz = bz - az;
+    // 朝向道路中線
+    const inH = side > 0 ? Math.atan2(tz, -tx) : Math.atan2(-tz, tx);
+    addLamp(px, pz, warpH(px, pz, inH), hillY(px, pz), true);
+  }
+  for (let k = 0; k < 3; k++) {
+    const a = k * (Math.PI * 2 / 3) + 0.52, r = LOOP.inner - 1.3;
+    const x = LOOP.x + Math.cos(a) * r, z = LOOP.z + Math.sin(a) * r;
+    addLamp(x, z, warpH(x, z, Math.atan2(Math.cos(a), Math.sin(a))), LOOP.lawnY, true);
+  }
+
+  // 合併燈桿、弧形燈臂與 LED 燈具外殼至城市分塊網格（零額外繪製呼叫）
+  const poleGeo = openBelow(new THREE.CylinderGeometry(0.082, 0.12, POLE_H + 0.04, 8));
+  poleGeo.translate(0, (POLE_H - 0.04) / 2, 0);
+  const armParts = [[poleGeo]];
+  const armPts = [[0, 6.25, 0.04], [0, 6.72, 0.52], [0, 7.03, 1.18], [0, LUM_Y + 0.03, ARM_REACH - 0.18]];
+  for (let i = 1; i < armPts.length; i++) {
+    const a = new THREE.Vector3(...armPts[i - 1]), b = new THREE.Vector3(...armPts[i]);
+    const dir = b.clone().sub(a), len = dir.length();
+    const segGeo = new THREE.CylinderGeometry(0.042, 0.052, len + 0.02, 6, 1, true);
+    const m = new THREE.Matrix4().makeRotationFromQuaternion(
+      new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize())
+    );
+    m.setPosition(a.lerp(b, 0.5));
+    armParts.push([segGeo, m]);
+  }
+  const headGeo = boxGeo([[0.28, 0.10, 0.64, 0, LUM_Y + 0.03, ARM_REACH, 0x565f69, 0.03]], 1);
+  // 合併桿身與燈臂成銀灰金屬色，燈頭保留深灰頂點色
+  const silverGeo = mergeParts(armParts);
+  for (const [g] of armParts) g.dispose();
+  const sCount = silverGeo.attributes.position.count, sCol = new Float32Array(sCount * 3);
+  const sc = new THREE.Color(0x959ea8);
+  for (let i = 0; i < sCount; i++) { sCol[i * 3] = sc.r; sCol[i * 3 + 1] = sc.g; sCol[i * 3 + 2] = sc.b; }
+  silverGeo.setAttribute('color', new THREE.BufferAttribute(sCol, 3));
+  const fullLampGeo = mergeParts([[silverGeo], [headGeo]]);
+  silverGeo.dispose(); headGeo.dispose();
+  chunker.addInstances(fullLampGeo, null, STREET_LIGHTS.map((s) => ({ x: s.wx, y: s.wy, z: s.wz, ry: s.ry })));
+
+  // 向下發光的 LED 燈板（靜態單一網格 + cellCull）
+  const lPos = [], lIdx = [];
+  for (let i = 0; i < STREET_LIGHTS.length; i++) {
+    const s = STREET_LIGHTS[i], cs = Math.cos(s.ry), sn = Math.sin(s.ry);
+    const hw = 0.11, hl = 0.25, y = s.lumY - 0.024, b = lPos.length / 3;
+    for (const [lx, lz] of [[-hw, -hl], [hw, -hl], [hw, hl], [-hw, hl]]) {
+      lPos.push(s.lumX + lx * cs + lz * sn, y, s.lumZ - lx * sn + lz * cs);
+    }
+    lIdx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  const lensGeo = new THREE.BufferGeometry();
+  lensGeo.setAttribute('position', new THREE.Float32BufferAttribute(lPos, 3));
+  lensGeo.setIndex(lIdx);
+  streetLampLensMesh = new THREE.Mesh(lensGeo, streetLampMat);
+  streetLampLensMesh.frustumCulled = false;
+  streetLampLensMesh.userData.perfCat = '城市分塊';
+  freezeStatic(cellCull(streetLampLensMesh));
+  scene.add(streetLampLensMesh);
+  cityObjs.push(streetLampLensMesh);
+
+  // 預先配置路燈柔光緩衝與 256×256 世界地表光區貼圖
+  initSharedGlow(scene, 4096);
+  streetGlowMat = new Float32Array(STREET_LIGHTS.length * 16);
+  streetGlowCol = new Float32Array(STREET_LIGHTS.length * 3);
+  const LW = 256, LH = 256;
+  streetLightTex = paint(LW, LH, (g) => {
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, LW, LH);
+    g.globalCompositeOperation = 'screen';
+    const rx = (26 / SL_SPAN_X) * LW, rz = (26 / SL_SPAN_Z) * LH, rad = (rx + rz) * 0.5;
+    for (let i = 0; i < STREET_LIGHTS.length; i++) {
+      const s = STREET_LIGHTS[i];
+      const px = ((s.lumX - SL_MIN_X) / SL_SPAN_X) * LW;
+      const py = ((s.lumZ - SL_MIN_Z) / SL_SPAN_Z) * LH;
+      const grad = g.createRadialGradient(px, py, 0, px, py, rad);
+      grad.addColorStop(0, 'rgba(255,255,255,0.92)');
+      grad.addColorStop(0.42, 'rgba(255,255,255,0.44)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(px, py, rad, 0, Math.PI * 2);
+      g.fill();
+    }
+  });
+  streetLightTex.colorSpace = THREE.NoColorSpace;
+}
+
+function prepareStreetLightGlow(cam, frustum) {
+  if (!streetLightsOn() || !STREET_LIGHTS.length || !streetGlowMat) {
+    setSharedGlowSource(2, null, null, 0, 2);
+    return;
+  }
+  const pl = frustum.planes;
+  const p0x = pl[0].normal.x, p0y = pl[0].normal.y, p0z = pl[0].normal.z, p0c = pl[0].constant + 1.2;
+  const p1x = pl[1].normal.x, p1y = pl[1].normal.y, p1z = pl[1].normal.z, p1c = pl[1].constant + 1.2;
+  const p2x = pl[2].normal.x, p2y = pl[2].normal.y, p2z = pl[2].normal.z, p2c = pl[2].constant + 1.2;
+  const p3x = pl[3].normal.x, p3y = pl[3].normal.y, p3z = pl[3].normal.z, p3c = pl[3].constant + 1.2;
+  const p4x = pl[4].normal.x, p4y = pl[4].normal.y, p4z = pl[4].normal.z, p4c = pl[4].constant + 1.2;
+  const p5x = pl[5].normal.x, p5y = pl[5].normal.y, p5z = pl[5].normal.z, p5c = pl[5].constant + 1.2;
+  const cx = cam.position.x, cz = cam.position.z, lim2 = (cam.far + 2) ** 2;
+  const cr = app.tod === 'night' ? 1.0 : 0.88, cg = app.tod === 'night' ? 0.91 : 0.78, cb = app.tod === 'night' ? 0.73 : 0.60;
+  let n = 0;
+  for (let i = 0; i < STREET_LIGHTS.length; i++) {
+    const s = STREET_LIGHTS[i], x = s.lumX, y = s.lumY - 0.05, z = s.lumZ;
+    const dx = x - cx, dz = z - cz;
+    if (dx * dx + dz * dz > lim2) continue;
+    if (p0x * x + p0y * y + p0z * z + p0c < 0 || p1x * x + p1y * y + p1z * z + p1c < 0 ||
+        p2x * x + p2y * y + p2z * z + p2c < 0 || p3x * x + p3y * y + p3z * z + p3c < 0 ||
+        p4x * x + p4y * y + p4z * z + p4c < 0 || p5x * x + p5y * y + p5z * z + p5c < 0) continue;
+    const m16 = n * 16, c3 = n * 3;
+    streetGlowMat[m16] = 1; streetGlowMat[m16 + 5] = 1; streetGlowMat[m16 + 10] = 1; streetGlowMat[m16 + 15] = 1;
+    streetGlowMat[m16 + 12] = x; streetGlowMat[m16 + 13] = y; streetGlowMat[m16 + 14] = z;
+    streetGlowCol[c3] = cr; streetGlowCol[c3 + 1] = cg; streetGlowCol[c3 + 2] = cb;
+    n++;
+  }
+  setSharedGlowSource(2, streetGlowMat, streetGlowCol, n, 2);
+}
+
+const ENV_PRESETS = {
+  'day:clear': {
+    hemiSky: 0xe5f1ff, hemiGround: 0x827b77, hemiInt: 1.55,
+    sunCol: 0xffefd9, sunInt: 1.9, sunPos: [120, 200, 60],
+    fogCol: 0xd4e2e6, fogNear: 160, fogFar: 520,
+    tint: [1, 1, 1], ao: 0.63, headGain: 0, slGain: 0, wet: 0, emit: 0,
+    glowP: 1, glowS: 1, spotLow: 0, spotHigh: 0,
+  },
+  'day:rain': {
+    hemiSky: 0xc4d3e0, hemiGround: 0x6b6f75, hemiInt: 1.34,
+    sunCol: 0xdbe5ef, sunInt: 0.92, sunPos: [120, 200, 60],
+    fogCol: 0x9aaab4, fogNear: 105, fogFar: 410,
+    tint: [0.68, 0.73, 0.79], ao: 0.30, headGain: 0.36, slGain: 0, wet: 1, emit: 0.14,
+    glowP: 1.28, glowS: 1.08, spotLow: 0.65, spotHigh: 1.2,
+  },
+  'dusk:clear': {
+    hemiSky: 0xd89c82, hemiGround: 0x5c4d52, hemiInt: 1.12,
+    sunCol: 0xff9a58, sunInt: 1.28, sunPos: [-150, 72, 95],
+    fogCol: 0xb9856d, fogNear: 135, fogFar: 480,
+    tint: [0.64, 0.46, 0.38], ao: 0.38, headGain: 0.65, slGain: 0.50, wet: 0, emit: 0.54,
+    glowP: 1.55, glowS: 1.16, spotLow: 1.35, spotHigh: 2.3,
+  },
+  'dusk:rain': {
+    hemiSky: 0x8e89a0, hemiGround: 0x4b4754, hemiInt: 0.98,
+    sunCol: 0xc78d76, sunInt: 0.66, sunPos: [-150, 72, 95],
+    fogCol: 0x746b74, fogNear: 98, fogFar: 385,
+    tint: [0.44, 0.38, 0.41], ao: 0.22, headGain: 0.76, slGain: 0.58, wet: 1, emit: 0.64,
+    glowP: 1.68, glowS: 1.20, spotLow: 1.55, spotHigh: 2.6,
+  },
+  'night:clear': {
+    hemiSky: 0x50698f, hemiGround: 0x2c3444, hemiInt: 0.78,
+    sunCol: 0x82a1cc, sunInt: 0.42, sunPos: [-90, 170, -80],
+    fogCol: 0x162234, fogNear: 135, fogFar: 470,
+    tint: [0.17, 0.21, 0.30], ao: 0.16, headGain: 1.02, slGain: 0.84, wet: 0, emit: 0.94,
+    glowP: 2.15, glowS: 1.30, spotLow: 2.1, spotHigh: 3.5,
+  },
+  'night:rain': {
+    hemiSky: 0x485e80, hemiGround: 0x262e3d, hemiInt: 0.72,
+    sunCol: 0x7390b8, sunInt: 0.34, sunPos: [-90, 170, -80],
+    fogCol: 0x151f2d, fogNear: 98, fogFar: 380,
+    tint: [0.15, 0.19, 0.27], ao: 0.14, headGain: 1.08, slGain: 0.88, wet: 1, emit: 0.96,
+    glowP: 2.25, glowS: 1.34, spotLow: 2.2, spotHigh: 3.7,
+  },
+};
+
+let activeSpotLow = 0, activeSpotHigh = 0;
+export function syncBusHeadSpot(bus, zf) {
+  const mode = bus.headlights;
+  const want = mode === 2 ? activeSpotHigh : mode === 1 ? activeSpotLow : 0;
+  busHeadSpot.intensity = want;
+  if (want <= 0) return;
+  const sn = Math.sin(bus.h), cs = Math.cos(bus.h);
+  const wy = (bus.viewY ?? bus.y ?? 0) + 1.05;
+  busHeadSpot.position.set(bus.x + sn * zf, wy, bus.z + cs * zf);
+  busHeadSpot.distance = mode === 2 ? 86 : 44;
+  busHeadSpot.angle = mode === 2 ? 0.48 : 0.64;
+  const lookDist = mode === 2 ? 42 : 18, drop = mode === 2 ? 0.35 : 0.95;
+  busHeadSpot.target.position.set(bus.x + sn * (zf + lookDist), wy - drop, bus.z + cs * (zf + lookDist));
+  busHeadSpot.updateMatrixWorld(true);
+  busHeadSpot.target.updateMatrixWorld(true);
+}
+
+export function applyEnvironment(tod = 'day', weather = 'clear', isSchool = false) {
+  const effTod = isSchool ? 'day' : tod;
+  const p = ENV_PRESETS[`${effTod}:${weather}`] || ENV_PRESETS['day:clear'];
+  hemi.color.setHex(p.hemiSky);
+  hemi.groundColor.setHex(p.hemiGround);
+  hemi.intensity = p.hemiInt;
+  sun.color.setHex(p.sunCol);
+  sun.intensity = p.sunInt;
+  sun.position.set(p.sunPos[0], p.sunPos[1], p.sunPos[2]);
+  sun.updateMatrixWorld(true);
+  scene.fog.color.setHex(p.fogCol);
+  scene.fog.near = p.fogNear;
+  scene.fog.far = p.fogFar;
+  updateSkyDome(effTod, weather);
+  const [tr, tg, tb] = p.tint;
+  for (let i = 0; i < cityEnvMats.length; i++) {
+    const e = cityEnvMats[i], k = e.scale;
+    e.mat.color.setRGB(
+      e.r * (1 + (tr - 1) * k),
+      e.g * (1 + (tg - 1) * k),
+      e.b * (1 + (tb - 1) * k),
+    );
+  }
+  for (let i = 0; i < groundSurfaces.length; i++) {
+    groundSurfaces[i].material.aoMapIntensity = p.ao;
+  }
+  housesEmitGain.value = isSchool ? 0 : p.emit;
+  setEnvShaderState({
+    headGain: p.headGain,
+    streetLightMap: streetLightTex,
+    streetLightGain: isSchool ? 0 : p.slGain,
+    wetness: p.wet,
+  });
+  setGlowEnv(p.glowP, p.glowS);
+  streetLampMat.color.setHex(!isSchool && effTod !== 'day' ? 0xfff3d6 : 0x8e969e);
+  activeSpotLow = p.spotLow;
+  activeSpotHigh = p.spotHigh;
+  rainSystem.setStyle(effTod);
+  if (weather !== 'rain') rainSystem.mesh.visible = false;
+  if (isSchool || effTod === 'day') setSharedGlowSource(2, null, null, 0, 2);
+  return p.tint;
+}

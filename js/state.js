@@ -6,7 +6,7 @@ import { IDLE, dims, BUS_MASS, PAX_MASS, warp, unwarp, warpH, unwarpH } from './
 // y / pitch: 後軸所在的地面高度與車身仰角（上坡為正），只有駕訓班的坡道會用到；
 // roll: 轉彎時車身往外側傾斜的角度（正值 = 往左倒）；hand: 手煞車；signal: 'L'／'R'／null 方向燈；hazard: 雙黃燈；blink: 閃爍中此刻是否亮
 export const wiperAng = () => -1.45 + (1 - Math.cos(bus.wiperT * 2 * Math.PI)) / 2 * 1.75;   // 雨刷目前的角度（所有車共用玩家這台的擺動進度：橫躺 -1.45、一次擺 1.75 弧度）
-export const bus = { x: 0, z: 0, h: 0, y: 0, pitch: 0, viewY: 0, viewPitch: 0, viewRoll: 0, impact: 0, obstructed: false, v: 0, steer: 0, steerFrac: 0, doors: false, doorT: 0, jolt: 0, harsh: 0, drivePitch: 0, roll: 0, brakeP: 0, headlights: 0, wiper: false, wiperT: 0, hand: true, signal: null, hazard: false, blink: false };
+export const bus = { x: 0, z: 0, h: 0, y: 0, pitch: 0, viewY: 0, viewPitch: 0, viewRoll: 0, impact: 0, obstructed: false, v: 0, steer: 0, steerFrac: 0, doors: false, doorT: 0, jolt: 0, harsh: 0, drivePitch: 0, roll: 0, brakeP: 0, headlights: 0, wiper: false, wiperT: 0, wetGlass: 0, hand: true, signal: null, hazard: false, blink: false };
 // 公車在格子座標上的位置（車身中心）與朝向；車流、行人、停靠、違規判定都用這個。每格由 refreshGrid 更新
 export const bg = { x: 0, z: 0, h: 0, fx: 0, fz: 1 };
 // clutch: 踏板深度 0(放開)~1(踩到底)；crank: 啟動馬達還要轉幾秒（> 0 表示正在發動）
@@ -26,7 +26,10 @@ export const tilt = { active: false, sign: 1, zero: 0, raw: 0, val: 0, ux: 0, uy
 // orbit: 車外視角繞著公車轉的角度與距離（yaw 0 = 正後方；pitch 越大越俯視）。切換視角時會記住，重新開始或換關卡時回到 ORBIT0
 export const ORBIT0 = { yaw: 0, pitch: 0.85, dist: 20 };
 // fsdPause：FSD 暫停後到玩家自己踩踏板或再按 FSD 之前，車子停下來／熄火不扣分（使用者：FSD 一定要滿分）
-export const app = { look: 0, lookV: 0, knob: { x: 2, y: 0, drag: false }, reach: { hand: null, key: null, t: 0, hold: false, dir: 1 }, fsdPause: false, orbit: { ...ORBIT0, drag: false }, running: false, paused: false, level: 0, school: false, free: false, sens: 1, quality: 2, camMode: 0, muted: false, time: 0 };
+export const app = { look: 0, lookV: 0, knob: { x: 2, y: 0, drag: false }, reach: { hand: null, key: null, t: 0, hold: false, dir: 1 }, fsdPause: false, orbit: { ...ORBIT0, drag: false }, running: false, paused: false, level: 0, school: false, free: false, tod: 'day', weather: 'clear', sens: 1, quality: 2, camMode: 0, muted: false, time: 0 };
+// 傍晚、晚上或雨天均須開亮頭燈（道路交通安全規則第 109 條）；路燈於傍晚與晚上點亮
+export const needHeadlights = () => app.tod !== 'day' || app.weather === 'rain';
+export const streetLightsOn = () => !app.school && app.tod !== 'day';
 
 // 載重係數：空車重 ÷ 目前總重（空車 = 1，載滿約 0.74）。同樣的力，加速度要乘上這個數
 export const loadFactor = () => BUS_MASS / (BUS_MASS + game.onboard.length * PAX_MASS);

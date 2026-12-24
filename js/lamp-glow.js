@@ -15,19 +15,27 @@ glowLut.needsUpdate = true;
 const glowMeshes = [];
 let glowGlobalOn = true;
 let sharedGlow = null, sharedModeAttr = null, sharedMax = 0, sharedDirty = false;
+const glowPowerU = { value: 1 }, glowScaleU = { value: 1 };
+export function setGlowEnv(power = 1, scale = 1) {
+  glowPowerU.value = power;
+  glowScaleU.value = scale;
+}
 const sharedSlots = [
   { mat: null, col: null, count: 0, mode: 0 },
   { mat: null, col: null, count: 0, mode: 1 },
+  { mat: null, col: null, count: 0, mode: 2 },
 ];
 
-export function initSharedGlow(scene, max = 3072) {
+export function initSharedGlow(scene, max = 4096) {
   if (sharedGlow) return sharedGlow;
   const mat = new T.ShaderMaterial({
     transparent: true, blending: T.AdditiveBlending, depthWrite: false,
     side: T.FrontSide,
-    uniforms: { glowLut: { value: glowLut } },
+    uniforms: { glowLut: { value: glowLut }, uGlowPower: glowPowerU, uGlowScale: glowScaleU },
     vertexShader: `
       attribute float aGlowMode;
+      uniform float uGlowPower;
+      uniform float uGlowScale;
       varying vec2 vRadial;
       varying vec3 vLight;
       varying float vPower;
@@ -38,13 +46,19 @@ export function initSharedGlow(scene, max = 3072) {
         vPower=smoothstep(.36,.95,level);
         if(vPower==0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
         vec4 p;
-        if(aGlowMode>.5){
-          vPower*=.32;
+        if(aGlowMode>1.5){
+          vPower*=min(1.0,.48*uGlowPower);
           p=modelViewMatrix*instanceMatrix[3];
-          p.xy+=position.xy*clamp(length(instanceMatrix[0])*.62,.085,.19);
+          p.xy+=position.xy*(.68*uGlowScale);
+          p.z+=.08;
+        }else if(aGlowMode>.5){
+          vPower*=min(1.0,.32*uGlowPower);
+          p=modelViewMatrix*instanceMatrix[3];
+          p.xy+=position.xy*clamp(length(instanceMatrix[0])*.62,.085,.19)*uGlowScale;
           p.z+=.025;
         }else{
-          p=modelViewMatrix*instanceMatrix*vec4(position.xy*2.0,.006,1.);
+          vPower=min(1.15,vPower*(.85+.15*uGlowPower));
+          p=modelViewMatrix*instanceMatrix*vec4(position.xy*(2.0*mix(1.,uGlowScale,.35)),.006,1.);
         }
         gl_Position=projectionMatrix*p;
       }`,
@@ -139,8 +153,10 @@ function glowMesh(count, traffic=false) {
     transparent:true, blending:T.AdditiveBlending, depthWrite:false,
     side:T.FrontSide,
     defines:traffic ? {VEHICLE_BOX:1} : {},
-    uniforms:{ glowLut:{ value:glowLut } },
+    uniforms:{ glowLut:{ value:glowLut }, uGlowPower: glowPowerU, uGlowScale: glowScaleU },
     vertexShader:`
+      uniform float uGlowPower;
+      uniform float uGlowScale;
       varying vec2 vRadial;
       varying vec3 vLight;
       varying float vPower;
@@ -152,12 +168,13 @@ function glowMesh(count, traffic=false) {
         if(vPower==0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
         #ifdef VEHICLE_BOX
           // 車流的燈具是扁盒，朝前或朝後，沿鏡頭平面擴散；日間大幅收斂強度與半徑。
-          vPower*=.32;
+          vPower*=min(1.0,.32*uGlowPower);
           vec4 p=modelViewMatrix*instanceMatrix[3];
-          p.xy+=position.xy*clamp(length(instanceMatrix[0])*.62,.085,.19);
+          p.xy+=position.xy*clamp(length(instanceMatrix[0])*.62,.085,.19)*uGlowScale;
           p.z+=.025;
         #else
-          vec4 p=modelViewMatrix*instanceMatrix*vec4(position.xy,.006,1.);
+          vPower=min(1.2,vPower*(.82+.18*uGlowPower));
+          vec4 p=modelViewMatrix*instanceMatrix*vec4(position.xy*uGlowScale,.006,1.);
         #endif
         gl_Position=projectionMatrix*p;
       }`,

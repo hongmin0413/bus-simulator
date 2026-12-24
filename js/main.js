@@ -2,8 +2,8 @@
 import { $, DEPOT, dims, clamp } from './config.js';
 import * as net from './roadnet.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
-import { renderer, scene, camera, updateLights, updateFigs, beam, stops, route, buildRoute, setCityVisible, setRouteLines, OBSTACLES } from './world.js';
-import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
+import { renderer, scene, camera, updateLights, updateFigs, beam, stops, route, buildRoute, setCityVisible, setRouteLines, OBSTACLES, applyEnvironment } from './world.js';
+import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, applySchoolEnv, START, OX, OZ } from './school.js';
 import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts, buildNextBus, buildOtherBuses } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
 import { cars, resetTraffic, updateCars, serializeTrafficForWorker, applyTrafficSnapshot, extrapolateTraffic, trafficTrace } from './traffic.js';
@@ -44,11 +44,22 @@ const stars = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
 // 載入關卡：重建路線與車流，所有狀態歸零
 // background：選單背後的場景。被半透明選單蓋住，不產生車流與行人，點關卡時才依關卡產生（以前會先產生一份、點關卡再整份重做）
 setRouteLines();   // 站牌上寫會停這一站的各關路線
-function loadLevel(n, background = false) {
+function setEnvironment(tod = 'day', weather = 'clear') {
+  app.tod = app.school ? 'day' : (['day', 'dusk', 'night'].includes(tod) ? tod : 'day');
+  app.weather = weather === 'rain' ? 'rain' : 'clear';
+  const tint = applyEnvironment(app.tod, app.weather, app.school);
+  applySchoolEnv(tint);
+  syncBusMesh();
+  invalidateMirrors();
+}
+
+function loadLevel(n, background = false, env = null) {
   const L = LEVELS[n], crowd = background ? { ...L, cars: 0, scooters: 0, parked: 0, peds: 0 } : L;
   app.level = n;
   app.school = !!L.school;
   app.free = !!L.free;
+  app.tod = app.school ? 'day' : (['day', 'dusk', 'night'].includes(env?.tod) ? env.tod : 'day');
+  app.weather = env?.weather === 'rain' ? 'rain' : 'clear';
   $('stats').hidden = app.free;
   app.fsdEnabled = !!L.fsdEnabled;
   app.usedFsd = false;
@@ -56,9 +67,11 @@ function loadLevel(n, background = false) {
   if (!L.school) setBusSign(L.free ? '不載客' : L.line + ' ' + L.names[0] + '－' + L.names.at(-1));   // 路線牌：路線號碼用 levels.js 的 line（3-1、3-2、3-3 是 31、32、33），起訖站就是這一關第一站與最後一站；自由駕駛不載客
   setCityVisible(!app.school);
   setSchoolVisible(app.school);
+  const envTint = applyEnvironment(app.tod, app.weather, app.school);
+  applySchoolEnv(envTint);
   buildRoute(L);
   Object.assign(game, { score: 0, serviced: new Set(), served: 0, onboard: [], service: null, timeMul: L.timeMul, lapDone: false, failPop: false, started: false, final: false, finalT: 0, stats: emptyStats(stops.length) });
-  Object.assign(bus, { doors: false, doorT: 0, jolt: 0, harsh: 0, drivePitch: 0, roll: 0, brakeP: 0, headlights: 0, wiper: false, wiperT: 0, steerFrac: 0, hand: true, signal: null, hazard: false, blink: false });
+  Object.assign(bus, { doors: false, doorT: 0, jolt: 0, harsh: 0, drivePitch: 0, roll: 0, brakeP: 0, headlights: 0, wiper: false, wiperT: 0, wetGlass: 0, steerFrac: 0, hand: true, signal: null, hazard: false, blink: false });
   Object.assign(eng, { clutch: 0, rpm: 0, on: false, thr: 0, crank: 0, lug: 0, buck: 0, buckV: 0, buckDv: 0, push: 0, lead: 0, wheelDa: 0, grip: 0, tq: 0, stalls: 0 });   // 開場引擎是熄火的，要踩離合器按「發動」
   resetDrivingInput();
   // 起點：路線第一個路口往東 24 公尺、貼著路緣
@@ -161,7 +174,7 @@ async function holdScreen() {
 }
 
 let startId = 0, levelLoading = false;
-async function startLevel(n) {
+async function startLevel(n, env = null) {
   if (levelLoading) return;   // 載入中再點按鈕不重複進關（含等傾斜權限的時候）
   levelLoading = true;
   initAudio();
@@ -179,7 +192,7 @@ async function startLevel(n) {
     startLoop();   // 選單一出現就點關卡時，背景可能還沒開始畫
     buildOtherBuses();
     if (LEVELS[n].school) prepareSchoolScene();
-    loadLevel(n);
+    loadLevel(n, false, env);
     // 進關時預編譯場景著色器並觸發 uniform 解析（背景預熱已完成該模式時略過重複同步編譯）。
     if (!compiledModes.has(app.school)) {
       renderer.compile(scene, camera);
@@ -316,10 +329,48 @@ function showResult(cont = false) {
   openMenu('result');
 }
 
+// ───────── 環境條件選單（點關卡卡片或結算「下一關」時跳出，每次預設白天＋晴天；駕訓班僅白天＋晴／雨）─────────
+const envDialog = $('envDialog');
+let pendingEnvLevel = 0, pendingTod = 'day', pendingWeather = 'clear';
+function syncEnvTabs() {
+  for (const b of envDialog.querySelectorAll('[data-tod]')) {
+    b.setAttribute('aria-checked', b.dataset.tod === pendingTod);
+  }
+  for (const b of envDialog.querySelectorAll('[data-weather]')) {
+    b.setAttribute('aria-checked', b.dataset.weather === pendingWeather);
+  }
+}
+function openEnvDialog(n) {
+  if (levelLoading) return;
+  pendingEnvLevel = n;
+  pendingTod = 'day';
+  pendingWeather = 'clear';
+  const L = LEVELS[n], isSchool = !!L.school;
+  $('envTitle').textContent = `${L.name} · 環境條件`;
+  for (const b of envDialog.querySelectorAll('[data-tod]')) {
+    if (b.dataset.tod !== 'day') b.hidden = isSchool;
+  }
+  syncEnvTabs();
+  envDialog.showModal();
+}
+for (const b of envDialog.querySelectorAll('[data-tod]')) {
+  b.addEventListener('click', () => { pendingTod = b.dataset.tod; syncEnvTabs(); });
+}
+for (const b of envDialog.querySelectorAll('[data-weather]')) {
+  b.addEventListener('click', () => { pendingWeather = b.dataset.weather; syncEnvTabs(); });
+}
+$('envCancel').addEventListener('click', () => envDialog.close());
+envDialog.addEventListener('click', (e) => { if (e.target === envDialog) envDialog.close(); });
+$('envStart').addEventListener('click', () => {
+  const n = pendingEnvLevel, env = { tod: pendingTod, weather: pendingWeather };
+  envDialog.close();
+  startLevel(n, env);
+});
+
 $('pauseBtn').addEventListener('click', () => openMenu('pause'));
 $('mResume').addEventListener('click', closeMenu);
-$('mNext').addEventListener('click', () => startLevel(app.level + 1));
-$('mRestart').addEventListener('click', () => startLevel(app.level));
+$('mNext').addEventListener('click', () => openEnvDialog(app.level + 1));
+$('mRestart').addEventListener('click', () => startLevel(app.level, { tod: app.tod, weather: app.weather }));
 // 從暫停選單去選關卡：遊戲維持暫停，選了才真的換；按取消就回到原本的選單，進度不變
 $('mLevels').addEventListener('click', () => {
   $('menu').hidden = true;
@@ -552,7 +603,7 @@ function frame(now) {
 loadLevel(LEVELS.findIndex((L) => !L.school && !L.free), true);   // 選單後面先放一個城市的場景當背景（第 1 關是駕訓班，背景還是用城市）
 layout();
 updateLevelRecords();
-levelButtons.forEach((button, n) => button.addEventListener('click', () => startLevel(n)));
+levelButtons.forEach((button, n) => button.addEventListener('click', () => openEnvDialog(n)));
 performance.mark('app-ready');
 dispatchEvent(new Event('app-ready'));   // boot.js：拿掉「載入中…」，關卡可以按了   // 量測用：載入中…消失的時間點（performance.getEntriesByName('app-ready')）
 // 先讓選單顯示出來，再畫背後的城市。第一格要編譯著色器，手機上很久；先在背景編譯，選單才不會卡在「載入中…」
@@ -596,7 +647,7 @@ import('./autopilot.js').then((m) => { m.installAutopilot(window.__sim); $('fsdB
 // 除錯用：在主控台以 __sim.step(n) 同步推進 n 格（每格 1/60 秒）
 window.__sim = {
   bus, bg, eng, game, zone, input, tilt, app, stops, cars, peds, shift, startEngine, toggleDoors, toggleHand, setSignal, toggleHazard,
-  LEVELS, loadLevel, startLevel, openMenu, closeMenu, school, OX, OZ, net, route,
+  LEVELS, loadLevel, startLevel, setEnvironment, openEnvDialog, openMenu, closeMenu, school, OX, OZ, net, route,
   advanceFrame: (elapsed) => advanceFrame(elapsed, false),
   step(n) { markSimWorkerDirty(); simTime = 0; for (let k = 0; k < n; k++) simulateSteps(1, false); },
   // 測試用的自動駕駛：沿著目前這條路走，保持離中線 lat 公尺（右側為正）。每格呼叫一次再 step(1)；路是彎的，不轉方向盤會撞上人行道

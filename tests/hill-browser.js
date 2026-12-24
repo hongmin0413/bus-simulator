@@ -17,6 +17,8 @@ function park(x,z,h=Math.PI/2) {
 
 function pavement() {
   const road = scene.children.find(o => o.userData.perfCat === '山坡路' && o.material.vertexColors && o.material.map);
+  // 分格裁切會把 drawRange 設成 0，射線打不到；這裡改查整片路面，下次繪製前裁切會自己重設。
+  road.geometry.setDrawRange(0, Infinity);
   const ray = new THREE.Raycaster();
   ray.ray.direction.set(0,-1,0);
   let error = 0;

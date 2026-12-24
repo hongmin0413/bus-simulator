@@ -52,6 +52,8 @@
 - 改完程式要在瀏覽器實際載入一次並看主控台：`node --check` 抓不到「常數在宣告前就被使用」這類載入時才出現的錯誤。
 
 ## 其他
+- 分格裁切（`cells.js`）會把大網格的 `drawRange` 設成 0，`Raycaster` 會打不到。測試要射線打路面時先 `geometry.setDrawRange(0, Infinity)`（2026-12-24，`hill-browser.js` 曾因此誤報「路面缺口」）。
+- 驗 FSD 要連同真實按鈕路徑一起驗。`pace = 0` 又中途讓出主執行緒時，畫面迴圈會多推幾步物理，結果與實際遊戲不同；用虛擬時鐘接管 `performance.now`、`setTimeout`、`requestAnimationFrame` 後按 FSD 鈕，1、2、4 倍速約半分鐘跑完。
 - 測結算畫面會寫入 localStorage 的最佳紀錄；駕訓班的 `bus-best2` 不用刪（使用者說的），`bus-best`（舊）的假資料要刪。
 - 更新 og-image 時固定沿用中央車站原構圖、站旁公園及標題，不隨新增道路改拍攝地點。站旁是不是公園由亂數決定（約 13%），要在載入前固定 `Math.random` 種子，挑 `BUILDINGS` 在 x 112～205、z 108～150 沒有房子的城市。用真實影格推進，不要呼叫 `__sim.step()`：背景 Worker 的快照不含車輛路徑，接著同步步進會在 `updateCars` 丟例外。直接呼叫 view.render 拍攝前要先跑 world.updateLights()，否則車用號誌仍是初始全暗狀態。
 - 要把畫面存成圖檔：較簡單的做法是 Playwright 把視窗設成 1200×630、隱藏 `#hud` 並觸發 resize（後照鏡跟著關）、`world.js` 的 `beam.scale` 設成極小藏光柱、`app.camMode = 1` 調 `app.orbit`，標題用 DOM 疊上後直接 `page.screenshot`（2026-12-04 重拍 og-image 用這個）；2026-12-07 新路網重拍：新手練習第 1 站、orbit { yaw: -2.88, pitch: 0.34, dist: 16 }、左側深藍漸層＋白色大標＋黃色副標（startLevel 後公車在總站，要用 state.js 的 placeBusAt(warp(149, 111.17)，朝 +x) 放到中央車站站位），直接用 browser_take_screenshot 的 filename 存到 images/og-image.png（2026-12-18 改用無頭 Chrome CDP：`Emulation.setDeviceMetricsOverride` 1200×630，`placeBusAt(149, 111.17, Math.PI / 2)` 不要 warp，其餘同上，`Page.captureScreenshot` png）。另一種：把 `app.running` 暫時設成 false 後呼叫 `view.render(0)`，同一段程式裡立刻把 WebGL 畫布畫到另一張 2D 畫布，再用 fetch 把 data URL 送到暫時開的本機 Node 接收程式存檔。

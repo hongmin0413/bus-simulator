@@ -8,13 +8,13 @@ import { CAR_FLOATS, CAR_META_STRIDE, ID_TO_KIND, viewSnapshot } from './sim-lay
 import { packGeometry } from './geometry-pack.js';
 import { cacheGet, cachePut, createBlobPacker, serializeGeometry, deserializeGeometry } from './geom-cache.js';
 import { THREE, scene, UNIT, boxGeo, multiTintMat, mergeParts, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry, instanceGeometry } from './world.js';
-import { app, bg, bus } from './state.js';
+import { app, bg, bus, needHeadlights } from './state.js';
 import { peds, curbHeight } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
 import { issuePlate, plateShader } from './vehicle-plates.js';
 import { vehicleModel, wheelRadius, coloredBody, scooterLamps, FRONT_RIGHT, REAR_LEFT, REAR_RIGHT } from './vehicle-model.js';
 import { setSharedGlowSource } from './lamp-glow.js';
-import { vehicleShadeInst } from './scenery.js';
+import { vehicleShadeInst, paint } from './scenery.js';
 
 export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長），公車碰撞判定會用到；parked = true 是違停車
 const parked = [];        // cars 裡違停的那幾台
@@ -63,17 +63,42 @@ glassDS.forceSinglePass = true;
 const glassDSInst = glassDS.clone();
 const carMat = new THREE.MeshPhongMaterial({ vertexColors: true, side: THREE.DoubleSide, shininess: 42, specular: 0x292c31 });
 const carInst = carMat.clone();
-// 輪胎與輪圈保留在車身批次，局部 X 軸為輪軸。法線和位置同步旋轉。
+const trafficWiperT = { value: 0 };
+// 輪胎與輪圈保留在車身批次，局部 X 軸為輪軸；雨天時行駛中車輛的雨刷在擋風玻璃斜面上擺動，零額外三角形與繪製呼叫。
 carInst.onBeforeCompile = shader => {
   multiTintMat.onBeforeCompile(shader);
+  shader.uniforms.uWiperT = trafficWiperT;
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute vec2 aAxle;\nattribute vec3 aRoll;')
+    .replace('#include <common>', '#include <common>\nattribute vec2 aAxle;\nattribute vec3 aRoll;\nuniform float uWiperT;')
     .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
       mat2 spin = mat2(aRoll.x, aRoll.y, -aRoll.y, aRoll.x);
       if (aAxle.x > 0.0) objectNormal.yz = spin * objectNormal.yz;`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>
       if (aAxle.x > 0.0) transformed.yz = aAxle + spin * (transformed.yz - aAxle);
-      else if (aAxle.x < 0.0 && mod(floor(aRoll.z / -aAxle.x), 2.0) == 0.0) transformed = vec3(0.0);`);
+      else if (aAxle.x < -8.0) {
+        if (aRoll.z >= 8.0) {
+          float tag = -aAxle.x;
+          bool isLeft = tag > 28.0;
+          bool isTruck = mod(tag, 16.0) > 4.0;
+          vec3 piv = isTruck
+            ? (isLeft ? vec3(0.622, 1.210, 2.490) : vec3(-0.018, 1.205, 2.519))
+            : (isLeft ? vec3(0.622, 1.013, 0.974) : vec3(-0.018, 1.039, 0.974));
+          float sinA = isTruck ? 0.903 : 0.480;
+          float cosA = isTruck ? 0.430 : 0.877;
+          float ph = floor(aRoll.z / 16.0) * 0.25;
+          float ang = (1.0 - cos((uWiperT + ph) * 6.2831853)) * 0.5 * 1.34;
+          vec3 rel = transformed - piv;
+          float u = rel.x;
+          float v = rel.y * sinA - rel.z * cosA;
+          float n = rel.y * cosA + rel.z * sinA;
+          float ca = cos(ang), sa = sin(ang);
+          float u2 = u * ca + v * sa;
+          float v2 = -u * sa + v * ca;
+          float lift = (isTruck ? 0.008 : 0.016) * sin(ang);
+          transformed = vec3(piv.x + u2, piv.y + v2 * sinA + (n + lift) * cosA, piv.z - v2 * cosA + (n + lift) * sinA);
+        }
+      }
+      else if (aAxle.x < 0.0 && mod(floor(mod(aRoll.z, 8.0) / -aAxle.x), 2.0) == 0.0) transformed = vec3(0.0);`);
 };
 carInst.customProgramCacheKey = () => 'vehicleTintRoll';
 const nearCarInst = carInst.clone();
@@ -96,11 +121,14 @@ function lampSpecs(kind) {
     : truck ? pair(0.22, 0.135, 0.66, 0.55, rear) : pair(0.364, 0.046, 0.546, 0.84, rear);
   if (!bike && !truck) brake.push([0.36, 0.035, 0.026, 0, 1.071, -1.274]);
   const reverse = bike ? [] : truck ? pair(0.12, 0.135, 0.475, 0.55, rear) : pair(0.117, 0.036, 0.508, 0.749, rear);
+  const head = bike ? pair(0.056, 0.036, 0.123, 0.889, 0.896)
+    : truck ? pair(0.19, 0.13, 0.70, 0.92, 2.578) : pair(0.15, 0.056, 0.563, 0.653, hl + 0.045);
+  const tail = bike ? scooterLamps.brake : brake.slice(0, 2);
   const L = [back[0], front[0]], R = [back[1], front[1]];
   if (truck) for (const side of [1,-1]) {
     (side>0 ? L : R).push([0.025,0.067,0.144,side*0.958,0.918,2.167]);
   }
-  return { brake, reverse, L, R, flash: [...L, ...R] };
+  return { head, tail, brake, reverse, L, R, flash: [...L, ...R] };
 }
 const LAMP_SPECS = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, lampSpecs(kind)]));
 // ── GPU Instancing 車流批次池：5 鏡頭獨立輕量 VBO（mirL/mirR/mirC/monitor/main 互不覆寫）+ 世界座標 32 m 活躍格視錐剔除，僅局部上傳可見車輛 ──
@@ -159,11 +187,37 @@ if (cachedModels?.meta && cachedModels?.buf) {
 const sedanGlassGeo = BODY_BASE_GEOS.car.glass, truckGlassGeo = BODY_BASE_GEOS.truck.glass;
 const lampBasicMat = basic(0xffffff);
 const shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+const carBeamMat = new THREE.MeshBasicMaterial({
+  map: paint(64, 96, (g) => {
+    g.clearRect(0, 0, 64, 96);
+    for (const cx of [22, 42]) {
+      const grad = g.createRadialGradient(cx, 88, 1, cx, 42, 46);
+      grad.addColorStop(0, 'rgba(255,244,214,0.92)');
+      grad.addColorStop(0.38, 'rgba(255,240,206,0.42)');
+      grad.addColorStop(1, 'rgba(255,236,198,0)');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.moveTo(cx - 4, 92);
+      g.lineTo(cx - 21, 4);
+      g.lineTo(cx + 21, 4);
+      g.lineTo(cx + 4, 92);
+      g.closePath();
+      g.fill();
+    }
+  }),
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  opacity: 0.24,
+  polygonOffset: true,
+  polygonOffsetFactor: -2,
+  polygonOffsetUnits: -2,
+});
 
 // 5 鏡頭（mirL/mirR/mirC/monitor/main）各自獨立輕量 VBO，消除同格覆寫造成的 Mali 管線停頓且免每頂點浮點貼圖取樣
 function makeTrafficPass(isMain = false) {
   const maxCars = isMain ? MAX_CARS : MIRROR_MAX_CARS;
-  const maxLamps = isMain ? 2400 : 1600;
+  const maxLamps = isMain ? 3200 : 2000;
   const lamp = makePool(instanceGeometry(UNIT), lampBasicMat, maxLamps);
   lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(maxLamps * 3), 3).setUsage(THREE.DynamicDrawUsage);
   const bodies = {};
@@ -187,6 +241,7 @@ function makeTrafficPass(isMain = false) {
   return {
     bodies,
     shade: makePool(instanceGeometry(shadowGeo), vehicleShadeInst, maxCars),
+    beam: makePool(instanceGeometry(shadowGeo), carBeamMat, maxCars, 2),
     sedanGlass: makePool(instanceGeometry(sedanGlassGeo), glassDSInst, maxCars, 2),
     truckGlass: makePool(instanceGeometry(truckGlassGeo), glassDSInst, maxCars, 2),
     lamp, maxCars, maxLamps,
@@ -199,10 +254,11 @@ function hideTrafficPass(tp) {
     const bp = tp.bodies[KIND_LIST[i]];
     bp.hi.mesh.visible = bp.lo.mesh.visible = false;
   }
-  tp.shade.visible = tp.sedanGlass.visible = tp.truckGlass.visible = tp.lamp.visible = false;
+  tp.shade.visible = tp.beam.visible = tp.sedanGlass.visible = tp.truckGlass.visible = tp.lamp.visible = false;
 }
 const cTmp = new THREE.Color(), trafficTints = new Map();
-const BRAKE_RGB = [1, 0x2a / 255, 0x1a / 255], BLINK_RGB = blinkLit.color.toArray(), BLINK_OFF = new THREE.Color(0x592100).toArray();
+const BRAKE_RGB = [1, 0x2a / 255, 0x1a / 255], TAIL_RGB = [0.68, 0.09, 0.11], HEAD_RGB = [1, 0.94, 0.80];
+const BLINK_RGB = blinkLit.color.toArray(), BLINK_OFF = new THREE.Color(0x592100).toArray();
 let flashOn = false;
 
 // ── 世界座標 32 m 活躍車分格（每幀一次建立，供 5 鏡頭視錐 2D AABB 快速剔除）──
@@ -346,9 +402,15 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   for (let i = 0; i < KIND_LIST.length; i++) { const bp = bodies[KIND_LIST[i]]; bp.nHi = 0; bp.nLo = 0; }
   const lArr = cur.lamp.instanceMatrix.array, lCol = cur.lamp.instanceColor.array;
   const sgArr = cur.sedanGlass.instanceMatrix.array, tgArr = cur.truckGlass.instanceMatrix.array, shArr = cur.shade.instanceMatrix.array;
+  const bmArr = cur.beam.instanceMatrix.array;
+  const lightsReq = needHeadlights(), raining = app.weather === 'rain';
+  trafficWiperT.value = raining ? (app.time / 1.15) % 1 : 0;
+  if (lightsReq) {
+    carBeamMat.opacity = app.tod === 'night' ? 0.34 : app.tod === 'dusk' ? 0.22 : 0.11;
+  }
   const [fR, fG, fB] = flashOn ? BLINK_RGB : BLINK_OFF;
-  let sedanMoved = false, truckMoved = false, shadeMoved = false;
-  let nSedanGl = 0, nTruckGl = 0, nLamp = 0, nShade = 0;
+  let sedanMoved = false, truckMoved = false, shadeMoved = false, beamMoved = false;
+  let nSedanGl = 0, nTruckGl = 0, nLamp = 0, nShade = 0, nBeam = 0;
 
   const visitCar = (c) => {
     const wx = c.wx, wz = c.wz, dx = wx - cx, dz = wz - cz, d2 = dx * dx + dz * dz;
@@ -370,7 +432,9 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
       slot.replate = true;
     }
     const rc = Math.fround(c.rollCos ?? 1), rs = Math.fround(c.rollSin ?? 0), ra = slot.roll.array;
-    const r3 = idx * 3, seats = c.seats ?? 0;
+    const r3 = idx * 3;
+    const wiperFlag = raining && !c.parked && c.kind !== 'scooter' ? 8 + ((c.id ?? 0) & 3) * 16 : 0;
+    const seats = (c.seats ?? 0) + wiperFlag;
     if (ra[r3] !== rc || ra[r3 + 1] !== rs || ra[r3 + 2] !== seats) {
       ra[r3] = rc; ra[r3 + 1] = rs; ra[r3 + 2] = seats;
       slot.rolled = true;
@@ -396,9 +460,21 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
       if (nTruckGl < maxCars) truckMoved = writeYawMat(tgArr, nTruckGl++, wx, wz, cs, sn) || truckMoved;
     }
     const startLamp = nLamp, ls = LAMP_SPECS[c.kind];
+    let addedBeam = false;
     if (c.parked) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.flash, wx, wz, cs, sn, fR, fG, fB);
     else {
       const ud = c.mesh.userData;
+      if (lightsReq) {
+        nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.head, wx, wz, cs, sn, HEAD_RGB[0], HEAD_RGB[1], HEAD_RGB[2]);
+        if (!ud.brake.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.tail, wx, wz, cs, sn, TAIL_RGB[0], TAIL_RGB[1], TAIL_RGB[2]);
+        if (d2 < 8100 && nBeam < maxCars) {
+          const bw = c.kind === 'scooter' ? 2.1 : 3.4, bl = c.kind === 'scooter' ? 7.5 : 10.8;
+          const fwd = c.len * 0.5 + bl * 0.48;
+          writeLocalBoxMat(bmArr, nBeam++, wx, wz, cs, sn, bw, 1, bl, 0, 0.042, fwd);
+          beamMoved = true;
+          addedBeam = true;
+        }
+      }
       if (ud.reverse?.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.reverse, wx, wz, cs, sn, 1, 1, 1);
       if (ud.brake.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.brake, wx, wz, cs, sn, BRAKE_RGB[0], BRAKE_RGB[1], BRAKE_RGB[2]);
       if (ud.L.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.L, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
@@ -407,6 +483,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     if (c.elevation || c.pitch || c.bank) {
       tiltInstance(slot.mesh.instanceMatrix.array, idx, c); slot.moved = true;
       tiltInstance(shArr, nShade - 1, c); shadeMoved = true;
+      if (addedBeam) tiltInstance(bmArr, nBeam - 1, c);
       if (c.kind === 'car' || c.kind === 'taxi') { tiltInstance(sgArr, nSedanGl - 1, c); sedanMoved = true; }
       if (c.kind === 'truck') { tiltInstance(tgArr, nTruckGl - 1, c); truckMoved = true; }
       for (let j = startLamp; j < nLamp; j++) tiltInstance(lArr, j, c);
@@ -443,6 +520,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   }
   flushPool(cur.sedanGlass, nSedanGl, null, false, sedanMoved);
   flushPool(cur.shade, nShade, null, false, shadeMoved);
+  flushPool(cur.beam, nBeam, null, false, beamMoved);
   flushPool(cur.truckGlass, nTruckGl, null, false, truckMoved);
   flushPool(cur.lamp, nLamp, null, true);
   if (slotIdx === 4) setSharedGlowSource(1, cur.lamp.instanceMatrix.array, cur.lamp.instanceColor.array, nLamp, 1);

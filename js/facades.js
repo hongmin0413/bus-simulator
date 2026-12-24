@@ -237,3 +237,45 @@ export function cityFacades(buildings, stops, variations) {
   geo.setIndex(indices); geo.computeVertexNormals();
   return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map, vertexColors: true }));
 }
+
+// 傍晚與夜間的建築自發光遮罩（半解析度建立一次，不寫入快取）：點亮店招、騎樓店面、直式招牌與部分樓上窗戶
+export function facadeEmitMap(stopCount) {
+  const totalEntries = shops.length + stopCount;
+  const H = UPPER + Math.ceil(totalEntries / 8) * SHOP_H;
+  const tex = paint(W, H, (g) => {
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, W, H);
+    for (let kind = 0; kind < 6; kind++) {
+      if (kind === 5) continue;   // 金屬百葉不透室內暖光
+      g.save(); g.translate(kind * WALL_W, 0); g.scale(WALL_W / 256, 1);
+      const wide = kind === 3, a = wide ? 2 : kind === 4 ? 8 : 5;
+      const h = wide ? 24 : 15, bOff = wide ? 4 : 6, w = 32 - 2 * a;
+      for (let row = 0; row < 20; row++) for (let col = 0; col < 8; col++) {
+        const hsh = ((row * 37 + col * 61 + kind * 97) ^ (row * col * 13)) & 255;
+        const thresh = wide ? 145 : kind === 4 ? 110 : 115;
+        if (hsh >= thresh) continue;
+        g.fillStyle = wide ? (hsh & 1 ? '#cce6ff' : '#fff0cf') : (hsh % 3 === 0 ? '#ffe9be' : '#ffd28e');
+        g.fillRect(col * 32 + a, row * 32 + bOff, w, h);
+      }
+      g.restore();
+    }
+    for (let i = 0; i < totalEntries; i++) {
+      if (i === 10 || i === 11) continue;   // 鐵捲門與空白背牆不發光
+      const x = i % 8, y = Math.floor(i / 8);
+      // 直式雙面招牌燈箱
+      g.fillStyle = '#fff5dc';
+      g.fillRect(FLAG_X + x * 24 + 1, y * SHOP_H + 2, 22, 92);
+      // 一樓橫式店招與店內燈光
+      const ox = x * SHOP_W, oy = UPPER + y * SHOP_H;
+      const hasSign = i >= shops.length || !!shops[i][0];
+      if (hasSign) {
+        g.fillStyle = '#fff6e2';
+        g.fillRect(ox + 2, oy + 1, 188, 24);
+      }
+      g.fillStyle = '#ffd99b';
+      g.fillRect(ox + 10, oy + 29, 172, 61);
+    }
+  }, 0.5);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}

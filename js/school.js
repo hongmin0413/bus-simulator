@@ -11,7 +11,7 @@ import { dims, clamp } from './config.js';
 import { localGlow } from './lamp-glow.js';
 import { body, rect as block } from './collide.js';
 import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, fixGlassSides, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV, roundRect } from './world.js';
-import { getTurf, asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
+import { getTurf, asphalt, roadMaterial, envLitMaterial, groundUV, vehicleShade } from './scenery.js';
 import { packGeometry, packMerged } from './geometry-pack.js';
 import { cellCull } from './cells.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
@@ -588,6 +588,21 @@ export function slPast(x, z, h) { const S = LAYOUT.SL; if (!S) return -99; const
 const lightCv = document.createElement('canvas'), lightTex = new THREE.CanvasTexture(lightCv); let lightShown = '';   // 紅綠燈旁邊的秒數
 let signalGlow;
 const lampMats = LAMP_OFF.map((c) => ledFace(basic(c)));
+const schoolEnvMats = [];
+let lastSchoolTint = [1, 1, 1];
+function regSchoolMat(mat, hex) {
+  const c = new THREE.Color(hex);
+  schoolEnvMats.push({ mat, r: c.r, g: c.g, b: c.b });
+  mat.color.setRGB(c.r * lastSchoolTint[0], c.g * lastSchoolTint[1], c.b * lastSchoolTint[2]);
+  return mat;
+}
+export function applySchoolEnv(tint = [1, 1, 1]) {
+  lastSchoolTint = tint;
+  for (let i = 0; i < schoolEnvMats.length; i++) {
+    const s = schoolEnvMats[i];
+    s.mat.color.setRGB(s.r * tint[0], s.g * tint[1], s.b * tint[2]);
+  }
+}
 function buildSchoolScene() {
   // 地面：場地內是柏油，外面是草地
   // 草地與柏油只差 1 毫米，兩片又是幾百公尺的大三角形，手機的深度精度分不出上下，倒車畫面會整片閃綠色（#35）。
@@ -926,7 +941,7 @@ function buildSchoolScene() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
     geo.computeVertexNormals();
-    group.add(new THREE.Mesh(groundUV(geo), roadMaterial(basic(0x43474e, { side: THREE.DoubleSide, map: asphalt }))));
+    group.add(new THREE.Mesh(groundUV(geo), roadMaterial(regSchoolMat(basic(0x43474e, { side: THREE.DoubleSide, map: asphalt }), 0x43474e))));
     const gs = new THREE.BufferGeometry();
     gs.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PS), 3));
     gs.computeVertexNormals();
@@ -1012,8 +1027,8 @@ function buildSchoolScene() {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(list), 3));
     if (map) groundUV(geo);
-    const mat = basic(color, { map, side: THREE.DoubleSide, ...(layer == null ? {} : markOffset(layer)), ...extra });
-    group.add(new THREE.Mesh(geo, map === asphalt ? roadMaterial(mat) : mat));
+    const mat = regSchoolMat(basic(color, { map, side: THREE.DoubleSide, ...(layer == null ? {} : markOffset(layer)), ...extra }), color);
+    group.add(new THREE.Mesh(geo, map === asphalt ? roadMaterial(mat) : envLitMaterial(mat, { cacheKey: 'envSchoolMark' })));
   };
   // 柏油路面：車道（跟邊線同一份座標）、曲線進退、曲巷、路口圓角、停車格、車庫、兩車道間的槽化線區
   {
