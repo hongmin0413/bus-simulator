@@ -23,6 +23,7 @@
 <!-- 預先同時下載所有模組：不然要一層一層（main → world → three.js…）依序下載，連線慢時載入很久 -->
 <link rel="modulepreload" href="lib/three.module.min.js">
 <link rel="modulepreload" href="js/boot.js">
+<link rel="modulepreload" href="js/env.js">
 <link rel="modulepreload" href="js/main.js">
 <link rel="modulepreload" href="js/config.js">
 <link rel="modulepreload" href="js/state.js">
@@ -74,6 +75,7 @@
   <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M10.17 4.83L10.37 1.93L13.63 1.93L13.83 4.83L15.78 5.64L17.97 3.73L20.27 6.03L18.36 8.22L19.17 10.17L22.07 10.37L22.07 13.63L19.17 13.83L18.36 15.78L20.27 17.97L17.97 20.27L15.78 18.36L13.83 19.17L13.63 22.07L10.37 22.07L10.17 19.17L8.22 18.36L6.03 20.27L3.73 17.97L5.64 15.78L4.83 13.83L1.93 13.63L1.93 10.37L4.83 10.17L5.64 8.22L3.73 6.03L6.03 3.73L8.22 5.64Z"/><circle cx="12" cy="12" r="3.2"/></symbol>
 </svg>
 <canvas id="c"></canvas>
+<canvas id="rainGlass" hidden></canvas>
 
 <div id="hud" hidden><div id="hudIn">
   <div id="top">
@@ -214,7 +216,7 @@
       <li><b>起步</b>：踩離合器，拖排檔桿進 1 或 2 檔，按「P」放開手煞車，離合器慢慢放，同時補油門。放太快車身會前後頓，甚至熄火。停車前要先踩離合器，不然也會熄火。</li>
       <li><b>換檔</b>：離合器踩到底才推得進檔。拖到中間是空檔；R 檔要停車後從空檔往左多推一點才進得去。高檔低速硬拖，車身會一直抖，要退檔。</li>
       <li><b>方向燈</b>：轉彎與變換車道前按 ◀ 或 ▶。進站打右燈，出站起步打左燈。</li>
-      <li><b>大燈</b>：按「大燈」依序切換近光、遠光、關閉。</li>
+      <li><b>大燈與雨刷</b>：按「大燈」依序切換近光、遠光、關閉。傍晚、晚上與雨天行駛應開啟近光燈；會車或前方 100 公尺內有車時不可持續使用遠光燈。雨天按「雨刷」清除前擋雨水。</li>
       <li><b>到站</b>：停進白線標示的公車停靠區，按「車門」讓乘客上下車。等上下車完，再按一次關門。</li>
       <li><b>回總站</b>：末站下客後，在前方路口左轉，再從黃網線左轉進總站。打雙黃燈，倒進中間車位，換 N 檔、拉手煞車、熄火後結算。</li>
       <li><b>交通規則</b>：紅燈時車頭要停在停止線前，駛入機車停等區會扣分。綠燈和黃燈時駛入停等區不扣這項。有左轉箭頭的路口要等箭頭亮才左轉，箭頭熄滅後亮 3 秒黃燈再轉紅。沒有箭頭的路口左轉要讓對向直行車，出總站和通過無號誌路口時先禮讓來車。闖紅燈、超速、逆向、未禮讓行人及碰撞都會扣分。</li>
@@ -246,6 +248,11 @@
           <div id="resPenalties" class="resList"></div>
         </div>
       </div>
+    </div>
+    <div id="nextEnv" hidden>
+      <span class="env-lbl">下一關環境</span>
+      <span class="env-group" data-env="time"><button type="button" data-v="day" aria-pressed="true">白天</button><button type="button" data-v="dusk" aria-pressed="false">傍晚</button><button type="button" data-v="night" aria-pressed="false">晚上</button></span>
+      <span class="env-group" data-env="weather"><button type="button" data-v="clear" aria-pressed="true">晴天</button><button type="button" data-v="rain" aria-pressed="false">雨天</button></span>
     </div>
     <div id="menuBtns">
       <button id="mResume" class="main">繼續</button>

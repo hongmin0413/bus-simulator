@@ -41,6 +41,19 @@ function noise(seed) {
   return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
 }
 
+const skyEnv = {
+  skyTint: { value: new THREE.Color(1, 1, 1) },
+  horizonTint: { value: new THREE.Color(1, 1, 1) },
+  night: { value: 0 },
+  stars: { value: 0 },
+};
+export function setSkyEnv(skyTint, horizonTint, night, stars) {
+  skyEnv.skyTint.value.setRGB(skyTint[0], skyTint[1], skyTint[2]);
+  skyEnv.horizonTint.value.setRGB(horizonTint[0], horizonTint[1], horizonTint[2]);
+  skyEnv.night.value = night;
+  skyEnv.stars.value = stars;
+}
+
 export function skyDome() {
   const W = 2048, H = 256, horizon = 236, random = noise(81);
   const map = paint(W, H, (g) => {
@@ -90,15 +103,39 @@ export function skyDome() {
   for (let i = 0; i < uv.count; i++) uv.setY(i, (H - horizon + position.getY(i) * W / (2 * Math.PI)) / H);
   // 只套旋轉，深度固定在裁切面最遠端。最後才填沒有被建物擋住的天空，鏡頭 far 不影響山景。
   const sky = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, uniforms: { panorama: { value: map } },
-    vertexShader: `varying vec2 vUv;
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: {
+      panorama: { value: map },
+      uSkyTint: skyEnv.skyTint,
+      uHorizonTint: skyEnv.horizonTint,
+      uNight: skyEnv.night,
+      uStars: skyEnv.stars,
+    },
+    vertexShader: `varying vec2 vUv; varying vec3 vDir;
       void main() {
         vUv = uv;
+        vDir = normalize(position);
         gl_Position = (projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0)).xyww;
       }`,
-    fragmentShader: `uniform sampler2D panorama; varying vec2 vUv;
+    fragmentShader: `uniform sampler2D panorama; uniform vec3 uSkyTint; uniform vec3 uHorizonTint; uniform float uNight; uniform float uStars;
+      varying vec2 vUv; varying vec3 vDir;
       void main() {
-        gl_FragColor = texture2D(panorama, vUv);
+        vec4 c = texture2D(panorama, vUv);
+        float h = clamp(vDir.y * 3.2, 0.0, 1.0);
+        vec3 tint = mix(uHorizonTint, uSkyTint, smoothstep(0.0, 0.85, h));
+        c.rgb *= tint;
+        if (uNight > 0.01) {
+          c.rgb = mix(c.rgb, mix(vec3(0.055, 0.08, 0.14), vec3(0.02, 0.035, 0.08), h), uNight * 0.55);
+        }
+        if (uStars > 0.01 && vDir.y > 0.12) {
+          vec2 cell = floor(vec2(atan(vDir.x, vDir.z) * 48.0, vDir.y * 96.0));
+          float rnd = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+          if (rnd > 0.992) {
+            float twinkle = (rnd - 0.992) * 125.0 * smoothstep(0.12, 0.35, vDir.y);
+            c.rgb += vec3(0.75, 0.82, 0.95) * twinkle * uStars;
+          }
+        }
+        gl_FragColor = c;
         #include <colorspace_fragment>
       }`,
   }));
@@ -154,7 +191,11 @@ export function getTurf() {
 }
 
 // 地面用預烘焙的基本材質。直接在原有地表計算兩道光斑，坡道與鏡面共用車頭座標。
-const beamPose = new THREE.Vector4(), beamMode = { value: 0 };
+const beamPose = new THREE.Vector4(), beamMode = { value: 0 }, beamBoost = { value: 1.0 }, roadWet = { value: 0.0 };
+export function setRoadEnv(boost, wet) {
+  beamBoost.value = boost;
+  roadWet.value = wet;
+}
 export function setRoadBeams(bus, front) {
   beamMode.value = bus.headlights;
   if (!bus.headlights) return;
@@ -166,6 +207,8 @@ export function roadMaterial(material) {
   material.onBeforeCompile = shader => {
     shader.uniforms.beamPose = { value: beamPose };
     shader.uniforms.beamMode = beamMode;
+    shader.uniforms.beamBoost = beamBoost;
+    shader.uniforms.roadWet = roadWet;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         uniform vec4 beamPose;
@@ -176,18 +219,24 @@ export function roadMaterial(material) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform float beamMode;
+        uniform float beamBoost;
+        uniform float roadWet;
         varying vec2 vBeam;`)
       .replace('#include <opaque_fragment>', `
+        if (roadWet > 0.01) {
+          outgoingLight *= (1.0 - 0.14 * roadWet);
+        }
         float ahead = vBeam.y;
-        if (beamMode > 0.5 && ahead > 0.0 && ahead < 50.0) {
+        if (beamMode > 0.5 && ahead > 0.0 && ahead < 68.0) {
           float lat = abs(vBeam.x);
-          float low = (1.0 - smoothstep(0.95 + ahead*0.12, 1.85 + ahead*0.35, lat))
-                    * smoothstep(0.2, 3.0, ahead) * (1.0 - smoothstep(7.0, 22.0, ahead));
-          outgoingLight += vec3(0.032,0.028,0.018) * low;
+          float wetMul = 1.0 + 0.35 * roadWet;
+          float low = (1.0 - smoothstep(1.15 + ahead*0.14, 2.3 + ahead*0.38, lat))
+                    * smoothstep(0.1, 2.8, ahead) * (1.0 - smoothstep(12.0, 34.0, ahead));
+          outgoingLight += vec3(0.036,0.032,0.022) * low * beamBoost * wetMul;
           if (beamMode > 1.5) {
-            float high = (1.0 - smoothstep(0.85 + ahead*0.09, 1.85 + ahead*0.24, lat))
-                       * smoothstep(3.0, 11.0, ahead) * (1.0 - smoothstep(18.0, 50.0, ahead));
-            outgoingLight += vec3(0.038,0.042,0.048) * high;
+            float high = (1.0 - smoothstep(1.0 + ahead*0.10, 2.2 + ahead*0.26, lat))
+                       * smoothstep(2.5, 11.0, ahead) * (1.0 - smoothstep(24.0, 68.0, ahead));
+            outgoingLight += vec3(0.044,0.048,0.054) * high * beamBoost * wetMul;
           }
         }
         #include <opaque_fragment>`);

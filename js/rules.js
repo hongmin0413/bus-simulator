@@ -5,14 +5,14 @@ import { LIMIT_KMH, DEPOT, dims, STOP_LINE, EDGE, unwarp } from './config.js';
 import { locate, nodeNear, turnOf, laneAllows, leftGuide, guideSide, yieldsTo, ringComing, motoSide, lwaitPos, hillRoad } from './roadnet.js';
 const hypot2 = (o, h) => { const E = h.P(h.sOut, 0); return Math.hypot(o.x - E.x, o.z - E.z); };
 import { lightFor } from './world.js';
-import { bus, bg, app, game } from './state.js';
+import { bus, bg, app, game, needHeadlights } from './state.js';
 import { addPoints, FINE } from './ui.js';
 import { schoolTech } from './school.js';
 import { act, carsNear, lwaitUsed } from './traffic.js';
 
 const NEAR = 14;   // 離路口邊緣這麼近就算「正在過路口」：大客車轉彎要甩很大，這一段不判逆向與變換車道
 let approach = null, junction = null, depotFined = false, depotDeparture = false;
-let speedingT = 0, wrongT = 0, laneCool = 0;
+let speedingT = 0, wrongT = 0, laneCool = 0, noLightT = 0, highBeamT = 0;
 let depotEntryFined = false, boxStopped = 0, boxFined = false;
 let lw = null;          // 直行綠燈時開進汽車左彎待轉區（#11 追蹤項 15）：{ h, ran, tail }，出了待轉區範圍才清掉
 let redPending = null;  // 在左轉專用車道進路口、圓形燈與左轉箭頭不同時，先記下兩個燈，出路口看實際轉向再判闖紅燈
@@ -60,7 +60,7 @@ export function resetRules() {
   appEdgeH = null; appEdgeX = appEdgeZ = appEdgeHd = NaN;
   depotEntryFined = boxFined = false; boxStopped = 0;
   hardT = 0; comfortCool = 0; prevV = 0; prevA = 0;
-  approach = junction = redPending = lw = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; zone = null; lane = null; lastLane = null; departT = null; wasInLot = true; doorFined = false; pausedT = -99; laneHalf = null; innerT = 0; dodge = null; jam = null; limitKmh = LIMIT_KMH;
+  approach = junction = redPending = lw = null; depotFined = depotDeparture = false; speedingT = 0; wrongT = 0; laneCool = 0; noLightT = 0; highBeamT = 0; zone = null; lane = null; lastLane = null; departT = null; wasInLot = true; doorFined = false; pausedT = -99; laneHalf = null; innerT = 0; dodge = null; jam = null; limitKmh = LIMIT_KMH;
   sigT.L = sigT.R = -99;
 }
 
@@ -320,6 +320,28 @@ export function updateRules(dt) {
   // 超速
   speedingT = kmh > limitKmh + 6 ? speedingT + dt : 0;
   if (speedingT > 2) { addPoints(FINE.speeding, '超速'); speedingT = -8; }   // 一直超速，每 10 秒再扣一次
+
+  // 燈光規定（道路交通安全規則第 109 條、處罰條例第 42 條）：傍晚／晚上／雨天應開頭燈；會車或前方 100 m 內有車不得持續使用遠光燈
+  const movingOut = !cInLot && Math.abs(bus.v) > 1.0;
+  if (needHeadlights() && movingOut && bus.headlights === 0) {
+    if ((noLightT += dt) > 4) { addPoints(FINE.headlight, '未依規定開啟頭燈'); noLightT = -12; }
+  } else if (!needHeadlights() || bus.headlights > 0) {
+    noLightT = 0;
+  }
+  if (movingOut && bus.headlights === 2) {
+    let glare = false;
+    const near100 = carsNear(bg.x, bg.z, 100);
+    for (let i = 0; i < near100.length; i++) {
+      const o = near100[i];
+      if (o.parked || !o.active) continue;
+      const dx = o.x - bg.x, dz = o.z - bg.z;
+      const ahead = dx * bg.fx + dz * bg.fz;
+      if (ahead > 2 && ahead < 100 && Math.abs(dx * bg.fz - dz * bg.fx) < 12) { glare = true; break; }
+    }
+    if (glare) {
+      if ((highBeamT += dt) > 2.5) { addPoints(FINE.headlight, '會車或跟車違規使用遠光燈'); highBeamT = -12; }
+    } else highBeamT = 0;
+  } else highBeamT = 0;
 
   // 總站圍牆內與穿越黃網線時不用判換車道、逆向或雙黃線。
   const lotNearby = cLotNearby, lotZ = cLotZ, inLot = cInLot;

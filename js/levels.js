@@ -60,6 +60,28 @@ export const LEVELS = MENU.flatMap((m) => m.levels?.map((l) => ({ ...l, group: m
 // 兩頁：第一頁（#levels）是 MENU 的各項（關卡或分組卡片），第二頁（#levelsSub）是點進組之後的該組關卡
 const box = document.getElementById('levels'), sub = document.getElementById('levelsSub'), back = document.getElementById('levelsBack');
 const span = (cls, text) => { const el = document.createElement('span'); el.className = cls; if (text) el.textContent = text; return el; };
+const TIME_OPTS = [['day', '白天'], ['dusk', '傍晚'], ['night', '晚上']];
+const WEATHER_OPTS = [['clear', '晴天'], ['rain', '雨天']];
+function envGroup(kind, opts, state) {
+  const wrap = document.createElement('span');
+  wrap.className = 'env-group';
+  wrap.dataset.env = kind;
+  for (const [v, label] of opts) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.disabled = true;
+    b.dataset.v = v;
+    b.textContent = label;
+    b.setAttribute('aria-pressed', v === state[kind] ? 'true' : 'false');
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state[kind] = v;
+      for (const x of wrap.children) x.setAttribute('aria-pressed', x.dataset.v === v ? 'true' : 'false');
+    });
+    wrap.append(b);
+  }
+  return wrap;
+}
 const card = (name, desc, extra) => {
   const button = document.createElement('button');
   button.type = 'button';
@@ -67,14 +89,33 @@ const card = (name, desc, extra) => {
   button.append(span('nm', name), span('ds', desc), extra);
   return button;
 };
+const cardEnvs = [];
 const levelCard = (level) => {
+  const env = { time: 'day', weather: 'clear' };
+  cardEnvs.push(env);
   const rc = span('rc'), target = span('level-target', level.school ? '70 分及格' : level.free ? '' : `三星目標 ${level.goal} 分`);
   rc.append(target, span('level-record'));
-  const button = card(level.name, level.desc, rc);
-  button.dataset.level = level.id;
-  return button;
+  const envBar = document.createElement('div');
+  envBar.className = 'env-bar';
+  envBar.addEventListener('click', (e) => e.stopPropagation());
+  if (!level.school) envBar.append(envGroup('time', TIME_OPTS, env));
+  envBar.append(envGroup('weather', WEATHER_OPTS, env));
+  const el = document.createElement('div');
+  el.className = 'level-card';
+  el.setAttribute('role', 'button');
+  el.tabIndex = 0;
+  el.dataset.level = level.id;
+  el.append(span('nm', level.name), span('ds', level.desc), rc, envBar);
+  el.addEventListener('keydown', (e) => {
+    if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); el.click(); }
+  });
+  return el;
 };
 export const levelButtons = LEVELS.map(levelCard);   // 跟 LEVELS 同順序、同索引
+export function getCardEnv(n) {
+  const env = cardEnvs[n] || { time: 'day', weather: 'clear' };
+  return { timeOfDay: LEVELS[n]?.school ? 'day' : env.time, weather: env.weather };
+}
 for (const item of MENU) {
   if (!item.levels) { box.append(levelButtons[LEVELS.findIndex((l) => l.id === item.id)]); continue; }
   const button = card(item.name, item.desc, span('rc'));

@@ -16,7 +16,7 @@ import { packGeometry, packMerged } from './geometry-pack.js';
 import { cellCull } from './cells.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { MARK_LAYER, markOffset } from './markings.js';
-import { bus, eng, game, app, wiperAng, input } from './state.js';
+import { bus, eng, game, app, wiperAng, input, isRain } from './state.js';
 import { toast } from './ui.js';
 import { sfx } from './audio.js';
 import { signalTurned } from './signals.js';
@@ -574,6 +574,7 @@ export const LAYOUT = { SB_EDGE, LW, NOSE, RW, SOUTH: PIECES.south, TH, RB, RBR,
 
 // ───────── 場地模型 ─────────
 const group = new THREE.Group();
+export const schoolGroup = group;
 group.position.set(OX, 0, OZ);
 group.visible = false;
 group.userData.perfCat = '駕訓班';   // 效能診斷分類用
@@ -1285,7 +1286,7 @@ export function resetSchool() {
   st = {
     sig: { L: -99, R: -99 }, started: false, stillT: 0, stalls: eng.stalls, reversing: false, rev: 0, tech: 0,
     g0: undefined, lastGear: 0, rin: false, jogChk: false, s: 0, sStops: 0, sStopped: false, sRev: false, parked: false, parkT: 0, armN: false, armS: false, gears: new Set(), itemT: 0, bendT: null,
-    lightT: 17, prevSl: -99, lineDone: {}, rampStop: false, rampRef: 0, neutT: 0, railStop: false, railGear: null, walkStop: false, prevNose: 0, zones: {},
+    lightT: 17, prevSl: -99, lineDone: {}, rampStop: false, rampRef: 0, neutT: 0, railStop: false, railGear: null, walkStop: false, prevNose: 0, zones: {}, rainLightT: 0,
   };
 }
 resetSchool();
@@ -1419,6 +1420,11 @@ const STOPS = { 11: [RAIL.stop, '平交道'], 12: [XWALK.stop, '行人穿越道'
 export function updateSchool(dt) {
   if (school.done) return;
   if (app.fsdPause && ((input.gas > 0.1 || input.brake > 0.1) || (app.fsdRunning && Math.abs(bus.v) > 0.5))) app.fsdPause = false;   // 玩家踩踏板接手、或 FSD 再開始動了就恢復正常扣分   // 玩家自己踩踏板接手了
+  if (isRain() && !app.fsdPause && Math.abs(bus.v) > 1.0 && bus.headlights === 0) {
+    if ((st.rainLightT += dt) > 4) { schoolTech('雨天未開啟頭燈'); st.rainLightT = -15; }
+  } else if (!isRain() || bus.headlights > 0) {
+    st.rainLightT = 0;
+  }
   const x = bus.x - OX, z = bus.z - OZ, fx = Math.sin(bus.h), fz = Math.cos(bus.h);
   WHEEL[2][1] = WHEEL[3][1] = dims.wb;
   const fax = x + fx * dims.wb, faz = z + fz * dims.wb;   // 前軸中心

@@ -1,6 +1,6 @@
 // 合成音效：柴油引擎、路噪、風切、氣煞洩氣、換檔、倒車警示
 import { clamp, SIGNAL_PERIOD, ALERT_BEEP_DURATION } from './config.js';
-import { bus, eng, app } from './state.js';
+import { bus, eng, app, isRain } from './state.js';
 
 const WARNING_HZ = 1280;
 const TURN_ALERT_HZ = 1300;
@@ -220,7 +220,11 @@ export function initAudio() {
     sq.type = 'sine'; sq.frequency.value = 2150; sq.connect(gainNode(0.55, squealGain)); sq.start();
     noiseSource().connect(filter('bandpass', 2600, 6, gainNode(0.5, squealGain)));
 
-    n = { engine, roadGain, roadLP, windGain, wiperGain, doorGain, doorAir, starterGain, starterMotors, starterChop: lfo, squealGain, squeal: sq, gearing, gearTone };
+    // 雨聲：柔和的寬頻濾波白噪聲，經車廂低通濾波（車內沉悶、車外清脆）
+    const rainGain = gainNode(0, cabinLP);
+    noiseSource().connect(filter('bandpass', 1350, 0.55, rainGain));
+
+    n = { engine, roadGain, roadLP, windGain, wiperGain, rainGain, doorGain, doorAir, starterGain, starterMotors, starterChop: lfo, squealGain, squeal: sq, gearing, gearTone };
   } catch { ctx = null; n = null; }
 }
 
@@ -275,6 +279,7 @@ export function updateAudio(dt) {
   set(n.windGain.gain, clamp(v / 25, 0, 1) ** 2 * 0.061, 0.1);
   const sweep = bus.wiper || bus.wiperT > 0 ? Math.abs(Math.sin(bus.wiperT * 2 * Math.PI)) : 0;
   set(n.wiperGain.gain, sweep * (inside ? 0.032 : 0.016), 0.055);
+  set(n.rainGain.gain, isRain() ? (inside ? 0.055 : 0.078) : 0, 0.25);
 
   const doorTravel = bus.doors ? bus.doorT : 1 - bus.doorT;
   const airFlow = doorTravel < 1 ? 0.54 + 0.46 * Math.sin(Math.PI * doorTravel) : 0;

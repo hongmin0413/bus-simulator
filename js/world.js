@@ -10,6 +10,7 @@ import { body as collideBody, rect as collideRect, capsule as collideCapsule } f
 import { LEVELS } from './levels.js';
 import { paint, skyDome, asphalt, roadMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy, foliage, branches } from './scenery.js';
 import { initSharedGlow, setSharedGlowSource } from './lamp-glow.js';
+import { attachFacadeNightGlow, buildStreetLamps, setStreetLampsVisible } from './env.js';
 import { cityFacades } from './facades.js';
 import { cellCull, attachCellCull, queueCellCull, flushCellCullBatch, trackInstances, prepareCells, initCells } from './cells.js';
 import { indexGeometry } from './geometry-pack.js';
@@ -25,10 +26,10 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 export const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xd4e2e6, 160, 520);
 export const camera = new THREE.PerspectiveCamera(66, 1, 0.3, 520);   // 看到 520 公尺就好：霧在 520 公尺完全蓋住，再遠畫了也看不到（2026-12-04 效能，原本 700）
-const hemi = new THREE.HemisphereLight(0xe5f1ff, 0x827b77, 1.55);
+export const hemi = new THREE.HemisphereLight(0xe5f1ff, 0x827b77, 1.55);
 hemi.updateMatrixWorld(true); hemi.matrixAutoUpdate = false;
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffefd9, 1.9);
+export const sun = new THREE.DirectionalLight(0xffefd9, 1.9);
 sun.position.set(120, 200, 60);
 sun.updateMatrixWorld(true); sun.matrixAutoUpdate = false;
 scene.add(sun);
@@ -1027,7 +1028,7 @@ const groundSurfaces = [];
     const hm = cityMeta.housesMap, hmData = unpackView(cityBuf, hm.rgba);
     const housesTex = paint(hm.w, hm.h, (g) => { g.putImageData(new ImageData(new Uint8ClampedArray(hmData.buffer, hmData.byteOffset, hmData.byteLength), hm.w, hm.h), 0, 0); });
     housesTex.anisotropy = 4;
-    const housesMat = basic(0xffffff, { map: housesTex, vertexColors: true });
+    const housesMat = attachFacadeNightGlow(basic(0xffffff, { map: housesTex, vertexColors: true }));
     const houses = new THREE.Mesh(deserializeGeometry(cityMeta.houses.geo, cityBuf), housesMat);
     houses.frustumCulled = false;
     scene.add(freezeStatic(attachCellCull(houses, false, unpackCellData(cityMeta.houses.cell, cityBuf), true)));
@@ -1234,6 +1235,7 @@ const groundSurfaces = [];
   medianParts.push(...depotDriveway());
   for (const [g, c] of medianParts) cityChunker.addGeo(g, c);
   const houses = cityFacades(buildings, STOP_LAYOUT.phys, variations);
+  attachFacadeNightGlow(houses.material);
   bakeDaylight(houses.geometry, hemi, sun);
   if (citySave) {
     citySave.buildings = BUILDINGS.slice();
@@ -1418,7 +1420,7 @@ const groundSurfaces = [];
   {
     const hillParts = buildHill(scene, asphalt, atlas, OBSTACLES, (g, m) => { bakeDaylight(g, hemi, sun); roadMaterial(m); });
     hillSolidPending = hillParts.solid;
-    scene.add(markMesh([...white, ...yellow], markMat(0xffffff, MARK_LAYER.curb, { vertexColors: true, side: THREE.DoubleSide }), [hillParts.paint, hillParts.colorLines]));
+    scene.add(markMesh([...white, ...yellow], roadMaterial(markMat(0xffffff, MARK_LAYER.curb, { vertexColors: true, side: THREE.DoubleSide })), [hillParts.paint, hillParts.colorLines]));
     const pos = [], uv = [], rect = ([px, py, w, h]) => [px / ATLAS.w, (px + w) / ATLAS.w, 1 - (py + h) / ATLAS.h, 1 - py / ATLAS.h];
     const [s0, s1, t0, t1] = rect(ATLAS.solid), su = (s0 + s1) / 2, sv = (t0 + t1) / 2;
     for (let k = 0; k < fillPos.length; k += 3) { pos.push(fillPos[k], fillPos[k + 1], fillPos[k + 2]); uv.push(su, sv); }
@@ -1437,8 +1439,8 @@ const groundSurfaces = [];
   tagNew('標線');
 }
 // 到這裡為止加進場景的都是城市的東西（地面、街廓、標線）；駕訓班關卡會把它們全部藏起來
-const cityObjs = scene.children.filter((o) => o.isMesh);
-export function setCityVisible(on) { for (const o of cityObjs) o.visible = on; beam.visible = on; if (!on) setSharedGlowSource(0, null, null, 0, 0); }
+export const cityObjs = scene.children.filter((o) => o.isMesh);
+export function setCityVisible(on) { for (const o of cityObjs) o.visible = on; setStreetLampsVisible(on); beam.visible = on; if (!on) setSharedGlowSource(0, null, null, 0, 0); }
 export const LAMP_ON = [0xff1408, 0xffaa00, 0x00f0a8], LAMP_OFF = [0x1e0705, 0x201705, 0x03201a];   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）。沒亮的燈壓暗、亮的燈更飽和，對比大才不會糊（使用者：顏色有點糊）   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）
 export const HOUSING = 0x1e4a3a;   // 號誌外殼是深綠色
 const arrowSlots = {}, lampSets = {}, countSlots = {}, pedNumSlots = {}, pedManSlots = {};
@@ -2276,6 +2278,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
 }
 tagNew('號誌');
 cityObjs.push(...scene.children.filter((o) => o.isMesh && !cityObjs.includes(o)));   // 紅綠燈與行人號誌
+buildStreetLamps(scene, OBSTACLES, cityObjs);
 scene.add(freezeStatic(skyDome()));   // 市區與駕訓班共用，不隨 cityObjs 隱藏
 export function updateLights() {   // 每格呼叫；燈色、小人顏色有變才設
   if (app.school) return;
@@ -2741,6 +2744,7 @@ export const beam = new THREE.Mesh(
   new THREE.CylinderGeometry(0.72, 1.1, 50, 16, 1, true),
   basic(0x2ee8ff, { transparent: true, opacity: 0.38, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
 );
+beam.material.userData.unlit = true;
 freezeStatic(beam);
 beam.userData.perfCat = '站牌';   // 效能診斷分類用
 scene.add(beam);

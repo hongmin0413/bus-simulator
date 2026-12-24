@@ -5,7 +5,10 @@ import './levels.js';   // 主程式載入失敗時，選單仍有卡片
 const box = $('levels'), sub = $('levelsSub');
 const ld = $('loading'), cover = $('levelLoading');   // cover：開頁時的全畫面「載入中…」，跟進關時同一個
 addEventListener('app-ready', () => {
-  for (const button of [...box.children, ...sub.children]) button.disabled = false;
+  for (const el of [...box.children, ...sub.children]) {
+    if ('disabled' in el) el.disabled = false;
+    el.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+  }
   box.classList.remove('busy'); sub.classList.remove('busy');
   cover.hidden = true;
 }, { once: true });

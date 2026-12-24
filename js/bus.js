@@ -4,7 +4,7 @@ import { worldHillY } from './hill.js';
 import { isSolid, solidKind, offRoad } from './roadnet.js';
 import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic, fixGlassSides, instanceGeometry } from './world.js';
 import { vehicleShade, vehicleShadeInst } from './scenery.js';
-import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
+import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor, isRain } from './state.js';
 import { updateEngine } from './engine.js';
 import { cars, carsNear, polesNear, pedsNear, addTrafficCar } from './traffic.js';
 import { notifyWorkerCarStopped } from './sim-bridge.js';
@@ -466,7 +466,8 @@ export function updateBus(dt) {
   // 煞車的力道是固定的，車越重減速越慢；輪胎抓地力有上限，所以空車踩到八成多就到頂（6 m/s²），載滿時踩到底約 5.3
   const load = loadFactor();
   const pedalBrake = brk * (1 - 0.55 * (1 - brk) ** 2);
-  const brakeA = Math.min(6, pedalBrake * 7.2 * load) + (hand ? (Math.abs(bus.v) > 0.5 ? 3.5 * load : 8) : 0);
+  const wetGrip = isRain() ? (app.school ? 0.94 : 0.84) : 1.0;   // 雨天路面抓地力略降（煞車距離略長；駕訓班幅度較小，不影響 FSD 滿分）
+  const brakeA = Math.min(6, pedalBrake * 7.2 * load) * wetGrip + (hand ? (Math.abs(bus.v) > 0.5 ? 3.5 * load * wetGrip : 8) : 0);
   // 坡道：重力沿著車身方向的分量（上坡時往後拉），市區山路及駕訓班共用
   const grav = -9.81 * Math.sin(bus.pitch), drive = engA + grav;
   let a = drive;

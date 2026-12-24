@@ -237,15 +237,25 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 @media (min-width: 480px) {
   #levels, #levelsSub { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-#levels button, #levelsSub button { text-align: left; padding: 8px 9px; border-radius: 11px; border: 1px solid rgba(255,255,255,.2); background: #223046; color: #fff; display: flex; flex-direction: column; gap: 3px; font: inherit; min-width: 0; counter-increment: level; }
-#levels button:active, #levelsSub button:active { background: #2f8cff; }
+#levels > button, #levelsSub > button, #levels .level-card, #levelsSub .level-card { text-align: left; padding: 8px 9px; border-radius: 11px; border: 1px solid rgba(255,255,255,.2); background: #223046; color: #fff; display: flex; flex-direction: column; gap: 3px; font: inherit; min-width: 0; counter-increment: level; cursor: pointer; }
+#levels > button:active, #levelsSub > button:active, #levels .level-card:active, #levelsSub .level-card:active { background: #2a456a; }
+.env-bar { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; padding-top: 5px; border-top: 1px solid rgba(255,255,255,.12); }
+.env-group { display: inline-flex; overflow: hidden; border: 1px solid #4d6485; border-radius: 7px; background: #141d2b; }
+.env-group button { flex: 1; padding: 3px 6px; border: 0; background: transparent; color: #b9c6d8; font: inherit; font-size: 11px; font-weight: 700; line-height: 1.2; cursor: pointer; white-space: nowrap; }
+.env-group button + button { border-left: 1px solid #4d6485; }
+.env-group button[aria-pressed="true"] { background: #2f8cff; color: #fff; }
+#nextEnv { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; padding: 5px 8px; border-radius: 9px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); }
+#nextEnv[hidden] { display: none; }
+#nextEnv .env-lbl { font-size: 12px; font-weight: 700; color: #9ec8f0; }
+#rainGlass { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+#rainGlass[hidden] { display: none; }
 #levels .nm, #levelsSub .nm { font-size: 15px; font-weight: 800; }
 #levels .nm::before { content: counter(level) '. '; }
 #levelsSub .nm::before { content: '3-' counter(level) '. '; }   /* 第二頁是第 3 項（接送乘客）裡的關卡 */
 #levels .ds, #levelsSub .ds { font-size: 11.5px; opacity: .8; line-height: 1.4; }   /* 說明完整顯示，不截斷（使用者：第三關要能看完整） */
 #levels .rc, #levelsSub .rc { margin-top: auto; font-size: 11.5px; color: #ffd54a; }   /* 靠卡片底部 */
 @media (min-width: 760px) { #levels .rc, #levelsSub .rc { white-space: nowrap; } }
-@media (min-height: 420px) { #levels button, #levelsSub button { padding: 10px 11px; } #levels .nm, #levelsSub .nm { font-size: 16px; } }
+@media (min-height: 420px) { #levels > button, #levelsSub > button, #levels .level-card, #levelsSub .level-card { padding: 10px 11px; } #levels .nm, #levelsSub .nm { font-size: 16px; } }
 #levelsSub:not([hidden]) ~ #levelCancel { display: none; }   /* 第二頁有「返回」，不再顯示「取消」（使用者） */
 #levelCancel, #levelsBack { width: 100%; margin-top: 7px; padding: 7px; font-size: 15px; font-weight: 700; border: 1px solid #2f8cff; border-radius: 10px; background: #2f8cff; color: #fff; }
 /* 暫停鈕與暫停／結算選單 */

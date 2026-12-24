@@ -7,6 +7,7 @@ import { bus, bg, eng, app, busCenter } from './state.js';
 import { preparePedsForCamera } from './peds.js';
 import { prepareTrafficForCamera, beginTrafficFrame, endTrafficFrame } from './traffic.js';
 import { setGlowVisible } from './lamp-glow.js';
+import { setRain3DVisible } from './env.js';
 import { perf } from './perf.js';
 
 // ───────── 主鏡頭：0 = 駕駛座（左駕）, 1 = 車外（可拖曳繞著看、捏合縮放） ─────────
@@ -72,6 +73,7 @@ function prepareCamera(cam, pass, trafficSlot = pass === 1 ? 4 : 0) {
   prepareCityForCamera(frustum, pass, trafficSlot, cam);
   prepareDepot(frustum);
   setGlowVisible(pass === 1 && app.quality > 0);
+  setRain3DVisible(pass === 1);
   if (perf?.measuring) perf.mark('cityVisuals', t);
 }
 // 直接輸出已含 sRGB 的後照鏡貼圖（不重複做線性→sRGB 轉換）
