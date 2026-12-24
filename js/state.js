@@ -32,7 +32,10 @@ export const app = { look: 0, lookV: 0, knob: { x: 2, y: 0, drag: false }, reach
 export const loadFactor = () => BUS_MASS / (BUS_MASS + game.onboard.length * PAX_MASS);
 // 車身中心（世界座標）
 export const busCenter = () => ({ x: bus.x + Math.sin(bus.h) * dims.mid, z: bus.z + Math.cos(bus.h) * dims.mid });
+let gridX = NaN, gridZ = NaN, gridH = NaN, gridMid = NaN;
 export function refreshGrid() {
+  if (bus.x === gridX && bus.z === gridZ && bus.h === gridH && dims.mid === gridMid) return;
+  gridX = bus.x; gridZ = bus.z; gridH = bus.h; gridMid = dims.mid;
   unwarp(bus.x + Math.sin(bus.h) * dims.mid, bus.z + Math.cos(bus.h) * dims.mid, bg);
   bg.h = unwarpH(bg.x, bg.z, bus.h);
   bg.fx = Math.sin(bg.h); bg.fz = Math.cos(bg.h);

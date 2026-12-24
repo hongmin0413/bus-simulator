@@ -1,0 +1,3 @@
+# 換行固定用 LF，不受各電腦的 core.autocrlf 影響。start.bat 要用 CRLF
+* text=auto eol=lf
+*.bat text eol=crlf

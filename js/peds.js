@@ -1,10 +1,11 @@
 // 行人：在有斑馬線的路口（號誌路口、圓環）走斑馬線過馬路。號誌路口要行人綠燈、而且剩下的時間夠走完才會起步；圓環沒有號誌，看兩邊沒車開過來才走
 import { XWALK, warp, warpH, rand, pick } from './config.js';
 import { NODES, curbLat, offRoad } from './roadnet.js';
-import { THREE, scene, lambert, walkLeftFor, walkingGeo, pedestrianParts, standingFigure, multiTintMat, freezeStatic, indexGeometry, instanceGeometry, standingCrowd } from './world.js';
+import { THREE, scene, camera, lambert, walkLeftFor, walkingGeo, pedestrianParts, standingFigure, multiTintMat, freezeStatic, indexGeometry, instanceGeometry, standingCrowd } from './world.js';
 import { bg, bus, app } from './state.js';
 import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, setPedWalking, carBody, roadBodyInto, busBody } from './traffic.js';
 import { SHAPES, body, gap } from './collide.js';
+import { PED_FLOATS, PED_FLAG_STRIDE, viewSnapshot } from './sim-layout.js';
 
 export const peds = [];   // { x, z, walking, ... }（道路平面座標）；walking = 正在馬路上
 const ARMS = NODES.filter((n) => n.xwalk).flatMap((n) => n.arms);   // 有斑馬線的路臂（號誌路口、圓環每條路臂都有）
@@ -20,13 +21,18 @@ const armBaseGeo = indexGeometry(walkingGeo(pieces.arm));
 const legBaseGeo = indexGeometry(walkingGeo(pieces.leg));
 const limbMat = lambert(0xffffff, { vertexColors:true });
 const standingPeds = standingCrowd(standingFigure(1), MAX, '行人');
+// 60 公尺外的人在畫面上只剩十幾個像素高，用跟候車人相同的遠景模型。一律依主鏡頭距離切換，後照鏡輪拍才不會跳動
+const farPeds = standingCrowd(standingFigure(0), MAX, '行人'), FAR2 = 60 ** 2;
+let sortedX = -1e9, sortedZ = -1e9;
 const walkingPeds = [];
 let standingDirty = false;
 
 function rebuildStandingPeds() {
   standingDirty = false;
-  standingPeds.clear();
-  for (const p of peds) if (!p.walking) standingPeds.people.push(p);
+  standingPeds.clear(); farPeds.clear();
+  const { x, z } = camera.position;
+  sortedX = x; sortedZ = z;
+  for (const p of peds) if (!p.walking) ((p.wx - x) ** 2 + (p.wz - z) ** 2 < FAR2 ? standingPeds : farPeds).people.push(p);
 }
 
 // 鏡子（pass 0）與主畫面（pass 1）各自獨立動態緩衝，僅處理正在過馬路的行人
@@ -86,8 +92,9 @@ export function preparePedsForCamera(cam, pass, frustum) {
     cur.upper.visible = cur.leg.visible = cur.arm.visible = false;
     return;
   }
-  if (standingDirty) rebuildStandingPeds();
+  if (standingDirty || (camera.position.x - sortedX) ** 2 + (camera.position.z - sortedZ) ** 2 > 25) rebuildStandingPeds();
   standingPeds.prepare(frustum, pass);
+  farPeds.prepare(frustum, pass);
   const total = walkingPeds.length;
   if (!total) {
     cur.upper.count = cur.leg.count = cur.arm.count = 0;
@@ -325,5 +332,57 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
     place(p);
     movePedIndex(p, oldX, oldZ);
     syncPedWorld(p);
+  }
+}
+
+export function serializePedsForWorker() {
+  const out = new Array(peds.length);
+  for (let i = 0; i < peds.length; i++) {
+    const p = peds[i];
+    out[i] = {
+      armKey: p.arm.node.id * 16 + p.arm.node.arms.indexOf(p.arm),
+      node: p.node, half: p.half, edge: p.edge, rightCurb: p.rightCurb, leftCurb: p.leftCurb,
+      cx: p.cx, cz: p.cz, px: p.px, pz: p.pz, ux: p.ux, uz: p.uz, off: p.off, offT: p.offT,
+      s: p.s, dir: p.dir, walking: p.walking, yieldedTo: p.yieldedTo, wait: p.wait, speed: p.speed,
+      x: p.x, z: p.z, wx: p.wx, wy: p.wy, wz: p.wz, cs: p.cs, sn: p.sn, sw: p.sw, ph: p.ph,
+    };
+  }
+  return out;
+}
+
+let pedExtrapSteps = 0;
+export function extrapolatePeds(dt) {
+  if (app.school || pedExtrapSteps >= 2 || !(dt > 0) || !walkingPeds.length) return;
+  pedExtrapSteps++;
+  for (let i = 0; i < walkingPeds.length; i++) {
+    const p = walkingPeds[i];
+    if (!p.walking) continue;
+    const d = p.speed * dt;
+    p.wx += p.sn * d;
+    p.wz += p.cs * d;
+  }
+}
+
+export function applyPedSnapshot(buf) {
+  pedExtrapSteps = 0;
+  const v = viewSnapshot(buf), nPeds = Math.min(v.hdr[1] | 0, peds.length), pa = v.peds, pf = v.pedFlags;
+  for (let i = 0; i < nPeds; i++) {
+    const p = peds[i], o = i * PED_FLOATS, flags = pf[i * PED_FLAG_STRIDE];
+    const walking = (flags & 1) !== 0, dir = (flags & 2) ? 1 : -1;
+    const oldX = p.x, oldZ = p.z, wasWalking = p.walking;
+    p.x = pa[o]; p.z = pa[o + 1]; p.wx = pa[o + 2]; p.wy = pa[o + 3];
+    p.wz = pa[o + 4]; p.cs = pa[o + 5]; p.sn = pa[o + 6]; p.sw = pa[o + 7];
+    p.walking = walking; p.dir = dir; p.yieldedTo = (flags & 4) !== 0;
+    if (walking !== wasWalking) {
+      setPedWalking(p, walking);
+      standingDirty = true;
+      if (walking) { if (!p._inWalk) { p._inWalk = true; walkingPeds.push(p); } }
+      else if (p._inWalk) {
+        p._inWalk = false;
+        const wi = walkingPeds.indexOf(p);
+        if (wi >= 0) { const last = walkingPeds.pop(); if (wi < walkingPeds.length) walkingPeds[wi] = last; }
+      }
+    }
+    if (p.x !== oldX || p.z !== oldZ) movePedIndex(p, oldX, oldZ);
   }
 }

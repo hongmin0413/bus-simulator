@@ -1,14 +1,19 @@
 // 路上的其他車輛：小客車、計程車、小貨車、機車，以及路邊違停的車。全部在道路平面座標上沿路網（roadnet.js）移動，畫的時候才轉成世界座標
+import { hillY, worldHillY } from './hill.js';
+import { hillEntry, hillSeeds, hillTrack, hillPose, onHill, startHill, hillSpeed } from './hill-traffic.js';
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, rightOf, DEPOT } from './config.js';
 import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
-import { HALVES, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft } from './roadnet.js';
+import { NODES, HALVES, hillRoad, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft, junctionPath, laneCenter } from './roadnet.js';
+import { CAR_FLOATS, CAR_META_STRIDE, ID_TO_KIND, viewSnapshot } from './sim-layout.js';
+import { packGeometry } from './geometry-pack.js';
+import { cacheGet, cachePut, createBlobPacker, serializeGeometry, deserializeGeometry } from './geom-cache.js';
 import { THREE, scene, UNIT, boxGeo, multiTintMat, mergeParts, basic, lightFor, PHYS, OBSTACLES, freezeStatic, indexGeometry, instanceGeometry } from './world.js';
 import { app, bg, bus } from './state.js';
 import { peds, curbHeight } from './peds.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
 import { issuePlate, plateShader } from './vehicle-plates.js';
 import { vehicleModel, wheelRadius, coloredBody, scooterLamps, FRONT_RIGHT, REAR_LEFT, REAR_RIGHT } from './vehicle-model.js';
-import { instanceGlow } from './lamp-glow.js';
+import { setSharedGlowSource } from './lamp-glow.js';
 import { vehicleShadeInst } from './scenery.js';
 
 export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長），公車碰撞判定會用到；parked = true 是違停車
@@ -98,9 +103,9 @@ function lampSpecs(kind) {
   return { brake, reverse, L, R, flash: [...L, ...R] };
 }
 const LAMP_SPECS = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, lampSpecs(kind)]));
-// ── GPU Instancing 車流批次池：將 500+ 台車與違停車（~2,900 個節點、73 次繪製）壓至 ~8–10 次繪製並逐鏡頭視錐裁切 ──
+// ── GPU Instancing 車流批次池：5 鏡頭獨立輕量 VBO（mirL/mirR/mirC/monitor/main 互不覆寫）+ 世界座標 32 m 活躍格視錐剔除，僅局部上傳可見車輛 ──
 const MAX_CARS = 600;
-const MAX_LAMPS = MAX_CARS * Math.max(...Object.values(LAMP_SPECS).map(s => s.flash.length + s.brake.length + s.reverse.length));
+const MIRROR_MAX_CARS = 256;
 function makePool(geo, mat, max, renderOrder = 0) {
   const m = new THREE.InstancedMesh(geo, mat, max);
   m.userData.perfCat = '車流';
@@ -112,46 +117,83 @@ function makePool(geo, mat, max, renderOrder = 0) {
 }
 const KIND_LIST = ['car', 'taxi', 'truck', 'scooter'];
 const BODY_BASE_GEOS = {};
-for (const kind of KIND_LIST) {
-  const hi = vehicleModel(kind, KINDS[kind].len, LAMP_SPECS[kind], true);
-  const lo = vehicleModel(kind, KINDS[kind].len, LAMP_SPECS[kind], false);
-  BODY_BASE_GEOS[kind] = { hi: hi.body, lo: lo.body, hiCount: hi.baseCount, loCount: lo.baseCount, lenses: hi.lenses, glass: kind === 'taxi' ? BODY_BASE_GEOS.car.glass : hi.glass };
+const cachedModels = await cacheGet('traffic-models');
+if (cachedModels?.meta && cachedModels?.buf) {
+  const meta = JSON.parse(cachedModels.meta), buf = cachedModels.buf;
+  for (const kind of KIND_LIST) {
+    const rec = meta[kind];
+    const lenses = {};
+    for (const dir in rec.lenses) lenses[dir] = deserializeGeometry(rec.lenses[dir], buf);
+    BODY_BASE_GEOS[kind] = {
+      hi: deserializeGeometry(rec.hi, buf),
+      lo: deserializeGeometry(rec.lo, buf),
+      hiCount: rec.hiCount,
+      loCount: rec.loCount,
+      lenses,
+      glass: kind === 'taxi' ? BODY_BASE_GEOS.car.glass : (rec.glass ? deserializeGeometry(rec.glass, buf) : null),
+    };
+  }
+} else {
+  for (const kind of KIND_LIST) {
+    const hi = vehicleModel(kind, KINDS[kind].len, LAMP_SPECS[kind], true);
+    const lo = vehicleModel(kind, KINDS[kind].len, LAMP_SPECS[kind], false);
+    BODY_BASE_GEOS[kind] = { hi: packGeometry(hi.body), lo: packGeometry(lo.body), hiCount: hi.baseCount, loCount: lo.baseCount, lenses: hi.lenses, glass: kind === 'taxi' ? BODY_BASE_GEOS.car.glass : hi.glass };
+  }
+  cachePut('traffic-models', () => {
+    const packer = createBlobPacker(), meta = {};
+    for (const kind of KIND_LIST) {
+      const entry = BODY_BASE_GEOS[kind], lensRec = {};
+      for (const dir in entry.lenses) lensRec[dir] = serializeGeometry(entry.lenses[dir], packer);
+      meta[kind] = {
+        hi: serializeGeometry(entry.hi, packer),
+        lo: serializeGeometry(entry.lo, packer),
+        hiCount: entry.hiCount,
+        loCount: entry.loCount,
+        lenses: lensRec,
+        glass: kind === 'taxi' || !entry.glass ? null : serializeGeometry(entry.glass, packer),
+      };
+    }
+    return { meta: JSON.stringify(meta), buf: packer.finish() };
+  });
 }
 const sedanGlassGeo = BODY_BASE_GEOS.car.glass, truckGlassGeo = BODY_BASE_GEOS.truck.glass;
 const lampBasicMat = basic(0xffffff);
 const shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 
-// 鏡子（pass 0）與主畫面（pass 1）各自獨立動態實例緩衝 + 交錯顏色 VBO，消除同格重複寫入同一 VBO 的管線停頓
-function makeTrafficPass() {
+// 5 鏡頭（mirL/mirR/mirC/monitor/main）各自獨立輕量 VBO，消除同格覆寫造成的 Mali 管線停頓且免每頂點浮點貼圖取樣
+function makeTrafficPass(isMain = false) {
+  const maxCars = isMain ? MAX_CARS : MIRROR_MAX_CARS;
+  const maxLamps = isMain ? 2400 : 1600;
+  const lamp = makePool(instanceGeometry(UNIT), lampBasicMat, maxLamps);
+  lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(maxLamps * 3), 3).setUsage(THREE.DynamicDrawUsage);
   const bodies = {};
   for (const kind of KIND_LIST) {
     const mk = (base) => {
       const g = instanceGeometry(base);
-      const cBuf = new THREE.InstancedInterleavedBuffer(new Float32Array(MAX_CARS * 9), 9).setUsage(THREE.DynamicDrawUsage);
+      const cBuf = new THREE.InstancedInterleavedBuffer(new Float32Array(maxCars * 9), 9).setUsage(THREE.DynamicDrawUsage);
       g.setAttribute('aC0', new THREE.InterleavedBufferAttribute(cBuf, 3, 0));
       g.setAttribute('aC1', new THREE.InterleavedBufferAttribute(cBuf, 3, 3));
       g.setAttribute('aC2', new THREE.InterleavedBufferAttribute(cBuf, 3, 6));
       // xy 為輪胎旋轉，z 為乘客座位遮罩。空座的人物三角形在頂點著色器收成一點。
-      const roll = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CARS * 3), 3).setUsage(THREE.DynamicDrawUsage);
+      const roll = new THREE.InstancedBufferAttribute(new Float32Array(maxCars * 3), 3).setUsage(THREE.DynamicDrawUsage);
       g.setAttribute('aRoll', roll);
       const codes = base.attributes.aGlyph
-        ? new THREE.InstancedBufferAttribute(new Uint16Array(MAX_CARS * 4), 4).setUsage(THREE.DynamicDrawUsage) : null;
+        ? new THREE.InstancedBufferAttribute(new Uint16Array(maxCars * 4), 4).setUsage(THREE.DynamicDrawUsage) : null;
       if (codes) g.setAttribute('plateCodes', codes);
-      return { mesh: makePool(g, codes ? nearCarInst : carInst, MAX_CARS), codes, plates: [], roll, cBuf, tints: [], recolor: false, moved: false };
+      return { mesh: makePool(g, codes ? nearCarInst : carInst, maxCars), codes, plates: [], roll, cBuf, tints: [], recolor: false, moved: false };
     };
     bodies[kind] = { hi: mk(BODY_BASE_GEOS[kind].hi), lo: mk(BODY_BASE_GEOS[kind].lo), nHi: 0, nLo: 0 };
   }
-  const lamp = makePool(instanceGeometry(UNIT), lampBasicMat, MAX_LAMPS);
-  lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_LAMPS * 3), 3).setUsage(THREE.DynamicDrawUsage);
   return {
     bodies,
-    shade: makePool(instanceGeometry(shadowGeo), vehicleShadeInst, MAX_CARS),
-    sedanGlass: makePool(instanceGeometry(sedanGlassGeo), glassDSInst, MAX_CARS, 2),
-    truckGlass: makePool(instanceGeometry(truckGlassGeo), glassDSInst, MAX_CARS, 2),
-    lamp, glow:instanceGlow(lamp,true),
+    shade: makePool(instanceGeometry(shadowGeo), vehicleShadeInst, maxCars),
+    sedanGlass: makePool(instanceGeometry(sedanGlassGeo), glassDSInst, maxCars, 2),
+    truckGlass: makePool(instanceGeometry(truckGlassGeo), glassDSInst, maxCars, 2),
+    lamp, maxCars, maxLamps,
   };
 }
-const trafficPasses = [makeTrafficPass(), makeTrafficPass()];
+const trafficPasses = [makeTrafficPass(false), makeTrafficPass(false), makeTrafficPass(false), makeTrafficPass(false), makeTrafficPass(true)];
+let lastVisiblePass = -1;
 function hideTrafficPass(tp) {
   for (let i = 0; i < KIND_LIST.length; i++) {
     const bp = tp.bodies[KIND_LIST[i]];
@@ -163,18 +205,66 @@ const cTmp = new THREE.Color(), trafficTints = new Map();
 const BRAKE_RGB = [1, 0x2a / 255, 0x1a / 255], BLINK_RGB = blinkLit.color.toArray(), BLINK_OFF = new THREE.Color(0x592100).toArray();
 let flashOn = false;
 
+// ── 世界座標 32 m 活躍車分格（每幀一次建立，供 5 鏡頭視錐 2D AABB 快速剔除）──
+const ACT_CELL = 32, ACT_PAD = 6, ACT_STRIDE = 36;
+const actGridCells = new Array(ACT_STRIDE * ACT_STRIDE), actGridUsed = [];
+const actInst = [];
+let frameGridSynced = false;
+
+function syncActiveGrid() {
+  actInst.length = 0;
+  for (let i = 0; i < actGridUsed.length; i++) actGridCells[actGridUsed[i]].length = 0;
+  actGridUsed.length = 0;
+  if (app.school || !act.length) return;
+  for (let i = 0; i < act.length; i++) {
+    const c = act[i];
+    if (!c.instanced) continue;
+    actInst.push(c);
+    let ix = Math.floor(c.wx / ACT_CELL) + ACT_PAD, iz = Math.floor(c.wz / ACT_CELL) + ACT_PAD;
+    if (ix < 0) ix = 0; else if (ix >= ACT_STRIDE) ix = ACT_STRIDE - 1;
+    if (iz < 0) iz = 0; else if (iz >= ACT_STRIDE) iz = ACT_STRIDE - 1;
+    const key = ix * ACT_STRIDE + iz;
+    let bucket = actGridCells[key];
+    if (!bucket) { actGridCells[key] = bucket = []; actGridUsed.push(key); }
+    else if (!bucket.length) actGridUsed.push(key);
+    bucket.push(c);
+  }
+}
+
+export function beginTrafficFrame() {
+  syncActiveGrid();
+  frameGridSynced = true;
+}
+export function endTrafficFrame() {
+  frameGridSynced = false;
+}
+
+// 已寫入水平朝向的車體、玻璃、陰影與車燈，一起繞車身中心傾斜。
+function tiltInstance(a, idx, c) {
+  const o=idx*16, cs=c.wcs, sn=c.wsn;
+  const cp=c.cp??Math.cos(c.pitch), sp=c.sp??Math.sin(c.pitch), cb=c.cb??Math.cos(c.bank), sb=c.sb??Math.sin(c.bank);
+  for (let j=0; j<=12; j+=4) {
+    const x=a[o+j]-(j===12?c.wx:0), z=a[o+j+2]-(j===12?c.wz:0), y=a[o+j+1];
+    const right=x*cs-z*sn, forward=x*sn+z*cs;
+    const r=right*cb-y*sb, up=right*sb+y*cb, f=forward*cp-up*sp;
+    a[o+j]=r*cs+f*sn+(j===12?c.wx:0);
+    a[o+j+1]=forward*sp+up*cp+(j===12?c.elevation:0);
+    a[o+j+2]=f*cs-r*sn+(j===12?c.wz:0);
+  }
+}
 function writeYawMat(arr, idx, wx, wz, cs, sn) {
   const o = idx * 16;
   // 用和 GPU 相同的 Float32 精度比較。整批車都沒移動時免重送矩陣。
-  if (arr[o] === Math.fround(cs) && arr[o + 8] === Math.fround(sn) &&
+  if (!arr[o + 13] && !arr[o + 9] && arr[o] === Math.fround(cs) && arr[o + 8] === Math.fround(sn) &&
       arr[o + 12] === Math.fround(wx) && arr[o + 14] === Math.fround(wz)) return false;
+  arr[o+1]=arr[o+4]=arr[o+6]=arr[o+9]=arr[o+13]=0; arr[o+5]=1;
   arr[o] = cs; arr[o + 2] = -sn; arr[o + 8] = sn; arr[o + 10] = cs;
   arr[o + 12] = wx; arr[o + 14] = wz;
   return true;
 }
 function writeShadeMat(arr, idx, wx, wz, cs, sn, sx, sz) {
   const o = idx * 16, m0 = Math.fround(cs * sx), m8 = Math.fround(sn * sz);
-  if (arr[o] === m0 && arr[o + 8] === m8 &&
+  if (arr[o+13] === Math.fround(.055) && !arr[o+9] && arr[o] === m0 && arr[o + 8] === m8 &&
       arr[o + 12] === Math.fround(wx) && arr[o + 14] === Math.fround(wz)) return false;
   arr[o] = m0; arr[o + 1] = 0; arr[o + 2] = -sn * sx; arr[o + 3] = 0;
   arr[o + 4] = 0; arr[o + 5] = 1; arr[o + 6] = 0; arr[o + 7] = 0;
@@ -215,7 +305,8 @@ function flushPool(pool, count, cBuf = null, colored = false, moved = true) {
   }
 }
 
-function pushLamps(lArr, lCol, nLamp, specs, wx, wz, cs, sn, r, g, b) {
+function pushLamps(lArr, lCol, nLamp, maxLamps, specs, wx, wz, cs, sn, r, g, b) {
+  if (nLamp + specs.length > maxLamps) return nLamp;
   for (let j = 0; j < specs.length; j++) {
     const sp = specs[j];
     writeLocalBoxMat(lArr, nLamp, wx, wz, cs, sn, sp[0], sp[1], sp[2], sp[3], sp[4], sp[5]);
@@ -232,12 +323,17 @@ function pushLamps(lArr, lCol, nLamp, specs, wx, wz, cs, sn, r, g, b) {
 }
 const LOD_D2 = [20 ** 2, 32 ** 2, 45 ** 2];   // 依畫質（低、中、高）：這個距離內用近景模型；高是原本的畫質（#35）
 export function prepareTrafficForCamera(cam, pass, frustum) {
-  const cur = trafficPasses[pass];
-  hideTrafficPass(trafficPasses[1 - pass]);
+  const slotIdx = Math.min(pass, trafficPasses.length - 1);
+  const cur = trafficPasses[slotIdx];
+  if (lastVisiblePass >= 0 && lastVisiblePass !== slotIdx) hideTrafficPass(trafficPasses[lastVisiblePass]);
   if (app.school || !act.length) {
     hideTrafficPass(cur);
+    lastVisiblePass = -1;
+  setSharedGlowSource(1, null, null, 0, 1);
     return;
   }
+  lastVisiblePass = slotIdx;
+  if (!frameGridSynced) syncActiveGrid();
   const pl = frustum.planes;
   const p0x = pl[0].normal.x, p0y = pl[0].normal.y, p0z = pl[0].normal.z, p0c = pl[0].constant + 3.2;
   const p1x = pl[1].normal.x, p1y = pl[1].normal.y, p1z = pl[1].normal.z, p1c = pl[1].constant + 3.2;
@@ -246,24 +342,25 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   const p4x = pl[4].normal.x, p4y = pl[4].normal.y, p4z = pl[4].normal.z, p4c = pl[4].constant + 3.2;
   const p5x = pl[5].normal.x, p5y = pl[5].normal.y, p5z = pl[5].normal.z, p5c = pl[5].constant + 3.2;
   const cx = cam.position.x, cz = cam.position.z, farLim = cam.far + 3.2, farLim2 = farLim * farLim;
-  const bodies = cur.bodies, lodD2 = LOD_D2[app.quality];
+  const bodies = cur.bodies, lodD2 = LOD_D2[app.quality], maxCars = cur.maxCars, maxLamps = cur.maxLamps;
   for (let i = 0; i < KIND_LIST.length; i++) { const bp = bodies[KIND_LIST[i]]; bp.nHi = 0; bp.nLo = 0; }
+  const lArr = cur.lamp.instanceMatrix.array, lCol = cur.lamp.instanceColor.array;
+  const sgArr = cur.sedanGlass.instanceMatrix.array, tgArr = cur.truckGlass.instanceMatrix.array, shArr = cur.shade.instanceMatrix.array;
+  const [fR, fG, fB] = flashOn ? BLINK_RGB : BLINK_OFF;
   let sedanMoved = false, truckMoved = false, shadeMoved = false;
   let nSedanGl = 0, nTruckGl = 0, nLamp = 0, nShade = 0;
-  const sgArr = cur.sedanGlass.instanceMatrix.array, tgArr = cur.truckGlass.instanceMatrix.array, shArr = cur.shade.instanceMatrix.array;
-  const lArr = cur.lamp.instanceMatrix.array, lCol = cur.lamp.instanceColor.array;
-  const [fR, fG, fB] = flashOn ? BLINK_RGB : BLINK_OFF;
-  for (let i = 0; i < act.length; i++) {
-    const c = act[i];
-    if (!c.instanced) continue;
+
+  const visitCar = (c) => {
     const wx = c.wx, wz = c.wz, dx = wx - cx, dz = wz - cz, d2 = dx * dx + dz * dz;
-    if (d2 > farLim2) continue;
-    const cy = 1.0;
+    if (d2 > farLim2) return;
+    const cy = 1.0 + (c.elevation ?? 0);
     if (p0x * wx + p0y * cy + p0z * wz + p0c < 0 || p1x * wx + p1y * cy + p1z * wz + p1c < 0 ||
         p2x * wx + p2y * cy + p2z * wz + p2c < 0 || p3x * wx + p3y * cy + p3z * wz + p3c < 0 ||
-        p4x * wx + p4y * cy + p4z * wz + p4c < 0 || p5x * wx + p5y * cy + p5z * wz + p5c < 0) continue;
+        p4x * wx + p4y * cy + p4z * wz + p4c < 0 || p5x * wx + p5y * cy + p5z * wz + p5c < 0) return;
     const bp = bodies[c.kind], near = d2 < lodD2;
-    const slot = near ? bp.hi : bp.lo, idx = near ? bp.nHi++ : bp.nLo++;
+    const slot = near ? bp.hi : bp.lo;
+    if ((near ? bp.nHi : bp.nLo) >= maxCars || nShade >= maxCars) return;
+    const idx = near ? bp.nHi++ : bp.nLo++;
     const cs = c.wcs, sn = c.wsn;
     if (writeYawMat(slot.mesh.instanceMatrix.array, idx, wx, wz, cs, sn)) slot.moved = true;
     if (slot.codes && slot.plates[idx] !== c.plate) {
@@ -279,11 +376,11 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
       slot.rolled = true;
     }
     if (writeShadeMat(shArr, nShade++, wx, wz, cs, sn, c.w * 1.45, c.len * 1.22)) shadeMoved = true;
-    let tint=c.tint;
-    if(c.mirrorTints){
-      const ud=c.mesh.userData;
-      const mask=c.parked ? (flashOn ? 3 : 0) : (ud.L.visible ? 1 : 0) | (ud.R.visible ? 2 : 0);
-      tint=c.mirrorTints[mask];
+    let tint = c.tint;
+    if (c.mirrorTints) {
+      const ud = c.mesh.userData;
+      const mask = c.parked ? (flashOn ? 3 : 0) : (ud.L.visible ? 1 : 0) | (ud.R.visible ? 2 : 0);
+      tint = c.mirrorTints[mask];
     }
     if (slot.tints[idx] !== tint) {
       slot.tints[idx] = tint;
@@ -293,17 +390,51 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
       ta[o9 + 6] = tint[6]; ta[o9 + 7] = tint[7]; ta[o9 + 8] = tint[8];
       slot.recolor = true;
     }
-    if (c.kind === 'car' || c.kind === 'taxi') sedanMoved = writeYawMat(sgArr, nSedanGl++, wx, wz, cs, sn) || sedanMoved;
-    else if (c.kind === 'truck') truckMoved = writeYawMat(tgArr, nTruckGl++, wx, wz, cs, sn) || truckMoved;
-    const ls = LAMP_SPECS[c.kind];
-    if (c.parked) nLamp = pushLamps(lArr, lCol, nLamp, ls.flash, wx, wz, cs, sn, fR, fG, fB);
+    if (c.kind === 'car' || c.kind === 'taxi') {
+      if (nSedanGl < maxCars) sedanMoved = writeYawMat(sgArr, nSedanGl++, wx, wz, cs, sn) || sedanMoved;
+    } else if (c.kind === 'truck') {
+      if (nTruckGl < maxCars) truckMoved = writeYawMat(tgArr, nTruckGl++, wx, wz, cs, sn) || truckMoved;
+    }
+    const startLamp = nLamp, ls = LAMP_SPECS[c.kind];
+    if (c.parked) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.flash, wx, wz, cs, sn, fR, fG, fB);
     else {
       const ud = c.mesh.userData;
-      if (ud.reverse?.visible) nLamp = pushLamps(lArr, lCol, nLamp, ls.reverse, wx, wz, cs, sn, 1, 1, 1);
-      if (ud.brake.visible) nLamp = pushLamps(lArr, lCol, nLamp, ls.brake, wx, wz, cs, sn, BRAKE_RGB[0], BRAKE_RGB[1], BRAKE_RGB[2]);
-      if (ud.L.visible) nLamp = pushLamps(lArr, lCol, nLamp, ls.L, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
-      if (ud.R.visible) nLamp = pushLamps(lArr, lCol, nLamp, ls.R, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
+      if (ud.reverse?.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.reverse, wx, wz, cs, sn, 1, 1, 1);
+      if (ud.brake.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.brake, wx, wz, cs, sn, BRAKE_RGB[0], BRAKE_RGB[1], BRAKE_RGB[2]);
+      if (ud.L.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.L, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
+      if (ud.R.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.R, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
     }
+    if (c.elevation || c.pitch || c.bank) {
+      tiltInstance(slot.mesh.instanceMatrix.array, idx, c); slot.moved = true;
+      tiltInstance(shArr, nShade - 1, c); shadeMoved = true;
+      if (c.kind === 'car' || c.kind === 'taxi') { tiltInstance(sgArr, nSedanGl - 1, c); sedanMoved = true; }
+      if (c.kind === 'truck') { tiltInstance(tgArr, nTruckGl - 1, c); truckMoved = true; }
+      for (let j = startLamp; j < nLamp; j++) tiltInstance(lArr, j, c);
+    }
+  };
+  // 以攝影機視錐 2D AABB 查世界座標 32 m 活躍格；格數少於活躍車數時直接區域剔除
+  const e = cam.matrixWorld.elements, far = cam.far;
+  const fh = Math.tan(cam.fov * Math.PI / 360) * far, fw = fh * cam.aspect;
+  const ex = Math.abs(e[0] * fw) + Math.abs(e[4] * fh), ez = Math.abs(e[2] * fw) + Math.abs(e[6] * fh);
+  const fx = -e[8] * far, fz = -e[10] * far;
+  let i0 = Math.floor((Math.min(cx, cx + fx - ex) - 3.5) / ACT_CELL) + ACT_PAD;
+  let i1 = Math.floor((Math.max(cx, cx + fx + ex) + 3.5) / ACT_CELL) + ACT_PAD;
+  let j0 = Math.floor((Math.min(cz, cz + fz - ez) - 3.5) / ACT_CELL) + ACT_PAD;
+  let j1 = Math.floor((Math.max(cz, cz + fz + ez) + 3.5) / ACT_CELL) + ACT_PAD;
+  if (i0 < 0) i0 = 0; if (i1 >= ACT_STRIDE) i1 = ACT_STRIDE - 1;
+  if (j0 < 0) j0 = 0; if (j1 >= ACT_STRIDE) j1 = ACT_STRIDE - 1;
+  const cellSpan = (i1 - i0 + 1) * (j1 - j0 + 1);
+  if (cellSpan > 0 && cellSpan <= 64 && cellSpan < actInst.length) {
+    for (let ix = i0; ix <= i1; ix++) {
+      const row = ix * ACT_STRIDE;
+      for (let iz = j0; iz <= j1; iz++) {
+        const b = actGridCells[row + iz];
+        if (!b || !b.length) continue;
+        for (let k = 0; k < b.length; k++) visitCar(b[k]);
+      }
+    }
+  } else {
+    for (let i = 0; i < actInst.length; i++) visitCar(actInst[i]);
   }
   for (let i = 0; i < KIND_LIST.length; i++) {
     const bp = bodies[KIND_LIST[i]];
@@ -314,7 +445,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   flushPool(cur.shade, nShade, null, false, shadeMoved);
   flushPool(cur.truckGlass, nTruckGl, null, false, truckMoved);
   flushPool(cur.lamp, nLamp, null, true);
-  cur.glow.count=nLamp;
+  if (slotIdx === 4) setSharedGlowSource(1, cur.lamp.instanceMatrix.array, cur.lamp.instanceColor.array, nLamp, 1);
 }
 
 // 單獨測試用 buildMesh（保留給 tests/ 或主控台單獨建立一台車檢視）
@@ -419,7 +550,7 @@ function makeInstProxy(kind) {
   const o = new THREE.Object3D();
   // 代理物件不在場景中，關閉 Euler→Quaternion 回呼避免每次同步朝向白算四元數
   o.rotation._onChange(() => {});
-  if (LAMP_SPECS[kind].reverse.length) o.userData.reverse = { visible: false };
+  if (LAMP_SPECS[kind]?.reverse.length) o.userData.reverse = { visible: false };
   o.userData.brake = { visible: false };
   o.userData.L = { visible: false };
   o.userData.R = { visible: false };
@@ -436,14 +567,22 @@ function syncMesh(c, preWx, preWz, preWry, preWsn, preWcs) {
     const ry = warpH(c.x, c.z, c.h);
     c.wx = tmp.x; c.wz = tmp.z; c.wry = ry; c.wcs = Math.cos(ry); c.wsn = Math.sin(ry);
   }
-  c.mesh.position.x = c.wx; c.mesh.position.y = 0; c.mesh.position.z = c.wz;
+  if (c.wx > 670) {
+    const d=c.len*.32;
+    const a=worldHillY(c.wx-c.wsn*d,c.wz-c.wcs*d), b=worldHillY(c.wx+c.wsn*d,c.wz+c.wcs*d);
+    c.elevation=(a+b)/2;
+    c.pitch=Math.atan2(b-a,2*d);
+    c.bank=Math.atan2(worldHillY(c.wx+c.wcs,c.wz-c.wsn)-worldHillY(c.wx-c.wcs,c.wz+c.wsn),2);
+    c.cp=Math.cos(c.pitch); c.sp=Math.sin(c.pitch); c.cb=Math.cos(c.bank); c.sb=Math.sin(c.bank);
+  } else { c.elevation = hillY(c.x,c.z); c.pitch=c.bank=0; c.cp=c.cb=1; c.sp=c.sb=0; }
+  c.mesh.position.x = c.wx; c.mesh.position.y = c.elevation; c.mesh.position.z = c.wz;
   c.mesh.rotation.y = c.wry;
   // 同步快取車身世界碰撞姿態，carBody 下一步直接命中零重算
   if (c.kind !== 'bus') {
     let ct = c.contact;
     if (!ct) ct = c.contact = { x: NaN, z: NaN, h: NaN, body: {} };
     ct.x = c.x; ct.z = c.z; ct.h = c.h;
-    bodyIntoSC(ct.body, SHAPES[c.kind], c.wx, c.wz, c.wsn, c.wcs, 0);
+    bodyIntoSC(ct.body, SHAPES[c.kind], c.wx, c.wz, c.wsn, c.wcs, c.elevation);
   }
 }
 
@@ -451,6 +590,7 @@ const projTmp = { s: 0, lat: 0, d2: 0, k: 0 };
 function track(c) {   // 更新 c.s、c.lat
   c.hf.project(c.x, c.z, c.pk ?? -1, projTmp);
   c.s = projTmp.s; c.lat = projTmp.lat; c.pk = projTmp.k;
+  c._tx = c.x; c._tz = c.z; c._thf = c.hf;
 }
 // c.ts：停等點（車頭剛好停在停止線前；大道內側車道的停止線比停等區那條車道前面；停止線斜過去的車道比較後面）。
 // c.ts0：停止線斜之前的停等點。可以走的時候先直直開到這裡才進路口（路口路線從這裡開始算、算在路口裡），路權判斷跟停止線沒斜時一樣
@@ -465,7 +605,7 @@ function targetExit(c) {
   stopTargets(c);
   c.phase = 0; c.path = null;
   if (c.preview) c.preview.hout = null;
-  c.windowHold = c.sigHold = c.hold = false; c.holdT = c.heldT = 0;
+  c.windowHold = c.sigHold = c.hold = false; c.holdT = c.heldT = c.jamT = c.proceedT = 0;
   planNext(c);
 }
 function planNext(c) {
@@ -487,14 +627,30 @@ function setTurn(c, ex) {
   else if (h.to.rb || !laneAllows(h, c.lane, t)) { const l = laneFor(h, t); c.wantLane = l === -2 ? Math.max(0, c.lane) : l; }
   else c.wantLane = c.lane;
 }
-export function enterRoad(c, hout, lane) {
+function reroute(c) {
+  const h = c.hf;
+  okExits.length = 0;
+  for (const e of h.exits) {
+    if (e.half === c.next) continue;
+    if (h.to.rb || (c.kind === 'scooter' ? e.turn !== 'L' : laneAllows(h, c.lane, e.turn))) okExits.push(e);
+  }
+  if (!okExits.length) return;
+  setTurn(c, pick(okExits));
+  c.wantLane = c.lane;
+}
+export function enterRoad(c, hout, lane, customPath = null) {
   const hin = c.hf;
-  c.lwH = null; c.lwHold = false;
+  c.lwH = null; c.lwHold = false; c.leftGap = 0;
   const outLane = Math.max(0, Math.min(lane, hout.type.n - 1)), offOut = laneOff(c, hout, outLane), sTo = Math.min(hout.sIn + 3, hout.len / 2);
-  c.path = vehiclePath(c, hout, offOut, sTo);
+  let path = customPath || vehiclePath(c, hout, offOut, sTo);
+  if (!path?.length) {
+    const q = hout.P(sTo, offOut, tmpP2);
+    path = [[q.x, q.z]];
+  }
+  c.path = path;
   c.turnDistance = 0; c.pi = 0; c.node = hin.to; c.phase = 1; c.hin = hin;
   c.hf = hout; c.lane = outLane; c.off = offOut; c.pk = -1;
-  const last = c.path.at(-1); c.tx = last[0]; c.tz = last[1];
+  const last = path.at(-1); c.tx = last[0]; c.tz = last[1];
 }
 
 // ── 扁平空間分桶（零配置）：16 m 細格供碰撞查詢、48 m 粗格供跟車與路口查詢 ──
@@ -545,8 +701,8 @@ function makeGrid(cellSize, pad, stride) {
     },
   };
 }
-const carGrid16 = makeGrid(16, 12, 64), carGrid32 = makeGrid(32, 6, 32);
-const pedGrid16 = makeGrid(16, 12, 64), walkPedGrid16 = makeGrid(16, 12, 64), poleGrid16 = makeGrid(16, 12, 64);
+const carGrid16 = makeGrid(16, 12, 72), carGrid32 = makeGrid(32, 6, 36);
+const pedGrid16 = makeGrid(16, 12, 64), walkPedGrid16 = makeGrid(16, 12, 64), poleGrid16 = makeGrid(16, 12, 72);
 let polesIndexed = false;
 function ensurePoleGrid() {
   if (polesIndexed) return;
@@ -563,9 +719,18 @@ export const carsNear = (x, z, reach) => (reach > 20 ? carGrid32 : carGrid16).qu
 export const pedsNear = (x, z, reach) => pedGrid16.queryInto(pedRing[pedRingI = (pedRingI + 1) & 1], x, z, reach);
 export const polesNear = (x, z, reach) => { ensurePoleGrid(); return poleGrid16.queryInto(poleRing[poleRingI = (poleRingI + 1) & 1], x, z, reach); };
 
+const halfById = new Map(), nodeById = new Map();
+for (let i = 0; i < HALVES.length; i++) halfById.set(HALVES[i].id, HALVES[i]);
+for (let i = 0; i < hillRoad.halves.length; i++) halfById.set(hillRoad.halves[i].id, hillRoad.halves[i]);
+for (let i = 0; i < NODES.length; i++) nodeById.set(NODES[i].id, NODES[i]);
+if (hillRoad.b) nodeById.set(hillRoad.b.id, hillRoad.b);
+const carById = new Map();
+let workerPending = -1, snapStamp = 0;
 export function addTrafficCar(c) {
   c.fx = Math.sin(c.h); c.fz = Math.cos(c.h);
+  if (c.id == null) c.id = ++carId;
   cars.push(c);
+  carById.set(c.id, c);
   c._k16 = carGrid16.add(c);
   c._k32 = carGrid32.add(c);
 }
@@ -595,17 +760,21 @@ export function movePedIndex(p, x, z) {
 }
 
 // 左轉前看對向有沒有直行或右轉的車正要通過路口；有就先等
-function oncoming(c) {
-  const opp = c.hf.armIn.opp, n = c.hf.to, dxU = -c.hf.armIn.u.x, dzU = -c.hf.armIn.u.z;
+function oncoming(c, h = c.hf, movingOnly = false) {
+  const opp = h.armIn.opp, n = h.to, dxU = -h.armIn.u.x, dzU = -h.armIn.u.z;
   const near = carsNear(n.x, n.z, 65);
   for (let i = 0; i < near.length; i++) {
     const o = near[i];
     if (o.parked || o === c || !o.active) continue;
     if (o.phase === 0 && opp && o.hf === opp.in) {
       if (o.v > 1.5 && o.turn !== 'L' && Math.hypot(o.tx - o.x, o.tz - o.z) < 30) return true;
-    } else if (o.phase === 1 && o.node === n) {
+    } else if (o.phase === 1 && o.node === n && !(o.leftGap && o.v < 0.2) && (!movingOnly || o.v > 0.5)) {
       if (o.fx * dxU + o.fz * dzU < -0.7) return true;
     }
+  }
+  if (h !== c.hf && opp && bus.v > 1.5 && bus.signal !== 'L' && bg.fx * dxU + bg.fz * dzU < -0.7) {   // 玩家公車從對向直行過來
+    const dx = n.x - bg.x, dz = n.z - bg.z, d = Math.hypot(dx, dz);
+    if (d < 45 && dx * bg.fx + dz * bg.fz > -n.radius && Math.abs(dx * bg.fz - dz * bg.fx) < 14) return true;
   }
   return false;
 }
@@ -618,7 +787,8 @@ function busyCross(c, dir = null) {
     // 直行與右轉在停止線前就讓側前方機車先走。彎道上用道路橫距，車頭朝向會隨前進改變。
     if (checkBikes && o.hf === c.hf && o.phase === 0 && o.kind === 'scooter' && o.active &&
         o.v < 0.2 && o.s > c.s && Math.abs(o.lat - c.off) < (c.w + o.w) / 2 + 0.5) return true;
-    if (o === c || o.parked || !o.active || o.phase !== 1 || o.node !== n || (o.lwHold && o.v < 0.2)) continue;
+    if (o === c || o.parked || !o.active || o.phase !== 1 || o.node !== n || (o.lwHold && o.v < 0.2 && !(o.leftGap && lightFor(o.lwH) !== 'g'))) continue;   // 等在中間的左轉車，換橫向綠燈時要先讓它離開
+    if (!dir && c.turn === 'R' && o.hf !== c.next) continue;   // 右轉貼著內側街角走，只會和進同一出口的車交會
     // 同一待轉區的並排機車會匯入同一外側車道，前車還在匯入時留在格內。
     if (dir && o.twoStage && o.hin === c.hf && o.hf === c.next) return true;
     if (Math.abs(o.fx * dxU + o.fz * dzU) < 0.8) return true;
@@ -631,6 +801,7 @@ function priorityComing(c) {
     const o = near[i];
     if (o === c || o.parked || !o.active || o.phase !== 0 || o.hf.to !== n || o.v < 1.5) continue;
     if (Math.hypot(o.tx - o.x, o.tz - o.z) > 6 + o.v * 3) continue;
+    if (c.turn === 'R' && o.next !== c.next) continue;
     if (yieldsTo(c.hf, c.turn, o.hf, o.turn)) return true;
   }
   const dx = n.x - bg.x, dz = n.z - bg.z, dist = Math.hypot(dx, dz);
@@ -700,11 +871,13 @@ function exitBlocked(c, hout = c.next, lane = exitLane(c)) {
   const near = carsNear(P.x, P.z, 26);
   for (let i = 0; i < near.length; i++) {
     const other = near[i];
-    if (other === c) continue;
+    if (other === c || (!other.active && !other.parked)) continue;
+    if (other.hf === hout && other.phase === 1 && !other.lwHold && Math.abs(other.v) < 0.5 && other.still > 0.5) return true;   // 要去同一出口的車已經停在路口裡，跟進去只會一起卡在中間
     const dx = other.x - P.x, dz = other.z - P.z, ahead = dx * P.tx + dz * P.tz;
     const along = Math.abs(other.fx * P.tx + other.fz * P.tz), across = Math.abs(other.fz * P.tx - other.fx * P.tz);
     const halfLength = (other.len * along + other.w * across) / 2, halfWidth = (other.w * along + other.len * across) / 2;
-    if (ahead + halfLength > 0 && ahead - halfLength < need && Math.abs(dz * P.tx - dx * P.tz) < c.w / 2 + halfWidth) return true;
+    const creep = c.kind !== 'scooter' && other.hf === hout && other.phase === 0 && other.v < 2 ? 3 : 0;   // 隊尾還在蠕動時多留一點，免得跟進去後車尾留在路口裡。機車照樣鑽
+    if (ahead + halfLength > 0 && ahead - halfLength < need + creep && Math.abs(dz * P.tx - dx * P.tz) < c.w / 2 + halfWidth) return true;
   }
   return false;
 }
@@ -746,11 +919,99 @@ function windowTooShort(c, cls, group, arrow, distance) {
 const lwq = { t: 0, lat: 0 };
 export function lwaitUsed(h, except = null, withBus = true) {
   let used = 0;
-  for (let i = 0; i < act.length; i++) { const o = act[i]; if (o !== except && o.lwH === h && o.lwHold && o.phase === 1) used += o.len + 1.5; }
+  const near = carsNear(h.to.x, h.to.z, h.to.radius + 28);
+  for (let i = 0; i < near.length; i++) { const o = near[i]; if (o.active && o !== except && o.lwH === h && o.lwHold && o.phase === 1) used += o.len + 1.5; }
   if (!withBus) return used;
   lwaitPos(h.lwait, bg.x, bg.z, lwq);
   if (Math.abs(lwq.lat) < 2.5 && lwq.t > -6 && lwq.t < h.lwait.len + 2) used += 13.5;
   return used;
+}
+// 圓形綠燈左轉：先開到路口中間等對向空檔。停在車角還不會碰到對向直行、對向左轉的位置，車頭離路口中心至少 3 公尺。
+function crossingLines(h) {
+  if (h.leftCross) return h.leftCross;
+  const opp = h.armIn.opp?.in, raw = [];
+  if (opp) for (const e of opp.exits) {
+    if (e.turn === 'R') continue;
+    const clear = e.turn === 'L' ? 1.3 : 1.7, clearSq = clear * clear;
+    for (let l = 0; l < (e.turn === 'L' ? 1 : opp.type.n); l++) {
+      const pts = junctionPath(opp, laneCenter(opp, l), opp.sOut, e.half, laneCenter(e.half, Math.min(l, e.half.type.n - 1)), e.half.sIn, 0.5);
+      for (let i = 0; i < pts.length; i++) raw.push(pts[i][0], pts[i][1], clear, clearSq);
+    }
+  }
+  return (h.leftCross = new Float32Array(raw));
+}
+// 沿目前車道直直往前還能開多遠（解析版 Ray-Circle 單層掃描）
+function leftGapStop(c, h, q) {
+  const n = h.to, tx = c.fx, tz = c.fz, hl = c.len * 0.5, hw = c.w * 0.5;
+  const ox = c.x + tx * hl, oz = c.z + tz * hl;
+  const kCenter = (n.x - ox) * tx + (n.z - oz) * tz - 3;
+  const kPastQ = (q.x - c.x) * tx + (q.z - c.z) * tz + 20;
+  const den = tx * q.tz - tz * q.tx;
+  if (Math.abs(den) < 1e-7) return 0;
+  const kTurn = ((q.x - c.x) * q.tz - (q.z - c.z) * q.tx) / den - 8;
+  let best = Math.min(40, kCenter, kPastQ, kTurn);
+  if (!(best > 0)) return 0;
+  const d = crossingLines(h), len = d.length;
+  for (let i = 0; i < len; i += 4) {
+    const rx = d[i] - ox, rz = d[i + 1] - oz;
+    const along = rx * tx + rz * tz;
+    const clear = d[i + 2];
+    if (along + clear <= 0 || along - clear >= best) continue;
+    const perp = -rx * tz + rz * tx;
+    if (Math.abs(perp) >= hw + clear) continue;
+    const clearSq = d[i + 3];
+    let dp = perp - hw;
+    if (dp * dp < clearSq) {
+      const span = Math.sqrt(clearSq - dp * dp);
+      if (along + span > 0) {
+        const hit = along - span;
+        if (hit <= 0) return 0;
+        if (hit < best) best = hit;
+      }
+    }
+    dp = perp + hw;
+    if (dp * dp < clearSq) {
+      const span = Math.sqrt(clearSq - dp * dp);
+      if (along + span > 0) {
+        const hit = along - span;
+        if (hit <= 0) return 0;
+        if (hit < best) best = hit;
+      }
+    }
+  }
+  return best >= 40 ? 0 : best;
+}
+// 還放得下就開進去：前面已經在等的車，連同車距都算進去；剩不到 3 公尺就留在停止線
+function enterLeftGap(c) {
+  const h = c.hf, out = c.next, lane = exitLane(c);
+  if (c.kind === 'scooter' || lightFor(h) !== 'g') return false;
+  let used = 0;
+  const near = carsNear(h.to.x, h.to.z, h.to.radius + 28);
+  for (let i = 0; i < near.length; i++) {
+    const o = near[i];
+    if (o.active && o.lwH === h && o.leftGap && o.phase === 1) used += o.len + 2.6;
+  }
+  if (used > 37) return false;
+  const q = out.P(Math.min(out.sIn + 3, out.len / 2), laneOff(c, out, lane), tmpP2);
+  let room;
+  const lg = c._lgCache;
+  if (lg && lg.h === h && lg.out === out && lg.x === c.x && lg.z === c.z && lg.hd === c.h) {
+    room = lg.room;
+  } else {
+    room = leftGapStop(c, h, q);
+    const cache = c._lgCache ??= {};
+    cache.h = h; cache.out = out; cache.x = c.x; cache.z = c.z; cache.hd = c.h; cache.room = room;
+  }
+  if (room - used < 3) return false;
+  // 先直直開到等待點，再轉進出口
+  const { fx, fz } = c, wx = c.x + fx * room, wz = c.z + fz * room;
+  const w = [wx, wz], den = fx * q.tz - fz * q.tx, dx = q.x - wx, dz = q.z - wz;
+  const i = (dx * q.tz - dz * q.tx) / den * 0.64, j = (fx * dz - fz * dx) / den * 0.64, path = [];
+  for (let k = 1; k < room; k++) path.push([c.x + fx * k, c.z + fz * k]);
+  path.push(w, ...cubicPath(w, [wx + fx * i, wz + fz * i], [q.x - q.tx * j, q.z - q.tz * j], [q.x, q.z]));
+  enterRoad(c, out, lane, path);
+  c.lwH = h; c.lwHold = true; c.leftGap = room - used;
+  return true;
 }
 function proceed(c) {
   const n = c.hf.to, hout = c.next;
@@ -772,7 +1033,7 @@ function proceed(c) {
     c.phase = 2; c.node = n;
     return true;
   }
-  if (c.turn === 'L' && !protectedLeft(c.hf) && !n.rb && oncoming(c)) return false;
+  if (c.turn === 'L' && !protectedLeft(c.hf) && !n.rb && oncoming(c)) return n.signal ? enterLeftGap(c) : false;
   if (!n.signal && !n.rb && (busyCross(c) || priorityComing(c))) return false;
   if (n.rb && (ringBusy(c) || exitBlocked(c))) return false;
   const lw = c.turn === 'L' && c.hf.lwait && c.hf.signal && lightFor(c.hf, true) !== 'g' ? c.hf : null;
@@ -813,6 +1074,33 @@ function boxGroup(c) {
   return from.group;
 }
 
+// 每台車一開始就有全部欄位。邊跑邊加會產生十多種欄位順序，瀏覽器查欄位變慢。數字先給數字，之後寫入不必另配記憶體。
+class Car {
+  constructor(init) {
+    this.x = this.z = this.h = this.v = 0; this.fx = this.fz = 0;
+    this.active = undefined; this.parked = undefined; this.id = undefined; this.kind = undefined;
+    this.w = this.len = this.acc = this.vmax = 0;
+    this.phase = undefined; this.node = undefined; this.hf = undefined; this.next = undefined; this.turn = undefined;
+    this.s = this.lat = this.off = 0; this.lane = undefined; this.wantLane = undefined; this.pk = undefined;
+    this.tx = this.tz = this.ts = this.ts0 = this.changeAt = 0;
+    this.path = undefined; this.pi = undefined; this.go = undefined; this.twoStage = undefined;
+    this.hold = undefined; this.sigHold = undefined; this.windowHold = undefined; this.lwH = undefined; this.lwHold = undefined; this.leftGap = 0;
+    this.waiting = undefined; this.nearBus = undefined; this.going = undefined; this.lead = undefined;
+    this.blockBy = undefined; this.giveTo = undefined; this.backAt = undefined; this.crash = undefined; this.ovBy = undefined;
+    this.blockT = this.backT = this.giveT = this.stuckT = this.holdT = this.heldT = this.jamT = this.okT = this.ovT = this.proceedT = 0;
+    this.noBackAt = -99;
+    this.pref = undefined; this.still = this.react = this.lcT = 0; this.lcSig = undefined; this.sig = undefined;
+    this.preview = undefined; this.hin = undefined; this.slot = undefined; this.turnDistance = 0;
+    this.wx = this.wz = this.wry = this.wcs = this.wsn = this.elevation = this.bank = this.pitch = 0; this.contact = undefined;
+    this.cp = 1; this.sp = 0; this.cb = 1; this.sb = 0;
+    this.roll = 0; this.rollCos = 1; this.rollSin = 0;
+    this.hillS = undefined; this.mergeOffset = undefined; this.hillPose = undefined;
+    this.mesh = undefined; this.tint = undefined; this.mirrorTints = undefined; this.plate = undefined; this.seats = 0; this.instanced = undefined;
+    this._k16 = this._k32 = 0;
+    this._tx = this._tz = NaN; this._thf = undefined; this._lgCache = null;
+    Object.assign(this, init);
+  }
+}
 let halfCum = null;
 function randomHalf(ok) {
   if (!halfCum) { halfCum = []; let t = 0; for (const h of HALVES) { t += h.len; halfCum.push(t); } }
@@ -828,7 +1116,7 @@ export function spawnCar(kind = 'car', minDist = 45) {
   for (let tries = 0; tries < 60; tries++) {
     const h = randomHalf();
     if (!h) continue;
-    const c = { id: ++carId, kind, w: K.w, len: K.len, acc: K.acc * rand(0.85, 1.15), pref: pick(SCOOTER_PREF), lane: Math.floor(rand(0, h.type.n)), still: 0, react: 0, lcT: 0 };
+    const c = new Car({ id: ++carId, kind, w: K.w, len: K.len, acc: K.acc * rand(0.85, 1.15), pref: pick(SCOOTER_PREF), lane: Math.floor(rand(0, h.type.n)) });
     const off = laneOff(c, h, c.lane), start = h.sIn + 12, end = h.stopS(false) - 8;
     if (end <= start) continue;
     const s = rand(start, end), P = h.P(s, off, tmpP), x = P.x, z = P.z;
@@ -851,7 +1139,7 @@ export function spawnCar(kind = 'car', minDist = 45) {
 function spawnParked() {
   const kind = pick(['car', 'car', 'car', 'taxi', 'truck']), K = KINDS[kind];
   for (let tries = 0; tries < 60; tries++) {
-    const h = randomHalf((q) => q.type.n >= 2 && q.edge.line.pts.length === 2);
+    const h = randomHalf((q) => q.edge !== hillEntry.edge && q.type.n >= 2 && q.edge.line.pts.length === 2);
     if (!h) continue;
     const off = h.type.half - EDGE - 0.15 - K.w / 2, start = h.sIn + 26, end = h.stopS(false) - 22;
     if (end <= start) continue;
@@ -862,7 +1150,7 @@ function spawnParked() {
     if (parked.some((o) => Math.hypot(o.x - x, o.z - z) < 30)) continue;
     const hd = Math.atan2(P.tx, P.tz), A = roadBodyInto(spawnBody, SHAPES[kind], x, z, hd);
     if (polesNear(x, z, 5).some((p) => poleGap(A, p) < 0.4)) continue;
-    const c = Object.assign({ kind, parked: true, w: K.w, len: K.len, x, z, h: hd, v: 0, hf: h, s, lat: off, off, fx: Math.sin(hd), fz: Math.cos(hd) }, makeInstProxy(kind));
+    const c = new Car({ kind, parked: true, w: K.w, len: K.len, x, z, h: hd, v: 0, hf: h, s, lat: off, off, fx: Math.sin(hd), fz: Math.cos(hd), ...makeInstProxy(kind) });
     syncMesh(c);
     addTrafficCar(c);
     parked.push(c);
@@ -896,8 +1184,8 @@ export function resetTraffic(level) {
     releaseSlot(c);
     if (c.mesh.parent) c.mesh.parent.remove(c.mesh);
   }
-  cars.length = 0; parked.length = 0; parkedByHalf.clear(); act.length = 0;
-  pendingCars.length = 0; retryTime = retryMisses = 0;
+  cars.length = 0; carById.clear(); parked.length = 0; parkedByHalf.clear(); act.length = 0;
+  pendingCars.length = 0; retryTime = retryMisses = 0; workerPending = -1;
   STATS.retries = STATS.failures = STATS.removed = STATS.windowHolds = STATS.deadHolds = 0;
   trafficTrace.events.length = 0;
   actT = unjamT = 0;
@@ -911,6 +1199,7 @@ export function resetTraffic(level) {
     if (!spawnCar(kind)) pendingCars.push(kind);
   }
   for (let k = 0; k < level.scooters; k++) if (!spawnCar('scooter')) pendingCars.push('scooter');
+  if (level.cars > 0) hillSeeds.forEach((s,i) => spawnHillCar(s, i%2 && level.scooters ? 'scooter' : 'car'));
   refreshActive();
 }
 
@@ -924,11 +1213,11 @@ export function busBody() {
   }
   return busBodyCache;
 }
-export function roadBodyInto(out, shape, x, z, h, y = 0) {
+export function roadBodyInto(out, shape, x, z, h, y = hillY(x,z)) {
   warp(x, z, warpTmp);
   return bodyInto(out, shape, warpTmp.x, warpTmp.z, warpH(x, z, h), y);
 }
-export function roadBody(shape, x, z, h, y = 0) {
+export function roadBody(shape, x, z, h, y = hillY(x,z)) {
   warp(x, z, warpTmp);
   return body(shape, warpTmp.x, warpTmp.z, warpH(x, z, h), y);
 }
@@ -961,7 +1250,7 @@ function gapAt(c, x, z, h, previous = null, margin = 0) {
   } else {
     warp(x, z, warpTmp);
     lastGapWry = warpH(x, z, h);
-    A = bodyInto(nextBody, SHAPES[c.kind], warpTmp.x, warpTmp.z, lastGapWry);
+    A = bodyInto(nextBody, SHAPES[c.kind], warpTmp.x, warpTmp.z, lastGapWry, hillY(x,z));
   }
   const limit = previous ? margin : 0.2, cHalf = c.len * 0.55;
   let best = Infinity; blocker = null; blockPed = null;
@@ -1077,9 +1366,47 @@ export const trafficTrace = {
 };
 // windowHolds 每次進入末段停等計一次；deadHolds 記連續 45 秒路口禮讓後交由 unjam 處理的次數。
 export const STATS = { blocks: 0, crashes: 0, removed: 0, retries: 0, failures: 0, windowHolds: 0, deadHolds: 0,
-  get pending() { return pendingCars.length; } };
+  get pending() { return workerPending >= 0 ? workerPending : pendingCars.length; } };
 let actT = 0;
+function moveIndex(c) {
+  const k16 = carGrid16.keyOf(c.x, c.z), k32 = carGrid32.keyOf(c.x, c.z);
+  if (k16 !== c._k16) { carGrid16.remove(c, c._k16); c._k16 = carGrid16.add(c, k16); }
+  if (k32 !== c._k32) { carGrid32.remove(c, c._k32); c._k32 = carGrid32.add(c, k32); }
+}
+// 山路與市區共用實體、空間索引、碰撞回退與渲染池。
+function spawnHillCar(s, kind) {
+  const p = hillPose(s), K = KINDS[kind];
+  if (Math.hypot(p.x-bg.x,p.z-bg.z)<18) return;
+  const c = new Car({ id: ++carId, kind, w: K.w, len: K.len, acc: K.acc, pref: pick(SCOOTER_PREF),
+    x: p.x, z: p.z, h: p.h, v: 4, vmax: 7, phase: 0, pk: -1,
+    hillS: s, mergeOffset: 0, hillPose: {}, ...makeInstProxy(kind) });
+  hillTrack(c); track(c); syncMesh(c); addTrafficCar(c);
+}
+function updateHillCar(c, dt) {
+  if (c.hillS == null) startHill(c);
+  const want = hillSpeed(c, bg, carsNear(c.x,c.z,26));
+  const v = Math.max(0,c.v + clamp(want-c.v,-6*dt,c.acc*dt));
+  const next = c.hillS + v*dt, p = hillPose(next,c.mergeOffset,c.hillPose);
+  c.mesh.userData.brake.visible = want < c.v || v < .2;
+  if (v && gapAt(c,p.x,p.z,p.h,carBody(c),.08) < .08) {
+    c.v=0; c.waiting=true; c.mesh.userData.brake.visible=true;
+    return;
+  }
+  c.v=v;
+  if (!v) return;
+  c.x=p.x; c.z=p.z; c.h=p.h; c.fx=Math.sin(p.h); c.fz=Math.cos(p.h);
+  c.hillS=next;
+  c.roll=((c.roll??0)+v*dt/wheelRadius[c.kind])%(2*Math.PI);
+  c.rollCos=Math.cos(c.roll); c.rollSin=Math.sin(c.roll);
+  const hill=hillTrack(c);
+  track(c);
+  if (!hill) targetExit(c);
+  moveIndex(c);
+  syncMesh(c);
+}
+
 export function updateCars(stepDt, farDt = stepDt, first = true) {
+  workerPending = -1;
   if (first) {
     if (actT <= 0) { actT = 0.2; refreshActive(); }
     flashOn = app.time % 0.9 < 0.45;
@@ -1098,6 +1425,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     if (first) c.nearBus = Math.abs(c.x - bx) < 24 && Math.abs(c.z - bz) < 24;
     const dt = c.nearBus ? stepDt : farDt;
     if (!dt) continue;
+    if (onHill(c)) { updateHillCar(c,dt); continue; }
     const ud = c.mesh.userData;
     if (c.phase === 3) {
       const b = c.hf.turnBox, u = b?.u;
@@ -1121,7 +1449,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       ud.brake.visible = true; ud.L.visible = ud.R.visible = false;
       continue;
     }
-    if (c.phase === 0) track(c);
+    if (c.phase === 0 && (c._tx !== c.x || c._tz !== c.z || c._thf !== c.hf)) track(c);
     const dx = c.tx - c.x, dz = c.tz - c.z, dist = Math.sqrt(dx * dx + dz * dz);
     const fx = c.fx, fz = c.fz;
     let want = c.phase === 1 ? Math.min(c.vmax, 6.5) : c.phase === 2 ? Math.min(5, 0.2 + dist * 1.3) : c.vmax;
@@ -1145,8 +1473,10 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       const st = lightFor(c.hf, c.turn === 'L' && !c.twoStage);
       const lwOk = c.turn === 'L' && !c.twoStage && c.hf.lwait && st === 'r' && lightFor(c.hf) === 'g' && lwaitUsed(c.hf, c) + c.len + 1 <= c.hf.lwait.len;
       mustStop = !lwOk && (st === 'r' || (st === 'y' && dist > c.v * 1.2));
-      const committed = c.go && c.s > c.ts;
-      if (committed) mustStop = false;
+      // 沒有左轉箭頭的路口，等對向等了整個綠燈的左轉車會趁黃燈轉完；橫向來車由 busyCross 等它離開
+      const tail = c.turn === 'L' && !c.twoStage && st !== 'r' && c.heldT > 2 && !protectedLeft(c.hf);
+      const committed = c.go && c.s > c.ts || tail;
+      if (committed) { mustStop = false; if (tail) c.windowHold = false; }
       if (st === 'r' && !lwOk) c.windowHold = false;
       else if (!committed && !mustStop && c.ts - c.s <= Math.max(16, c.v * c.v / 7 + 5)) {
         const ahead = Math.max(0, c.ts - c.s), arrow = !lwOk && c.turn === 'L' && !c.twoStage && protectedLeft(c.hf);
@@ -1161,7 +1491,12 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     else if ((c.holdT = (c.holdT || 0) - dt) <= 0) { c.holdT = 0.25; c.sigHold = signalBlocked(c); }
     const hold = c.phase === 0 && !mustStop && (c.hold || c.sigHold);
     if (mustStop || hold) want = arrived ? 0 : Math.min(want, Math.sqrt(7 * Math.max(dist - 1.5, 0)));
-    if (c.phase === 1 && c.lwHold) {
+    if (c.phase === 1 && c.leftGap && c.lwHold) {
+      const red = lightFor(c.lwH) === 'r', gap = c.leftGap - c.turnDistance;
+      if (!oncoming(c, c.lwH, red) && !exitBlocked(c, c.hf, c.lane)) c.lwHold = false;
+      else want = gap < 0.2 ? 0 : Math.min(want, Math.sqrt(7 * gap));
+    }
+    else if (c.phase === 1 && c.lwHold) {
       if (lightFor(c.lwH, true) === 'g') {
         let x = c.x, z = c.z, remaining = c.len / 2;
         for (let i = c.pi; i < c.path.length; i++) {
@@ -1217,6 +1552,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     if (ci0 < 0) ci0 = 0; if (ci1 >= gStr) ci1 = gStr - 1;
     if (cj0 < 0) cj0 = 0; if (cj1 >= gStr) cj1 = gStr - 1;
     // 鄰車只能把目標速度下修到 0。已確定停車時，仍照常做行人、路權與碰撞判定。
+    c.lead = null;
     follow: for (let i = ci0; want > 0 && i <= ci1; i++) {
       const row = i * gStr;
       for (let j = cj0; j <= cj1; j++) {
@@ -1224,9 +1560,11 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
         if (!b) continue;
         for (let k = 0; k < b.length; k++) {
           const o = b[k];
-          if (o === c || !o.active) continue;
           const rx = o.x - cx0, rz = o.z - cz0;
           if (rx > scanR || rx < -scanR || rz > scanR || rz < -scanR) continue;
+          // 在後方或旁邊太遠的車，下面兩種判斷都一定略過，先擋掉
+          const ahead = rx * fx + rz * fz, aside = rz * fx - rx * fz, reach = (c.w + o.len + o.w) * 0.5 + 0.5;
+          if (ahead <= 0 || aside > reach || aside < -reach || o === c || !o.active) continue;
           if (c.phase === 2 && o.phase === 3 && o.node === c.node) continue;
           if (o.fx * fx + o.fz * fz < 0.3) {
             if (o.parked || o.id > c.id || (o.blockBy === c && o.blockT > 0.3)) continue;
@@ -1236,15 +1574,17 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
             const extL = Math.abs(a1) * o.len * 0.5 + Math.abs(a2) * o.w * 0.5, extF = Math.abs(b1) * o.len * 0.5 + Math.abs(b2) * o.w * 0.5;
             if (Math.abs(la) > c.w * 0.5 + extL + 0.5 || f2 - extF - c.len * 0.5 > 3 + c.v) continue;
             const w2 = Math.max(0, f2 - extF - c.len * 0.5 - 1.2) * 1.2;
-            if (w2 < want) { want = w2; if (!want) break follow; }
+            if (w2 < want) { want = w2; c.lead = o; if (!want) break follow; }
             continue;
           }
           if (c.phase === 1 && o.phase === 1 && o.blockBy === c && o.blockT > 0.3 && !(o.backT > 0)) continue;
           if (o.parked && c.phase === 0) continue;
           const fwd = rx * fx + rz * fz, gp = (o.len + c.len) * 0.5 + 2.6;
-          if (fwd <= 0 || fwd > gp + look || Math.abs(-rx * fz + rz * fx) > (o.w + c.w) * 0.5 - 0.1) continue;
+          // 路口裡併排靠攏、同路段靠攏繞違停車時，落後的那台先讓。機車仍可貼近鑽行
+          const side = c.phase === 1 && o.phase === 1 && o.node === c.node ? (c.kind === 'scooter' || o.kind === 'scooter' ? 0.1 : 0.4) : c.phase === 0 && o.phase === 0 && o.hf === c.hf ? 0.12 : -0.1;
+          if (fwd <= 0 || fwd > gp + look || Math.abs(-rx * fz + rz * fx) > (o.w + c.w) * 0.5 + side) continue;
           const w2 = Math.max(0, fwd - gp) * 1.2;
-          if (w2 < want) { want = w2; if (!want) break follow; }
+          if (w2 < want) { want = w2; c.lead = o; if (!want) break follow; }
         }
       }
     }
@@ -1309,7 +1649,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     if (c.v < 0.15) {
       c.still += dt;
       if (want > 0.5) {
-        if (c.still > 1.2 && c.react <= 0 && !c.going) c.react = rand(0.35, 1.0);
+        if (c.still > 1.2 && c.react <= 0 && !c.going) c.react = rand(0.25, 0.8);
         c.going = true;
         if (c.react > 0) { c.react -= dt; want = 0; }
       } else c.going = false;
@@ -1324,7 +1664,7 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
         for (let k = 0; k < pkList.length; k++) {
           const p = pkList[k], f = p.s - c.s;
           if (f < -(p.len + c.len) / 2 - 2 || f > 26) continue;
-          eff = Math.min(eff, p.off - p.w / 2 - (c.kind === 'scooter' ? 0.7 : 0.5) - c.w / 2);
+          eff = Math.min(eff, p.off - p.w / 2 - 0.7 - c.w / 2);   // 兩車後照鏡各凸出約 0.22 m，再留 0.25 m。以前汽車留 0.5 m，鏡子剛好擦到就反覆倒車
           break;
         }
       }
@@ -1347,9 +1687,19 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     ud.R.visible = bl && (sig === 'R' || !!c.crash);
 
     // 紅燈會重設禮讓時間；連續超過 45 秒視為死結，交由 unjam 處理。
+    // 等了很久都過不去的車，改走同車道可以走的其他方向。待轉格滿了的機車會等下一輪，後面堵著不待轉的車才讓開
+    if (hold && c.phase === 0 && (c.jamT = (c.jamT || 0) + dt) > (c.twoStage ? 6 : 12)) {
+      let rerouteNow = !c.twoStage;
+      if (!rerouteNow) {
+        const near = carsNear(c.x, c.z, 18);
+        for (let ni = 0; ni < near.length; ni++) { const o = near[ni]; if (o.active && o.lead === c && !o.twoStage) { rerouteNow = true; break; } }
+      }
+      if (rerouteNow) { c.jamT = 0; reroute(c); }
+      else c.jamT -= 1;
+    }
     const heldT = c.heldT = hold ? (c.heldT || 0) + dt : 0;
     if (heldT > 45 && heldT - dt <= 45) STATS.deadHolds++;
-    c.waiting = mustStop || (hold && heldT <= 45) || waitGate || yielding || c.react > 0 || !!c.lwHold;
+    c.waiting = mustStop || (hold && heldT <= 45) || waitGate || yielding || c.react > 0 || !!c.lwHold && !(c.leftGap && lightFor(c.lwH) === 'r');
     if (trafficTrace.enabled) {
       const reason = c.windowHold ? '號誌末段淨空' : c.sigHold ? '出口或橫向未清空' : hold ? '路口禮讓' : null;
       if (reason && reason !== c.traceWait) trafficTrace.add({ reason, time: app.time, id: c.id, node: c.hf.to.id });
@@ -1357,7 +1707,18 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
     }
     if (yielding) { c.backT = 0; if (retreat) want = -0.8; }
     else if (c.backT > 0) { c.backT -= dt; want = -1.2; }
-    else if (c.blockT > 2 && c.blockBy && (c.blockBy.parked || (c.blockBy.blockBy === c && c.id > c.blockBy.id))) { c.backT = 1.2; c.blockT = 0; if (!c.backAt) c.backAt = { x: c.x, z: c.z, n: 0 }; c.backAt.n++; }
+    else if (c.lead && c.lead.blockBy === c && c.lead.blockT > 2 && !cannotBack(c)) {   // 停下來讓前車，車頭卻卡住它：退開
+      c.backT = 2.2; c.blockT = 0; c.giveTo = c.lead; c.giveT = 6;
+    } else if (c.blockT > 2 && c.blockBy && (c.blockBy.parked || noseOut(c) || (c.blockBy.blockBy === c ? backsOff(c, c.blockBy) : waitRing(c)))) {
+      c.backT = c.blockBy.parked ? 1.2 : 2.2; c.blockT = 0; if (!c.backAt) c.backAt = { x: c.x, z: c.z, n: 0 }; c.backAt.n++;
+      if (!c.blockBy.parked) { c.giveTo = c.blockBy; c.giveT = 6; }
+    } else if (c.giveT > 0) {
+      // 退開後讓對方先走。以前兩台同時再往前，又在原處互卡。
+      const o = c.giveTo, gx = o.x - c.x, gz = o.z - c.z;
+      c.giveT -= dt;
+      if (!o.active || gx * gx + gz * gz > 100 || gx * o.fx + gz * o.fz > o.len + c.len / 2) c.giveT = 0;
+      else { want = Math.min(want, 0); c.waiting = true; }
+    }
     c.v += clamp(want - c.v, -9 * dt, c.acc * dt);
     const ox = c.x, oz = c.z, oh = c.h;
     const previous = Math.abs(c.v) > 1e-5 ? copyBody(prevBody, carBody(c)) : null;
@@ -1390,7 +1751,9 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
             candidates: carsNear(c.x, c.z, 11).length });
           c.traceBlock = who;
         }
+        const reversing = c.v < 0;
         c.x = ox; c.z = oz; c.h = oh; c.v = 0; blk = who || true;
+        if (reversing && c.backT > 0) { c.backT = c.giveT = 0; c.noBackAt = app.time; }   // 後面沒空間，改由對方退
         if (busPass !== null && !who && !wp) {
           const off = c.lat, shift = clamp(busPass - off, -0.65 * dt, 0.65 * dt);
           const x = ox + shift * -cdTz, z = oz + shift * cdTx;
@@ -1402,7 +1765,9 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       } else reusedWarp = true;
     }
     if (blk && blk !== true && !(c.backT > 0)) { c.blockT = (c.blockT || 0) + dt; c.blockBy = blk; STATS.blocks++; } else if (c.v > 0.5) { c.blockT = 0; c.blockBy = null; if (c.crash && (c.okT = (c.okT || 0) + dt) > 1) c.crash = c.okT = 0; }
-    if (c.blockT > 3 && !c.crash && !c.blockBy.parked && Math.cos(c.h - c.blockBy.h) < 0.85) { c.crash = true; c.okT = 0; STATS.crashes++; }
+    // 併進同一條出口時排隊很正常，等久一點才算卡死（crash 只影響雙黃燈與統計）
+    const jamT = c.phase === 1 && c.blockBy?.hf === c.hf ? 10 : 3;
+    if (c.blockT > jamT && !c.crash && !c.blockBy.parked && Math.cos(c.h - c.blockBy.h) < 0.85) { c.crash = true; c.okT = 0; STATS.crashes++; }
     if (ud.reverse) ud.reverse.visible = c.v < -0.01; // 單車檢視與批次繪製共用倒車判斷
     // 碰撞回退與原地側移不滾輪。用道路變形後的世界距離，倒車時反轉。
     if (c.phase === 1 && c.v > 0) c.turnDistance = (c.turnDistance ?? 0) + c.v * dt;
@@ -1418,15 +1783,18 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
       else if (!mustStop && !c.go && c.s < c.ts0 - 2.5) {
         // 先沿車道開到原停等點；出口堵住時仍須停在斜停止線前。
         if (!c.sigHold) { c.go = true; c.hold = false; const p = c.hf.P(c.ts0 + 3, c.off, tmpP); c.tx = p.x; c.tz = p.z; }
-      } else if (!mustStop) c.hold = !proceed(c);
-    } else c.hold = false;
+      } else if (!mustStop) {
+        if (!c.hold || c.v >= 0.2 || (c.proceedT -= dt) <= 0) {
+          c.hold = !proceed(c);
+          c.proceedT = c.hold ? 0.1 : 0;
+        }
+      }
+    } else { c.hold = false; c.proceedT = 0; }
     if (trafficTrace.enabled && (ox !== c.x || oz !== c.z)) {
       c.traceBlock = null;
       c.traceMove = { from: [ox, oz, oh], to: [c.x, c.z, c.h], speed: c.v, phase: c.phase };
     }
-    const k16 = carGrid16.keyOf(c.x, c.z), k32 = carGrid32.keyOf(c.x, c.z);
-    if (k16 !== c._k16) { carGrid16.remove(c, c._k16); c._k16 = carGrid16.add(c, k16); }
-    if (k32 !== c._k32) { carGrid32.remove(c, c._k32); c._k32 = carGrid32.add(c, k32); }
+    moveIndex(c);
     if (oh !== c.h) { c.fx = nextFx; c.fz = nextFz; }
     if (ox !== c.x || oz !== c.z || oh !== c.h) {
       if (reusedWarp) syncMesh(c, nextBody.x, nextBody.z, lastGapWry, nextBody.fx, nextBody.fz);
@@ -1451,6 +1819,37 @@ export function updateCars(stepDt, farDt = stepDt, first = true) {
   }
 }
 
+// 互擋時由編號大的退開；剛試過退不動的，改由對方退。
+const cannotBack = (c) => app.time - (c.noBackAt ?? -99) < 5;
+function backsOff(c, o) {
+  if (cannotBack(c) !== cannotBack(o)) return cannotBack(o);
+  const behind = (o.x - c.x) * (c.fx + o.fx) + (o.z - c.z) * (c.fz + o.fz);   // 同向時落後的退，才不會擋到前面的車
+  return c.fx * o.fx + c.fz * o.fz > 0.3 && Math.abs(behind) > 0.5 ? behind > 0 : c.id > o.id;
+}
+// 路口裡被停在停止線、車頭略為凸出的車擋住：對方在等這台走完，不會自己動，由這台退開
+const noseOut = (c) => c.phase === 1 && c.blockT > 4 && c.blockBy.phase === 0 && c.blockBy.waiting && !cannotBack(c);
+// 幾台車繞成一圈互等：有的被擋住、有的停下來跟車。由被擋住的那台退開
+const waitsFor = (c) => c.blockT > 0.5 && c.blockBy && c.blockBy !== true ? c.blockBy : c.lead;
+function waitRing(c) {
+  let o = c.blockBy;
+  for (let k = 0; o && k < 8; k++) {
+    if (o === c) return !cannotBack(c);
+    if (o.parked || o.waiting || Math.abs(o.v) > 0.2) return false;
+    o = waitsFor(o);
+  }
+  return false;
+}
+// 沿著前車往前找隊伍的頭。隊頭在等燈、讓行或已經起步時，後面只是排隊；隊頭真的卡住時也只處理隊頭。
+// 繞一圈回到自己，或前車是違停車，才算自己卡住。
+function queueing(c) {
+  let o = c.lead;
+  for (let k = 0; o && k < 24; k++) {
+    if (o === c || o.parked) return false;
+    if (!o.lead || o.waiting || o.phase === 3 || Math.abs(o.v) > 0.2) return true;
+    o = o.lead;
+  }
+  return !!o;
+}
 const okExits = [], unjamBad = new Set(), unjamRing = [];
 function unjam() {
   unjamBad.clear();
@@ -1458,16 +1857,17 @@ function unjam() {
   const busB = app.school ? null : busBody();
   for (let ai = 0; ai < act.length; ai++) {
     const c = act[ai];
-    if (c.parked) continue;
-    c.stuckT = c.v < 0.2 && !c.waiting && c.phase !== 3 ? (c.stuckT || 0) + 0.5 : 0;
-    if (c.stuckT > 14 && Math.hypot(c.x - bg.x, c.z - bg.z) > 30) bad.add(c);
+    if (c.parked || c.hillS != null) continue;
+    // 停在路段上排隊的不算卡住；停在路口中間會擋住橫向，排隊也照樣計時
+    c.stuckT = c.v < 0.2 && !c.waiting && c.phase !== 3 && (c.phase === 1 || c.phase === 2 || !queueing(c)) ? (c.stuckT || 0) + 0.5 : 0;
+    if ((c.stuckT > (c.phase === 1 || c.phase === 2 ? 6 : 14) || c.heldT > 50) && Math.hypot(c.x - bg.x, c.z - bg.z) > 30) bad.add(c);
     if (c.backAt && Math.hypot(c.x - c.backAt.x, c.z - c.backAt.z) > 8) c.backAt = null;
     if (c.backAt?.n >= 3) bad.add(c);
-    if (c.blockT > 6 && c.blockBy && c.blockBy !== true && !c.blockBy.parked && c.blockBy.blockBy === c) { bad.add(c); bad.add(c.blockBy); }
+    if (c.blockT > 6 && c.blockBy && c.blockBy !== true && !c.blockBy.parked && (c.blockBy.blockBy === c || c.blockBy.lead === c)) bad.add(c.id > c.blockBy.id ? c : c.blockBy);   // 移走一台就解開
     if (c.blockT > 6 && c.blockBy && c.blockBy !== true) {
       unjamRing.length = 0; unjamRing.push(c); let o = c.blockBy;
       while (o && o !== true && !o.parked && o.blockT > 6 && !unjamRing.includes(o) && unjamRing.length < 8) { unjamRing.push(o); o = o.blockBy; }
-      if (o === c && unjamRing.length > 2) for (let ri = 0; ri < unjamRing.length; ri++) bad.add(unjamRing[ri]);
+      if (o === c && unjamRing.length > 2 && unjamRing.every((q) => q.id <= c.id)) bad.add(c);
     }
     let hit = null;
     const A = carBody(c), near = carsNear(c.x, c.z, 11);
@@ -1497,6 +1897,7 @@ function unjam() {
     releaseSlot(c);
     carGrid16.remove(c, c._k16);
     carGrid32.remove(c, c._k32);
+    carById.delete(c.id);
     if (c.mesh.parent) c.mesh.parent.remove(c.mesh);
     cars.splice(k, 1);
     const active = act.indexOf(c);
@@ -1504,4 +1905,146 @@ function unjam() {
   }
   unjamBad.clear();
   unjamRing.length = 0;
+}
+
+// ── Sim Worker 序列化與雙緩衝快照套用（主執行緒零重算）──
+export function serializeTrafficForWorker() {
+  ensurePoleGrid();
+  const out = new Array(cars.length);
+  for (let i = 0; i < cars.length; i++) {
+    const c = cars[i];
+    out[i] = {
+      id: c.id, kind: c.kind, w: c.w, len: c.len, acc: c.acc ?? 2, vmax: c.vmax ?? 10,
+      parked: !!c.parked, active: !!c.active, x: c.x, z: c.z, h: c.h, v: c.v,
+      phase: c.phase ?? 0, hfId: c.hf ? c.hf.id : -1, nextId: c.next ? c.next.id : -1,
+      hinId: c.hin ? c.hin.id : -1, nodeId: c.node ? c.node.id : -1, lwHId: c.lwH ? c.lwH.id : -1,
+      lwHold: !!c.lwHold, leftGap: c.leftGap ?? 0, turn: c.turn ?? null, twoStage: !!c.twoStage,
+      s: c.s ?? 0, lat: c.lat ?? 0, off: c.off ?? 0, lane: c.lane ?? 0, wantLane: c.wantLane ?? 0,
+      tx: c.tx ?? 0, tz: c.tz ?? 0, ts: c.ts ?? 0, ts0: c.ts0 ?? 0, changeAt: c.changeAt ?? 40,
+      path: c.path ?? null, pi: c.pi ?? 0, go: !!c.go, pref: c.pref ?? 'edge',
+      roll: c.roll ?? 0, wx: c.wx ?? c.mesh.position.x, wz: c.wz ?? c.mesh.position.z, wry: c.wry ?? c.mesh.rotation.y,
+      elevation: c.elevation ?? 0, pitch: c.pitch ?? 0, bank: c.bank ?? 0,
+      hillS: c.hillS, mergeOffset: c.mergeOffset,
+    };
+  }
+  return out;
+}
+
+let extrapSteps = 0;
+// 60 Hz 視覺保底外推：Worker 快照偶發未趕上 11.1 ms 短格時，依上幀速度暫推可見車輛視覺位置（限 2 格），下幀真快照抵達即無縫對齊
+export function extrapolateTraffic(dt) {
+  if (app.school || extrapSteps >= 2 || !(dt > 0) || !act.length) return;
+  extrapSteps++;
+  const TAU = Math.PI * 2;
+  for (let i = 0; i < act.length; i++) {
+    const c = act[i];
+    if (!c.active || c.parked || c.v <= 0.05) continue;
+    const dist = c.v * dt;
+    c.wx += c.wsn * dist;
+    c.wz += c.wcs * dist;
+    if (c.sp) c.elevation += dist * c.sp;
+    const wr = wheelRadius[c.kind];
+    if (wr) {
+      c.roll = ((c.roll ?? 0) + dist / wr) % TAU;
+      c.rollCos = Math.fround(Math.cos(c.roll));
+      c.rollSin = Math.fround(Math.sin(c.roll));
+    }
+    c._extrap = true;
+    c.mesh.position.x = c.wx; c.mesh.position.y = c.elevation; c.mesh.position.z = c.wz;
+  }
+}
+
+export function applyTrafficSnapshot(buf) {
+  extrapSteps = 0;
+  const v = viewSnapshot(buf), hdr = v.hdr, ca = v.cars, cm = v.carMeta;
+  const nCars = hdr[0] | 0;
+  flashOn = hdr[2] > 0.5;
+  flasher.color.setHex(flashOn ? 0xff6800 : 0x592100);
+  STATS.blocks = hdr[3] | 0; STATS.crashes = hdr[4] | 0; STATS.removed = hdr[5] | 0;
+  STATS.retries = hdr[6] | 0; STATS.failures = hdr[7] | 0; workerPending = hdr[8] | 0;
+  STATS.windowHolds = hdr[9] | 0; STATS.deadHolds = hdr[10] | 0;
+  const stamp = ++snapStamp;
+  act.length = 0;
+  for (let i = 0; i < nCars; i++) {
+    const o = i * CAR_FLOATS, m = i * CAR_META_STRIDE;
+    const id = ca[o] | 0, flags = cm[m];
+    const active = (flags & 1) !== 0;
+    let c = carById.get(id);
+    // 休眠且已存在之車輛僅比對狀態，略過讀取 11 個浮點與 7 個中繼欄位
+    if (!active && c) {
+      c._snap = stamp;
+      if (c.active) { c.active = false; c.mesh.visible = false; }
+      continue;
+    }
+    if (!active && !c && (flags & 8192)) continue;
+    const isParked = (flags & 2) !== 0;
+    const nx = ca[o + 1], nz = ca[o + 2], nh = ca[o + 3], nv = ca[o + 4];
+    const nwx = ca[o + 5], nwz = ca[o + 6], nwry = ca[o + 7];
+    const nel = ca[o + 8], npitch = ca[o + 9], nbank = ca[o + 10], nroll = ca[o + 11];
+    if (!c) {
+      const rawKind = ID_TO_KIND[(flags >> 10) & 7];
+      const kind = KINDS[rawKind] ? rawKind : 'car', K = KINDS[kind];
+      const wcs = Math.cos(nwry), wsn = Math.sin(nwry);
+      const hasTilt = !!(npitch || nbank);
+      c = new Car({
+        id, kind, w: K.w, len: K.len, parked: isParked, active,
+        x: nx, z: nz, h: nh, v: nv, fx: Math.sin(nh), fz: Math.cos(nh),
+        wx: nwx, wz: nwz, wry: nwry, wcs, wsn, elevation: nel, pitch: npitch, bank: nbank,
+        cp: hasTilt ? Math.cos(npitch) : 1, sp: hasTilt ? Math.sin(npitch) : 0,
+        cb: hasTilt ? Math.cos(nbank) : 1, sb: hasTilt ? Math.sin(nbank) : 0,
+        roll: nroll, rollCos: Math.fround(Math.cos(nroll)), rollSin: Math.fround(Math.sin(nroll)),
+        ...makeInstProxy(kind),
+      });
+      c.mesh.position.set(nwx, nel, nwz);
+      c.mesh.rotation.y = nwry;
+      c.mesh.visible = active;
+      cars.push(c); carById.set(id, c);
+      c._k16 = carGrid16.add(c); c._k32 = carGrid32.add(c);
+    }
+    c._snap = stamp;
+    if (c.active !== active) { c.active = active; c.mesh.visible = active; }
+    if (!active) continue;
+    act.push(c);
+    if (isParked) continue;
+    const moved = nx !== c.x || nz !== c.z || nh !== c.h;
+    const wasExtrap = !!c._extrap;
+    c._extrap = false;
+    c.x = nx; c.z = nz; c.h = nh; c.v = nv;
+    c.wx = nwx; c.wz = nwz; c.wry = nwry;
+    c.elevation = nel; c.pitch = npitch; c.bank = nbank;
+    if (nroll !== c.roll || wasExtrap) { c.roll = nroll; c.rollCos = Math.fround(Math.cos(nroll)); c.rollSin = Math.fround(Math.sin(nroll)); }
+    if (moved || wasExtrap) {
+      if (moved) {
+        c.fx = Math.sin(nh); c.fz = Math.cos(nh);
+        c.wcs = Math.cos(c.wry); c.wsn = Math.sin(c.wry);
+        if (c.pitch || c.bank) { c.cp = Math.cos(c.pitch); c.sp = Math.sin(c.pitch); c.cb = Math.cos(c.bank); c.sb = Math.sin(c.bank); }
+        else { c.cp = c.cb = 1; c.sp = c.sb = 0; }
+        moveIndex(c);
+      }
+      c.mesh.position.x = c.wx; c.mesh.position.y = c.elevation; c.mesh.position.z = c.wz;
+      c.mesh.rotation.y = c.wry;
+    }
+    const ud = c.mesh.userData;
+    if (ud.brake) ud.brake.visible = (flags & 4) !== 0;
+    if (ud.L) ud.L.visible = (flags & 8) !== 0;
+    if (ud.R) ud.R.visible = (flags & 16) !== 0;
+    if (ud.reverse) ud.reverse.visible = (flags & 32) !== 0;
+    c.lwHold = (flags & 64) !== 0;
+    c.crash = (flags & 128) !== 0;
+    c.phase = (flags >> 8) & 3;
+    const hfId = cm[m + 1], hinId = cm[m + 2], nodeId = cm[m + 3], lwHId = cm[m + 4];
+    c.hf = hfId >= 0 ? halfById.get(hfId) : null;
+    c.hin = hinId >= 0 ? halfById.get(hinId) : null;
+    c.node = nodeId >= 0 ? nodeById.get(nodeId) : null;
+    c.lwH = lwHId >= 0 ? halfById.get(lwHId) : null;
+    c.lane = cm[m + 5]; c.s = cm[m + 6] * 0.1; c.lat = cm[m + 7] * 0.01;
+  }
+  for (let i = cars.length - 1; i >= 0; i--) {
+    const c = cars[i];
+    if (c._snap === stamp) continue;
+    carGrid16.remove(c, c._k16); carGrid32.remove(c, c._k32);
+    carById.delete(c.id);
+    if (c.mesh.parent) c.mesh.parent.remove(c.mesh);
+    cars.splice(i, 1);
+  }
 }

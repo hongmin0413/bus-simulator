@@ -7,7 +7,7 @@ import { resetTraffic, addTrafficCar, act, stopTargets, enterRoad } from '../js/
 import { scene } from '../js/world.js';
 import { resetPeds } from '../js/peds.js';
 import { placeBusAt } from '../js/state.js';
-import { NODES, RB, junctionPath, laneCenter } from '../js/roadnet.js';
+import { NODES, RB, laneCenter } from '../js/roadnet.js';
 import { seeded } from './helpers.js';
 
 const exitOf = (hin, turn) => hin.exits.find((x) => x.turn === turn)?.half;
@@ -82,28 +82,13 @@ export async function yieldAll() {
   return rows;
 }
 
-function ringCar(sim, n, busIn, ahead) {
-  // 入口在環道上的位置：公車這條路的外側車道延伸到環道外側車道（半徑 RB.lanes[1]）
-  const P0 = busIn.P(busIn.sOut, laneCenter(busIn, busIn.type.n - 1)), dx = P0.x - n.x, dz = P0.z - n.z, d0 = Math.hypot(dx, dz), E = { x: n.x + dx / d0 * RB.lanes[1], z: n.z + dz / d0 * RB.lanes[1] };
-  // 找一條經過這個入口的環內路徑
-  for (const a of n.arms) {
-    const hin = a.in;
-    if (!hin || hin === busIn) continue;
-    for (const ex of hin.exits) {
-      if (ex.half.armOut === busIn.armIn) continue;   // 從公車這個路臂出環的不經過入口
-      const path = junctionPath(hin, laneCenter(hin, 0), hin.stopS(false), ex.half, laneCenter(ex.half, 0), ex.half.sIn + 3);
-      let k = -1, bd = 2.5;
-      path.forEach(([x, z], i) => { const d = Math.hypot(x - E.x, z - E.z); if (d < bd) { bd = d; k = i; } });
-      if (k < 0) continue;
-      // 沿路徑往回（或往前）找離入口 ahead 公尺的點
-      let i = k, acc = 0;
-      const step = ahead > 0 ? -1 : 1;
-      while (acc < Math.abs(ahead) && i + step >= 0 && i + step < path.length) { acc += Math.hypot(path[i + step][0] - path[i][0], path[i + step][1] - path[i][1]); i += step; }
-      if (acc < Math.abs(ahead) - 1 || i + 1 >= path.length) continue;
-      return { hin, out: ex.half, path, i };
-    }
-  }
-  return null;
+// 環內車直接放在環道圓弧上：離公車入口上游 ahead 公尺（負數＝已經過），逆時針行進（角度遞減）。
+// 不沿用車流路徑，因為車流多半走內圈，最後一段才切到外圈，跟進環的公車不一定衝突。
+function ringCar(n, busIn, ahead, r) {
+  const P0 = busIn.P(busIn.sOut, laneCenter(busIn, busIn.type.n - 1)), a0 = Math.atan2(P0.z - n.z, P0.x - n.x) + ahead / r;
+  const path = Array.from({ length: 41 }, (_, k) => { const a = a0 - k * 0.04; return [n.x + Math.cos(a) * r, n.z + Math.sin(a) * r]; });
+  const from = n.arms.find((a) => a.in && a.in !== busIn), ex = from.in.exits.find((x) => x.half.armOut !== busIn.armIn);
+  return { hin: from.in, out: ex.half, path };
 }
 
 export async function ringRun(n, busIn, ahead, carV = 6, inner = false) {   // inner：環內車改走內圈（同一個角度、沿內圈圓弧逆時針），玩家不該被扣
@@ -115,22 +100,15 @@ export async function ringRun(n, busIn, ahead, carV = 6, inner = false) {   // i
   Math.random = random;
   const car = sim.cars[0];
   resetTraffic({ cars: 0, range: 1000 });
-  const rc = ringCar(sim, n, busIn, ahead);
-  if (!rc) return null;
-  const [x, z] = rc.path[rc.i], [x2, z2] = rc.path[rc.i + 1], h = Math.atan2(x2 - x, z2 - z);
-  Object.assign(car, { phase: 1, node: n, hin: rc.hin, hf: rc.out, path: rc.path.slice(rc.i + 1), pi: 0, x, z, h, fx: Math.sin(h), fz: Math.cos(h), v: carV, vmax: carV, turn: null, lane: 0, off: laneCenter(rc.out, 0), parked: false, active: true, react: 0, pk: -1 });
-  if (inner) {   // 改放內圈：從同一個角度沿內圈往行進方向的圓弧
-    const a0 = Math.atan2(z - n.z, x - n.x), sg = Math.sign(Math.atan2(Math.sin(Math.atan2(z2 - n.z, x2 - n.x) - a0), Math.cos(Math.atan2(z2 - n.z, x2 - n.x) - a0))) || -1, r = RB.lanes[0], arc = [];
-    for (let k = 1; k <= 40; k++) { const a = a0 + sg * k * 0.04; arc.push([n.x + Math.cos(a) * r, n.z + Math.sin(a) * r]); }
-    const p0 = [n.x + Math.cos(a0) * r, n.z + Math.sin(a0) * r], hh = Math.atan2(arc[0][0] - p0[0], arc[0][1] - p0[1]);
-    Object.assign(car, { x: p0[0], z: p0[1], h: hh, fx: Math.sin(hh), fz: Math.cos(hh), path: arc, pi: 0 });
-  }
+  const rc = ringCar(n, busIn, ahead, RB.lanes[inner ? 0 : 1]);
+  const [x, z] = rc.path[0], [x2, z2] = rc.path[1], h = Math.atan2(x2 - x, z2 - z);
+  Object.assign(car, { phase: 1, node: n, hin: rc.hin, hf: rc.out, path: rc.path.slice(1), pi: 0, x, z, h, fx: Math.sin(h), fz: Math.cos(h), v: carV, vmax: carV, turn: null, lane: 0, off: laneCenter(rc.out, 0), parked: false, active: true, react: 0, pk: -1 });
   const last = car.path.at(-1); car.tx = last[0]; car.tz = last[1];
   scene.add(car.mesh); addTrafficCar(car); act.push(car);
   const lat = laneCenter(busIn, busIn.type.n - 1), B = busIn.P(busIn.sOut - 9.5, lat);
   placeBusAt(B.x, B.z, Math.atan2(B.tx, B.tz));
   Object.assign(sim.bus, { v: 5, hand: false, signal: null }); sim.eng.on = true;
-  sim.step(1); sim.game.stats.penalties = {};
+  sim.game.stats.penalties = {}; sim.step(1);   // 先清再走：有的路臂第一步就扣分，同一路口不會重扣
   for (let i = 0; i < 150; i++) { sim.hold(lat); sim.bus.v = 5; sim.step(1); }
   return !!sim.game.stats.penalties['圓環未禮讓環內車輛'];
 }

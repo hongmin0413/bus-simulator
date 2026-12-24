@@ -2,11 +2,11 @@
 import { $, DEPOT, dims, clamp } from './config.js';
 import * as net from './roadnet.js';
 import { bus, bg, eng, game, zone, input, tilt, app, placeBusAt, refreshGrid, ORBIT0, emptyStats } from './state.js';
-import { renderer, scene, camera, updateLights, updateFigs, beam, stops, route, buildRoute, setCityVisible, setRouteLines } from './world.js';
+import { renderer, scene, camera, updateLights, updateFigs, beam, stops, route, buildRoute, setCityVisible, setRouteLines, OBSTACLES } from './world.js';
 import { school, resetSchool, updateSchool, setSchoolVisible, prepareSchoolScene, START, OX, OZ } from './school.js';
-import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts } from './bus.js';
+import { updateBus, syncBusMesh, setBusModel, setBusSign, setupDepot, resetBusContacts, buildNextBus, buildOtherBuses } from './bus.js';
 import { setGear, shift, startEngine } from './engine.js';
-import { cars, resetTraffic, updateCars } from './traffic.js';
+import { cars, resetTraffic, updateCars, serializeTrafficForWorker, applyTrafficSnapshot, extrapolateTraffic, trafficTrace } from './traffic.js';
 import { setNextStop, updateService, toggleDoors } from './service.js';
 import { updateHud, resetHud, stopVoice } from './hud.js';
 import { resetRules } from './rules.js';
@@ -15,7 +15,8 @@ import { initAudio, updateAudio, setAudioPaused, setHorn } from './audio.js';
 import { enableTilt, updateKeys, resetDrivingInput } from './input.js';
 import { toggleHand, setSignal, toggleHazard } from './signals.js';
 import { LEVELS, levelButtons, showLevelPage } from './levels.js';
-import { peds, resetPeds, updatePeds } from './peds.js';
+import { peds, resetPeds, updatePeds, serializePedsForWorker, applyPedSnapshot, extrapolatePeds } from './peds.js';
+import { initSimWorkerWorld, syncSimWorkerLevel, markSimWorkerDirty, isSimWorkerDirty, isSimWorkerActive, consumeSimWorkerSnapshot, stepSimWorker } from './sim-bridge.js';
 import { perf } from './perf.js';
 
 // ───────── 紀錄與設定（存在這支手機的瀏覽器裡）─────────
@@ -84,6 +85,15 @@ function loadLevel(n, background = false) {
   syncBusMesh();
   resetHud();
   invalidateMirrors();
+  initSimWorkerWorld(OBSTACLES, (buf) => {
+    const detail = perf?.measuring;
+    let t = detail ? performance.now() : 0;
+    applyTrafficSnapshot(buf);
+    if (detail) t = perf.mark('vehiclesIncludingVisuals', t);
+    applyPedSnapshot(buf);
+    if (detail) perf.mark('pedestriansIncludingVisuals', t);
+  });
+  resyncSimWorker(background);
 }
 
 function renderRecords(box, n) {
@@ -122,19 +132,32 @@ function saveBest(score, count) {
   return true;
 }
 
-// wantFull：使用者想不想要全螢幕。自己按切換鈕退出就記成不要，之後不會再自動進去
+function resyncSimWorker(background = false) {
+  const L = LEVELS[app.level];
+  const initBus = new Float32Array([bus.x, bus.z, bus.h, bus.v, bus.y, bus.pitch, bg.x, bg.z, bg.fx, bg.fz, bus.signal === 'L' ? 1 : bus.signal === 'R' ? 2 : 0, app.time, 0, 0, dims.zr, dims.zf]);
+  if (!background && !app.school) syncSimWorkerLevel(false, L?.range ?? 220, serializeTrafficForWorker(), serializePedsForWorker(), initBus);
+  else syncSimWorkerLevel(true, 220, [], [], initBus);
+}
 let tiltReady = false, wasFull = false, wantFull = true;
 const canFull = !!document.documentElement.requestFullscreen && document.fullscreenEnabled !== false;
 document.documentElement.classList.toggle('nofs', !canFull);
 // 沒有觸控螢幕的裝置不會有傾斜感應，「校正」按鈕就不顯示
 document.documentElement.classList.toggle('notouch', !(navigator.maxTouchPoints > 0));
+// 從主畫面圖示開啟（manifest 的 display）時本來就沒有網址列，不用再要求全螢幕
+const isPwa = () => matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+// 只在進關與按全螢幕鈕時呼叫：Android 每次進全螢幕都會跳「從頂端向下拖曳」提示，行駛中跳出來會吃掉煞車
 async function goFull() {
   if (!canFull) return;
-  try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch { /* 非必要 */ }
-  try { await screen.orientation.lock('landscape'); } catch { /* 非必要 */ }
-  try { await navigator.wakeLock.request('screen'); } catch { /* 非必要 */ }
+  try { if (!document.fullscreenElement && !isPwa()) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch { /* 非必要 */ }
+  await holdScreen();
   layout();
   setTimeout(layout, 400); // 進入全螢幕、轉向後版面會再變一次
+}
+// 鎖橫向、螢幕不熄滅（切到背景後會失效，回來要重新要求）
+async function holdScreen() {
+  if (!canFull) return;
+  try { await screen.orientation.lock('landscape'); } catch { /* 非必要 */ }
+  try { await navigator.wakeLock.request('screen'); } catch { /* 非必要 */ }
 }
 
 let startId = 0, levelLoading = false;
@@ -153,11 +176,16 @@ async function startLevel(n) {
   try {
     await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
     perf?.loadBegin();
+    startLoop();   // 選單一出現就點關卡時，背景可能還沒開始畫
+    buildOtherBuses();
     if (LEVELS[n].school) prepareSchoolScene();
     loadLevel(n);
-    // 進關時預編譯場景著色器並觸發 uniform 解析，避免行駛中首次出現車種／行人／動畫件時同步編譯卡頓。
-    renderer.compile(scene, camera);
-    for (const p of renderer.info.programs) p.getUniforms();
+    // 進關時預編譯場景著色器並觸發 uniform 解析（背景預熱已完成該模式時略過重複同步編譯）。
+    if (!compiledModes.has(app.school)) {
+      renderer.compile(scene, camera);
+      for (const p of renderer.info.programs) p.getUniforms();
+      compiledModes.add(app.school);
+    }
     perf?.loadEnd(n);
     cover.hidden = true;
   } catch (error) {
@@ -214,7 +242,7 @@ function closeMenu() {
   if (tilt.active) { tilt.wait = 1e-6; tilt.ease = 0; tilt.val = 0; }
   setAudioPaused(false);
   resetFrameClock();
-  if (wantFull) goFull();
+  if (wantFull) holdScreen();   // 不重進全螢幕，要的話按全螢幕鈕
 }
 function addResRow(box, label, val, cls = '') {
   const row = document.createElement('div');
@@ -341,7 +369,7 @@ addEventListener('keydown', (e) => {
   if ($('settings').open || e.code !== 'KeyP' || e.repeat || !app.running || !$('start').classList.contains('hide') || !$('result').hidden) return;
   if (app.paused) closeMenu(); else openMenu('pause');
 });
-// 退出全螢幕或切到別的 App 時自動暫停；按「繼續」會再進全螢幕
+// 退出全螢幕或切到別的 App 時自動暫停；按「繼續」不會再進全螢幕（提示會吃掉煞車），要按全螢幕鈕
 document.addEventListener('fullscreenchange', () => {
   const on = !!document.fullscreenElement;
   syncFullscreenIcon();
@@ -384,20 +412,51 @@ function simulateSteps(count, stopAtResult) {
   return count;
 }
 
-function advanceFrame(elapsed) {
+function advanceFrame(elapsed, useWorker = false) {
   if (!app.running || app.paused || app.fsdRunning) { simTime = 0; return; }
   const want = simTime + elapsed;
   simTime = Math.min(want, MAX_STEPS * SIM_STEP);
   if (perf && want > simTime) perf.simDropped((want - simTime) * 1000);   // 一格最多補 6 步，超過的模擬時間丟掉（遊戲變慢）
-  const steps = Math.floor((simTime + 1e-9) / SIM_STEP);
-  const advanced = simulateSteps(steps, true);
+  // 90 Hz 限成 60 格時，間隔是 11.1／22.2 ms 交替，短格比一步少 5.56 ms。第一步可先借 6 ms，累積時間歸零時短格也走得動；
+  // 第二步起要等時間真的滿了才走，留下的不到一步由後面的短格用掉。走一步的範圍 22.7 ms 大於交替所需的 22.2 ms，
+  // 掉格後相位改變也不會鎖進 0/2 步；長期步率維持 1.000×
+  const steps = Math.max(simTime + PHASE_BORROW >= SIM_STEP ? 1 : 0, Math.floor(simTime / SIM_STEP + 1e-6));
+  let advanced;
+  if (useWorker && !app.school && !trafficTrace.enabled && isSimWorkerActive()) {
+    const detail = perf?.measuring;
+    const consumed = consumeSimWorkerSnapshot();
+    if (detail && !consumed) {
+      const t = performance.now();
+      perf.mark('vehiclesIncludingVisuals', t);
+      perf.mark('pedestriansIncludingVisuals', t);
+    }
+    advanced = 0;
+    for (let i = 0; i < steps; i++) {
+      let tb = detail ? performance.now() : 0;
+      tick(SIM_STEP);
+      if (detail) perf.mark('busRulesService', tb);
+      advanced++;
+      if (game.lapDone || game.failPop) break;
+    }
+    // 立刻觸發 Worker 計算下一步，讓 Worker 與接下來的 HUD／WebGL 渲染完全並行
+    if (advanced > 0) stepSimWorker(bus, bg, app.time, advanced, dims);
+    // 若本格 Worker 快照尚未回傳，對可見 AI 車與行人做 1 格輕量視覺外推保底（上限 2 格），維持 60 Hz 平滑
+    if (!consumed && advanced > 0) {
+      const exDt = Math.min(advanced, 2) * SIM_STEP;
+      extrapolateTraffic(exDt);
+      extrapolatePeds(exDt);
+    }
+  } else {
+    if (!useWorker && !app.school) markSimWorkerDirty();
+    advanced = simulateSteps(steps, true);
+  }
   if (perf) {
     perf.simSteps(advanced);
     perf.sec.steps += advanced;
     if (!app.school) perf.sec.farBatches += Math.ceil(advanced / 3);
   }
-  simTime = Math.max(0, simTime - advanced * SIM_STEP);
-  perf?.backlog(simTime * 1000);
+  simTime = Math.max(-PHASE_BORROW, simTime - advanced * SIM_STEP);
+  perf?.backlog(Math.max(0, simTime) * 1000);
 }
 
 const development = !!document.querySelector('meta[name="bus-simulator-env"][content="development"]');
@@ -424,8 +483,8 @@ if (development) {
   });
 }
 
-const SIM_STEP = 1 / 60, MAX_STEPS = 6;
-let last = performance.now(), due = 0, simTime = 0;
+const SIM_STEP = 1 / 60, MAX_STEPS = 6, PHASE_BORROW = 0.006;
+let last = performance.now(), due = 0, simTime = 0, wasFsd = false;
 function resetFrameClock() {
   last = performance.now();
   due = simTime = 0;
@@ -444,12 +503,16 @@ function frame(now) {
   const dt = Math.min(0.05, elapsed);
   last = now;
   if (app.running && !app.paused) {
-    // FSD／測試自行步進，交還控制時清掉累積時間。
+    // FSD／測試自行步進，交還控制時清掉累積時間並重新同步 Sim Worker。
     if (app.fsdRunning || now - (window.__apOwnT || -Infinity) < 300) {
+      wasFsd = true;
       simTime = 0;
     } else {
+      const needResync = wasFsd || isSimWorkerDirty();
+      wasFsd = false;
+      if (needResync && !app.school && !trafficTrace.enabled) resyncSimWorker(false);
       const t = perf ? performance.now() : 0;
-      advanceFrame(elapsed);
+      advanceFrame(elapsed, true);
       if (perf) simMs = performance.now() - t;
     }
     let t = perf?.measuring ? performance.now() : 0;
@@ -492,7 +555,41 @@ updateLevelRecords();
 levelButtons.forEach((button, n) => button.addEventListener('click', () => startLevel(n)));
 performance.mark('app-ready');
 dispatchEvent(new Event('app-ready'));   // boot.js：拿掉「載入中…」，關卡可以按了   // 量測用：載入中…消失的時間點（performance.getEntriesByName('app-ready')）
-requestAnimationFrame(frame);
+// 先讓選單顯示出來，再畫背後的城市。第一格要編譯著色器，手機上很久；先在背景編譯，選單才不會卡在「載入中…」
+let looping = false, prewarmStage = 0;
+const compiledModes = new Set();
+function scheduleIdle(fn) {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 60 });
+  else setTimeout(fn, 16);
+}
+function startLoop() {
+  if (looping) return;
+  looping = true;
+  resetFrameClock();
+  requestAnimationFrame(frame);
+  buildLater();
+}
+requestAnimationFrame(() => setTimeout(() => {
+  if (!looping) renderer.compileAsync(scene, camera).then(() => { compiledModes.add(false); startLoop(); }, startLoop);
+}, 0));
+// 選單背景預熱（維持固定順序：市區公車 → 駕訓班車 → 總站停放車 → 駕訓班場景 → 非同步預編譯）
+function buildLater() {
+  if (prewarmStage >= 3 || app.running || levelLoading) return;
+  scheduleIdle(() => {
+    if (app.running || levelLoading) return;
+    if (prewarmStage < 2) {
+      const done = buildNextBus();
+      prewarmStage = done ? 2 : 1;
+      if (done) setupDepot(!app.school);
+      buildLater();
+    } else if (prewarmStage === 2) {
+      prewarmStage = 3;
+      prepareSchoolScene();
+      // 駕訓班物件先隱藏不佔 GPU，待背景 compileAsync 完成後切入 L1 可免同步編譯
+      renderer.compileAsync(scene, camera).then(() => { compiledModes.add(true); }, () => {});
+    }
+  });
+}
 
 import('./autopilot.js').then((m) => { m.installAutopilot(window.__sim); $('fsdBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); window.__sim.ap.fsdToggle(); }); $('fsdSpd').addEventListener('pointerdown', (e) => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); const ap = window.__sim.ap; ap.timeScale = +b.dataset.s; ap.clk = 0; $('fsdSpd').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); }); });   // FSD 倍速鈕：三個小圓鈕 1×／2×／4×，只有 FSD 開著才顯示、每次開啟回到 1×   // 測試用的自動駕駛（__sim.ap）
 
@@ -500,8 +597,8 @@ import('./autopilot.js').then((m) => { m.installAutopilot(window.__sim); $('fsdB
 window.__sim = {
   bus, bg, eng, game, zone, input, tilt, app, stops, cars, peds, shift, startEngine, toggleDoors, toggleHand, setSignal, toggleHazard,
   LEVELS, loadLevel, startLevel, openMenu, closeMenu, school, OX, OZ, net, route,
-  advanceFrame,
-  step(n) { simTime = 0; for (let k = 0; k < n; k++) simulateSteps(1, false); },
+  advanceFrame: (elapsed) => advanceFrame(elapsed, false),
+  step(n) { markSimWorkerDirty(); simTime = 0; for (let k = 0; k < n; k++) simulateSteps(1, false); },
   // 測試用的自動駕駛：沿著目前這條路走，保持離中線 lat 公尺（右側為正）。每格呼叫一次再 step(1)；路是彎的，不轉方向盤會撞上人行道
   hold(lat, straight = false) {   // straight：方向跟所在道路差太多（路口裡認成橫向道路）就回正直行；效能基準不開，路線才跟舊版一樣
     const at = net.locate(bg.x, bg.z, Math.atan2(bg.fx, bg.fz));

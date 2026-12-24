@@ -29,8 +29,8 @@
 
 - **60 秒／30 秒／30 分／不限時**：開始正式記錄，都會先暖機 10 秒（剛載入時的數字不準，不算進去）。「停止」結束記錄、數字凍結；「重置」清掉重新累積。
 - **複製摘要**：幾行文字，只有每一段的總結（FPS、影格 P50／P95／P99、超過 33／50 ms 的格數、CPU 分項、GPU 各鏡頭、Draws、鏡面 Hz）與資源起訖、載入時間。適合直接貼進對話比較前後版本。
-- **下載 JSON**：完整原始資料。除了摘要的內容，還有**每秒一筆**的數字（就是上方 7 行，最多記 2 小時）、切換紀錄、裝置／瀏覽器／顯示卡／解析度、資源最高值、分類表與容量估算。長測一定要下載 JSON，才看得出第幾分鐘開始變慢。
-- **估算容量**：估算幾何、貼圖、鏡面畫面大概佔多少顯示記憶體。按下後詳細頁裡「JS Heap」下面會多一行「容量估算」細項。下載 JSON 時會自動估算一次，不用先按。
+- **下載量測結果**：下載 `.md` 檔，可直接上傳到筆記本當來源。上面是摘要表（測試時間、裝置、電量、FPS、CPU、各鏡頭、長格與錯誤明細），最下面的 `json` 區塊是完整原始資料。除了摘要的內容，還有**每秒一筆**的數字（就是上方 7 行，最多記 2 小時）、切換紀錄、裝置／瀏覽器／顯示卡／解析度、資源最高值、分類表與容量估算。長測一定要下載，才看得出第幾分鐘開始變慢。
+- **估算容量**：估算幾何、貼圖、鏡面畫面大概佔多少顯示記憶體。按下後詳細頁裡「JS Heap」下面會多一行「容量估算」細項。下載量測結果時會自動估算一次，不用先按。
 - **分類：開／關**：把繪製次數與三角形依「建築、車流、行人、號誌…」分類。植栽、分隔島、牆面、燈桿與燈殼已合併繪製，合計在「城市分塊」；「號誌」只計動態燈面。開著本身會吃一點效能。
 - **HUD：小／大**：按鈕顯示目前大小，按一下切換。預設「小」只有前三行（FPS、CPU／GPU、CPU 分項），避免擋畫面；「大」顯示完整 7 行（會記住設定）。
 
@@ -41,11 +41,13 @@
 ## 建議的實測流程（手機）
 
 1. 手機橫放，關掉省電模式，充電狀態盡量一致（發熱、降頻會影響結果）。
-2. 開 `?performance`，進要測的關卡（下載的檔名會自動帶關卡與台灣時間，例如 `perf-L4-20261209-1638.json`，不用改名；版本由分析時依網址與時間對照 git 紀錄；GitHub Pages 若改成別的分支測，貼結果時說一聲是哪個分支）。
+2. 開 `?performance`，進要測的關卡（下載的檔名會自動帶關卡與台灣時間，例如 `perf-L4-20261209-1638.md`，不用改名；版本由分析時依網址與時間對照 git 紀錄；GitHub Pages 若改成別的分支測，貼結果時說一聲是哪個分支）。
 3. 開車到要測的地方，打開詳細頁按「60 秒」，照平常方式開車（或開 FSD，比較好重現）。
-4. 記錄結束後按「複製摘要」，必要時「下載 JSON」。
+4. 記錄結束後按「複製摘要」，必要時「下載量測結果」。
 5. 改版後，用**同一支手機、同一關、同一段路、同樣的鏡頭與倍速**再測一次，兩份摘要對照。
 6. 要看發熱或長時間穩定性，用「30 分」，注意 FPS 是否越跑越低、Geo／Tex／Heap 是否一直增加。
+
+**比下載的檔案就夠**：改版前後各下載一份，在電腦執行 `node tests/perf-compare.mjs 修改前.md 修改後.md`（以前下載的 `.json` 也能讀，可以混用）。它會先檢查兩次的手機、畫布、模式、充電狀態與起始溫度是否可比，再列出各段差異、記憶體、載入時間，以及開頭和結尾的變化。
 
 ## 怎麼判斷是哪裡慢
 
@@ -75,12 +77,16 @@
 每秒也記錄物理步數 `steps`、遠距批次數 `farBatches`、每秒模擬時間 `simMsPerSecond` 和每步耗時 `simMsPerStep`。低 FPS 時一格可能補跑多步，比較模擬成本要看每步或每秒。
 
 - `node tests/perf-stats.mjs`：統計計算的單元測試。
+- `node tests/perf-compare.mjs 修改前.md 修改後.md`：比較兩份下載的量測結果，`.json` 也能讀。
+- `node tests/perf-report.mjs 舊檔.json`：把以前下載的 JSON 轉成同檔名的 `.md`，原檔不動。
+- `node tests/version-compare.cjs <模式> --base=舊版網址 --url=新版網址`：兩版在同一個瀏覽器裡交錯比較。`perf` 比 CPU 與 GPU，`pixels` 逐像素比主畫面與鏡子，`memory` 量主記憶體（`--owners` 列出是哪段程式占用），`context` 測顯示卡重置後畫面能否還原，`load` 比載入時間，`long` 長時間行駛。用法寫在檔案開頭。
 - `node tests/perf-diagnostics.cjs check`：在真實遊戲迴圈裡檢查診斷數字是否正確、沒開時是否完全不載入。
 - `node tests/perf-diagnostics.cjs bench`：跑固定場景的基準測試，可加：
   - `--runs=2`、`--scenes=L4,L2`、`--frames=360`、`--out=檔名`
   - `--mode=detail`：多一份分類表（哪一類物件畫了幾次、幾個三角形）
   - `--ab=參數`：同一版本交錯比較原網址與加上其他網址參數的成本
-  - `--cpu=1,4`：在 CPU 放慢 1 倍、4 倍下各跑一次，模擬手機算得比較慢
+  - `--cpu=1,2,4`：在 CPU 放慢 1、2、4 倍下各跑一次，模擬手機算得比較慢。驗收固定三種都跑
+  - 預設場景含 L4（3-2 市區）、L4hill（3-2 自強路斜坡）、L5（3-3 尖峰）、L1（駕訓班）
   - `--isolate`：three.js 建物件用另一組亂數，改模型前後車流照樣相同，比較繪製次數用（會拖慢 CPU 計時，不要拿來比 CPU）
 - `node tests/perf-diagnostics.cjs calibrate <手機的基準 ms>`：手機先開 `tests/cpu-bench.html` 按「開始」得到一個數字，電腦用它找出要放慢幾倍才接近這支手機，之後 `bench --cpu=1,<倍數>` 比較改前改後。
 - `node tests/perf-diagnostics.cjs overhead`：比較未開／精簡／詳細三種模式的診斷本身成本。
@@ -97,3 +103,10 @@
 - 匯出 JSON 維持 `format: "bus-simulator-perf/1"` 相容並附 `schemaVersion: 2`。
 - 保留原 `cpuMs`（主 `frame()` 回呼工作時間）語意，另新增 `trackedJsMsPerSecond`（主回呼＋FSD 同步步進＋FSD 決策 CPU 不重疊總和）、`raf`（`callbacks`／`rendered`／`capSkipped`）、`sim.actualSteps`／`actualStepsPerSec`／`targetSimRate`／`actualSimRate`，以及 FSD 段落專用的 `fsd`（`steps`、`stepCpuMs`、`decisionCpuTotalMs`、`cpuMsPerSecond`、`cpuMsPerFrame`、`yields`、`avgBatchSteps`、`wakeRaf`、`wakeTimer`、`clockResets`、`waitWallMs`、`backlogMaxWallMs`、`droppedWallMs`、`droppedSimMs`）。
 - 每個段落補齊 `frameMs.p999`、`cpuMs.p999`、`overBudgetMs`、`frameThresholds` 與 `cpuThresholds`（`>33/50/100/150/200/250 ms` 與每分鐘率）；當單格間隔或工作時間 `>= 50 ms` 時寫入有上限（200 筆、`longFramesLost` 計超量）的 `summary.longFrames` 事件列表，含 `frameId`、`atMs`、`intervalMs`、`workMs`、`simMs`、`mirrorsMs`、`mainMs`、`steps`、`droppedMs`、`passCpu`、`busPose`、`activeCars`、`walkingPeds` 與資源數。
+
+### 手機比較用的欄位（`schemaVersion: 3`）
+- 每秒紀錄新增 `cpuProbeMs`（每 10 秒算一次固定工作量，數字變大代表處理器降速）、`pose`（公車 x、z、速度，用來找出在哪裡變慢）、`battery`、`contextResets`。
+- `startup`：程式下載完（`modulesMs`）與可以選關（`readyMs`）的時間，兩者相減就是手機建模的時間。`battery`：記錄開始與結束的電量（iPhone 不提供）。`geometry`：頂點資料壓縮了幾份、顯示卡重置幾次、最近一次還原花多久。
+- `memoryEstimate.mainMemoryArraysMiB`：主記憶體裡的頂點資料。iPhone 沒有 JS Heap，比記憶體時看這個。
+- `meta.code`：各程式檔的大小，用來確認兩份是不是不同版本。`meta.hardware`：核心數與記憶體等級。
+- 舊的 JSON 沒有這些欄位，仍可比較，缺的項目不列出。

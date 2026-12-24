@@ -1,7 +1,7 @@
 // 獨立遊戲分頁執行 (await import('./tests/scene.js')).run()
 import { DEPOT, dims, warp } from '../js/config.js';
-import { OBSTACLES, renderer, updateLights } from '../js/world.js';
-import { offRoad, HALVES, OUTLINE } from '../js/roadnet.js';
+import { OBSTACLES, farLights, renderer, updateLights } from '../js/world.js';
+import { offRoad, HALVES, curbLat } from '../js/roadnet.js';
 import { SHAPES, body, busShape, gap } from '../js/collide.js';
 import { curbHeight } from '../js/peds.js';
 import { polesNear } from '../js/traffic.js';
@@ -15,6 +15,21 @@ import { canopy } from '../js/scenery.js';
 
 function check(ok, msg) {
   if (!ok) throw Error(msg);
+}
+
+// 每個有號誌的進口都要有一面遠燈，停在停止線後 3 公尺時每條車道看過去偏不到 8 度，秒數才不會被帽簷擋住
+function checkFarLights() {
+  const off = (x) => Math.abs(Math.atan2(Math.sin(x), Math.cos(x))) * 180 / Math.PI;
+  const entries = HALVES.filter((h) => h.to.signal);
+  for (const h of entries) {
+    const list = farLights.filter((l) => l.h === h);
+    check(list.length === 1, '進口要剛好一面遠燈 ' + h.id);
+    for (const k of [.25, .5, .75]) {
+      const p = h.P(h.stopS(false) - 3, h.type.half * k), q = warp(p.x, p.z);
+      check(off(Math.atan2(q.x - list[0].x, q.z - list[0].z) - list[0].a) < 8, '遠燈沒有對準停等的駕駛 ' + h.id);
+    }
+  }
+  return entries.length;
 }
 
 function checkInterior() {
@@ -106,7 +121,7 @@ export async function run() {
     for (const y of [lift.z, lift.w]) check(Math.abs(front + y - expected) < .005, '前輪穿入路緣或浮空');
     for (const y of [lift.x, lift.y]) check(Math.abs(bus.viewY + y) < .005, '後輪提前離地');
   }
-  addPoints(-40, '紅燈越過停止線');
+  addPoints(-30, '紅燈越過停止線');
   check(!game.score && !game.stats.penaltyTotal && document.getElementById('toasts').lastElementChild.textContent === '紅燈越過停止線', '自由駕駛違規提示或分數錯誤');
   sim.loadLevel(1, true);
   const timer = () => { updateHud(); return document.getElementById('stopTimer').textContent; };
@@ -120,13 +135,25 @@ export async function run() {
   app.paused = false;
   check(before === game.stats.time, '暫停仍計時');
   const markers = OBSTACLES.filter(o => o.name === '撞到行人號誌');
-  check(markers.length === HALVES.filter(h => h.to.signal).length * 2, '斑馬線兩端缺燈');
-  for (const h of HALVES.filter(h => h.to.signal)) {
-    check(markers.filter(o => o.crossing === h.id).length === 2, '同一條行穿線須有兩面燈');
+  const crossings=HALVES.filter(h=>h.to.signal && h.xwalk!=null);
+  check(markers.length === crossings.length*2, '行人燈與有號誌的斑馬線數量不符');
+  for (const h of crossings) {
+    const pair=markers.filter(o=>o.crossing===h.id);
+    for (const side of [-1,1]) {
+      const s=h.xwalk-1.5+h.xs(side*h.type.half);
+      const p=h.P(s,side>0 ? curbLat(h,s) : -curbLat(h.rev,h.len-s));
+      const end=warp(p.x,p.z);
+      const lamps=pair.filter(o=>side*h.project(o.x,o.z).lat>0);
+      check(lamps.length===1,'斑馬線每端各需一面燈 '+h.id);
+      const o=lamps[0];
+      check(Math.hypot(o.qx-end.x,o.qz-end.z)<7,'行人燈離斑馬線端點過遠 '+h.id);
+    }
+    check(Math.cos(pair[0].facing-pair[1].facing)<-.8,'行人燈未朝向對側 '+h.id);
   }
   for (const post of new Set(markers.map(o => o.post))) {
     const pair = markers.filter(o => o.post === post);
-    check(post && pair.length === 2, '路口每根桿應掛兩面行人燈');
+    check(post && pair.length<=2, '行人燈數量異常');
+    if (pair.length===1) continue;
     const [a,b] = pair;
     check(a.crossing !== b.crossing && Math.cos(a.facing-b.facing) < .99, '同桿燈面應對應不同方向的行穿線');
     check(Math.hypot(a.x-b.x,a.z-b.z) > a.r+b.r, '同桿燈箱重疊');
@@ -221,23 +248,29 @@ export async function run() {
       const w = DEPOT.walls.find((w) => side * w.nx > .6 && w.nz > .6);
       if (w) probeWall(`總站入口弧牆(${side > 0 ? '左' : '右'})`, w.x, w.z, w.nx, w.nz, side > 0 ? 0.4 : 0.3);
     }
-    // 市區外圍圍牆（R0 = 3.6）貼近與撞牆檢查：取西側外框直段
-    const westEdge = OUTLINE.pts.find(([px, pz], i) => {
-      const q = OUTLINE.pts[(i + 1) % OUTLINE.pts.length];
-      return px < 50 && Math.abs(px - q[0]) < 1 && Math.abs(pz - q[1]) > 40;
-    });
-    if (westEdge) {
-      const idx = OUTLINE.pts.indexOf(westEdge), q = OUTLINE.pts[(idx + 1) % OUTLINE.pts.length];
-      const mz = (westEdge[1] + q[1]) / 2, wallX = westEdge[0] - 3.6;
-      sim.loadLevel(1, true);
-      const pSafe = warp(wallX + dims.zf + 0.25, mz);
-      Object.assign(bus, { x: pSafe.x, z: pSafe.z, h: -Math.PI / 2, hand: false, v: 0.5, lastHit: null });
+    // 每面外牆選一段，沿牆面法向試車。東北角另用車尾倒車重現舊版斜距誤判。
+    const walls=OBSTACLES.filter(p=>p.name==='撞到圍牆');
+    for (const [label,x,z,reverse] of [
+      ['北',300,-11],['西',-11,260],['南',150,611],['海岸彎道',450,573],
+      ['東北角',608,-11,true],['林帶延伸段',650,-11,true],['東南端',604,613],['東牆',895,101],['新南牆',810,616],
+    ]) {
+      const dist=p=>Math.hypot(p.x-x,p.z-z);
+      const wall=walls.reduce((a,b)=>dist(a)<dist(b)?a:b);
+      check(dist(wall)<10,label+'找不到外牆');
+      const c=wall.collision, nx=c.fz, nz=-c.fx;
+      const sign=reverse?-1:1;
+      const reach=reverse?Math.max(...shape.map(p=>p.hl-p.lz))-dims.mid:frontReach;
+      sim.loadLevel(1,true);
+      const d=.15+reach+.25;
+      Object.assign(bus,{x:c.x-nx*d,z:c.z-nz*d,h:Math.atan2(nx*sign,nz*sign),hand:false,v:.5*sign,lastHit:null});
       refreshGrid();
       sim.step(6);
-      check(!bus.lastHit, '市區外牆留有安全間隙卻提前判定撞牆');
-      bus.v = 4;
-      sim.step(40);
-      check(bus.lastHit === '撞到圍牆', '市區外牆接觸未觸發撞牆');
+      check(!bus.lastHit,label+'外牆提早判撞');
+      for(let k=0;k<40 && !bus.lastHit;k++) { bus.v=sign*2; sim.step(1); }
+      check(bus.lastHit==='撞到圍牆',label+'外牆未擋車 '+bus.lastHit);
+      const actor=body(shape,bus.x+Math.sin(bus.h)*dims.mid,bus.z+Math.cos(bus.h)*dims.mid,bus.h);
+      const clearance=Math.min(...walls.map(p=>gap(actor,p.collision)));
+      check(Math.abs(clearance)<.01,label+'外牆停車間隙 '+clearance);
     }
   }
   // 由迴轉區倒車進入中央車格，確認不撞雨棚支柱、鄰車，並能完成回站。
@@ -266,5 +299,5 @@ export async function run() {
     check(app.level === i && sim.stops.length > 0, '客運關卡載入失敗');
   }
   check(!renderer.info.programs.some(p => p.diagnostics?.runnable === false), '著色器編譯失敗');
-  return { signals: markers.length, levels: sim.LEVELS.length };
+  return { farLights: checkFarLights(), signals: markers.length, levels: sim.LEVELS.length };
 }

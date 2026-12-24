@@ -1,11 +1,12 @@
 // 儀表、提示文字與小地圖
 import { WORLD, LIMIT_KMH, CLUTCH_BITE, warp, clamp, $ } from './config.js';
-import { EDGES, RB, detour, locate, turnOf, rbExitNo, junctionPath } from './roadnet.js';
-import { stops, route as busRoute, roundRect } from './world.js';
+import { EDGES, RB, detour, locate, turnOf, rbExitNo, junctionPath, hillRoad } from './roadnet.js';
+import { hillAxis, turnAround, CITY_EAST, alleyEnd, crossing, downhillStopLine, GATE } from './hill.js';
+import { cityBoundary, stops, route as busRoute, roundRect } from './world.js';
 import { bus, bg, eng, game, zone, input, busCenter } from './state.js';
 import { dims, DEPOT, angDiff } from './config.js';
 import { lampOn } from './signals.js';
-import { waitingDepart, signalOn } from './rules.js';
+import { waitingDepart, signalOn, limitKmh } from './rules.js';
 import { app } from './state.js';
 import { school, schoolInfo, ROUTE, BOUND, OX, OZ } from './school.js';
 
@@ -53,10 +54,12 @@ function buildGauge(svgId, needleId, max, minor, major, label, zones) {
     for (const k in attrs) e.setAttribute(k, attrs[k]);
     if (txt !== undefined) e.textContent = txt;
     svg.insertBefore(e, $(needleId));
+    return e;
   };
+  const band = (v0, v1) => { const [x0, y0] = pt(v0, R), [x1, y1] = pt(v1, R); return `M${x0.toFixed(1)} ${y0.toFixed(1)}A${R} ${R} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; };
+  let last;
   for (const [v0, v1, color] of [[0, max, '#2b3542'], ...zones]) {
-    const [x0, y0] = pt(v0, R), [x1, y1] = pt(v1, R);
-    add('path', { d: `M${x0.toFixed(1)} ${y0.toFixed(1)}A${R} ${R} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`, stroke: color, 'stroke-width': 5, fill: 'none' });
+    last = add('path', { d: band(v0, v1), stroke: color, 'stroke-width': 5, fill: 'none' });
   }
   for (let v = 0; v <= max; v += minor) {
     const big = v % major === 0, [x0, y0] = pt(v, R + 2.5), [x1, y1] = pt(v, R - (big ? 8 : 5));
@@ -66,16 +69,20 @@ function buildGauge(svgId, needleId, max, minor, major, label, zones) {
       add('text', { x: tx.toFixed(1), y: (ty + 3).toFixed(1), 'text-anchor': 'middle', 'font-size': 8.5, fill: '#dfe6ee', 'font-weight': 700 }, label(v));
     }
   }
+  return (from) => last.setAttribute('d', band(from, max));   // 改紅色區的起點
 }
-buildGauge('speedo', 'speedNeedle', SPEED_MAX, 10, 20, (v) => v, [[LIMIT_KMH, SPEED_MAX, '#d43c3c']]);
+let bandFrom = LIMIT_KMH;
+const speedBand = buildGauge('speedo', 'speedNeedle', SPEED_MAX, 10, 20, (v) => v, [[LIMIT_KMH, SPEED_MAX, '#d43c3c']]);
 buildGauge('tach', 'tachNeedle', TACH_MAX, 250, 500, (v) => v / 100, [[1000, 1700, '#2f9e63'], [2400, TACH_MAX, '#d43c3c']]);
 
 // ───────── 小地圖 ─────────
 // 道路、路線、站牌不會變，先畫在另一張畫布上，每次只要貼上去再畫會動的東西
 const mapCtx = $('map').getContext('2d'), S = 200, PAD = 14;
 const base = document.createElement('canvas');
-base.width = base.height = S;
+base.height = S;
 const K = (S - PAD * 2) / (WORLD + 40), tmp = {};
+// 保持兩軸同一比例，向東多留迴車圈和車頭箭頭的空間。
+const cityWidth = S + Math.ceil((CITY_EAST - WORLD) * K);
 const route = [], routeGrid = [];   // 路線的取樣點：小地圖座標、道路平面座標 { x, z, leg, s, tx, tz }（兩個陣列一一對應）
 let stopPts = [], depotPt = [0, 0], depotRoadPt = [0, 0], lastStopIdx = 0;
 // 公車在路線上的哪個取樣點：方向要跟公車一致（同一條路來回都經過時才不會抓到對向那段）
@@ -103,10 +110,11 @@ function line(g, ax, az, bx, bz) {
 // 駕訓班的小地圖：場地座標 → 畫布位置（場地是長條形，整個放進去）
 const SK = (S - 16) / (BOUND.z1 - BOUND.z0), SP = (x, z) => [S / 2 + (x - (BOUND.x0 + BOUND.x1) / 2) * SK, 8 + (z - BOUND.z0) * SK];
 function drawBase() {
+  const width = app.school ? S : cityWidth;
+  base.width = mapCtx.canvas.width = width;
   const g = base.getContext('2d');
-  g.clearRect(0, 0, S, S);
   g.fillStyle = 'rgba(14,20,30,.78)';
-  roundRect(g, 0, 0, S, S, 14); g.fill();
+  roundRect(g, 0, 0, width, S, 14); g.fill();
   if (app.school) {
     g.fillStyle = '#39404c';
     g.fillRect(...SP(BOUND.x0, BOUND.z0), (BOUND.x1 - BOUND.x0) * SK, (BOUND.z1 - BOUND.z0) * SK);
@@ -117,11 +125,17 @@ function drawBase() {
     g.stroke();
     return;
   }
+  g.strokeStyle = '#85a79c'; g.lineWidth = 1.6;
+  g.beginPath(); path(g, cityBoundary); g.stroke();
   g.strokeStyle = '#5a6272'; g.lineCap = 'round'; g.lineJoin = 'round';
   for (const e of EDGES) {
     g.lineWidth = Math.max(2, e.type.half * 2 * K);
     g.beginPath(); path(g, e.line.pts); g.stroke();
   }
+  // 山路與迴車圈是額外路段，未收在 EDGES。
+  g.lineWidth = 2.5;
+  g.beginPath(); line(g, 780, 100, CITY_EAST, 105); path(g, hillAxis); path(g, turnAround);
+  line(g, ...crossing(0, 16), ...alleyEnd[0]); g.stroke();
   // 路線不畫在底圖上（顏色會隨進度變），只先算好路線上每個取樣點在小地圖的位置。圓環那段照實際繞的弧線
   route.length = 0; routeGrid.length = 0;
   const hs = busRoute.halves;
@@ -129,7 +143,7 @@ function drawBase() {
     const lat = h.type.half / 2;
     for (let s = 0; s < h.len; s += 8) { const p = h.P(s, lat); routeGrid.push({ x: p.x, z: p.z, leg, s, tx: p.tx, tz: p.tz }); }
     const next = hs[leg + 1];
-    if (next && h.to.rb) for (const [x, z] of junctionPath(h, lat, h.len - 1, next, next.type.half / 2, 1)) routeGrid.push({ x, z, leg, s: h.len, tx: 0, tz: 0 });
+    if (next && (h.to.rb || h.to.kind === 'hill')) for (const [x, z] of junctionPath(h, lat, h.len - 1, next, next.type.half / 2, 1)) routeGrid.push({ x, z, leg, s: h.len, tx: 0, tz: 0 });
   });
   for (const p of routeGrid) route.push(P(p.x, p.z));
   stopPts = stops.map((s) => P(s.x, s.z));
@@ -147,7 +161,7 @@ function strokeRouteRange(g, k0, k1, color) {
 const ARROW = 1.45;   // 小地圖上公車箭頭的放大倍率（使用者：看不清楚；畫布固定尺寸，各螢幕一起等比放大）
 function drawMap(nav) {
   const g = mapCtx;
-  g.clearRect(0, 0, S, S);
+  g.clearRect(0, 0, base.width, S);
   g.drawImage(base, 0, 0);
   if (app.school) {
     // 公車（下一個項目的黃點不顯示，使用者說不用）
@@ -234,6 +248,11 @@ export function resetHud() {
 
 // 原線與繞道共用同一組有方向的道路。只在換路、換站或錯過站牌時重新取樣。
 const at = {};
+// 自強路是單一路段，坡底的轉彎不在路段接點，另外給位置：上坡從 x=782 開始右轉並直接接髮夾彎，下坡在路口停止線左轉。
+const [hillUp, hillDown] = hillRoad.halves, [stopA, stopB] = downhillStopLine;
+const HILL_RIGHT = { side: 'R', sharp: true, key: 'hill-up', node: { x: 794, z: 119 } }, HILL_RIGHT_S = 782 - GATE;
+const HILL_LEFT = { side: 'L', key: 'hill-down', node: { x: 805, z: 114 } };
+const HILL_LEFT_S = hillRoad.len - hillRoad.line.project((stopA[0] + stopB[0]) / 2, (stopA[1] + stopB[1]) / 2, -1, {}).s;
 function navInfo(target, fromLeg) {
   const hs = busRoute.halves;
   if (!target || !hs.length) { plan = null; return null; }
@@ -242,9 +261,9 @@ function navInfo(target, fromLeg) {
     return null;
   }
   const h = at.half, goal = hs[target.leg], missed = h === goal && at.s > target.s + 12;
-  // 路口內定位可能跳到橫向道路，等車進入出口再換路。
+  // 路口內定位可能跳到橫向道路，等車進入出口再換路。北環大道接自強路上坡處是連續路段，不用等，提示才不會中斷。
   if (plan && plan.target === target.leg && plan.end === target.s &&
-      (at.s < h.sIn || at.s > h.sOut) && h !== plan.hs[0]) return null;
+      (at.s < h.sIn || at.s > h.sOut) && h !== plan.hs[0] && !(h === hillUp && plan.hs[1] === hillUp)) return null;
   if (!plan || plan.hs[0] !== h || plan.target !== target.leg || plan.end !== target.s || plan.missed !== missed) {
     const leg = hs.findIndex((q, i) => i >= fromLeg && i <= target.leg && q === h && !(i === target.leg && missed));
     const path = leg < 0 ? detour(h, goal) : hs.slice(leg, target.leg + 1);
@@ -265,7 +284,11 @@ function navInfo(target, fromLeg) {
   }
   plan.s = at.s;
   const next = plan.hs[1];
+  if (h === hillUp && at.s < HILL_RIGHT_S) return { ...HILL_RIGHT, dist: HILL_RIGHT_S - at.s };
+  if (next === hillUp) return { ...HILL_RIGHT, dist: h.len - at.s + HILL_RIGHT_S };
   if (!next) return null;
+  if (h === hillDown) return at.s < HILL_LEFT_S ? { ...HILL_LEFT, dist: HILL_LEFT_S - at.s } : null;   // 左轉後接回北環大道的接點不是路口，不報直行
+  if (h === hillUp) return { side: 'U', node: h.to, dist: h.sOut - at.s };
   return { side: turnOf(h, next), node: h.to, dist: h.sOut - at.s, exitNo: h.to.rb ? rbExitNo(h, next) : 0 };
 }
 
@@ -332,9 +355,10 @@ export function updateHud() {
     cls('stopTimer', 'late', late);
   }
   text('kmh', kmh);
-  cls('kmh', 'over', kmh > LIMIT_KMH);
+  if (bandFrom !== limitKmh) speedBand(bandFrom = limitKmh);   // 進出速限 30 的山路時，時速表紅色區跟著變
+  cls('kmh', 'over', kmh > limitKmh);
   style('speedNeedle', 'transform', `rotate(${Math.round(clamp(Math.abs(bus.v) * 3.6 / SPEED_MAX, 0, 1) * 180 - 90)}deg)`);
-  cls('speedNeedle', 'red', kmh > LIMIT_KMH);
+  cls('speedNeedle', 'red', kmh > limitKmh);
   text('gearTxt', eng.gear);
   cls('gearBox', 'off', !eng.on);
   style('tachNeedle', 'transform', `rotate(${Math.round(clamp(eng.rpm / TACH_MAX, 0, 1) * 180 - 90)}deg)`);
@@ -412,11 +436,12 @@ export function updateHud() {
     // 以畫面顯示的十公尺刻度判定，首次就顯示 30 公尺時只播近距離提示。
     let message = depText, direction = '', action = depText.replace(/^\d+公尺後/, ''), near = false;
     if (!depText) {
-      action = showStraight && !straight ? '出站直行' : plan.hs[0].id + '/' + plan.hs[1].id;
+      action = showStraight && !straight ? '出站直行' : nav.key ?? plan.hs[0].id + '/' + plan.hs[1].id;
       if (showStraight) message = '繼續直行';
+      else if (nav.side === 'U') message = '前方迴車圈迴轉';
       else {
         near = metres <= 30;
-        direction = nav.exitNo ? `進圓環，第 ${nav.exitNo} 個出口出去` : nav.side === 'L' ? '左轉' : '右轉';
+        direction = nav.exitNo ? `進圓環，第 ${nav.exitNo} 個出口出去` : nav.side === 'L' ? '左轉' : nav.sharp ? '右急彎' : '右轉';
         message = metres + '公尺後' + direction;
       }
     }

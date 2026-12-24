@@ -9,10 +9,13 @@
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
 import { localGlow } from './lamp-glow.js';
-import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV } from './world.js';
+import { body, rect as block } from './collide.js';
+import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, fixGlassSides, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV, roundRect } from './world.js';
 import { getTurf, asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
+import { packGeometry, packMerged } from './geometry-pack.js';
+import { cellCull } from './cells.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
-import { MARK_LAYER, markOffset, groundOffset } from './markings.js';
+import { MARK_LAYER, markOffset } from './markings.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
 import { toast } from './ui.js';
 import { sfx } from './audio.js';
@@ -104,7 +107,7 @@ const toS = (x, z) => [(x - SM[0]) * SC - (z - SM[1]) * SS, (x - SM[0]) * SS + (
 // 兩個彎都不是完整的半圓（使用者：不是完全半圓、但是圓弧）；盡頭白線就在第二個彎的終點，後面 BOX 公尺用緣石圍起來。
 // 曲線進退自己的座標：lx 往車道右邊、lz 往車道後方；出口另有一組座標 E(u, v)：u 沿出口方向、v 往出口左邊（跟入口的 +lz 同側）
 const S = (() => {
-  const half = 2.7, z = 0, RE = 3.19 /* 斜線那一段路右邊線離中線的距離（= W_DG） */, x0 = RE + FIL_S, x = 10.2, R1 = 9.5, R2 = 9.5, t1 = 115 * PI / 180, t2 = 115 * PI / 180, BOX = 8 /* 2026-12-02 使用者在疊圖畫的紅線、再縮一點點：盡頭安全島在第二個彎終點後 8（出口白線到安全島約 9.7；先前 8.5、9.6） */, LU = -1.7 /* 出口白線＋黑管在第二個彎終點前 1.7（彎道末段、跟原本的線平行；使用者畫的），所以白線到安全島約 11.3 */;   /* 2026-12-01 使用者在衛星圖上重畫安全島（satellite-user-draw-48.png）：兩個彎一樣（左右彎同半徑、同角度），照畫的緣石擬合（平均差約 0.5 公尺）：入口直線到 x 9.35（再加 0.85，S 往上 0.7 公尺，下緣緣石才不會壓到路邊停車後面的緣石）、半徑 9.5、各轉 115 度。之前的版本：原本 5.71、14.35／7.76、105.6／101.7 度；一樣高版本 11.5、10.5、114.5 度 */
+  const half = 2.7, z = 0, RE = 3.19 /* 斜線那一段路右邊線離中線的距離（= W_DG） */, x0 = RE + FIL_S, x = 10.2, R1 = 9.5, R2 = 9.5, t1 = 115 * PI / 180, t2 = 115 * PI / 180, BOX = 8 /* 2026-12-02 使用者在疊圖畫的紅線、再縮一點點：盡頭安全島在第二個彎終點後 8（出口白線到安全島約 9.7；先前 8.5、9.6） */, LU = -1.7 /* 出口白線＋黑管在第二個彎終點前 1.7（彎道末段、跟原本的線平行；使用者畫的），所以白線到安全島約 11.3 */;   /* 2026-12-01 使用者在衛星圖上重畫安全島（使用者畫線-曲線進退安全島.png）：兩個彎一樣（左右彎同半徑、同角度），照畫的緣石擬合（平均差約 0.5 公尺）：入口直線到 x 9.35（再加 0.85，S 往上 0.7 公尺，下緣緣石才不會壓到路邊停車後面的緣石）、半徑 9.5、各轉 115 度。之前的版本：原本 5.71、14.35／7.76、105.6／101.7 度；一樣高版本 11.5、10.5、114.5 度 */
   const c1 = [x, z - R1], a1e = PI / 2 - t1, c2 = [c1[0] + (R1 + R2) * Math.cos(a1e), c1[1] + (R1 + R2) * Math.sin(a1e)], a2s = a1e + PI, a2e = a2s + t2;
   const P2 = [c2[0] + R2 * Math.cos(a2e), c2[1] + R2 * Math.sin(a2e)], ph = t2 - t1, e = [Math.cos(ph), Math.sin(ph)], n = [-Math.sin(ph), Math.cos(ph)];
   const E = (u, v) => [P2[0] + u * e[0] + v * n[0], P2[1] + u * e[1] + v * n[1]];
@@ -162,8 +165,8 @@ const TRACK = [0.29, 1.64];   /* 2026-12-01 輪距改窄後重算：照片比例
 // 狹橋、坡道那一段車道往外側（工廠那一邊）加寬到 LANE_W（2026-12-01 使用者：照實際照片算路寬；照片 狹橋/1、上坡起步/3 量的比例：外管到白線約 12～15%、
 // 每邊輪道約 30%、中間兩根之間約 13%，輪道要對準大客車輪子（中心離車身中線 1.15）→ 車道約 5.2；2026-12-01 輪距照真實大客車改窄後（兩軸輪胎合起來約離中線 0.71～1.19，中心 0.95）重算 → 4.4）。靠槽化線／安全島那一側不動，所以兩段的中心往外移
 const LANE_W = 4.4, BXC = XB1 + 1.78 - LANE_W / 2, RXC = XB2 + 1.85 - LANE_W / 2, rxc = (z) => xB2(z) + 1.85 - LANE_W / 2;   /* rxc(z)：坡道那條路在 z 的車道中心（路斜 DB，坡道、黑管、牆、橫線都要跟著斜，左右才會一樣距離；2026-12-01 使用者：最左最右黑管離白線要一樣） */   // 1.78、1.85：換檔那條、坡道那條靠內側的半寬（= W_BL、W_N）   /* 2026-12-01（使用者）：中間兩根離得很近，外面兩根離中間比較遠，中間留給輪子（輪子中心離車身中線約 1.15、後輪雙胎寬約 0.6）；外面兩根不貼著車道邊線 */
-const RAIL = { stop: 93.7, z0: 87.7, z1: 84.7, bar0: 5.1, bar1: 2.8 };   /* 2026-12-01 使用者在衛星圖上標的（satellite-user-draw-49／51.png）：停止線 93.7，地上黃色長條那一塊在 88.6～90.9（停止線往前 bar1～bar0）；原本 97、長條 92.4～94.2 */   /* 2026-12-01 照衛星圖：鐵軌那一塊在 z 88～91 */   // 停止線離北端的彎要有 12 公尺以上的直線，車身才來得及打直                      // 鐵路平交道：停止線、鐵軌範圍（往南開，z 越來越小）。鐵軌到行人穿越道停止線約 29 公尺
-const XWALK = { stop: 64, z0: 62.6, z1: 59.7, pre: 8.3 };   /* 2026-12-01 使用者標的（satellite-user-draw-51.png）：斑馬線 59.7～62.6、停止線 64、前面那條黑管 72.3（停止線往後 pre，原本 15） */   /* 2026-12-01 照衛星圖：斑馬線在 z 59.5～62 */   // 起點時車尾在終點線後約 9.5 公尺，斑馬線要在車尾之外                     // 行人穿越道
+const RAIL = { stop: 93.7, z0: 87.7, z1: 84.7, bar0: 5.1, bar1: 2.8 };   /* 2026-12-01 使用者在衛星圖上標的（使用者畫線-平交道.png、使用者畫線-平交道與行人穿越道.png）：停止線 93.7，地上黃色長條那一塊在 88.6～90.9（停止線往前 bar1～bar0）；原本 97、長條 92.4～94.2 */   /* 2026-12-01 照衛星圖：鐵軌那一塊在 z 88～91 */   // 停止線離北端的彎要有 12 公尺以上的直線，車身才來得及打直                      // 鐵路平交道：停止線、鐵軌範圍（往南開，z 越來越小）。鐵軌到行人穿越道停止線約 29 公尺
+const XWALK = { stop: 64, z0: 62.6, z1: 59.7, pre: 8.3 };   /* 2026-12-01 使用者標的（使用者畫線-平交道與行人穿越道.png）：斑馬線 59.7～62.6、停止線 64、前面那條黑管 72.3（停止線往後 pre，原本 15） */   /* 2026-12-01 照衛星圖：斑馬線在 z 59.5～62 */   // 起點時車尾在終點線後約 9.5 公尺，斑馬線要在車尾之外                     // 行人穿越道
 // 坡道：坡度 15%（使用者指定），坡長照大新店衛星圖上的坡道（約一個車身長）估 12 公尺，所以高 1.8 公尺。
 // 上坡的起點在對面車道行人穿越道停止線與終點線的正中間（使用者說的）
 const RUP = 59.0;   /* 坡道起點（原本 56.1）：2026-12-01 使用者標的坡頂橫線在 73 左右，整個坡（含兩側安全島）往前移 2.9 */
@@ -184,7 +187,7 @@ const pipes = {};
 const CURBSEGS = [];   // 安全島的緣石線段 [x0, z0, x1, z1, 緣石編號]：只擋輪胎（schoolBlocked），車身離地比緣石高，從上面懸空過去
 const WHITE = [], YELLOW = [], BLACK = [], GREEN = [], GREY = [], DECK = [], ASPHALT = [];
 // 沿著折線鋪一條平貼地面的帶子
-const PAINT_Y = 0.002;
+const PAINT_Y = 0.012;
 function ribbon(list, pts, w, y = PAINT_Y) {
   const ay = typeof y === 'function' ? y : () => y;
   for (let k = 0; k + 1 < pts.length; k++) {
@@ -245,9 +248,9 @@ const leftW = (x, z) => {
   if (z > ZN - 2) return H + NW * Math.min(ease(clamp((z - ZN + 2) / 8, 0, 1)), x > 33 ? ease(clamp((z - (NZ - 16)) / 16, 0, 1)) : 1);   // 出彎後（東邊那條直線）再慢慢收回一般寬度   // 北端彎的內側加寬，從坡道尾端之後才開始、慢慢加（8 公尺）
   return H;
 };
-// 車道寬度（2026-12-01 照使用者在衛星圖上描的白線擬合，trace-*-user-draw.jpg）：每一段左右邊線離中線多遠，段與段之間線性漸變（線才會順）。
+// 車道寬度（2026-12-01 照使用者在衛星圖上描的白線擬合，使用者畫線-南段／中段／西段白線.jpg）：每一段左右邊線離中線多遠，段與段之間線性漸變（線才會順）。
 // 這裡蓋掉上面各段原本的 LW／RW 設定。數字：西邊那條路半寬 W_W、斜線 W_DG、北邊坡道那條 W_N、北端迴轉內 W_LIN／外 W_LOUT、南端斜邊 W_D、南端迴轉 W_L、換檔那條左 W_BL／右 W_BR
-/* 2026-12-01 使用者在疊圖上描的（overlay-user-draw-29.png）：曲線進退入口下面那塊安全島靠車道的邊是一個大圓弧（圓心 TIP_C、半徑 TIP_R，最下面跟路邊停車那段橫的緣石相切），
+/* 2026-12-01 使用者在疊圖上描的（使用者畫線-曲線進退下方安全島.png）：曲線進退入口下面那塊安全島靠車道的邊是一個大圓弧（圓心 TIP_C、半徑 TIP_R，最下面跟路邊停車那段橫的緣石相切），
    上端再用小圓弧（半徑 TIP_R2，跟大圓弧內切）轉進曲線進退的下緣緣石。描的線就是緣石的位置；車道右邊線在緣石內 0.3 公尺 */
 const TIP_C = [36.19, 9.46], TIP_R = 13.24, TIP_R2 = 2.96, TIP_U = (() => { const v = [31.58 - TIP_C[0], 18.52 - TIP_C[1]], l = Math.hypot(...v); return [v[0] / l, v[1] / l]; })();
 const TIP_C2 = [TIP_C[0] + (TIP_R - TIP_R2) * TIP_U[0], TIP_C[1] + (TIP_R - TIP_R2) * TIP_U[1]], TIP_T = [TIP_C[0] + TIP_R * TIP_U[0], TIP_C[1] + TIP_R * TIP_U[1]];   // TIP_T：大小圓弧相切的點
@@ -294,7 +297,7 @@ const W_AO = 2.14 /* 2026-12-02 使用者：照空拍圖這段路寬約 3.9（1.
   const nb = SB_N, ns = Math.max(1, Math.ceil(RB / 0.5)), so = PIECES.south;
   set(so.slice(0, nb + ns + 1), (t) => (t < 0.5 ? [lerp(HL2, W_D, t / 0.5), lerp(H, W_D, t / 0.5)] : [W_D, W_D]));
   set(so.slice(nb + ns + 1), (t) => ends(t, [W_D, W_D], [W_L, W_L], [W_BL, LANE_W - W_BL]));
-  /* 2026-12-01 使用者在疊圖上描的南端迴轉內側（左邊）整條白線（overlay-user-draw-28.png）：照描的線擬合成「直線 → 圓角 → 斜邊直線 → 圓角 → 迴轉圓弧」，平均誤差約 0.3 公尺。
+  /* 2026-12-01 使用者在疊圖上描的南端迴轉內側（左邊）整條白線（使用者畫線-南端內側白線.png）：照描的線擬合成「直線 → 圓角 → 斜邊直線 → 圓角 → 迴轉圓弧」，平均誤差約 0.3 公尺。
      直線 x = SI_XA（倒車入庫後那條路的左邊線）→ 半徑 SI_R1 的圓角 → 斜邊 x = SI_A + SI_B × z → 半徑 SI_R2 的圓角 → 圓心 SI_O、半徑 SI_R 的圓弧（描的線到 SI_END 為止，之後 12 公尺慢慢接回原本的迴轉內線）。
      各點左寬度 = 沿左法線量到這條線的距離（先前用直線取最小值的做法白線會抖） */
   let SI_OUT = null;   // 內側目標線從斜邊開始那一段（外側照它平移用）
@@ -575,6 +578,9 @@ group.position.set(OX, 0, OZ);
 group.visible = false;
 group.userData.perfCat = '駕訓班';   // 效能診斷分類用
 scene.add(group);
+// 立牌、燈桿、標誌與棚柱。緣石只擋輪胎，車頭外擺時車身會碰到
+export const SCHOOL_OBSTACLES = [];
+const solid = (name, x, z, parts, h = 0) => SCHOOL_OBSTACLES.push({ name, x: OX + x, z: OZ + z, collision: body(parts, OX + x, OZ + z, h, groundY(x, z)) });
 export const COACHES = [];   // 停著的別台大客車，玩家的車會撞到（2026-12-03 使用者：駕訓班的車也要有碰撞）
 const coachRigs = [], COACH_PROTO = new Map();   // COACH_PROTO：每種顏色只蓋一台、合併網格，其他同色的複製（2026-12-02 渲染優化）   // 場地裡別台大客車（跟玩家同一個模型）
 // 車頭兩角超過紅綠燈停止線多少公尺（負的是還沒到）；只算停止線附近（沿線 4 公尺內），別的路段穿過這條線的延長線不算
@@ -1094,7 +1100,7 @@ function buildSchoolScene() {
     return ISSUES.filter((x) => x.startsWith('green'));
   };
   // 柏油改以正向偏移往後推，避免標線負偏移吃車，同時不遮住斜坡上的白線。
-  flat(ASPHALT, 0x43474e, null, asphalt, groundOffset());
+  flat(ASPHALT, 0x43474e, null, asphalt);
   GREEN.length = 0;   // 緣石外面那一圈抬高的草地帶不畫了（使用者：草地不要凸出安全島；場地本來就是草地）
   flat(GREEN, 0x5f9e4c); flat(DECK, 0x9a9fa6); flat(GREY, 0x26282c); flat(WHITE, 0xe2e2e2, MARK_LAYER.white); flat(YELLOW, 0xf2c200, MARK_LAYER.curb); flat(BLACK, 0x050506, MARK_LAYER.bay);
 
@@ -1105,7 +1111,7 @@ function buildSchoolScene() {
   const wall=wallGeometry(edge(.125),edge(-.125),(x,z)=>[x,z]);
   group.add(new THREE.Mesh(wall,lambert(0xffffff,{vertexColors:true})));
   B.push([3.6, 0.3, 30, XB2 + 5.6, 4.6, RAMP.up0 + 15, 0x9aa3ad]);   // 車棚：夾在坡道旁黃黑塊（外緣 XB2+3.55）與大客車（西緣 XA1−5.95）中間   // 坡道旁的車棚（位置跟著坡道車道 XB2 走；車道間距改過之後不能再壓到車道）                                                            // 坡道旁的車棚
-  for (const px of [XB2 + 4.2, XB2 + 7.0]) for (const pz of [RAMP.up0 + 1, RAMP.up0 + 29]) B.push([0.3, 4.5, 0.3, px, 2.25, pz, POST]);   /* 車棚頂 z 從坡道起點起算 30 公尺，後面的柱子要在頂下面（原本在 dn1 - 1 = 起點 + 31，跑到外面去；使用者） */
+  for (const px of [XB2 + 4.2, XB2 + 7.0]) for (const pz of [RAMP.up0 + 1, RAMP.up0 + 29]) { B.push([0.3, 4.5, 0.3, px, 2.25, pz, POST]); solid('撞到棚柱', px, pz, [block(0.15, 0.15, 0, 0, 4.5)]); }   /* 車棚頂 z 從坡道起點起算 30 公尺，後面的柱子要在頂下面（原本在 dn1 - 1 = 起點 + 31，跑到外面去；使用者） */
   // 開的那台（南上）的左邊（中間空地、東邊車道西側）停一排三台大客車（使用者：停在開的那台的左側；照片能停兩輛以上）；停著的別台大客車：跟玩家開的那台教練車用同一個模型（長一模一樣、有透明車窗、座位、方向盤、踏板、後照鏡、門），只有顏色不同、沒有司機（使用者）
   // 起點旁三台車身中心相隔 12.5 公尺，車頂與裙邊同色。
   for (const [offset, paint, trim, ink] of [
@@ -1119,7 +1125,7 @@ function buildSchoolScene() {
       const r0 = buildBus(spec, { parent: new THREE.Group(), driver: false, noCabin: true });
       r0.mesh.parent.remove(r0.mesh);
       r0.cabin.parent.remove(r0.cabin);
-      mergeStatic(r0.mesh);
+      mergeStatic(r0.mesh); fixGlassSides(r0.mesh); packMerged(r0.mesh);
       COACH_PROTO.set(paint, r0.mesh);
     }
     const r = { mesh: COACH_PROTO.get(paint).clone(true) }; group.add(r.mesh);
@@ -1132,7 +1138,7 @@ function buildSchoolScene() {
   // 紅綠燈：立在停止線前方的右側（往北開，右邊是西邊），面向南邊開過來的車
   // 橫式的燈（照片：紅綠燈掛在路上方的橫桿上，三顆燈左右排，旁邊有秒數）：由駕駛看過去由左到右是紅、黃、綠
   { const LA = 20, LY = 4.8, /* 往停止線後方移至 20 m，讓手機橫向停在停止線前仍能完整看見燈號與倒數秒數 */ q0 = LPt(0, LA), cc = [...PIECES.jogB, ...PIECES.b2].find((p) => p[1] >= q0[1]) ?? q0, LPs0 = (u, a2) => { const q = LPt(u, a2); return [q[0] + (cc[0] - q0[0]), q[1]]; }, BC = LPs0(-1.7, LA), HA = Math.atan2(BC[0] - LP[0], BC[1] - LP[1]), LPs = (u, a2) => { const du = u + 1.7, da = a2 - LA; return [BC[0] + du * Math.cos(HA) + da * Math.sin(HA), BC[1] - du * Math.sin(HA) + da * Math.cos(HA)]; };   /* 2026-12-02 使用者：紅綠燈角度再調。燈箱位置不變，整組（桿、橫桿、燈面）轉成正對停止線中央（原本照左偏後的路面方向擺，從停止線看是斜的） */   // 燈桿位置：往前 17 公尺那一點的車道中心（左偏之後車道已經往東移，直接沿停止線方向延伸會落在白線上）
-    const [px, pz] = LPs(-4.6, LA); B.push([0.25, LY + 0.6, 0.25, px, (LY + 0.6) / 2, pz, POST, 0.12]);
+    const [px, pz] = LPs(-4.6, LA); B.push([0.25, LY + 0.6, 0.25, px, (LY + 0.6) / 2, pz, POST, 0.12]); solid('撞到紅綠燈', px, pz, [block(0.125, 0.125, 0.1, 0, LY + 0.6)]);
     const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 4.7, 8).rotateZ(PI / 2), lambert(POST)), [ax, az] = LPs(-2.25, LA);   /* 橫桿從桿子（−4.6）到燈箱裡面（+0.1）；原本到 +0.4，比燈箱左端（+0.325）長，從燈箱穿出來（使用者 2026-12-01） */ arm.position.set(ax, LY + 0.5, az); arm.rotation.y = HA; group.add(arm);
     const box = new THREE.Mesh(boxGeo([[4.05, 1.35, 0.55, 0, 0, 0, HOUSING, 0.16]]), vcMat), [bx, bz] = LPs(-1.7, LA); box.position.set(bx, LY, bz); box.rotation.y = HA; group.add(box);
     // 燈面是平的圓形貼在燈箱前面（使用者：紅綠燈全部用平面），每顆燈上面有圓弧狀的帽簷（半圓筒，約 220 度；只有前面一面）
@@ -1150,6 +1156,9 @@ function buildSchoolScene() {
   const board = lambert(0xf2f2f2);
   for (const [px, pz] of [[xA1(RAIL.stop) + Math.max(4.2, aR(RAIL.stop) + 1.2), RAIL.stop - 0.5]]) {   // 2026-12-01 使用者：安全島那一側（停大客車那邊）的平交道警示桿不用了，只留外側那根
     B.push([0.18, 3.6, 0.18, px, 1.8, pz, POST], [0.9, 0.9, 0.12, px, 2.3, pz, 0xe6a200]);
+    // 交叉牌下半部由外往中間收，分層算
+    solid('撞到平交道標誌', px, pz, [block(0.09, 0.09, 0, 0, 3.6), block(0.45, 0.06, 0, 1.85, 2.75),
+      ...[0, 1, 2, 3].flatMap((i) => [-1, 1].map((s) => block(0.2, 0.04, 0, 2.8 + i * 0.16, 2.96 + i * 0.16, s * (0.66 - i * 0.19))))]);
     for (const rz of [0.7, -0.7]) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(2, 0.26, 0.08), board);
       m.position.set(px, 3.5, pz);
@@ -1178,26 +1187,39 @@ const TARGET = [W(S.x0, S.z), [PARK.x0 + 2, (PARK.z0 + PARK.z1) / 2], [ALLEY.cx,
   const LABEL = [[37.31, 29.79], [24.6, -21.8], [24.6, -42.95], [24.6, -68.35], null, null, [10.48, -83.1], [10.48, -13.0], [14.48, 21.78], [16.99, 59.0], null, [45.7, 95.71], [44.68, 66.05], [44.23, 52.96]];
   // 項目牌：照真實場地，路邊立一支桿子掛項目名稱的牌子（2026-12-07 使用者：以前是浮在空中的看板，改成立牌）。
   // 牌面跟這一段車道垂直（面向開過來的車，兩面都有字），全部項目共用一張貼圖、牌面與桿子各併成一個網格。
-  const shownK = ITEMS.map((_, k) => k).filter((k) => !NOSHOW.has(k)), BW = 256, BH = 64, cv = document.createElement('canvas');
+  const shownK = ITEMS.map((_, k) => k).filter((k) => !NOSHOW.has(k)), BW = 512, BH = 128, cv = document.createElement('canvas');
   cv.width = BW; cv.height = BH * shownK.length;
   const g = cv.getContext('2d');
   g.textAlign = 'center'; g.textBaseline = 'middle';
   const faces = [], poles = [];
   shownK.forEach((k, i) => {
     const y0 = i * BH;
-    g.fillStyle = '#1d4f91'; g.fillRect(0, y0, BW, BH);
-    g.strokeStyle = '#fff'; g.lineWidth = 3; g.strokeRect(4, y0 + 4, BW - 8, BH - 8);
-    g.fillStyle = '#fff'; g.font = 'bold 34px "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif';
-    g.fillText(`${shown(k)} ${ITEMS[k]}`, BW / 2, y0 + BH / 2 + 2, BW - 24);
+    // 牌面全用貼圖畫：左邊黃底編號、右邊藍底項目名稱，外圈圓角白框
+    const font = (px) => `bold ${px}px "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif`, mid = y0 + BH / 2, NW = 116;
+    g.fillStyle = '#0b2747'; roundRect(g, 0, y0, BW, BH, 23); g.fill();   // 四個角留透明，用 alphaTest 裁掉，外圈也是圓角
+    g.save();
+    roundRect(g, 7, y0 + 7, BW - 14, BH - 14, 16); g.clip();
+    const blue = g.createLinearGradient(0, y0, 0, y0 + BH);
+    blue.addColorStop(0, '#1c5590'); blue.addColorStop(1, '#103a68');
+    g.fillStyle = blue; g.fillRect(0, y0, BW, BH);
+    g.fillStyle = '#ffb91d'; g.fillRect(0, y0, NW, BH);
+    g.fillStyle = '#fff'; g.fillRect(NW, y0, 5, BH);
+    g.restore();
+    g.strokeStyle = '#fff'; g.lineWidth = 5; roundRect(g, 7, y0 + 7, BW - 14, BH - 14, 16); g.stroke();
+    g.fillStyle = '#0b2747'; g.font = font(78); g.fillText(shown(k), (NW + 9) / 2, mid + 4, NW - 28);
+    g.fillStyle = '#fff'; g.font = font(68); g.fillText(ITEMS[k], (NW + 5 + BW - 9) / 2, mid + 4, BW - NW - 40);
     const [x, z] = LABEL[k], y = groundY(x, z);
     const near = CENTER.reduce((b, p) => (Math.hypot(p[0] - x, p[1] - z) < Math.hypot(b[0] - x, b[1] - z) ? p : b));   // 立牌旁邊那段車道的方向：牌面朝開過來的車（2026-12-07 使用者）
-    faces.push({ c: [x, y + 2.3, z], n: [Math.sin(near[2]), Math.cos(near[2])], w: 1.8, h: 0.45, uv: pxUV(0, y0, BW, y0 + BH, BW, cv.height) });
+    // 牌寬 2.4：半寬 1.2，離安全島邊或白線還有 0.4 m，不會伸到車道上；下緣維持 2.075，桿子不用改
+    faces.push({ c: [x, y + 2.375, z], n: [Math.sin(near[2]), Math.cos(near[2])], w: 2.4, h: 0.6, uv: pxUV(0, y0, BW, y0 + BH, BW, cv.height) });
     poles.push([0.08, 2.075, 0.08, x, y + 1.0375, z, 0x8a9096]);   // 桿子頂到牌子下緣：以前桿子伸進兩面牌面中間，桿子是方的、牌面斜放時桿子的角從牌面穿出一條細黑條（2026-12-07 使用者截圖）
+    solid('撞到立牌', x, z, [block(0.04, 0.04, 0, 0, 2.075), block(1.2, 0.012, 0, 2.075, 2.675)], near[2]);
     SIGNS.push([x, z, k]);
   });
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
-  group.add(new THREE.Mesh(boardGeo(faces, 0.01), basic(0xffffff, { map: tex })), new THREE.Mesh(boxGeo(poles), vcMat));
+  tex.anisotropy = 4;   // 斜看時字不糊
+  group.add(new THREE.Mesh(boardGeo(faces, 0.01), basic(0xffffff, { map: tex, alphaTest: 0.5 })), new THREE.Mesh(boxGeo(poles), vcMat));
 }
 // 立牌離安全島邊或路面白線的距離檢查（規則見上面 LABEL）：差超過 0.1 m 或站到柏油上就記到 ISSUES
 const SIGN_KIND = { 0: 'c', 1: 'c', 2: 'c', 3: 'c', 9: 'c' };
@@ -1222,8 +1244,17 @@ export function prepareSchoolScene() {
     group.updateMatrixWorld(true);
     group.traverse((o) => {
       o.matrixAutoUpdate = false;
-      if (o.isMesh) indexGeometry(o.geometry);
+      if (o.isMesh && indexGeometry(o.geometry).attributes.position.count >= 1000) packGeometry(o.geometry);   // 小的多半是還會拿去合併的共用形狀，不動
     });
+    // 鋪滿整個場地的大網格改用世界座標，每個鏡頭只畫視野內的格子
+    for (const o of [...group.children]) {
+      const g = o.geometry;
+      if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || g.groups.length || (g.index ?? g.attributes.position).count < 6000 || g.attributes.position.isInterleavedBufferAttribute) continue;
+      g.applyMatrix4(o.matrixWorld);
+      o.position.set(-OX, 0, -OZ); o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1); o.updateMatrix(); o.updateMatrixWorld(true);
+      o.frustumCulled = false;
+      cellCull(o, true);
+    }
     schoolSceneReady = true;
   } catch (error) { sceneError = error; throw error; }
 }
@@ -1284,7 +1315,7 @@ function advance() {
   school.cur++;
   if (school.cur === HIDDEN) school.cur++;
   st.rev = 0; st.parked = false; st.rin = false; st.dbg = undefined; st.itemT = app.time;
-  if (school.cur < ITEMS.length && !NOSHOW.has(prev)) { const v = vis(school.cur); toast(`下一項：${shown(v)} ${ITEMS[v]}`); }
+  if (school.cur < ITEMS.length && !NOSHOW.has(prev)) { const v = vis(school.cur); toast(`下一項：${ITEMS[v]}`); }
 }
 function finish() {
   school.done = true;

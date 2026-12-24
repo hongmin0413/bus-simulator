@@ -850,7 +850,8 @@ export function vehicleModel(kind, len, lights, detail) {
   }
   const faces = [];
   for (const sign of bike ? [-1] : sides) {
-    const z = bike ? -0.859 : truck ? sign*2.616 : sign*(hl+0.058);
+    // 牌架只露出車身約 1 公分（2026-12-24 使用者：車牌太厚），其餘埋在車身裡，才不會懸空。車身表面深度各車種前後不同
+    const z = bike ? -0.853 : truck ? (sign > 0 ? 2.601 : -2.593) : sign*(hl+(sign > 0 ? 0.023 : 0.007));
     const y = bike ? 0.565 : truck ? 0.542 : sign > 0 ? 0.455 : 0.635;
     const w = bike ? 0.218 : 0.389, h = bike ? 0.115 : 0.154;
     m.box(0,y,z-sign*0.029,w+0.025,h+0.022,0.063,black);

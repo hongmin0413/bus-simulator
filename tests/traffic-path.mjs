@@ -57,6 +57,21 @@ for (const [kind, len, w, pref] of vehicles) test([kind, pref].join(' ').trim() 
   }
 });
 
+test('路口快取命中後，待轉車出發仍有軌跡', () => {
+  // 先以一般轉彎寫入 bestHandleCache，再讓同一路線的車從待轉區出發。
+  for (const [kind, len, w] of [['car', 4.3, 1.9], ['scooter', 1.9, 0.7]]) for (const h of HALVES) for (const { half: out, turn } of h.exits) {
+    const bike = kind === 'scooter', lane = bike ? h.type.n - 1 : Math.max(0, laneFor(h, turn));
+    const off = laneCenter(h, lane), dest = laneCenter(out, turn === 'R' ? out.type.n - 1 : 0);
+    const s = h.stopBase(bike, lane) - 0.6 - len / 2, p = h.P(s, off), q = h.P(h.sOut, off), z = out.P(out.sIn, dest);
+    const car = { kind, len, w, hf: h, lane, s, ts0: s, off, x: p.x, z: p.z, fx: p.tx, fz: p.tz, turn, phase: 0 };
+    const waiting = { ...car, x: q.x, z: q.z, fx: z.tx, fz: z.tz, phase: 3 };
+    for (const [c, preview] of [[car, true], [car, false], [waiting, false], [car, false]]) {
+      const path = vehiclePath(c, out, dest, Math.min(out.sIn + 3, out.len / 2), preview);
+      assert.ok(path?.length && path.flat().every(Number.isFinite), kind + ' ' + h.id + ' → ' + out.id + ' phase ' + c.phase);
+    }
+  }
+});
+
 test('前視點越過取樣點時連續，抵達終點不外插', () => {
   const path = [[0, 0], [0, 2], [3, 6]], car = { kind: 'scooter', fx: 0, fz: 1 };
   const before = {}, after = {};

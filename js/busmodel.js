@@ -18,6 +18,20 @@ const tintedCity = new THREE.MeshPhongMaterial({side:THREE.DoubleSide,color:0x16
 const tintedCoach = new THREE.MeshPhongMaterial({side:THREE.DoubleSide,color:0x163142,specular:0x59788d,transparent:true,opacity:.61,depthWrite:false});
 const frontWindshieldMat = new THREE.MeshPhongMaterial({color:0x6b90a3,side:THREE.DoubleSide,transparent:true,opacity:.20,depthWrite:false});
 
+// 獨立成函式：寫在 buildBus 裡，setPax 會連帶留住合併用的暫存陣列（約 10 MB）
+function joinPassengers(geos) {
+  const paxOff = [0];   // 前 k 位乘客共有幾個索引
+  let total = 0; for (const g of geos) { total += g.attributes.position.count; paxOff.push(total); }
+  const pg = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'color']) {
+    const all = new Float32Array(total * 3);
+    geos.forEach((g, k) => all.set(g.attributes[name].array, paxOff[k] * 3));
+    pg.setAttribute(name, new THREE.BufferAttribute(all, 3));
+  }
+  for (const g of geos) g.dispose();
+  pg.userData.merged = true;
+  return { pg: indexGeometry(pg), paxOff };
+}
 export function buildBus(spec, opts = {}) {
   const { zr, zf, wb } = spec, k = (zf - zr) / 12;
   // 將 12 公尺車身基準換算為各車型的軸距座標。
@@ -67,7 +81,7 @@ export function buildBus(spec, opts = {}) {
     for (const [wz, R, lx] of WHEELS) {
       const z0 = Math.max(a, wz - R), z1 = Math.min(b, wz + R); if (z1 <= z0) continue;
       solid(sx, cur, z0, YBOT, YTOP);
-      const arcN = opts.noCabin ? 16 : 56, halfN = arcN / 2;
+      const arcN = 56, halfN = arcN / 2;
       const yt = AY + R, cl = (z) => Math.max(z0, Math.min(z1, z));
       for (const [b0, b1, col, outer] of bandsY) {
         const lo = Math.max(b0, YBOT), hi = Math.min(b1, yt);
@@ -186,7 +200,7 @@ export function buildBus(spec, opts = {}) {
   // 前門在前輪前方（前懸），中門在兩軸之間
   const doorRoot = new THREE.Group(); mesh.add(doorRoot);
 
-  const wheelGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.32, opts.noCabin ? 16 : 40);
+  const wheelGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.32, 40);
   wheelGeo.rotateZ(Math.PI / 2);
   const tyre = lambert(0x17181a);
   // 輪胎略凸出車身，加上淺色輪圈與深色輪拱，後照鏡裡才認得出前後輪。後軸是雙輪，所以比較寬
@@ -598,13 +612,16 @@ export function buildBus(spec, opts = {}) {
         rmList.push(o);
       });
     }
-    for (const o of rmList) o.parent.remove(o);
+    // 換成空幾何：操控零件的物件還被動畫函式引用，不換的話原始頂點會一直留在記憶體
+    const spent = new THREE.BufferGeometry();
+    for (const o of rmList) { o.parent.remove(o); o.geometry = spent; }
     const sGeo = new THREE.BufferGeometry();
     sGeo.setAttribute('position', new THREE.Float32BufferAttribute(sPos, 3));
     sGeo.setAttribute('normal', new THREE.Float32BufferAttribute(sNor, 3));
     sGeo.setAttribute('color', new THREE.Float32BufferAttribute(sCol, 3));
     sGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sIdx, 4));
     sGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sWt, 4));
+    sGeo.userData.merged = true;
     const cabSkin = new THREE.SkinnedMesh(indexGeometry(sGeo), cabSkinMat);
     cabSkin.frustumCulled = false;
     cabGrp.add(cabSkin);
@@ -651,15 +668,10 @@ export function buildBus(spec, opts = {}) {
   // 每位乘客的形狀依出現順序接在一起，目前車上有 n 人就只畫前 n 位（setDrawRange），所以出現的順序跟以前一樣
   // 停在總站的空車不載客。玩家公車只保留合併後的網格，setPax 不抓住每位乘客的暫存陣列。
   const paxGeos = spec.oneDoor || opts.noCabin ? [] : [...seatPos.map((p) => [p, true]), ...standPos.map((p) => [p, false])].map(([p, seated], n) => { const { parts, limbs } = paxParts(n, p, seated); const g = passengerGeo(parts); return limbs.length ? joinGeos([g, ...limbs.map(args => limbGeo(...args))]) : g; });
-  const paxOff = [0];   // 前 k 位乘客共有幾個索引
   let setPax = () => {};
   if (paxGeos.length) {
-    let total = 0; for (const g of paxGeos) { total += g.attributes.position.count; paxOff.push(total); }
-    const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3);
-    paxGeos.forEach((g, k) => { pos.set(g.attributes.position.array, paxOff[k] * 3); nor.set(g.attributes.normal.array, paxOff[k] * 3); col.set(g.attributes.color.array, paxOff[k] * 3); g.dispose(); });
-    const pg = new THREE.BufferGeometry();
-    pg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); pg.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); pg.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const pm = new THREE.Mesh(indexGeometry(pg), vcMat); pm.frustumCulled = false; pm.visible = false; ext.add(pm);
+    const { pg, paxOff } = joinPassengers(paxGeos);
+    const pm = new THREE.Mesh(pg, vcMat); pm.frustumCulled = false; pm.visible = false; ext.add(pm);
     let shown = -1;
     setPax = (n) => { const k = Math.max(0, Math.min(n, paxOff.length - 1)); if (k === shown) return; shown = k; pm.visible = k > 0; pm.geometry.setDrawRange(0, paxOff[k]); };
   }

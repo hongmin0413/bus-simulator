@@ -141,6 +141,8 @@ export async function respawns() {
   const sim = window.__sim, random = Math.random;
   const { carsNear } = await import('../js/traffic.js');
   await sim.startLevel(4);
+  // 山路固定車流另外生成，也不參與 unjam，只驗市區車。
+  const city = () => sim.cars.filter(c => c.hillS == null);
   try {
     resetPeds(0);
     Math.random = () => 0;
@@ -148,9 +150,9 @@ export async function respawns() {
     const car = sim.cars[0];
     if (!car || STATS.pending !== 4) throw Error('未重現生成位置不足');
     placeBusAt(car.x - 20, car.z, car.h);
-    for (const c of sim.cars) c.backAt = { x: c.x, z: c.z, n: 3 };
+    for (const c of city()) c.backAt = { x: c.x, z: c.z, n: 3 };
     for (let i = 0; i < 20; i++) sim.advanceFrame(0.05);
-    if (sim.cars.length || STATS.pending !== 6 || !STATS.failures || [...carsNear(car.x, car.z, 5)].includes(car)) {
+    if (city().length || STATS.pending !== 6 || !STATS.failures || [...carsNear(car.x, car.z, 5)].includes(car)) {
       throw Error('舊車或待補數量錯誤');
     }
     Math.random = seeded(1614);
@@ -160,7 +162,7 @@ export async function respawns() {
       sim.advanceFrame(0.05);
       if (sim.cars.length - count > 1) throw Error('集中補車');
     }
-    if (STATS.pending || ['taxi', 'scooter'].some(kind => sim.cars.filter(c => c.kind === kind).length !== 3)) {
+    if (STATS.pending || ['taxi', 'scooter'].some(kind => city().filter(c => c.kind === kind).length !== 3)) {
       throw Error('車種或數量未恢復');
     }
     Math.random = () => 0;
@@ -399,8 +401,10 @@ export async function scooterClearance() {
   await sim.startLevel(4);
   resetPeds(0);
   const passed = [];
-  for (const [id, kind, w, len, green, side] of [[144, 'car', 1.9, 4.3, 34, 1], [132, 'truck', 2, 5.2, 18, -1]]) {
-    const hf = sim.net.HALVES[id], lane = hf.type.n - 1, off = hf.type.lanes[lane];
+  // 用道路代碼和起訖路口找路段，新增道路時編號會位移。
+  const road = (code, x0, x1) => sim.net.HALVES.find(h => h.edge.code === code && Math.abs(h.from.x - x0) < 1 && Math.abs(h.to.x - x1) < 1);
+  for (const [hf, kind, w, len, green, side] of [[road('D', 427.3, 509), 'car', 1.9, 4.3, 34, 1], [road('H6', 228, 300), 'truck', 2, 5.2, 18, -1]]) {
+    const id = hf.id, lane = hf.type.n - 1, off = hf.type.lanes[lane];
     for (const close of [true, false]) {
       resetTraffic({ range: 1000 });
       app.time = green;

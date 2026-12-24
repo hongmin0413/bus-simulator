@@ -1,13 +1,15 @@
-# 測試注意事項（現況：2026-12-02 整理）
+# 測試注意事項
 
 ## 啟動與關閉
 - 先看 8765 埠有沒有被占用。被使用者自己開的 `start.bat` 占用時直接用它測，測完不要關。
-- 若首頁尚未可連線且埠未被占用，背景執行 `node server.js`。用已掛載的 Playwright 列出 Chrome 分頁，再開 `http://localhost:8765/`。伺服器啟動後若首次連線失敗，等就緒再重試。測完關掉自己啟動的伺服器和自己開的分頁。統一用 localhost，避免 IPv4 暫用埠耗盡與網站儲存空間分開。
+- 若首頁尚未可連線且埠未被占用，背景執行 `node server.js`。需要 Playwright 時才列出 Chrome 分頁，再開 `http://localhost:8765/`。伺服器啟動後若首次連線失敗，等就緒再重試。測完關掉自己啟動的伺服器和自己開的分頁。統一用 localhost，避免 IPv4 暫用埠耗盡與網站儲存空間分開。
 - Playwright MCP 使用使用者層級設定。Codex 與 Claude Code 的自動命名輸出分別在 `%LOCALAPPDATA%/PlaywrightMCP/codex` 與 `%LOCALAPPDATA%/PlaywrightMCP/claude`。修改 MCP 設定後需重新啟動對應工作階段。
 - 瀏覽器分頁被 45 秒逾時卡住後狀態會怪（結果一直是舊的），開新分頁再測。
-- Playwright 回報「Browser is already in use」（Chrome 被別的工作階段占用）時，可改用 Node 內建的 WebSocket 走 CDP：自己以 `--headless=new --remote-debugging-port --user-data-dir=<暫存資料夾>` 開一個 Chrome，`Runtime.evaluate` 執行測試、`Page.captureScreenshot` 截圖。腳本放工作階段暫存區，不提交。
+- 使用者希望優先用獨立無頭 Chrome，不操作遊玩分頁。一般回歸測試用 Node 內建的 WebSocket 走 CDP：自己以 `--headless=new --remote-debugging-port --user-data-dir=<暫存資料夾>` 開一個 Chrome，`Runtime.evaluate` 執行測試、`Page.captureScreenshot` 截圖。腳本放工作階段暫存區，不提交。
 - 改前改後比畫面：城市是 Math.random 隨機產生的，要先用 `Page.addScriptToEvaluateOnNewDocument` 換成固定種子的亂數，兩邊的建築才會一樣（車流仍會不同）。原版用 `git worktree add --detach <暫存路徑> HEAD`，在那裡以 `PORT=8775 HTTPS_PORT=8776 node server.js` 開，測完關掉並 `git worktree remove`。
 - 瀏覽器回歸共用 `tests/helpers.js` 的 `seeded`、`tick`。`startLevel` 不重設 `app.time`，測號誌要指定起始秒數。手工車輛設好半邊、車道、偏移和車長後呼叫 `stopTargets`，讓斜停止線的 `ts`、`ts0` 和目標座標一致。測試支道車硬闖要直接 `enterRoad`，車流已無 `yieldT` 逾時放行。
+- 測試不要寫死 `HALVES` 編號，新增道路會位移（#12 後 132、144 變成 134、146），改用道路代碼加起訖路口尋找。有車流的關卡另有 5 台山路車（`hillS`），不參與 `unjam`，算車數時要排除。
+- `tests/routes.js` 的 `leg(3, 6, 7)` 沿道路中心偏移開下山，會跨雙黃線一次，黃燈判斷也可能搖擺而闖紅燈，屬於測試駕駛的限制。驗證山路要沿 `hill.js` 的 `ascent`、`descent` 開。
 - 開發模式：使用者的 8765 通常不是開發模式（沒有 `__DEBUG__`）。不要動它，另外用 `NODE_ENV=development PORT=8785 HTTPS_PORT=8786 node server.js` 開一個，測完關掉。`__DEBUG__.fps` 在自動化分頁永遠約 1（rAF 每秒約 1.5 格），不能當流暢度；位置與物件數可信。
 - 第一視角畫面是否跟車內同步：把車內頂點用 `camera` 投影到螢幕，比較不同姿態（路上、單側上人行道、前或後輪上去）下的像素位移；鏡頭若真的固定在車內，位移應為 0。
 - 模擬手機瀏海／挖孔的安全區：Playwright 開 CDP session，`Emulation.setSafeAreaInsetsOverride({ insets: { left: 32, right: 0, top: 0, bottom: 0 } })`，`env(safe-area-inset-*)` 就會生效；測完送空的 insets 還原。
@@ -37,10 +39,10 @@
 ## 駕訓班
 - 場地座標、擺放公車、`__sim.school`：見 reference-driving-school-level.md「測試方法」；整條路線用 FSD 重跑：見 reference-autopilot.md。
 - **改完場地的檢查清單**：①載入頁面後 `(await import('./js/school.js')).ISSUES` 要是空陣列（`park`／`alley` 等是線碰到安全島；草地已不畫，`LAYOUT.checkGreen()` 用不到）②真 FSD 整條跑完 100 分、`school.log` 沒有扣分 ③重畫俯視圖 ④用駕駛座畫面對照該項資料夾的照片。
-- **俯視圖畫法**（2026-12-07 起成品是 `images/driving-school.png`：同樣畫法，上方留 70 px 寫標題，編號畫在 `school.js` 的 `SIGNS`（項目立牌位置，順序同畫面編號），場地上只畫白底深藍圈的編號（①～⑪），圖下方另列「編號＋項目名稱」兩排（使用者要求）；柏油三角形要加同色 1.2 px 描邊，不然三角形接縫會出現紋路。用 browser_evaluate 的 filename 把 dataURL 存成檔案再用 node 解碼）：用 `LAYOUT.lists`（平面三角形陣列 x,y,z）在頁面畫 canvas（z 往右、x 往上，寬 2100、高約 580，`BOUND` 四邊各留 6 公尺灰色；寬 1049 時黑管旁黃線會糊掉），轉 base64 POST 給臨時 node 小伺服器（收完自己結束）寫到 `.agents/memory/images/driving-school/俯視圖/topdown-current.jpg`；不要複製截圖暫存檔（會複製到舊的）。顏色用實際材質色（場外 8a857a、場地草地 6f9d5b、柏油 3b3e44、白線 e2e2e2、黃線 f2c200、黑管 050506）。**三個坑**：①先 `await __sim.startLevel(0)` 讓場地建好再讀 `LAYOUT.lists`（只 import 模組時 `GREEN` 還沒清掉，會多畫遊戲裡不畫的草地帶）；②`GREEN` 不要畫；③三角形要一個一個 `beginPath/fill`，不能全部塞同一條路徑（方向相反的三角形會互相抵消，安全島內部變草地）。要求見 feedback-user-preferences.md。
+- **俯視圖畫法**（2026-12-07 起成品是 `images/design/駕訓班地圖.png`：同樣畫法，上方留 70 px 寫標題，編號畫在 `school.js` 的 `SIGNS`（項目立牌位置，順序同畫面編號），場地上只畫白底深藍圈的編號（①～⑪），圖下方另列「編號＋項目名稱」兩排（使用者要求）；柏油三角形要加同色 1.2 px 描邊，不然三角形接縫會出現紋路。用 browser_evaluate 的 filename 把 dataURL 存成檔案再用 node 解碼）：用 `LAYOUT.lists`（平面三角形陣列 x,y,z）在頁面畫 canvas（z 往右、x 往上，寬 2100、高約 580，`BOUND` 四邊各留 6 公尺灰色；寬 1049 時黑管旁黃線會糊掉），轉 base64 POST 給臨時 node 小伺服器（收完自己結束）寫到 `images/design/駕訓班俯視圖-無標籤.jpg`；不要複製截圖暫存檔（會複製到舊的）。顏色用實際材質色（場外 8a857a、場地草地 6f9d5b、柏油 3b3e44、白線 e2e2e2、黃線 f2c200、黑管 050506）。**三個坑**：①先 `await __sim.startLevel(0)` 讓場地建好再讀 `LAYOUT.lists`（只 import 模組時 `GREEN` 還沒清掉，會多畫遊戲裡不畫的草地帶）；②`GREEN` 不要畫；③三角形要一個一個 `beginPath/fill`，不能全部塞同一條路徑（方向相反的三角形會互相抵消，安全島內部變草地）。要求見 feedback-user-preferences.md。
 - **俯視圖重畫（2026-12-13 起）**：城市圖以 roadnet 資料平面繪製、駕訓班圖以 `LAYOUT.lists` 繪製，顏色取自遊戲現行材質；不要拍正交鏡頭畫面（坡道會被裁掉、檔案大）。上面「俯視圖畫法」的顏色表已過時，細節見 worklog 2026-12-13。
 - **衛星疊圖的坑**：疊圖工具每次頁面重新載入後對位會歸零，畫之前一定要先套「整張轉 +2.6 度」（以遊戲座標 (20, 0) 為軸，見 reference-driving-school-map.md）；忘了的話北端會偏好幾公尺（2026-12-01 踩過，使用者問「對照圖怎麼突然差這麼多」）。
-- **檔案換行**：這台電腦 core.autocrlf=true，checkout、stash／stash pop 會把工作區的檔案寫成 CRLF（版本庫裡還是 LF），用 node 字串比對改檔會對不上，也違反「除了 start.bat 都用 LF」。遇到就把 git 追蹤的文字檔（start.bat 以外）轉回 LF。Edit 工具不受影響。要比較改前改後的效能，量「看得見的網格數」比較穩（繪製次數會隨鏡頭、車流、輪到哪面後照鏡變動）。
+- **檔案換行**（2026-12-22 根治）：根目錄 `.gitattributes` 固定用 LF（`.bat` 用 CRLF），還原檔案或 stash 不會再變 CRLF，不必手動轉。以前全域 `core.autocrlf=true` 會寫成 CRLF，轉回 LF 後檔案大小與 git 索引不同，SourceGit 就列出一堆「僅有換行字元差異」的檔案。若又出現，用 `git diff --quiet -- 檔案` 確認內容相同，再 `git add` 該檔重新登記，不會暫存任何內容。
 - 載入時間：先下載約 20 個 JS（含 1.2 MB 的 three.js）再執行，電腦約 0.7 秒、手機會慢好幾倍；`performance.mark('app-ready')` 方便量。
 
 ## 改檔的陷阱（都真的踩過）
@@ -51,6 +53,7 @@
 
 ## 其他
 - 測結算畫面會寫入 localStorage 的最佳紀錄；駕訓班的 `bus-best2` 不用刪（使用者說的），`bus-best`（舊）的假資料要刪。
+- 更新 og-image 時固定沿用中央車站原構圖、站旁公園及標題，不隨新增道路改拍攝地點。站旁是不是公園由亂數決定（約 13%），要在載入前固定 `Math.random` 種子，挑 `BUILDINGS` 在 x 112～205、z 108～150 沒有房子的城市。用真實影格推進，不要呼叫 `__sim.step()`：背景 Worker 的快照不含車輛路徑，接著同步步進會在 `updateCars` 丟例外。直接呼叫 view.render 拍攝前要先跑 world.updateLights()，否則車用號誌仍是初始全暗狀態。
 - 要把畫面存成圖檔：較簡單的做法是 Playwright 把視窗設成 1200×630、隱藏 `#hud` 並觸發 resize（後照鏡跟著關）、`world.js` 的 `beam.scale` 設成極小藏光柱、`app.camMode = 1` 調 `app.orbit`，標題用 DOM 疊上後直接 `page.screenshot`（2026-12-04 重拍 og-image 用這個）；2026-12-07 新路網重拍：新手練習第 1 站、orbit { yaw: -2.88, pitch: 0.34, dist: 16 }、左側深藍漸層＋白色大標＋黃色副標（startLevel 後公車在總站，要用 state.js 的 placeBusAt(warp(149, 111.17)，朝 +x) 放到中央車站站位），直接用 browser_take_screenshot 的 filename 存到 images/og-image.png（2026-12-18 改用無頭 Chrome CDP：`Emulation.setDeviceMetricsOverride` 1200×630，`placeBusAt(149, 111.17, Math.PI / 2)` 不要 warp，其餘同上，`Page.captureScreenshot` png）。另一種：把 `app.running` 暫時設成 false 後呼叫 `view.render(0)`，同一段程式裡立刻把 WebGL 畫布畫到另一張 2D 畫布，再用 fetch 把 data URL 送到暫時開的本機 Node 接收程式存檔。
 
 - 單看某車種外觀（2026-12-18）：在無頭 Chrome 裡 `__sim.app.running = false`，用 `world.js` 的 `THREE` 與 `renderer` 另建場景（半球光加平行光）、加 `traffic.buildMesh(kind)`，`renderer.render(場景, 自己的鏡頭)` 後同一段程式立刻 `drawImage` 到 2D 畫布取 dataURL。把 `buildMesh` 的車加進主場景不會畫出來。
@@ -60,7 +63,7 @@
 - Chrome 的鏡面回歸在獨立分頁的關卡選單執行 `(await import('./tests/rendering.js')).run()`。先驗證索引網格還原後所有頂點屬性與 `drawRange`。換關、改鏡框、重新入 R 檔、改候車人數時，先留舊畫面，再把首格和強制重拍比對，要求新舊像素確實有差異。鏡子比主畫面先畫，若只比重拍就抓不到舊候車名單。讀像素的時間不可用作 GPU 效能資料。
 
 ## 衛星圖疊圖
-- 2026-12-02 簡單做法：以 `俯視圖/satellite-rotated.jpg`（2700×560，已轉好、格線已畫在圖上）當底，用 `LAYOUT.lists` 的 ASPHALT（洋紅半透明）、WHITE、YELLOW 三角形畫上去，遊戲座標到像素：x = 1379 + z×10、y = 379 − (x−20)×10（10 像素＝1 公尺）。不用再套轉角。使用者在貼圖上畫標記時，用圖裡已知的兩條線（例如換檔起終點 45 公尺）量像素比例，比自己估準；標記在衛星圖（沒疊我們的線）上時誤差大，要在疊圖上對照我們的線再確認。
+- 2026-12-02 簡單做法：以 `俯視圖/衛星圖-已轉正.jpg`（2700×560，已轉好、格線已畫在圖上）當底，用 `LAYOUT.lists` 的 ASPHALT（洋紅半透明）、WHITE、YELLOW 三角形畫上去，遊戲座標到像素：x = 1379 + z×10、y = 379 − (x−20)×10（10 像素＝1 公尺）。不用再套轉角。使用者在貼圖上畫標記時，用圖裡已知的兩條線（例如換檔起終點 45 公尺）量像素比例，比自己估準；標記在衛星圖（沒疊我們的線）上時誤差大，要在疊圖上對照我們的線再確認。
 - 伺服器不給 `.agents/` 底下的檔案（403）。做法：暫時開一個本機 node 小伺服器（另一個埠、加 CORS）讀圖片並收 POST 存檔，在遊戲分頁用 canvas 畫衛星圖，再用 `LAYOUT.lists` 的三角形照「遊戲座標 → 全景像素」的轉換畫上去，`canvas.rotate` 轉成場地方向。對位數字見 reference-driving-school-map.md。
 
 - **常用的暫存測試工具**（放 scratchpad，換電腦要重寫）：本機 node 小伺服器（8790，CORS，`?f=tool:檔名` 給 scratchpad 的腳本、`?f=圖檔` 讀寫 images/driving-school）；`run.js`（`RUN(stages)` 背景跑 FSD、`RES()` 回分數與扣分位置）；`steer.js`（每格記方向盤 `__st`、`SPIKES()` 找急打）；`shot.js`（`SHOT({cam, look, fov, W, H})` 用另一台相機截圖）。用完把小伺服器關掉。
@@ -117,3 +120,18 @@
 - 遠景車模零件能不能拿掉：在瀏覽器 fetch `js/vehicle-model.js` 原始碼，把 three 改成絕對網址、尾端加 `export { Surface }`，用 Blob URL 載入；包住 Surface 的繪製方法，依呼叫行號略過某一件，再用 `coloredBody` 上色、MSAA 渲染目標在 LOD 切換距離（`traffic.js` 的 `LOD_D2`）多角度畫、逐像素比對。2026-12-18 結論：可省的面數不到 5%，不值得改。
 - 關卡索引（2026-12-18 #31 起）：0 駕訓班、1 自由駕駛、2 新手練習（3-1）、3 市區環線（3-2）、4 下班尖峰（3-3）。測試腳本的「第 4 關」現在是索引 4。
 - #32 場景回歸在獨立分頁執行 `(await import('./tests/scene.js')).run()`，會切換五關並檢查駕訓班配置、總站進出口、行人號誌淨空與碰撞索引、跨路緣高度、自由駕駛計時及著色器。關卡選單的 Node 測試替身需要提供 addEventListener。
+- 減面不可只憑「取樣從未看到」刪面，三分之一視點組之間的結果就差很多。先用幾何條件判定看不到，再以同種子、同鏡頭的新舊版逐像素比對，加跑舊對舊確認雜訊為零。車外鏡頭最遠 34 m、俯角最大 1.35，取樣要涵蓋。
+- `hill-scene.js` 會被 Node 測試（hill.mjs）載入，不可 import 一載入就用 `document` 的模組（如 `scenery.js`），需要的函式由 `world.js` 傳入。
+- 車流 `STATS.crashes` 是「卡住太久」的次數，只影響雙黃燈與統計，不代表車身相撞。要查相撞，開 `trafficTrace.enabled` 看「車身重疊」。
+- 圓環內的車流多半走內圈，要測外圈衝突需直接把車擺在 `RB.lanes[1]` 弧線上。
+- 固定物碰撞：`tests/collisions.js` 的 `city()`、`school()` 把大客車從八個方向慢慢推向每一類固定物，要擋得住且間隙在 3 公分內。自強路山坡由 `hill-browser.js` 的 `check()` 檢查（要計入車身俯仰）。`startLevel` 要 `await`，不然還是上一關的車。新增路邊物件時要一併加碰撞體，市區放 `OBSTACLES`，駕訓班用 `school.js` 的 `solid()`。樹葉與分隔島灌木是軟的，刻意不擋車。
+- 闖紅燈與紅燈右轉的扣分：`tests/turn-areas.js` 的 `redAll()`。
+- 占用內側車道、壅塞仍駛入路口與速限：`tests/turn-areas.js` 的 `laneLawAll()`。
+- 逆向寬限、閃避違停車與迴車圈反向：`tests/turn-areas.js` 的 `wrongAll()`。
+- 效能對照 main 前，先確認兩版同一座標畫的是同一個東西。main 沒有自強路，山坡座標是空地，斜坡只能跟同分支的修改前比（2026-12-22 誤拿空地比過一次）。
+
+## 兩版比較工具（2026-12-22）
+
+- `tests/version-compare.cjs`：電腦上比兩版的效能、像素、記憶體、顯示卡重置、開頁與長跑，用法在檔案開頭。像素比對要駕訓班與市區都跑；先拿同一版自比，駕訓班應為 0。
+- `tests/perf-compare.mjs`：使用者在手機用 `?performance` 按「下載量測結果」得到修改前後的 `.md`（2026-12-24 起；舊 `.json` 也能讀），用它直接比較。舊 JSON 轉 `.md` 用 `tests/perf-report.mjs`，格式由 `js/perf-report.js` 產生與讀回。條件不同（充電、起始處理器速度、畫布）時會先警告。
+- 山坡路破洞檢查：`tests/hill-browser.js` 的 `holes(from, to)` 沿自強路 158 點，用第一視角與車外四個方向找看得到底面的地方，可分段平行跑，跑完重新整理頁面。改路面、坡面、路肩或減少三角形後都要跑，並另外看第一視角截圖；只看車外俯視圖會漏掉裂縫。

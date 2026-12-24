@@ -1,9 +1,10 @@
 // 到站服務：開關門、乘客上下車、載客服務分與下一站
+import { loopLength } from './hill.js';
 import { rand, DEPOT } from './config.js';
 import { stops, updateFigs, beam, route } from './world.js';
 import { checkArrive, startDepart } from './rules.js';
 import { bus, bg, eng, game, zone, app, busCenter } from './state.js';
-import { toast, addPoints } from './ui.js';
+import { toast, addPoints, FINE } from './ui.js';
 import { sfx } from './audio.js';
 import { rig, setBusSign, setStopDisplay } from './bus.js';
 import { signalAllowance } from './roadnet.js';
@@ -16,7 +17,7 @@ export function setNextStop(i) {
   zone.inZone = false;
   const s = stops[i];
   game.timeLeft = legTime(i) * game.timeMul;
-  beam.position.set(s.wx, 25, s.wz);
+  beam.position.set(s.wx, 25 + s.wy, s.wz);
   beam.updateMatrix();
   beam.updateMatrixWorld(true);
 }
@@ -27,6 +28,7 @@ export function legTime(i) {
   const s = stops[i], prev = i > 0 ? stops[i - 1] : { leg: 0, s: DEPOT.xc - (route.halves[0]?.from.x ?? 0) };
   let dist = 0, wait = 0;
   for (let k = prev.leg; k <= s.leg; k++) {
+    if (k < s.leg && route.halves[k].to.kind === 'hill') dist += loopLength - 8;
     dist += (k === s.leg ? s.s : route.halves[k].len) - (k === prev.leg ? prev.s : 0);
     if (k < s.leg) wait += signalAllowance(route.halves[k], route.halves[k + 1]);
   }
@@ -106,7 +108,7 @@ export function updateService(dt) {
         if (sv.last) game.onboard.length = 0;
         else game.onboard.forEach((d, k) => { if (d === sv.stop) game.onboard[k] = (sv.stop + 1) % stops.length; });
       }
-      addPoints(-50, '乘客還沒上下完就開走');
+      addPoints(FINE.earlyLeave, '乘客還沒上下完就開走');
       startDepart();
     }
     finishStop();

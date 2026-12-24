@@ -1,4 +1,4 @@
-// 在遊戲測試分頁呼叫 (await import('./tests/school-map.js')).draw()，存回 images/driving-school.png。
+// 在遊戲測試分頁呼叫 (await import('./tests/school-map.js')).draw()，存回 images/design/駕訓班地圖.png。
 import { BOUND, SIGNS, ITEMS, LAYOUT } from '../js/school.js';
 import { getTurf } from '../js/scenery.js';
 

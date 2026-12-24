@@ -3,10 +3,11 @@ html, body {
   margin: 0; height: 100%; overflow: hidden; background: #10141c; color: #fff;
   font-family: "Segoe UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none;
+  -webkit-tap-highlight-color: transparent;
 }
 /* 選單裡用點擊操作的按鈕：允許點擊與捲動，但不允許點兩下放大 */
 button, summary, #start, #menu, .card { touch-action: manipulation; }
-#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 [hidden] { display: none !important; }
 
 #hud {
@@ -25,7 +26,7 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
   --room: calc(100vw - 2 * var(--edge) - 122px);
   --shiftWidth: min(var(--desiredShiftWidth), var(--fitShiftWidth, 100vw), max(100px, (var(--room) - 2 * 44px - 2 * 46px) / 1.53));
   --shiftRatio: 2.15; --gasHeightRatio: 0.58; --pedalGap: calc(var(--shiftWidth) * 0.05); --clutchWidth: calc(var(--shiftWidth) * 0.53); --cd: clamp(39px, min(9vw, 21vh), 66px); --monW: calc(var(--shiftWidth) - var(--mw) - var(--topGap)); }
-#top { position: relative; grid-row: 1; display: grid; grid-template-columns: var(--mw) max-content minmax(0, 1fr) var(--cd) var(--cd) var(--mw); align-items: start; gap: var(--topGap); }
+#top { position: relative; grid-row: 1; display: grid; grid-template-columns: var(--mw) max-content minmax(0, 1fr) auto var(--cd) var(--mw); align-items: start; gap: var(--topGap); }
 .mirror { flex: none; width: var(--mw); height: auto; align-self: stretch; border: 3px solid #14171c; border-radius: 9px; box-shadow: 0 2px 8px rgba(0,0,0,.5), inset 0 0 10px rgba(0,0,0,.35); }
 #mirR { grid-column: 6; }
 .mirror.round { width: var(--cd); height: auto; aspect-ratio: 1; align-self: flex-start; border-radius: 50%; }
@@ -40,7 +41,7 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #stats b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 #stats > span { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 3px; }
 #scoreIcon { flex: none; font-size: 0.8em; }
-#mid { grid-column: 3; flex: 1; min-width: 0; height: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; }   /* height 0：下面的提示不撐高這一排（左右鏡的高度跟資訊欄對齊）；下一站面板置中，提示在它下面 */   /* height 0：下面的提示不撐高這一排（左右鏡的高度跟資訊欄對齊） */
+#mid { container-type: inline-size; grid-column: 3; flex: 1; min-width: 0; height: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; }   /* height 0：下面的提示不撐高這一排（左右鏡的高度跟資訊欄對齊）；下一站面板置中，提示在它下面 */   /* height 0：下面的提示不撐高這一排（左右鏡的高度跟資訊欄對齊） */
 #nextstop { max-width: 100%; min-width: min(100%, 118px); padding: 4px 8px 4px 4px; display: flex; align-items: center; gap: 3px; white-space: nowrap; }
 #nextstop > div:last-child { min-width: 0; }
 #stopName, #nextstop .sub { overflow: hidden; text-overflow: ellipsis; }
@@ -49,7 +50,7 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 #stopName { font-size: 15px; font-weight: 700; line-height: 1.15; }
 #nextstop .sub { font-size: 11.5px; opacity: .85; font-variant-numeric: tabular-nums; }
 #stopTimer.late { color: #ff6b6b; }
-#map { grid-column: 4; flex: none; width: var(--cd); height: var(--cd); border-radius: 10px; }   /* 跟圓鏡一樣大：下面要留給視野輔助 */
+#map { grid-column: 4; flex: none; width: auto; height: var(--cd); border-radius: 10px; }   /* 依地圖比例配置欄寬，下方留給視野輔助 */
 
 /* 小螢幕的 FSD 對齊排檔上緣，大螢幕放在左後照鏡下方。 */
 #viewBtns { position: absolute; left: 0; top: 0; }
@@ -83,8 +84,8 @@ button, summary, #start, #menu, .card { touch-action: manipulation; }
 /* 轉彎提示：路線上快到要轉彎的路口時顯示 */
 #turn { position: absolute; left: 0; right: 0; bottom: calc(100% + 4px); min-height: var(--dashButtonHeight); display: flex; align-items: center; justify-content: flex-start; text-align: left; padding: 2px 8px; font-size: 15px; font-weight: 800; line-height: 1.2; color: #ffd54a; border-color: rgba(255,213,74,.6); pointer-events: none; }   /* 左右對齊大燈與車門（使用者：放上方會擋到紅綠燈）；太長往上換行；文字靠左（使用者） */
 #turn[hidden] { display: none; }
-#toasts { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.toast { padding: 4px 13px; border-radius: 999px; font-size: 13.5px; font-weight: 600; white-space: nowrap; background: rgba(30, 40, 55, .92); animation: pop 2.8s forwards; }
+#toasts { max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.toast { max-width: 100%; padding: 4px 13px; border-radius: 999px; font-size: 13.5px; font-weight: 600; white-space: normal; background: rgba(30, 40, 55, .92); animation: pop 2.8s forwards; }
 .toast.good { background: rgba(26, 127, 75, .94); }
 .toast.bad { background: rgba(176, 42, 42, .94); }
 @keyframes pop { 0% { opacity: 0; transform: translateY(-8px); } 8%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
@@ -361,6 +362,25 @@ button, [role="button"], .pedal, #shifter, #shifter *, #knob, #signals [data-sig
   #sysBtns button, #viewRow button { font-size: 16px; }
   #sysBtns svg { width: 27px; height: 27px; }
   #viewRow svg { width: 30px; height: 30px; }
+}
+
+/* 依鏡面、安全區與小地圖排完後的實際餘寬，留出六字站名。 */
+@container (max-width: 180px) {
+  #nextstop { padding-inline: 3px; }
+  #arrow { width: 18px; font-size: 16px; }
+  #stopName { font-size: clamp(12px, calc((100cqw - 31px) / 6), 15px); }
+  #hint { width: 100%; padding-inline: 4px; }
+}
+@container (max-width: 103px) {
+  #nextstop { padding-inline: 2px; gap: 1px; }
+  #arrow { width: 12px; font-size: 12px; }
+  #stopName { white-space: normal; text-wrap: balance; font-size: 12px; }
+  #nextstop .lbl, #nextstop .sub { white-space: normal; }
+}
+
+@media (max-width: 420px) and (orientation: landscape) {
+  #top { --topGap: 2px; }
+  #hint { font-size: 11px; line-height: 1.2; }
 }
 
 /* 很窄的橫放畫面為中間控制項留空間，倍率鈕仍維持完整直徑。 */
