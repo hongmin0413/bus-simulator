@@ -122,8 +122,7 @@ function makePool(geo, mat, max, renderOrder = 0) {
   m.userData.perfCat = '車流';
   m.frustumCulled = false; m.count = 0; m.visible = false; m.renderOrder = renderOrder;
   m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  freezeStatic(m);
-  scene.add(m);
+  scene.add(freezeStatic(m));
   return m;
 }
 const KIND_LIST = ['car', 'taxi', 'truck', 'scooter'];
@@ -192,13 +191,13 @@ const beamMat = new THREE.ShaderMaterial({
     }`,
 });
 
-// 5 鏡頭（mirL/mirR/mirC/monitor/main）各自獨立輕量 VBO，消除同格覆寫造成的 Mali 管線停頓且免每頂點浮點貼圖取樣
+// 5 鏡頭（mirL/mirR/mirC/monitor/main）各自獨立輕量 VBO，消除同格覆寫造成的 Mali 管線停頓
 function makeTrafficPass(isMain = false) {
   const maxCars = isMain ? MAX_CARS : MIRROR_MAX_CARS;
   const maxLamps = isMain ? 4200 : 2600;   // 夜間每台車多兩顆頭燈、兩顆尾燈
   const lamp = makePool(instanceGeometry(UNIT), lampBasicMat, maxLamps);
   lamp.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(maxLamps * 3), 3).setUsage(THREE.DynamicDrawUsage);
-  const bodies = {};
+  const bodies = {}, meshes = [lamp];
   for (const kind of KIND_LIST) {
     const mk = (base) => {
       const g = instanceGeometry(base);
@@ -212,27 +211,24 @@ function makeTrafficPass(isMain = false) {
       const codes = base.attributes.aGlyph
         ? new THREE.InstancedBufferAttribute(new Uint16Array(maxCars * 4), 4).setUsage(THREE.DynamicDrawUsage) : null;
       if (codes) g.setAttribute('plateCodes', codes);
-      return { mesh: makePool(g, codes ? nearCarInst : carInst, maxCars), codes, plates: [], roll, cBuf, tints: [], recolor: false, moved: false };
+      const mesh = makePool(g, codes ? nearCarInst : carInst, maxCars);
+      meshes.push(mesh);
+      return { mesh, codes, plates: [], roll, cBuf, tints: [], recolor: false, moved: false };
     };
     bodies[kind] = { hi: mk(BODY_BASE_GEOS[kind].hi), lo: mk(BODY_BASE_GEOS[kind].lo), nHi: 0, nLo: 0 };
   }
-  return {
-    bodies,
-    shade: makePool(instanceGeometry(shadowGeo), vehicleShadeInst, maxCars),
-    sedanGlass: makePool(instanceGeometry(sedanGlassGeo), glassDSInst, maxCars, 2),
-    truckGlass: makePool(instanceGeometry(truckGlassGeo), glassDSInst, maxCars, 2),
-    lamp, maxCars, maxLamps,
-    beam: makePool(instanceGeometry(beamGeo), beamMat, maxCars, 1),
-  };
+  const shade = makePool(instanceGeometry(shadowGeo), vehicleShadeInst, maxCars);
+  const sedanGlass = makePool(instanceGeometry(sedanGlassGeo), glassDSInst, maxCars, 2);
+  const truckGlass = makePool(instanceGeometry(truckGlassGeo), glassDSInst, maxCars, 2);
+  const beam = makePool(instanceGeometry(beamGeo), beamMat, maxCars, 1);
+  meshes.push(shade, sedanGlass, truckGlass, beam);
+  return { bodies, meshes, shade, sedanGlass, truckGlass, lamp, maxCars, maxLamps, beam };
 }
 const trafficPasses = [makeTrafficPass(false), makeTrafficPass(false), makeTrafficPass(false), makeTrafficPass(false), makeTrafficPass(true)];
 let lastVisiblePass = -1;
 function hideTrafficPass(tp) {
-  for (let i = 0; i < KIND_LIST.length; i++) {
-    const bp = tp.bodies[KIND_LIST[i]];
-    bp.hi.mesh.visible = bp.lo.mesh.visible = false;
-  }
-  tp.beam.visible = tp.shade.visible = tp.sedanGlass.visible = tp.truckGlass.visible = tp.lamp.visible = false;
+  const ms = tp.meshes;
+  for (let i = 0; i < ms.length; i++) ms[i].visible = false;
 }
 const cTmp = new THREE.Color(), trafficTints = new Map();
 const BRAKE_RGB = [1, 0x2a / 255, 0x1a / 255], BLINK_RGB = blinkLit.color.toArray(), BLINK_OFF = new THREE.Color(0x592100).toArray();
@@ -307,10 +303,14 @@ function writeShadeMat(arr, idx, wx, wz, cs, sn, sx, sz) {
 }
 function writeLocalBoxMat(arr, idx, wx, wz, cs, sn, sx, sy, sz, lx, ly, lz) {
   const o = idx * 16;
-  arr[o] = cs * sx; arr[o + 1] = 0; arr[o + 2] = -sn * sx; arr[o + 3] = 0;
+  const m0 = Math.fround(cs * sx), m8 = Math.fround(sn * sz);
+  const tx = Math.fround(wx + lx * cs + lz * sn), ty = Math.fround(ly), tz = Math.fround(wz - lx * sn + lz * cs);
+  if (arr[o] === m0 && arr[o + 8] === m8 && arr[o + 12] === tx && arr[o + 13] === ty && arr[o + 14] === tz && arr[o + 5] === Math.fround(sy) && arr[o + 1] === 0 && arr[o + 9] === 0) return false;
+  arr[o] = m0; arr[o + 1] = 0; arr[o + 2] = -sn * sx; arr[o + 3] = 0;
   arr[o + 4] = 0; arr[o + 5] = sy; arr[o + 6] = 0; arr[o + 7] = 0;
-  arr[o + 8] = sn * sz; arr[o + 9] = 0; arr[o + 10] = cs * sz; arr[o + 11] = 0;
-  arr[o + 12] = wx + lx * cs + lz * sn; arr[o + 13] = ly; arr[o + 14] = wz - lx * sn + lz * cs; arr[o + 15] = 1;
+  arr[o + 8] = m8; arr[o + 9] = 0; arr[o + 10] = cs * sz; arr[o + 11] = 0;
+  arr[o + 12] = tx; arr[o + 13] = ty; arr[o + 14] = tz; arr[o + 15] = 1;
+  return true;
 }
 function flushBody(slot, count) {
   if (slot.replate) {
@@ -338,23 +338,118 @@ function flushPool(pool, count, cBuf = null, colored = false, moved = true) {
   }
 }
 
+let _lampMatDirty = false, _lampColDirty = false;
 function pushLamps(lArr, lCol, nLamp, maxLamps, specs, wx, wz, cs, sn, r, g, b) {
   if (nLamp + specs.length > maxLamps) return nLamp;
+  const fr = Math.fround(r), fg = Math.fround(g), fb = Math.fround(b);
   for (let j = 0; j < specs.length; j++) {
     const sp = specs[j];
-    writeLocalBoxMat(lArr, nLamp, wx, wz, cs, sn, sp[0], sp[1], sp[2], sp[3], sp[4], sp[5]);
     if (sp.length === 8) {
-      const offset = nLamp * 16;
-      lArr[offset] += sn * sp[7];
-      lArr[offset+1] = sp[6];
-      lArr[offset+2] += cs * sp[7];
+      const o = nLamp * 16;
+      const m0 = Math.fround(cs * sp[0] + sn * sp[7]), m1 = Math.fround(sp[6]), m2 = Math.fround(-sn * sp[0] + cs * sp[7]);
+      const m8 = Math.fround(sn * sp[2]);
+      const tx = Math.fround(wx + sp[3] * cs + sp[5] * sn), ty = Math.fround(sp[4]), tz = Math.fround(wz - sp[3] * sn + sp[5] * cs);
+      if (lArr[o] !== m0 || lArr[o + 1] !== m1 || lArr[o + 8] !== m8 || lArr[o + 12] !== tx || lArr[o + 13] !== ty || lArr[o + 14] !== tz) {
+        lArr[o] = m0; lArr[o + 1] = m1; lArr[o + 2] = m2; lArr[o + 3] = 0;
+        lArr[o + 4] = 0; lArr[o + 5] = sp[1]; lArr[o + 6] = 0; lArr[o + 7] = 0;
+        lArr[o + 8] = m8; lArr[o + 9] = 0; lArr[o + 10] = cs * sp[2]; lArr[o + 11] = 0;
+        lArr[o + 12] = tx; lArr[o + 13] = ty; lArr[o + 14] = tz; lArr[o + 15] = 1;
+        _lampMatDirty = true;
+      }
+    } else if (writeLocalBoxMat(lArr, nLamp, wx, wz, cs, sn, sp[0], sp[1], sp[2], sp[3], sp[4], sp[5])) {
+      _lampMatDirty = true;
     }
-    const c3 = nLamp * 3; lCol[c3] = r; lCol[c3 + 1] = g; lCol[c3 + 2] = b;
+    const c3 = nLamp * 3;
+    if (lCol[c3] !== fr || lCol[c3 + 1] !== fg || lCol[c3 + 2] !== fb) {
+      lCol[c3] = fr; lCol[c3 + 1] = fg; lCol[c3 + 2] = fb;
+      _lampColDirty = true;
+    }
     nLamp++;
   }
   return nLamp;
 }
 const LOD_D2 = [20 ** 2, 32 ** 2, 45 ** 2];   // 依畫質（低、中、高）：這個距離內用近景模型；高是原本的畫質（#35）
+let _vcP0x = 0, _vcP0y = 0, _vcP0z = 0, _vcP0c = 0, _vcP1x = 0, _vcP1y = 0, _vcP1z = 0, _vcP1c = 0;
+let _vcP2x = 0, _vcP2y = 0, _vcP2z = 0, _vcP2c = 0, _vcP3x = 0, _vcP3y = 0, _vcP3z = 0, _vcP3c = 0;
+let _vcP4x = 0, _vcP4y = 0, _vcP4z = 0, _vcP4c = 0, _vcP5x = 0, _vcP5y = 0, _vcP5z = 0, _vcP5c = 0;
+let _vcCx = 0, _vcCz = 0, _vcFarLim2 = 0, _vcBodies = null, _vcLodD2 = 0, _vcMaxCars = 0, _vcMaxLamps = 0;
+let _vcLArr = null, _vcLCol = null, _vcSgArr = null, _vcTgArr = null, _vcShArr = null, _vcBmArr = null;
+let _vcFR = 0, _vcFG = 0, _vcFB = 0, _vcLit = false, _vcPools = false;
+let _vcSedanMoved = false, _vcTruckMoved = false, _vcShadeMoved = false, _vcBeamMoved = false;
+let _vcNSedanGl = 0, _vcNTruckGl = 0, _vcNLamp = 0, _vcNShade = 0, _vcNBeam = 0;
+
+function visitCar(c) {
+  const wx = c.wx, wz = c.wz, dx = wx - _vcCx, dz = wz - _vcCz, d2 = dx * dx + dz * dz;
+  if (d2 > _vcFarLim2) return;
+  const cy = 1.0 + (c.elevation ?? 0);
+  if (_vcP0x * wx + _vcP0y * cy + _vcP0z * wz + _vcP0c < 0 || _vcP1x * wx + _vcP1y * cy + _vcP1z * wz + _vcP1c < 0 ||
+      _vcP2x * wx + _vcP2y * cy + _vcP2z * wz + _vcP2c < 0 || _vcP3x * wx + _vcP3y * cy + _vcP3z * wz + _vcP3c < 0 ||
+      _vcP4x * wx + _vcP4y * cy + _vcP4z * wz + _vcP4c < 0 || _vcP5x * wx + _vcP5y * cy + _vcP5z * wz + _vcP5c < 0) return;
+  const bp = _vcBodies[c.kind], near = d2 < _vcLodD2;
+  const slot = near ? bp.hi : bp.lo;
+  if ((near ? bp.nHi : bp.nLo) >= _vcMaxCars || _vcNShade >= _vcMaxCars) return;
+  const idx = near ? bp.nHi++ : bp.nLo++;
+  const cs = c.wcs, sn = c.wsn;
+  if (writeYawMat(slot.mesh.instanceMatrix.array, idx, wx, wz, cs, sn)) slot.moved = true;
+  if (slot.codes && slot.plates[idx] !== c.plate) {
+    slot.plates[idx] = c.plate;
+    const ca = slot.codes.array, pc = c.plate.codes, o4 = idx * 4;
+    ca[o4] = pc[0]; ca[o4 + 1] = pc[1]; ca[o4 + 2] = pc[2]; ca[o4 + 3] = pc[3];
+    slot.replate = true;
+  }
+  const rc = Math.fround(c.rollCos ?? 1), rs = Math.fround(c.rollSin ?? 0), ra = slot.roll.array;
+  const r3 = idx * 3, seats = (c.seats ?? 0) + (c.parked ? PARKED_BIT : 0);
+  if (ra[r3] !== rc || ra[r3 + 1] !== rs || ra[r3 + 2] !== seats) {
+    ra[r3] = rc; ra[r3 + 1] = rs; ra[r3 + 2] = seats;
+    slot.rolled = true;
+  }
+  if (writeShadeMat(_vcShArr, _vcNShade++, wx, wz, cs, sn, c.w * 1.45, c.len * 1.22)) _vcShadeMoved = true;
+  let tint = c.tint;
+  if (c.mirrorTints) {
+    const ud = c.mesh.userData;
+    const mask = c.parked ? (flashOn ? 3 : 0) : (ud.L.visible ? 1 : 0) | (ud.R.visible ? 2 : 0);
+    tint = c.mirrorTints[mask];
+  }
+  if (slot.tints[idx] !== tint) {
+    slot.tints[idx] = tint;
+    const ta = slot.cBuf.array, o9 = idx * 9;
+    ta[o9] = tint[0]; ta[o9 + 1] = tint[1]; ta[o9 + 2] = tint[2];
+    ta[o9 + 3] = tint[3]; ta[o9 + 4] = tint[4]; ta[o9 + 5] = tint[5];
+    ta[o9 + 6] = tint[6]; ta[o9 + 7] = tint[7]; ta[o9 + 8] = tint[8];
+    slot.recolor = true;
+  }
+  if (c.kind === 'car' || c.kind === 'taxi') {
+    if (_vcNSedanGl < _vcMaxCars) _vcSedanMoved = writeYawMat(_vcSgArr, _vcNSedanGl++, wx, wz, cs, sn) || _vcSedanMoved;
+  } else if (c.kind === 'truck') {
+    if (_vcNTruckGl < _vcMaxCars) _vcTruckMoved = writeYawMat(_vcTgArr, _vcNTruckGl++, wx, wz, cs, sn) || _vcTruckMoved;
+  }
+  const startLamp = _vcNLamp, ls = LAMP_SPECS[c.kind];
+  if (c.parked) _vcNLamp = pushLamps(_vcLArr, _vcLCol, _vcNLamp, _vcMaxLamps, ls.flash, wx, wz, cs, sn, _vcFR, _vcFG, _vcFB);
+  else {
+    const ud = c.mesh.userData;
+    if (_vcLit) {
+      _vcNLamp = pushLamps(_vcLArr, _vcLCol, _vcNLamp, _vcMaxLamps, ls.head, wx, wz, cs, sn, 1.5, 1.42, 1.22);
+      if (!ud.brake.visible) _vcNLamp = pushLamps(_vcLArr, _vcLCol, _vcNLamp, _vcMaxLamps, ls.tail, wx, wz, cs, sn, 0.62, 0.015, 0.012);   // 比燈殼亮、比煞車燈暗
+      if (_vcPools) {
+        const reach = c.kind === 'scooter' ? 9 : 13;
+        if (writeLocalBoxMat(_vcBmArr, _vcNBeam, wx, wz, cs, sn, c.kind === 'scooter' ? 3.4 : 5.6, 1, reach, 0, 0.06, c.len / 2)) _vcBeamMoved = true;
+        if (c.elevation || c.pitch || c.bank) { tiltInstance(_vcBmArr, _vcNBeam, c); _vcBeamMoved = true; }
+        _vcNBeam++;
+      }
+    }
+    if (ud.reverse?.visible) _vcNLamp = pushLamps(_vcLArr, _vcLCol, _vcNLamp, _vcMaxLamps, ls.reverse, wx, wz, cs, sn, 1, 1, 1);
+    if (ud.brake.visible) _vcNLamp = pushLamps(_vcLArr, _vcLCol, _vcNLamp, _vcMaxLamps, ls.brake, wx, wz, cs, sn, BRAKE_RGB[0], BRAKE_RGB[1], BRAKE_RGB[2]);
+    if (ud.L.visible) _vcNLamp = pushLamps(_vcLArr, _vcLCol, _vcNLamp, _vcMaxLamps, ls.L, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
+    if (ud.R.visible) _vcNLamp = pushLamps(_vcLArr, _vcLCol, _vcNLamp, _vcMaxLamps, ls.R, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
+  }
+  if (c.elevation || c.pitch || c.bank) {
+    tiltInstance(slot.mesh.instanceMatrix.array, idx, c); slot.moved = true;
+    tiltInstance(_vcShArr, _vcNShade - 1, c); _vcShadeMoved = true;
+    if (c.kind === 'car' || c.kind === 'taxi') { tiltInstance(_vcSgArr, _vcNSedanGl - 1, c); _vcSedanMoved = true; }
+    if (c.kind === 'truck') { tiltInstance(_vcTgArr, _vcNTruckGl - 1, c); _vcTruckMoved = true; }
+    if (_vcNLamp > startLamp) { _lampMatDirty = true; for (let j = startLamp; j < _vcNLamp; j++) tiltInstance(_vcLArr, j, c); }
+  }
+}
 export function prepareTrafficForCamera(cam, pass, frustum) {
   const slotIdx = Math.min(pass, trafficPasses.length - 1);
   const cur = trafficPasses[slotIdx];
@@ -362,7 +457,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   if (app.school || !act.length) {
     hideTrafficPass(cur);
     lastVisiblePass = -1;
-  setSharedGlowSource(1, null, null, 0, 1);
+    setSharedGlowSource(1, null, null, 0, 1);
     return;
   }
   lastVisiblePass = slotIdx;
@@ -380,82 +475,19 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   const lArr = cur.lamp.instanceMatrix.array, lCol = cur.lamp.instanceColor.array;
   const sgArr = cur.sedanGlass.instanceMatrix.array, tgArr = cur.truckGlass.instanceMatrix.array, shArr = cur.shade.instanceMatrix.array, bmArr = cur.beam.instanceMatrix.array;
   const [fR, fG, fB] = flashOn ? BLINK_RGB : BLINK_OFF;
-  let sedanMoved = false, truckMoved = false, shadeMoved = false;
-  let nSedanGl = 0, nTruckGl = 0, nLamp = 0, nShade = 0, nBeam = 0;
   const lit = env.dark, pools = lit && (env.time !== 'day');
-
-  const visitCar = (c) => {
-    const wx = c.wx, wz = c.wz, dx = wx - cx, dz = wz - cz, d2 = dx * dx + dz * dz;
-    if (d2 > farLim2) return;
-    const cy = 1.0 + (c.elevation ?? 0);
-    if (p0x * wx + p0y * cy + p0z * wz + p0c < 0 || p1x * wx + p1y * cy + p1z * wz + p1c < 0 ||
-        p2x * wx + p2y * cy + p2z * wz + p2c < 0 || p3x * wx + p3y * cy + p3z * wz + p3c < 0 ||
-        p4x * wx + p4y * cy + p4z * wz + p4c < 0 || p5x * wx + p5y * cy + p5z * wz + p5c < 0) return;
-    const bp = bodies[c.kind], near = d2 < lodD2;
-    const slot = near ? bp.hi : bp.lo;
-    if ((near ? bp.nHi : bp.nLo) >= maxCars || nShade >= maxCars) return;
-    const idx = near ? bp.nHi++ : bp.nLo++;
-    const cs = c.wcs, sn = c.wsn;
-    if (writeYawMat(slot.mesh.instanceMatrix.array, idx, wx, wz, cs, sn)) slot.moved = true;
-    if (slot.codes && slot.plates[idx] !== c.plate) {
-      slot.plates[idx] = c.plate;
-      const ca = slot.codes.array, pc = c.plate.codes, o4 = idx * 4;
-      ca[o4] = pc[0]; ca[o4 + 1] = pc[1]; ca[o4 + 2] = pc[2]; ca[o4 + 3] = pc[3];
-      slot.replate = true;
-    }
-    const rc = Math.fround(c.rollCos ?? 1), rs = Math.fround(c.rollSin ?? 0), ra = slot.roll.array;
-    const r3 = idx * 3, seats = (c.seats ?? 0) + (c.parked ? PARKED_BIT : 0);
-    if (ra[r3] !== rc || ra[r3 + 1] !== rs || ra[r3 + 2] !== seats) {
-      ra[r3] = rc; ra[r3 + 1] = rs; ra[r3 + 2] = seats;
-      slot.rolled = true;
-    }
-    if (writeShadeMat(shArr, nShade++, wx, wz, cs, sn, c.w * 1.45, c.len * 1.22)) shadeMoved = true;
-    let tint = c.tint;
-    if (c.mirrorTints) {
-      const ud = c.mesh.userData;
-      const mask = c.parked ? (flashOn ? 3 : 0) : (ud.L.visible ? 1 : 0) | (ud.R.visible ? 2 : 0);
-      tint = c.mirrorTints[mask];
-    }
-    if (slot.tints[idx] !== tint) {
-      slot.tints[idx] = tint;
-      const ta = slot.cBuf.array, o9 = idx * 9;
-      ta[o9] = tint[0]; ta[o9 + 1] = tint[1]; ta[o9 + 2] = tint[2];
-      ta[o9 + 3] = tint[3]; ta[o9 + 4] = tint[4]; ta[o9 + 5] = tint[5];
-      ta[o9 + 6] = tint[6]; ta[o9 + 7] = tint[7]; ta[o9 + 8] = tint[8];
-      slot.recolor = true;
-    }
-    if (c.kind === 'car' || c.kind === 'taxi') {
-      if (nSedanGl < maxCars) sedanMoved = writeYawMat(sgArr, nSedanGl++, wx, wz, cs, sn) || sedanMoved;
-    } else if (c.kind === 'truck') {
-      if (nTruckGl < maxCars) truckMoved = writeYawMat(tgArr, nTruckGl++, wx, wz, cs, sn) || truckMoved;
-    }
-    const startLamp = nLamp, ls = LAMP_SPECS[c.kind];
-    if (c.parked) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.flash, wx, wz, cs, sn, fR, fG, fB);
-    else {
-      const ud = c.mesh.userData;
-      if (lit) {
-        nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.head, wx, wz, cs, sn, 1.5, 1.42, 1.22);
-        if (!ud.brake.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.tail, wx, wz, cs, sn, 0.62, 0.015, 0.012);   // 比燈殼亮、比煞車燈暗
-        if (pools) {
-          const reach = c.kind === 'scooter' ? 9 : 13;
-          writeLocalBoxMat(bmArr, nBeam, wx, wz, cs, sn, c.kind === 'scooter' ? 3.4 : 5.6, 1, reach, 0, 0.06, c.len / 2);
-          if (c.elevation || c.pitch || c.bank) tiltInstance(bmArr, nBeam, c);
-          nBeam++;
-        }
-      }
-      if (ud.reverse?.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.reverse, wx, wz, cs, sn, 1, 1, 1);
-      if (ud.brake.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.brake, wx, wz, cs, sn, BRAKE_RGB[0], BRAKE_RGB[1], BRAKE_RGB[2]);
-      if (ud.L.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.L, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
-      if (ud.R.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.R, wx, wz, cs, sn, BLINK_RGB[0], BLINK_RGB[1], BLINK_RGB[2]);
-    }
-    if (c.elevation || c.pitch || c.bank) {
-      tiltInstance(slot.mesh.instanceMatrix.array, idx, c); slot.moved = true;
-      tiltInstance(shArr, nShade - 1, c); shadeMoved = true;
-      if (c.kind === 'car' || c.kind === 'taxi') { tiltInstance(sgArr, nSedanGl - 1, c); sedanMoved = true; }
-      if (c.kind === 'truck') { tiltInstance(tgArr, nTruckGl - 1, c); truckMoved = true; }
-      for (let j = startLamp; j < nLamp; j++) tiltInstance(lArr, j, c);
-    }
-  };
+  _vcP0x = p0x; _vcP0y = p0y; _vcP0z = p0z; _vcP0c = p0c;
+  _vcP1x = p1x; _vcP1y = p1y; _vcP1z = p1z; _vcP1c = p1c;
+  _vcP2x = p2x; _vcP2y = p2y; _vcP2z = p2z; _vcP2c = p2c;
+  _vcP3x = p3x; _vcP3y = p3y; _vcP3z = p3z; _vcP3c = p3c;
+  _vcP4x = p4x; _vcP4y = p4y; _vcP4z = p4z; _vcP4c = p4c;
+  _vcP5x = p5x; _vcP5y = p5y; _vcP5z = p5z; _vcP5c = p5c;
+  _vcCx = cx; _vcCz = cz; _vcFarLim2 = farLim2; _vcBodies = bodies; _vcLodD2 = lodD2;
+  _vcMaxCars = maxCars; _vcMaxLamps = maxLamps; _vcLArr = lArr; _vcLCol = lCol;
+  _vcSgArr = sgArr; _vcTgArr = tgArr; _vcShArr = shArr; _vcBmArr = bmArr;
+  _vcFR = fR; _vcFG = fG; _vcFB = fB; _vcLit = lit; _vcPools = pools;
+  _vcSedanMoved = false; _vcTruckMoved = false; _vcShadeMoved = false; _vcBeamMoved = false;
+  _vcNSedanGl = 0; _vcNTruckGl = 0; _vcNLamp = 0; _vcNShade = 0; _vcNBeam = 0;
   // 以攝影機視錐 2D AABB 查世界座標 32 m 活躍格；格數少於活躍車數時直接區域剔除
   const e = cam.matrixWorld.elements, far = cam.far;
   const fh = Math.tan(cam.fov * Math.PI / 360) * far, fw = fh * cam.aspect;
@@ -485,12 +517,13 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     flushBody(bp.hi, bp.nHi);
     flushBody(bp.lo, bp.nLo);
   }
-  flushPool(cur.sedanGlass, nSedanGl, null, false, sedanMoved);
-  flushPool(cur.shade, nShade, null, false, shadeMoved);
-  flushPool(cur.truckGlass, nTruckGl, null, false, truckMoved);
-  flushPool(cur.beam, nBeam);
-  flushPool(cur.lamp, nLamp, null, true);
-  if (slotIdx === 4) setSharedGlowSource(1, cur.lamp.instanceMatrix.array, cur.lamp.instanceColor.array, nLamp, 1);
+  flushPool(cur.sedanGlass, _vcNSedanGl, null, false, _vcSedanMoved);
+  flushPool(cur.shade, _vcNShade, null, false, _vcShadeMoved);
+  flushPool(cur.truckGlass, _vcNTruckGl, null, false, _vcTruckMoved);
+  flushPool(cur.beam, _vcNBeam, null, false, _vcBeamMoved);
+  const lampChanged = _lampMatDirty || _lampColDirty || _vcNLamp !== cur.lamp.count;
+  flushPool(cur.lamp, _vcNLamp, null, _lampColDirty, _lampMatDirty);
+  if (slotIdx === 4) setSharedGlowSource(1, cur.lamp.instanceMatrix.array, cur.lamp.instanceColor.array, _vcNLamp, 1, lampChanged);
 }
 
 // 單獨測試用 buildMesh（保留給 tests/ 或主控台單獨建立一台車檢視）
@@ -764,18 +797,21 @@ export const carsNear = (x, z, reach) => (reach > 20 ? carGrid32 : carGrid16).qu
 export const pedsNear = (x, z, reach) => pedGrid16.queryInto(pedRing[pedRingI = (pedRingI + 1) & 1], x, z, reach);
 export const polesNear = (x, z, reach) => { ensurePoleGrid(); return poleGrid16.queryInto(poleRing[poleRingI = (poleRingI + 1) & 1], x, z, reach); };
 
-const halfById = new Map(), nodeById = new Map();
-for (let i = 0; i < HALVES.length; i++) halfById.set(HALVES[i].id, HALVES[i]);
-for (let i = 0; i < hillRoad.halves.length; i++) halfById.set(hillRoad.halves[i].id, hillRoad.halves[i]);
-for (let i = 0; i < NODES.length; i++) nodeById.set(NODES[i].id, NODES[i]);
-if (hillRoad.b) nodeById.set(hillRoad.b.id, hillRoad.b);
-const carById = new Map();
+const halfById = [], nodeById = [];
+for (let i = 0; i < HALVES.length; i++) halfById[HALVES[i].id] = HALVES[i];
+for (let i = 0; i < hillRoad.halves.length; i++) halfById[hillRoad.halves[i].id] = hillRoad.halves[i];
+for (let i = 0; i < NODES.length; i++) nodeById[NODES[i].id] = NODES[i];
+if (hillRoad.b) nodeById[hillRoad.b.id] = hillRoad.b;
+const carById = new Map(), carByIdArr = [];
+const getCarById = (id) => (id >= 0 && id < 4096 ? carByIdArr[id] : carById.get(id));
+const setCarById = (id, c) => { if (id >= 0 && id < 4096) carByIdArr[id] = c; else carById.set(id, c); };
+const delCarById = (id) => { if (id >= 0 && id < 4096) carByIdArr[id] = undefined; else carById.delete(id); };
 let workerPending = -1, snapStamp = 0;
 export function addTrafficCar(c) {
   c.fx = Math.sin(c.h); c.fz = Math.cos(c.h);
   if (c.id == null) c.id = ++carId;
   cars.push(c);
-  carById.set(c.id, c);
+  setCarById(c.id, c);
   c._k16 = carGrid16.add(c);
   c._k32 = carGrid32.add(c);
 }
@@ -1229,7 +1265,7 @@ export function resetTraffic(level) {
     releaseSlot(c);
     if (c.mesh.parent) c.mesh.parent.remove(c.mesh);
   }
-  cars.length = 0; carById.clear(); parked.length = 0; parkedByHalf.clear(); act.length = 0;
+  cars.length = 0; carById.clear(); carByIdArr.length = 0; parked.length = 0; parkedByHalf.clear(); act.length = 0;
   pendingCars.length = 0; retryTime = retryMisses = 0; workerPending = -1;
   STATS.retries = STATS.failures = STATS.removed = STATS.windowHolds = STATS.deadHolds = 0;
   trafficTrace.events.length = 0;
@@ -1942,7 +1978,7 @@ function unjam() {
     releaseSlot(c);
     carGrid16.remove(c, c._k16);
     carGrid32.remove(c, c._k32);
-    carById.delete(c.id);
+    delCarById(c.id);
     if (c.mesh.parent) c.mesh.parent.remove(c.mesh);
     cars.splice(k, 1);
     const active = act.indexOf(c);
@@ -2010,14 +2046,16 @@ export function applyTrafficSnapshot(buf) {
   STATS.windowHolds = hdr[9] | 0; STATS.deadHolds = hdr[10] | 0;
   const stamp = ++snapStamp;
   act.length = 0;
+  let seenExisting = 0;
+  const prevLen = cars.length;
   for (let i = 0; i < nCars; i++) {
     const o = i * CAR_FLOATS, m = i * CAR_META_STRIDE;
     const id = ca[o] | 0, flags = cm[m];
     const active = (flags & 1) !== 0;
-    let c = carById.get(id);
+    let c = getCarById(id);
     // 休眠且已存在之車輛僅比對狀態，略過讀取 11 個浮點與 7 個中繼欄位
     if (!active && c) {
-      c._snap = stamp;
+      c._snap = stamp; seenExisting++;
       if (c.active) { c.active = false; c.mesh.visible = false; }
       continue;
     }
@@ -2043,15 +2081,18 @@ export function applyTrafficSnapshot(buf) {
       c.mesh.position.set(nwx, nel, nwz);
       c.mesh.rotation.y = nwry;
       c.mesh.visible = active;
-      cars.push(c); carById.set(id, c);
+      cars.push(c); setCarById(id, c);
       c._k16 = carGrid16.add(c); c._k32 = carGrid32.add(c);
+    } else {
+      seenExisting++;
     }
     c._snap = stamp;
     if (c.active !== active) { c.active = active; c.mesh.visible = active; }
     if (!active) continue;
     act.push(c);
     if (isParked) continue;
-    const moved = nx !== c.x || nz !== c.z || nh !== c.h;
+    const hChanged = nh !== c.h, wryChanged = nwry !== c.wry;
+    const moved = nx !== c.x || nz !== c.z || hChanged;
     const wasExtrap = !!c._extrap;
     c._extrap = false;
     c.x = nx; c.z = nz; c.h = nh; c.v = nv;
@@ -2060,14 +2101,14 @@ export function applyTrafficSnapshot(buf) {
     if (nroll !== c.roll || wasExtrap) { c.roll = nroll; c.rollCos = Math.fround(Math.cos(nroll)); c.rollSin = Math.fround(Math.sin(nroll)); }
     if (moved || wasExtrap) {
       if (moved) {
-        c.fx = Math.sin(nh); c.fz = Math.cos(nh);
-        c.wcs = Math.cos(c.wry); c.wsn = Math.sin(c.wry);
-        if (c.pitch || c.bank) { c.cp = Math.cos(c.pitch); c.sp = Math.sin(c.pitch); c.cb = Math.cos(c.bank); c.sb = Math.sin(c.bank); }
+        if (hChanged) { c.fx = Math.sin(nh); c.fz = Math.cos(nh); }
+        if (wryChanged) { c.wcs = Math.cos(nwry); c.wsn = Math.sin(nwry); }
+        if (npitch || nbank) { c.cp = Math.cos(npitch); c.sp = Math.sin(npitch); c.cb = Math.cos(nbank); c.sb = Math.sin(nbank); }
         else { c.cp = c.cb = 1; c.sp = c.sb = 0; }
         moveIndex(c);
       }
-      c.mesh.position.x = c.wx; c.mesh.position.y = c.elevation; c.mesh.position.z = c.wz;
-      c.mesh.rotation.y = c.wry;
+      c.mesh.position.x = nwx; c.mesh.position.y = nel; c.mesh.position.z = nwz;
+      if (wryChanged) c.mesh.rotation.y = nwry;
     }
     const ud = c.mesh.userData;
     if (ud.brake) ud.brake.visible = (flags & 4) !== 0;
@@ -2078,18 +2119,20 @@ export function applyTrafficSnapshot(buf) {
     c.crash = (flags & 128) !== 0;
     c.phase = (flags >> 8) & 3;
     const hfId = cm[m + 1], hinId = cm[m + 2], nodeId = cm[m + 3], lwHId = cm[m + 4];
-    c.hf = hfId >= 0 ? halfById.get(hfId) : null;
-    c.hin = hinId >= 0 ? halfById.get(hinId) : null;
-    c.node = nodeId >= 0 ? nodeById.get(nodeId) : null;
-    c.lwH = lwHId >= 0 ? halfById.get(lwHId) : null;
+    c.hf = hfId >= 0 ? (halfById[hfId] ?? null) : null;
+    c.hin = hinId >= 0 ? (halfById[hinId] ?? null) : null;
+    c.node = nodeId >= 0 ? (nodeById[nodeId] ?? null) : null;
+    c.lwH = lwHId >= 0 ? (halfById[lwHId] ?? null) : null;
     c.lane = cm[m + 5]; c.s = cm[m + 6] * 0.1; c.lat = cm[m + 7] * 0.01;
   }
-  for (let i = cars.length - 1; i >= 0; i--) {
-    const c = cars[i];
-    if (c._snap === stamp) continue;
-    carGrid16.remove(c, c._k16); carGrid32.remove(c, c._k32);
-    carById.delete(c.id);
-    if (c.mesh.parent) c.mesh.parent.remove(c.mesh);
-    cars.splice(i, 1);
+  if (seenExisting < prevLen) {
+    for (let i = cars.length - 1; i >= 0; i--) {
+      const c = cars[i];
+      if (c._snap === stamp) continue;
+      carGrid16.remove(c, c._k16); carGrid32.remove(c, c._k32);
+      delCarById(c.id);
+      if (c.mesh.parent) c.mesh.parent.remove(c.mesh);
+      cars.splice(i, 1);
+    }
   }
 }

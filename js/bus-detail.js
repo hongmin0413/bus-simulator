@@ -16,10 +16,20 @@ const windshieldGlass=new T.MeshPhongMaterial({color:0x6b90a3,side:T.DoubleSide,
 const unifiedGlass=new T.MeshPhongMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,transparent:true,depthWrite:false,specular:0x59788d,shininess:40});
 unifiedGlass.forceSinglePass=true;
 function makeBusLampMat(rig){
+ if(rig.busLampMat)return rig.busLampMat;
  const m=glowing(new T.MeshBasicMaterial({color:0xffffff}));
  const cols=rig.lampMats.map(mat=>mat.color);
+ const flat=new Float32Array(cols.length*3);
+ const sync=()=>{
+  for(let i=0;i<cols.length;i++){
+   const c=cols[i],o=i*3;
+   flat[o]=c.r;flat[o+1]=c.g;flat[o+2]=c.b;
+  }
+ };
+ sync();
+ rig.syncBusLamps=sync;
  m.onBeforeCompile=shader=>{
-  shader.uniforms.uBusLamps={value:cols};
+  shader.uniforms.uBusLamps={value:flat};
   shader.vertexShader=shader.vertexShader
    .replace('#include <common>','#include <common>\nattribute float aLamp;\nuniform vec3 uBusLamps['+cols.length+'];\nvarying vec3 vBusLamp;')
    .replace('#include <begin_vertex>','#include <begin_vertex>\nint li=int(aLamp+0.5);\nvBusLamp=uBusLamps[li];');
@@ -28,15 +38,42 @@ function makeBusLampMat(rig){
    .replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb*=vBusLamp;');
  };
  m.customProgramCacheKey=()=>'busLamps'+cols.length;
+ rig.busLampMat=m;
  return m;
 }
 const specBaseColor=new T.Color(0x24282a);
+const uBusWiper={value:0};
 const unifiedFinish=new T.MeshPhongMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,shininess:52,specular:0xffffff});
 unifiedFinish.onBeforeCompile=shader=>{
  shader.uniforms.uSpecBase={value:specBaseColor};
+ shader.uniforms.uBusWiper=uBusWiper;
  shader.vertexShader=shader.vertexShader
-  .replace('#include <common>','#include <common>\nattribute float aSpec;\nvarying float vSpec;')
-  .replace('#include <begin_vertex>','#include <begin_vertex>\nvSpec=aSpec;');
+  .replace('#include <common>','#include <common>\nattribute float aSpec;\nuniform float uBusWiper;\nvarying float vSpec;')
+  .replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
+   if(aSpec>9.5&&aSpec<13.5&&uBusWiper>0.0){
+    float wa=uBusWiper*(aSpec<11.5?(aSpec<10.5?1.48:-1.48):(aSpec<12.5?1.12:-1.12));
+    float wc=cos(wa),ws=sin(wa);
+    objectNormal.xy=vec2(objectNormal.x*wc-objectNormal.y*ws,objectNormal.x*ws+objectNormal.y*wc);
+   }`)
+  .replace('#include <begin_vertex>',`#include <begin_vertex>
+   if(aSpec>9.5){
+    vSpec=0.0;
+    if(uBusWiper>0.0){
+     bool coachW=aSpec>11.5;
+     bool rightW=mod(floor(aSpec+0.5),2.0)<0.5;
+     float sideW=rightW?-1.0:1.0;
+     float wa=uBusWiper*(coachW?-sideW*1.12:-sideW*1.48);
+     float wc=cos(wa),ws=sin(wa);
+     vec2 piv=coachW?vec2(sideW*0.827,1.431):vec2(sideW*1.03,1.425);
+     if(aSpec>13.5){
+      vec2 dt=vec2(sideW*0.307,2.01)-piv;
+      transformed.xy+=vec2(dt.x*wc-dt.y*ws,dt.x*ws+dt.y*wc)-dt;
+     }else{
+      vec2 d=transformed.xy-piv;
+      transformed.xy=piv+vec2(d.x*wc-d.y*ws,d.x*ws+d.y*wc);
+     }
+    }
+   }else{vSpec=aSpec;}`);
  shader.fragmentShader=shader.fragmentShader
   .replace('#include <common>','#include <common>\nuniform vec3 uSpecBase;\nvarying float vSpec;')
   .replace('#include <lights_phong_fragment>','#include <lights_phong_fragment>\nif(vSpec<-1.5){totalEmissiveRadiance=diffuseColor.rgb;material.diffuseColor=vec3(0.0);material.specularColor=vec3(0.0);}else if(vSpec<-0.5){material.specularColor=vec3(0.0);}else{material.specularColor=mix(uSpecBase,vec3(1.0),vSpec);}');
@@ -624,6 +661,17 @@ function details(p,s,rig){
   }
   if(pivot.parallel)batchParts(pivot.parallel);
   batchParts(pivot,new Set([pivot.parallel]));
+  if(!s.parked){
+   const armCode=coach?(a<0?12:13):(a<0?10:11);
+   const bladeCode=a<0?14:15;
+   const tag=(node,code,skip)=>node.traverseVisible(m=>{
+    if(!m.isMesh)return;
+    for(let q=m;q&&q!==node;q=q.parent)if(q===skip)return;
+    m.userData._wiperCode=code;
+   });
+   tag(pivot,armCode,pivot.parallel);
+   if(pivot.parallel)tag(pivot.parallel,bladeCode,null);
+  }
  }
  if(coach){
   // 車內後視鏡、吊架和前擋遮陽簾。
@@ -801,7 +849,7 @@ function drivingDesk(p,s,rig){
    box(k,0,.016,.013,.023,.003,.003,barCol);
    // 停放車內全暗，看不到開關上的印刷字
    if(!s.parked)label(k,0,-.005,.014,.048,.022,['小燈','大燈','霧燈','車門','閱讀','走道','室燈','除霧','報站','音量','廣播','蜂鳴','電源','空調','排氣','駐車'][4*i+j],'#ecefe4');
-   if(isDoor)batchParts(k);
+   if(isDoor||(i===0&&j===1))batchParts(k);
   }
  }
  // 常用控制件放在方向盤右側的延伸台，手部目標跟著開關本體移動。
@@ -1348,8 +1396,8 @@ function batchParts(root,skip=new Set()){
  for(const m of meshes){
   const count=m.geometry.attributes.position.count;
   if(!m.geometry.attributes.color){
-   const color=new Float32Array(count*3);
-   for(let i=0;i<count;i++)m.material.color.toArray(color,i*3);
+   const color=new Float32Array(count*3),mc=m.material.color,cr=mc.r,cg=mc.g,cb=mc.b;
+   for(let i=0,j=0;i<count;i++,j+=3){color[j]=cr;color[j+1]=cg;color[j+2]=cb;}
    m.geometry.setAttribute('color',new T.BufferAttribute(color,3));
   }
   if(!m.geometry.attributes.aSpec){
@@ -1557,7 +1605,12 @@ function bakeGlassAndLamps(root,rig,staticLamps=false){
    return;
   }
   if(mat===lampWhite){toFinish(m,staticLamps?-1:-2,staticLamps?new T.Color(0x889096):mat.color);return;}
-  if(mat.isMeshLambertMaterial&&mat.vertexColors&&!mat.transparent&&!mat.map){toFinish(m,-1,null);return;}
+  if(mat===unifiedFinish&&m.userData._wiperCode!==undefined){
+   const sp=m.geometry.attributes.aSpec;
+   if(sp){sp.array.fill(m.userData._wiperCode);sp.needsUpdate=true;}
+   return;
+  }
+  if(mat.isMeshLambertMaterial&&mat.vertexColors&&!mat.transparent&&!mat.map){toFinish(m,m.userData._wiperCode??-1,null);return;}
   if(mat.isMeshPhongMaterial&&mat.transparent&&!mat.map){
    const n=m.geometry.attributes.position.count,c=new Float32Array(n*4),col=mat.color,op=mat.opacity;
    for(let i=0;i<n;i++){const o=i*4;c[o]=col.r;c[o+1]=col.g;c[o+2]=col.b;c[o+3]=op;}
@@ -1583,6 +1636,7 @@ function buildViewStatics(rig,trim,body){
  const cloneInto=(dst,srcMesh,geo,invBase=invExt)=>{
   const copy=new T.Mesh(geo,srcMesh.material);
   copy.renderOrder=srcMesh.renderOrder;
+  if(srcMesh.userData._wiperCode!==undefined)copy.userData._wiperCode=srcMesh.userData._wiperCode;
   rel.multiplyMatrices(invBase,srcMesh.matrixWorld);
   copy.applyMatrix4(rel);
   dst.add(copy);
@@ -1608,6 +1662,7 @@ function buildViewStatics(rig,trim,body){
   collectExt(dst,trim,new Set([rig.desk,rig.driverPosts]));
   for(const m of deskStatics)cloneInto(dst,m,m.geometry.clone());
   for(const m of extStatics)cloneInto(dst,m,m.geometry.clone());
+  for(const w of rig.wipers)cloneSubtree(dst,w);
  };
  populateExt(exteriorStatic);
  bakeGlassAndLamps(exteriorStatic,rig);
@@ -1616,12 +1671,11 @@ function buildViewStatics(rig,trim,body){
  const exteriorIdle=group(rig.ext,0,0,0);
  populateExt(exteriorIdle);
  cloneSubtree(exteriorIdle,rig.closedDoors);
- for(const w of rig.wipers)cloneSubtree(exteriorIdle,w);
  for(const c of ctrlList)cloneSubtree(exteriorIdle,c);
  bakeGlassAndLamps(exteriorIdle,rig);
  mergeAndDispose(exteriorIdle);
 
- // 2. 駕駛座視角用：driverStatic（活動件分開）與 driverIdle（含關門、靜止雨刷、靜止按鈕）。
+ // 2. 駕駛座視角用：driverStatic（活動件分開）與 driverIdle（含關門、靜止按鈕；雨刷在頂點著色器擺動）。
  const y=rig.desk.position.y,zCut=rig.zf-3.7;
  rig.desk.position.y=y-.078;
  rig.driverPosts.visible=true;
@@ -1638,6 +1692,7 @@ function buildViewStatics(rig,trim,body){
   for(const m of extStatics)addFront(m);
   for(const m of deskStatics)cloneInto(dst,m,m.geometry.clone());
   rig.driverPosts.traverseVisible(m=>{if(m.isMesh)cloneInto(dst,m,m.geometry.clone());});
+  for(const w of rig.wipers)cloneSubtree(dst,w);
  };
  const driverStatic=group(rig.ext,0,0,0);
  populateDriver(driverStatic);
@@ -1647,7 +1702,6 @@ function buildViewStatics(rig,trim,body){
  const driverIdle=group(rig.ext,0,0,0);
  populateDriver(driverIdle);
  cloneSubtree(driverIdle,rig.closedDoors);
- for(const w of rig.wipers)cloneSubtree(driverIdle,w);
  for(const c of ctrlList)cloneSubtree(driverIdle,c);
  bakeGlassAndLamps(driverIdle,rig);
  mergeAndDispose(driverIdle);
@@ -1656,18 +1710,14 @@ function buildViewStatics(rig,trim,body){
  rig.driverPosts.visible=false;
  rig.mesh.updateMatrixWorld(true);
 
- // 3. 個別靜止快取（當三者中僅部分活動時使用）。
- const idleWipers=group(rig.ext,0,0,0);
- for(const w of rig.wipers)cloneSubtree(idleWipers,w);
- mergeAndDispose(idleWipers);
-
+ // 3. 個別靜止快取（當門或按鈕單獨活動時使用）。
  const invDesk=rig.desk.matrixWorld.clone().invert();
  const idleControls=group(rig.desk,0,0,0);
  for(const c of ctrlList)cloneSubtree(idleControls,c,invDesk);
  mergeAndDispose(idleControls);
  keepOnDesk.add(idleControls);
 
- // 釋放已被合批取代的原始靜態網格，降低幾何數與節點數。
+ // 釋放已被合批取代的原始靜態網格與雨刷原網格，降低幾何數與節點數。
  rig.ext.attach(rig.desk);
  const disposeTree=(node)=>{
   node.traverse(o=>{if(o.isMesh&&!sharedGeos.has(o.geometry))o.geometry.dispose();});
@@ -1675,21 +1725,20 @@ function buildViewStatics(rig,trim,body){
  };
  disposeTree(body);
  disposeTree(trim);
+ for(const w of rig.wipers)disposeTree(w);
  for(const m of deskStatics){if(!sharedGeos.has(m.geometry))m.geometry.dispose();if(m.parent)m.parent.remove(m);}
  for(const m of extStatics){if(!sharedGeos.has(m.geometry))m.geometry.dispose();if(m.parent)m.parent.remove(m);}
  pruneEmpty(rig.desk,keepOnDesk,new Set(ctrlList));
 
- let driverMode=false,doorsOpen=false,wipersActive=false,controlsActive=false;
+ let driverMode=false,doorsOpen=false,controlsActive=false;
  const syncVis=()=>{
-  const allIdle=!doorsOpen&&!wipersActive&&!controlsActive;
+  const allIdle=!doorsOpen&&!controlsActive;
   exteriorIdle.visible=!driverMode&&allIdle;
   exteriorStatic.visible=!driverMode&&!allIdle;
   driverIdle.visible=driverMode&&allIdle;
   driverStatic.visible=driverMode&&!allIdle;
   rig.closedDoors.visible=!doorsOpen&&!allIdle;
   for(const {g} of rig.leaves)g.visible=doorsOpen;
-  idleWipers.visible=!wipersActive&&!allIdle;
-  for(const w of rig.wipers)w.visible=wipersActive;
   idleControls.visible=!controlsActive&&!allIdle;
   for(const c of ctrlList)c.visible=controlsActive;
  };
@@ -1698,9 +1747,9 @@ function buildViewStatics(rig,trim,body){
   origSetDoorT(t);
   const open=t>0;
   if(open!==doorsOpen){doorsOpen=open;syncVis();}
-  else if(!open&&!wipersActive&&!controlsActive)rig.closedDoors.visible=false;
+  else if(!open&&!controlsActive)rig.closedDoors.visible=false;
  };
- rig.setWipersActive=on=>{if(on!==wipersActive){wipersActive=on;syncVis();}};
+ rig.setWiperSweep=s=>{uBusWiper.value=s;};
  rig.setControlsActive=on=>{if(on!==controlsActive){controlsActive=on;syncVis();}};
  syncVis();
  return {setMode(active){driverMode=active;syncVis();}};

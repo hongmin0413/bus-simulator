@@ -130,18 +130,30 @@ function centered(box) {
 }
 function outside(box, o) {
   const x = box[o], y = box[o + 1], z = box[o + 2], w = box[o + 3], h = box[o + 4], l = box[o + 5], q = planes;
-  for (let p = 0; p < 42; p += 7) if (q[p] * x + q[p + 1] * y + q[p + 2] * z + q[p + 3] * w + q[p + 4] * h + q[p + 5] * l + q[p + 6] < 0) return true;
+  if (q[0] * x + q[1] * y + q[2] * z + q[3] * w + q[4] * h + q[5] * l + q[6] < 0) return true;
+  if (q[7] * x + q[8] * y + q[9] * z + q[10] * w + q[11] * h + q[12] * l + q[13] < 0) return true;
+  if (q[14] * x + q[15] * y + q[16] * z + q[17] * w + q[18] * h + q[19] * l + q[20] < 0) return true;
+  if (q[21] * x + q[22] * y + q[23] * z + q[24] * w + q[25] * h + q[26] * l + q[27] < 0) return true;
+  if (q[28] * x + q[29] * y + q[30] * z + q[31] * w + q[32] * h + q[33] * l + q[34] < 0) return true;
+  if (q[35] * x + q[36] * y + q[37] * z + q[38] * w + q[39] * h + q[40] * l + q[41] < 0) return true;
   return false;
 }
 // 0 整格在視野外、1 跨在邊上、2 整格在視野內（裡面的東西不必再細查）
 function classify(box, o) {
   const x = box[o], y = box[o + 1], z = box[o + 2], w = box[o + 3], h = box[o + 4], l = box[o + 5], q = planes;
-  let state = 2;
-  for (let p = 0; p < 42; p += 7) {
-    const d = q[p] * x + q[p + 1] * y + q[p + 2] * z + q[p + 6], r = q[p + 3] * w + q[p + 4] * h + q[p + 5] * l;
-    if (d + r < 0) return 0;
-    if (d - r < 0) state = 1;
-  }
+  let state = 2, d, r;
+  d = q[0] * x + q[1] * y + q[2] * z + q[6]; r = q[3] * w + q[4] * h + q[5] * l;
+  if (d + r < 0) return 0; if (d - r < 0) state = 1;
+  d = q[7] * x + q[8] * y + q[9] * z + q[13]; r = q[10] * w + q[11] * h + q[12] * l;
+  if (d + r < 0) return 0; if (d - r < 0) state = 1;
+  d = q[14] * x + q[15] * y + q[16] * z + q[20]; r = q[17] * w + q[18] * h + q[19] * l;
+  if (d + r < 0) return 0; if (d - r < 0) state = 1;
+  d = q[21] * x + q[22] * y + q[23] * z + q[27]; r = q[24] * w + q[25] * h + q[26] * l;
+  if (d + r < 0) return 0; if (d - r < 0) state = 1;
+  d = q[28] * x + q[29] * y + q[30] * z + q[34]; r = q[31] * w + q[32] * h + q[33] * l;
+  if (d + r < 0) return 0; if (d - r < 0) state = 1;
+  d = q[35] * x + q[36] * y + q[37] * z + q[41]; r = q[38] * w + q[39] * h + q[40] * l;
+  if (d + r < 0) return 0; if (d - r < 0) state = 1;
   return state;
 }
 
@@ -149,7 +161,7 @@ const spread = (v) => { let r = 0; for (let i = 0; i < 12; i++) r |= (v >> i & 1
 const unspread = (v) => { let r = 0; for (let i = 0; i < 12; i++) r |= ((v >> (i * 2)) & 1) << i; return r; };
 const keyAt = (x, z) => spread(Math.floor(x / SIZE) + 64) | spread(Math.floor(z / SIZE) + 64) << 1;
 const superKeyOf = (key) => ((unspread(key) >> 2) << 12) | (unspread(key >> 1) >> 2);
-const GAP = 18000;   // 中間隔不到 6000 個三角形就併成一段，降低 draw calls 與多段提交開銷
+const GAP_FALLBACK = 18000, GAP_MULTI = 1200;   // 支援 WEBGL_multi_draw 時用較緊的合併門檻，同為單次繪製卻可少送數萬個畫面外三角形；不支援時維持 18000 避免多段 drawElements 開銷
 
 function addToSquare(group, key, box, o) {
   let id = group.squareOf.get(key);
@@ -221,6 +233,12 @@ function bindCellCull(mesh, school, group, n, keys, start, count, box, ids, mesh
   const srCount = srKeys.length;
   const srSup = new Int32Array(srCount);
   const srOffA = Int32Array.from(srOff), srEndA = Int32Array.from(srEnd);
+  const srStartIdx = new Int32Array(srCount), srEndIdx = new Int32Array(srCount);
+  for (let r = 0; r < srCount; r++) {
+    const a = srOffA[r], b = srEndA[r];
+    srStartIdx[r] = start[a];
+    srEndIdx[r] = start[b - 1] + count[b - 1];
+  }
   const syncSuper = (grp) => { for (let r = 0; r < srCount; r++) srSup[r] = grp.superOf.get(srKeys[r]) ?? -1; };
   if (!group.dirty && group.superOf.size) syncSuper(group);
 
@@ -237,7 +255,8 @@ function bindCellCull(mesh, school, group, n, keys, start, count, box, ids, mesh
   const cull = (seen, supSeen, si, all) => {
     const sc = slotCache[si];
     const starts = sc.starts, counts = sc.counts;
-    let runs = 0;
+    const gap = multi ? GAP_MULTI : GAP_FALLBACK;
+    let runs = 0, lastEnd = 0;
     const ms = classify(meshBox, 0);
     if (ms === 0) {
       runs = 0;
@@ -247,22 +266,22 @@ function bindCellCull(mesh, school, group, n, keys, start, count, box, ids, mesh
       for (let r = 0; r < srCount; r++) {
         const sup = srSup[r], ss = sup >= 0 ? supSeen[sup] : 1;
         if (ss === 0) continue;
-        const a = srOffA[r], b = srEndA[r];
         if (ss === 2) {
-          // 整塊 192 m 超級格完全在視野內，免逐格查 outside()
-          for (let i = a; i < b; i++) {
-            const end = runs ? starts[runs - 1] + counts[runs - 1] : 0;
-            if (runs && start[i] - end <= GAP) counts[runs - 1] = start[i] + count[i] - starts[runs - 1];
-            else { starts[runs] = start[i]; counts[runs++] = count[i]; }
-          }
+          // 整塊 192 m 超級格完全在視野內，Morton 區間連續，直接 O(1) 合併整段
+          const s0 = srStartIdx[r], e0 = srEndIdx[r];
+          if (runs && s0 - lastEnd <= gap) counts[runs - 1] = e0 - starts[runs - 1];
+          else { starts[runs] = s0; counts[runs++] = e0 - s0; }
+          lastEnd = e0;
           continue;
         }
+        const a = srOffA[r], b = srEndA[r];
         for (let i = a; i < b; i++) {
           const s = seen[ids[i]];
           if (s === 0 || (s === 1 && outside(box, i * 6))) continue;
-          const end = runs ? starts[runs - 1] + counts[runs - 1] : 0;
-          if (runs && start[i] - end <= GAP) counts[runs - 1] = start[i] + count[i] - starts[runs - 1];
-          else { starts[runs] = start[i]; counts[runs++] = count[i]; }
+          const si0 = start[i], ei0 = si0 + count[i];
+          if (runs && si0 - lastEnd <= gap) counts[runs - 1] = ei0 - starts[runs - 1];
+          else { starts[runs] = si0; counts[runs++] = count[i]; }
+          lastEnd = ei0;
         }
       }
     }

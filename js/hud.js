@@ -3,7 +3,7 @@ import { WORLD, LIMIT_KMH, CLUTCH_BITE, warp, clamp, $ } from './config.js';
 import { EDGES, RB, detour, locate, turnOf, rbExitNo, junctionPath, hillRoad } from './roadnet.js';
 import { hillAxis, turnAround, CITY_EAST, alleyEnd, crossing, downhillStopLine, GATE } from './hill.js';
 import { cityBoundary, stops, route as busRoute, roundRect } from './world.js';
-import { bus, bg, eng, game, zone, input, busCenter } from './state.js';
+import { bus, bg, eng, game, zone, input, busCenterInto } from './state.js';
 import { dims, DEPOT, angDiff } from './config.js';
 import { lampOn } from './signals.js';
 import { waitingDepart, signalOn, limitKmh } from './rules.js';
@@ -159,7 +159,11 @@ function strokeRouteRange(g, k0, k1, color) {
   g.stroke();
 }
 const ARROW = 1.45;   // 小地圖上公車箭頭的放大倍率（使用者：看不清楚；畫布固定尺寸，各螢幕一起等比放大）
+const mapBusC = { x: 0, z: 0 };
+let mapSigX = NaN, mapSigZ = NaN, mapSigH = NaN, mapSigNext = -1, mapSigFinal = false, mapSigPlan = null, mapSigSchool = null;
 function drawMap(nav) {
+  if (!nav && bus.x === mapSigX && bus.z === mapSigZ && bus.h === mapSigH && game.next === mapSigNext && game.final === mapSigFinal && plan === mapSigPlan && app.school === mapSigSchool) return;
+  mapSigX = bus.x; mapSigZ = bus.z; mapSigH = bus.h; mapSigNext = game.next; mapSigFinal = game.final; mapSigPlan = plan; mapSigSchool = app.school;
   const g = mapCtx;
   g.clearRect(0, 0, base.width, S);
   g.drawImage(base, 0, 0);
@@ -213,7 +217,7 @@ function drawMap(nav) {
   // 總站：藍色方塊（最後一站下完客後變成黃點加白框，要回去）
   g.fillStyle = game.final ? '#ffd54a' : '#7fd4ff'; g.strokeStyle = game.final ? '#fff' : '#10141c'; g.lineWidth = 2;
   g.beginPath(); g.rect(depotPt[0] - 5.5, depotPt[1] - 5.5, 11, 11); g.fill(); g.stroke();
-  const c = busCenter(), fx = Math.sin(bus.h), fz = Math.cos(bus.h), x = PAD + (c.x + 20) * K, z = PAD + (c.z + 20) * K;
+  const c = busCenterInto(mapBusC), fx = Math.sin(bus.h), fz = Math.cos(bus.h), x = PAD + (c.x + 20) * K, z = PAD + (c.z + 20) * K;
   g.fillStyle = '#ff4d5e'; g.strokeStyle = '#000'; g.lineWidth = 1.6 * ARROW; g.lineJoin = 'round';   // 公車箭頭：紅色加黑邊（下一站是黃點加白框，黑邊才不會跟它混在一起）；縮小到原本的六成（使用者說太大）
   g.beginPath();
   g.moveTo(x + fx * 6.6 * ARROW, z + fz * 6.6 * ARROW);
@@ -243,7 +247,10 @@ function announce(key, message, near = false) {
 export function resetHud() {
   stopVoice(); spoken = ''; nearSpoken = false; plan = null;
   departed = -1; straightUntil = 0; depotHold = false;
-  frameNo = 0; cachedNav = cachedRing = null; drawBase();
+  frameNo = 0; cachedNav = cachedRing = null;
+  mapSigX = NaN; lastSpeedDeg = lastTachDeg = lastClutchPct = lastGasPct = lastBrakePct = lastRpmVal = lastScoreKey = lastTimerKey = lastStopKey = NaN;
+  lastTurnHidden = lastLookOn = null;
+  drawBase();
 }
 
 // 原線與繞道共用同一組有方向的道路。只在換路、換站或錯過站牌時重新取樣。
@@ -314,9 +321,14 @@ function ringInfo() {
 // 回總站走西向車道，在黃網線左轉進站。
 const nearDepot = () => Math.abs(bg.z - DEPOT.roadZ) < 16 && Math.abs(bg.x - DEPOT.xc) < 24;
 
+let lastSpeedDeg = NaN, lastTachDeg = NaN, lastClutchPct = NaN, lastGasPct = NaN, lastBrakePct = NaN, lastRpmVal = NaN, lastScoreKey = NaN, lastTimerKey = NaN, lastStopKey = NaN;
+let lastTurnHidden = null, lastLookOn = null;
 function showElapsed(seconds) {
   const t = Math.floor(seconds);
-  text('stopTimer', '用時 ' + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
+  if (t !== lastTimerKey) {
+    lastTimerKey = t;
+    text('stopTimer', '用時 ' + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));
+  }
   cls('stopTimer', 'late', false);
 }
 
@@ -324,49 +336,62 @@ export function updateHud() {
   const sc = app.school ? schoolInfo() : null;
   const onDepotGround = !sc && DEPOT.contains(bus.x, bus.z);
   const inDepot = game.final && onDepotGround;
-  const s = sc ? null : stops[game.next], kmh = Math.round(Math.abs(bus.v) * 3.6);
+  const s = sc ? null : stops[game.next], absV = Math.abs(bus.v), kmh = Math.round(absV * 3.6);
   // 要去的地方：下一站，或駕訓班的下一個項目（tx, tz：相對於公車的位置；fx, fz：公車的朝向）
   let tx, tz, fx = bg.fx, fz = bg.fz;
   if (sc) {
     fx = Math.sin(bus.h); fz = Math.cos(bus.h);
     tx = sc.target[0] - (bus.x - OX + fx * dims.mid); tz = sc.target[1] - (bus.z - OZ + fz * dims.mid);
-    setScore(Math.max(0, school.score) + ' 分');
-    text('stopNo', `第 ${sc.n}/${sc.total} 項`);   // 上面寫第幾項／全部項目，下面只寫項目名稱（使用者：字才不會被切掉）
+    const scVal = Math.max(0, school.score);
+    if (scVal !== lastScoreKey) { lastScoreKey = scVal; setScore(scVal + ' 分'); }
+    const sk = 100000 + sc.n * 100 + sc.total;
+    if (sk !== lastStopKey) { lastStopKey = sk; text('stopNo', `第 ${sc.n}/${sc.total} 項`); }   // 上面寫第幾項／全部項目，下面只寫項目名稱（使用者：字才不會被切掉）
     text('stopName', sc.name);
     showElapsed(school.time);
   } else if (app.free) {   // 自由駕駛：沒有下一站、時限與終點
-    text('stopNo', '');
+    if (lastStopKey !== -1) { lastStopKey = -1; text('stopNo', ''); }
     text('stopName', '自由駕駛');
     showElapsed(game.stats.time);
   } else if (game.final) {   // 最後一站下完客：回總站倒車入庫
     tx = DEPOT.cx - bg.x; tz = DEPOT.cz - bg.z;
-    setScore(game.score + ' 分');
-    text('stopNo', '終點');
+    if (game.score !== lastScoreKey) { lastScoreKey = game.score; setScore(game.score + ' 分'); }
+    if (lastStopKey !== -2) { lastStopKey = -2; text('stopNo', '終點'); }
     text('stopName', DEPOT.name);
+    lastTimerKey = NaN;
     text('stopTimer', inDepot ? '倒車入庫' : '開回總站');   // 還沒開到總站前不提倒車入庫（使用者）
     cls('stopTimer', 'late', false);
   } else {
     tx = s.x - bg.x; tz = s.z - bg.z;
-    setScore(game.score + ' 分');
-    text('stopNo', `第 ${game.next + 1}/${stops.length} 站`);   // 上面寫第幾站／全部站數，下面只寫站名（跟駕訓班一樣，站名才不會被切掉）
+    if (game.score !== lastScoreKey) { lastScoreKey = game.score; setScore(game.score + ' 分'); }
+    const sk = game.next * 1000 + stops.length;
+    if (sk !== lastStopKey) { lastStopKey = sk; text('stopNo', `第 ${game.next + 1}/${stops.length} 站`); }   // 上面寫第幾站／全部站數，下面只寫站名（跟駕訓班一樣，站名才不會被切掉）
     text('stopName', s.name);
-    const t = Math.ceil(Math.abs(game.timeLeft)), late = game.timeLeft < 0;
-    text('stopTimer', (late ? '誤點 ' : '剩餘 ') + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));   // 還來得及是「剩餘」，超過了是「誤點」
+    const t = Math.ceil(Math.abs(game.timeLeft)), late = game.timeLeft < 0, tk = late ? -t - 1 : t;
+    if (tk !== lastTimerKey) {
+      lastTimerKey = tk;
+      text('stopTimer', (late ? '誤點 ' : '剩餘 ') + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'));   // 還來得及是「剩餘」，超過了是「誤點」
+    }
     cls('stopTimer', 'late', late);
   }
   text('kmh', kmh);
   if (bandFrom !== limitKmh) speedBand(bandFrom = limitKmh);   // 進出速限 30 的山路時，時速表紅色區跟著變
   cls('kmh', 'over', kmh > limitKmh);
-  style('speedNeedle', 'transform', `rotate(${Math.round(clamp(Math.abs(bus.v) * 3.6 / SPEED_MAX, 0, 1) * 180 - 90)}deg)`);
+  const speedDeg = Math.round(clamp(absV * 3.6 / SPEED_MAX, 0, 1) * 180 - 90);
+  if (speedDeg !== lastSpeedDeg) { lastSpeedDeg = speedDeg; style('speedNeedle', 'transform', `rotate(${speedDeg}deg)`); }
   cls('speedNeedle', 'red', kmh > limitKmh);
   text('gearTxt', eng.gear);
   cls('gearBox', 'off', !eng.on);
-  style('tachNeedle', 'transform', `rotate(${Math.round(clamp(eng.rpm / TACH_MAX, 0, 1) * 180 - 90)}deg)`);
+  const tachDeg = Math.round(clamp(eng.rpm / TACH_MAX, 0, 1) * 180 - 90);
+  if (tachDeg !== lastTachDeg) { lastTachDeg = tachDeg; style('tachNeedle', 'transform', `rotate(${tachDeg}deg)`); }
   cls('tachNeedle', 'red', eng.rpm > 2400);
-  text('rpmTxt', Math.round(eng.rpm / 10) * 10);
-  style('clutchFill', 'height', Math.round(eng.clutch * 100) + '%');
-  style('gasFill', 'height', Math.round(input.gas * 100) + '%');
-  style('brakeFill', 'height', Math.round(input.brake * 100) + '%');
+  const rpmVal = Math.round(eng.rpm / 10) * 10;
+  if (rpmVal !== lastRpmVal) { lastRpmVal = rpmVal; text('rpmTxt', rpmVal); }
+  const clutchPct = Math.round(eng.clutch * 100);
+  if (clutchPct !== lastClutchPct) { lastClutchPct = clutchPct; style('clutchFill', 'height', clutchPct + '%'); }
+  const gasPct = Math.round(input.gas * 100);
+  if (gasPct !== lastGasPct) { lastGasPct = gasPct; style('gasFill', 'height', gasPct + '%'); }
+  const brakePct = Math.round(input.brake * 100);
+  if (brakePct !== lastBrakePct) { lastBrakePct = brakePct; style('brakeFill', 'height', brakePct + '%'); }
   cls('clutch', 'free', eng.clutch >= CLUTCH_BITE);
 
   cls('indL', 'on', lampOn('L'));
@@ -431,7 +456,8 @@ export function updateHud() {
   }
   const showStraight = !depText && (upcoming ? straight : app.time < straightUntil);
   const showTurn = !!(depText || upcoming || showStraight);
-  if (el('turn').hidden === showTurn) el('turn').hidden = !showTurn;
+  const turnHidden = !showTurn;
+  if (lastTurnHidden !== turnHidden) { lastTurnHidden = turnHidden; el('turn').hidden = turnHidden; }
   if (showTurn) {
     // 以畫面顯示的十公尺刻度判定，首次就顯示 30 公尺時只播近距離提示。
     let message = depText, direction = '', action = depText.replace(/^\d+公尺後/, ''), near = false;
@@ -453,7 +479,7 @@ export function updateHud() {
   }
   let hint = '';
   const sv = game.service, still = Math.abs(bus.v) < 0.2;
-  const parkedFinal = !sc && game.final && (() => { const c = busCenter(), p = DEPOT.pose(c.x, c.z, bus.h); return Math.abs(bus.v) < 0.15 && Math.abs(p.dx) < 1.0 && Math.abs(p.dz) < 1.5 && Math.abs(p.dh) < 0.18; })();   // 回總站停好了：接著要換 N 檔、拉手煞車、熄火才算結束
+  const parkedFinal = !sc && game.final && (() => { const c = busCenterInto(mapBusC), p = DEPOT.pose(c.x, c.z, bus.h); return Math.abs(bus.v) < 0.15 && Math.abs(p.dx) < 1.0 && Math.abs(p.dz) < 1.5 && Math.abs(p.dh) < 0.18; })();   // 回總站停好了：接著要換 N 檔、拉手煞車、熄火才算結束
   if (parkedFinal) hint = eng.gear !== 'N' ? '請完成停車程序' : !bus.hand ? '拉手煞車' : eng.on ? '按發動鈕熄火' : '完成';   // 順序：空檔、手煞車、熄火（2026-12-03 使用者：跟駕訓班一樣）
   else if (eng.crank > 0) hint = sc ? '按住「發動」，離合器不要放' : '按住「發動」到引擎點著';
   else if (!eng.on) hint = !sc || eng.clutch >= CLUTCH_BITE ? '按住「發動」到引擎點著' : '踩離合器到底，按住「發動」';
@@ -470,7 +496,7 @@ export function updateHud() {
   text('hint', hint);
   {   // 轉頭鈕只有駕駛座視角有用，車外視角直接隱藏（並回正）
     const on = app.camMode === 0;
-    if (el('lookL').hidden === on) { el('lookL').hidden = !on; el('lookR').hidden = !on; if (!on) app.look = 0; }
+    if (lastLookOn !== on) { lastLookOn = on; el('lookL').hidden = !on; el('lookR').hidden = !on; if (!on) app.look = 0; }
   }
   if (mapTick) drawMap(showTurn ? nav : null);   // 小地圖與轉彎導航同步每 4 格更新（15 Hz）
 }

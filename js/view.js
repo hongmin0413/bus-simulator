@@ -3,7 +3,7 @@ import { $, dims } from './config.js';
 import { THREE, renderer, scene, camera, prepareCityForCamera } from './world.js';
 import { geometryReady, watchContext } from './geometry-park.js';
 import { rig, rigs, prepareDepot } from './bus.js';
-import { bus, bg, eng, app, busCenter } from './state.js';
+import { bus, bg, eng, app, busCenterInto } from './state.js';
 import { preparePedsForCamera } from './peds.js';
 import { prepareTrafficForCamera, beginTrafficFrame, endTrafficFrame } from './traffic.js';
 import { setGlowVisible } from './lamp-glow.js';
@@ -11,12 +11,12 @@ import { perf } from './perf.js';
 import { showRain, updateRain } from './rain.js';
 
 // ───────── 主鏡頭：0 = 駕駛座（左駕）, 1 = 車外（可拖曳繞著看、捏合縮放） ─────────
-const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tmpV = new THREE.Vector3();
+const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tmpV = new THREE.Vector3(), busC = { x: 0, z: 0 };
 let lastCam = -1;
 function updateCamera(dt) {
   // 轉頭速度固定（點一下自動轉到定位再轉回；使用者：太快看不到東西）：約每秒 4.0，從正前方轉到定位 0.25 秒
   { const d = app.look - app.lookV, st = 4.0 * dt; app.lookV = Math.abs(d) <= st ? app.look : app.lookV + Math.sign(d) * st; }
-  const fx = Math.sin(bus.h), fz = Math.cos(bus.h), c = busCenter();
+  const fx = Math.sin(bus.h), fz = Math.cos(bus.h), c = busCenterInto(busC);
   const snap = app.camMode !== lastCam;
   lastCam = app.camMode;
   if (app.camMode === 0) {
@@ -66,7 +66,7 @@ function prepareCamera(cam, pass, trafficSlot = pass === 1 ? 4 : 0) {
   cam.updateMatrixWorld();   // Camera 同步更新 matrixWorldInverse
   frustum.setFromProjectionMatrix(projectionView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
   let t = perf?.measuring ? performance.now() : 0;
-  preparePedsForCamera(cam, pass, frustum);
+  preparePedsForCamera(cam, trafficSlot, frustum);
   if (perf?.measuring) t = perf.mark('pedestrianVisuals', t);
   prepareTrafficForCamera(cam, trafficSlot, frustum);
   if (perf?.measuring) t = perf.mark('vehicleVisuals', t);
@@ -198,6 +198,16 @@ function monitorMode() {
 // 效能診斷（?performance）與測試用：本格拍鏡子與主畫面各花多少 JS 時間（提交繪製指令，不含 GPU 實際執行）
 export const renderTime = { mirrors: 0, main: 0 };
 watchContext(renderer.domElement);
+// 只更新可見節點的世界矩陣，略過隱藏中的車門、車內外靜止切換與駕駛座骨架（210 -> ~25 次/格）
+function updateVisibleWorld(obj, parentWorld) {
+  if (!obj.visible) return;
+  if (obj.matrixAutoUpdate) obj.updateMatrix();
+  if (parentWorld) obj.matrixWorld.multiplyMatrices(parentWorld, obj.matrix);
+  else obj.matrixWorld.copy(obj.matrix);
+  if (obj.isSkinnedMesh) obj.bindMatrixInverse.copy(obj.matrixWorld).invert();
+  const ch = obj.children;
+  for (let i = 0; i < ch.length; i++) updateVisibleWorld(ch[i], obj.matrixWorld);
+}
 export function render(dt) {
   if (!geometryReady()) return;
   if (app.running && !app.paused) updateRain(dt);
@@ -207,7 +217,17 @@ export function render(dt) {
     if (app.camMode === 0) invalidateMirrors();
   }
   let detailStart = perf?.measuring ? performance.now() : 0;
-  rig.mesh.updateMatrixWorld(true);
+  const drawMirrors = app.running && app.camMode === 0;
+  if (drawMirrors) { rig.ext.visible = true; rig.cabin.visible = false; }
+  else if (app.camMode === 0) rig.setDriverView(true);
+  else { rig.ext.visible = true; rig.cabin.visible = false; }
+  // 駕駛座視角只有在繪製圓鏡（mirC）或車外視角時才需要更新司機骨架
+  const framePeek = drawMirrors ? frameNo : -1;
+  const needCab = !drawMirrors ? app.camMode !== 0 : (MIRRORS[2].quad.visible && (MIRRORS[2].dirty || (!app.paused && ORDER[framePeek % ORDER.length] === 'mirC')));
+  const prevCabVis = rig.cabGrp.visible;
+  if (!needCab) rig.cabGrp.visible = false;
+  updateVisibleWorld(rig.mesh, null);
+  rig.cabGrp.visible = prevCabVis;
   if (perf?.measuring) detailStart = perf.mark('worldMatrix', detailStart);
   updateCamera(dt);
   // 每格輪流拍一面，主畫面 60 Hz 時左右各 24 Hz，圓鏡 12 Hz。車外視角不顯示、也不繪製鏡子。
@@ -219,7 +239,6 @@ export function render(dt) {
     layout();   // 畫面出現或消失後，貼圖的位置要重算
   }
   if (perf?.measuring) perf.mark('cameraLayout', detailStart);
-  const drawMirrors = app.running && app.camMode === 0;
   let tv = perf?.measuring ? performance.now() : 0;
   beginTrafficFrame();
   if (perf?.measuring) perf.mark('vehicleVisuals', tv);
@@ -273,8 +292,10 @@ export function render(dt) {
     // 駕駛座視角看不到車底地面假影子，僅在車外視角繪製。
     const showShadow = app.camMode !== 0;
     for (const s of shadows()) s.visible = showShadow;
-    if (app.camMode === 0) rig.setDriverView(true);
-    else { rig.ext.visible = true; rig.cabin.visible = false; }
+    if (app.camMode === 0) {
+      rig.setDriverView(true);
+      if (drawMirrors) updateVisibleWorld(rig.ext, rig.mesh.matrixWorld);
+    } else { rig.ext.visible = true; rig.cabin.visible = false; }
     renderer.autoClear = true;
     perf?.passBegin('main');
     prepareCamera(camera, 1, 4);

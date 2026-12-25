@@ -262,7 +262,17 @@ export function mergeStatic(root, accept = null) {
     if (!g.attributes.normal || m.flatShading) g.computeVertexNormals();
     if (bake) {
       const n = g.attributes.position.count, col = new Float32Array(n * 3), src = m.vertexColors ? g.attributes.color : null;
-      for (let k = 0; k < n; k++) { col[k * 3] = (src ? src.getX(k) : 1) * m.color.r; col[k * 3 + 1] = (src ? src.getY(k) : 1) * m.color.g; col[k * 3 + 2] = (src ? src.getZ(k) : 1) * m.color.b; }
+      const cr = m.color.r, cg = m.color.g, cb = m.color.b;
+      if (src) {
+        const sa = src.array;
+        if (!src.isInterleavedBufferAttribute && sa.length >= n * 3) {
+          for (let k = 0, j = 0; k < n; k++, j += 3) { col[j] = sa[j] * cr; col[j + 1] = sa[j + 1] * cg; col[j + 2] = sa[j + 2] * cb; }
+        } else {
+          for (let k = 0, j = 0; k < n; k++, j += 3) { col[j] = src.getX(k) * cr; col[j + 1] = src.getY(k) * cg; col[j + 2] = src.getZ(k) * cb; }
+        }
+      } else {
+        for (let k = 0, j = 0; k < n; k++, j += 3) { col[j] = cr; col[j + 1] = cg; col[j + 2] = cb; }
+      }
       const ng = new THREE.BufferGeometry().setAttribute('position', g.attributes.position).setAttribute('normal', g.attributes.normal).setAttribute('color', new THREE.BufferAttribute(col, 3));
       g.dispose();
       g = m.side === THREE.DoubleSide ? bakeDoubleSide(ng) : ng;
@@ -1506,7 +1516,19 @@ const groundSurfaces = [];
 }
 // 到這裡為止加進場景的都是城市的東西（地面、街廓、標線）；駕訓班關卡會把它們全部藏起來
 const cityObjs = scene.children.filter((o) => o.isMesh);
-export function setCityVisible(on) { for (const o of cityObjs) o.visible = on && o.userData.lit !== false; beam.visible = on; if (!on) setSharedGlowSource(0, null, null, 0, 0); }
+export function setCityVisible(on) {
+  for (const o of cityObjs) {
+    if (on && o.userData._managed) { o.visible = false; continue; }
+    o.visible = on && o.userData.lit !== false;
+  }
+  beam.visible = on;
+  if (!on) {
+    setSharedGlowSource(0, null, null, 0, 0);
+    if (lastCitySlot >= 0) { citySlotGroups[lastCitySlot].visible = false; lastCitySlot = -1; }
+    for (let i = 0; i < signalPools.length; i++) signalPools[i].hideAll();
+    if (stopFigHi) { stopFigHi.hideAll(); stopFigLo.hideAll(); }
+  }
+}
 export const LAMP_ON = [0xff1408, 0xffaa00, 0x00f0a8], LAMP_OFF = [0x1e0705, 0x201705, 0x03201a];   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）。沒亮的燈壓暗、亮的燈更飽和，對比大才不會糊（使用者：顏色有點糊）   // 紅、琥珀、藍綠（台灣的綠燈偏藍，不是黃綠）
 export const HOUSING = 0x1e4a3a;   // 號誌外殼是深綠色
 const arrowSlots = {}, arrowVisors = {}, countVisors = {}, pedVisors = {}, lampSets = {}, countSlots = {}, pedNumSlots = {}, pedManSlots = {};
@@ -1769,8 +1791,17 @@ export function ledFace(mat, firstSlot = 0) {
   };
   return mat;
 }
-// 號誌實例視錐、距離與背面分群剔除池（64 m 路口×朝向分群 + 雙鏡頭槽 0=鏡面/1=主畫面，僅上傳朝向鏡頭之可見路口實例；柔光僅送實際點亮之燈面）
+// 號誌實例視錐、距離與背面分群剔除池（64 m 路口×朝向分群 + 5 鏡頭槽 0..3 鏡面／4 主畫面 + Float64 視錐快取，全槽打包進 5 個場景群組減少節點走訪）
 const signalPools = [];
+const SIG_SLOTS = 5;
+const citySlotGroups = Array.from({ length: SIG_SLOTS }, () => {
+  const g = new THREE.Group();
+  g.visible = false;
+  freezeStatic(g);
+  scene.add(g);
+  return g;
+});
+let lastCitySlot = -1;
 function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = false, glow = false } = {}) {
   const N = items.length;
   const groups = new Map();
@@ -1788,8 +1819,10 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
   const srcCol = hasColor ? new Float32Array(N * 3) : null;
   const srcSlot = hasSlot ? new Float32Array(N) : null;
   const indexMap = new Int32Array(N);
-  const clusters = [];
-  let cursor = 0;
+  const cCount = groups.size;
+  const cBox = new Float32Array(cCount * 7);   // cx, cy, cz, r, nx, nz, sinCone
+  const cStart = new Int32Array(cCount), cLen = new Int32Array(cCount);
+  let cursor = 0, ci = 0;
   for (const list of groups.values()) {
     const start = cursor;
     let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -1825,37 +1858,46 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
       const d = Math.sin(ry) * nx + Math.cos(ry) * nz;
       if (d < minCos) minCos = d;
     }
-    const sinCone = Math.sqrt(Math.max(0, 1 - minCos * minCos));
-    clusters.push({ cx, cy, cz, r, nx, nz, sinCone, start, count: cursor - start });
+    const o7 = ci * 7;
+    cBox[o7] = cx; cBox[o7 + 1] = cy; cBox[o7 + 2] = cz; cBox[o7 + 3] = r;
+    cBox[o7 + 4] = nx; cBox[o7 + 5] = nz; cBox[o7 + 6] = Math.sqrt(Math.max(0, 1 - minCos * minCos));
+    cStart[ci] = start; cLen[ci] = cursor - start;
+    ci++;
   }
-  const cCount = clusters.length;
   if (glow) initSharedGlow(scene, 3072);
-  const passes = [0, 1].map((pi) => {
+  const passes = Array.from({ length: SIG_SLOTS }, (_, pi) => {
     const g = instanceGeometry(baseGeo);
     const slotAttr = hasSlot ? new THREE.InstancedBufferAttribute(new Float32Array(N), 1).setUsage(THREE.DynamicDrawUsage) : null;
     if (slotAttr) g.setAttribute('aSlot', slotAttr);
     const mesh = new THREE.InstancedMesh(g, mat, N);
+    mesh.userData.perfCat = '號誌';
+    mesh.userData._managed = true;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     if (hasColor) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3).setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false; mesh.count = 0; mesh.visible = false;
-    // 柔光只在主畫面繪製（pass 1），寫入共用 lampGlow 緩衝與車流柔光合併 1 次繪製
-    const glowMat = glow && pi === 1 ? new Float32Array(N * 16) : null;
-    const glowCol = glow && pi === 1 ? new Float32Array(N * 3) : null;
+    // 柔光只在主畫面繪製（slot 4），寫入共用 lampGlow 緩衝與車流柔光合併 1 次繪製
+    const glowMat = glow && pi === 4 ? new Float32Array(N * 16) : null;
+    const glowCol = glow && pi === 4 ? new Float32Array(N * 3) : null;
     freezeStatic(mesh);
-    scene.add(mesh);
-    return { mesh, glowMat, glowCol, slotAttr, visMask: new Uint8Array(cCount), valid: false, colorDirty: true, count: 0, glowCount: 0 };
+    citySlotGroups[pi].add(mesh);
+    return { mesh, glowMat, glowCol, slotAttr, visMask: new Uint8Array(cCount), planes: new Float64Array(24), camX: NaN, camZ: NaN, far: NaN, valid: false, colorDirty: true, count: 0, glowCount: 0 };
   });
+  let lastSlot = -1;
   const pool = {
-    clusters, srcMat, srcCol, srcSlot, indexMap, passes,
+    srcMat, srcCol, srcSlot, indexMap, passes,
+    hideAll() {
+      if (lastSlot >= 0) { passes[lastSlot].mesh.visible = false; lastSlot = -1; }
+    },
     setColor(origIdx, color) {
       const dst = indexMap[origIdx] * 3;
       if (srcCol[dst] === color.r && srcCol[dst + 1] === color.g && srcCol[dst + 2] === color.b) return;
       srcCol[dst] = color.r; srcCol[dst + 1] = color.g; srcCol[dst + 2] = color.b;
-      passes[0].colorDirty = passes[1].colorDirty = true;
+      for (let i = 0; i < SIG_SLOTS; i++) passes[i].colorDirty = true;
     },
-    prepare(cam, frustum, pass, warmup) {
-      const cur = passes[pass], oth = passes[1 - pass];
-      oth.mesh.visible = false;
+    prepare(cam, frustum, slot, warmup) {
+      const si = slot >= 0 && slot < SIG_SLOTS ? slot : 4;
+      const cur = passes[si];
+      if (lastSlot >= 0 && lastSlot !== si) passes[lastSlot].mesh.visible = false;
       const pl = frustum.planes;
       const p0x = pl[0].normal.x, p0y = pl[0].normal.y, p0z = pl[0].normal.z, p0c = pl[0].constant;
       const p1x = pl[1].normal.x, p1y = pl[1].normal.y, p1z = pl[1].normal.z, p1c = pl[1].constant;
@@ -1864,32 +1906,62 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
       const p4x = pl[4].normal.x, p4y = pl[4].normal.y, p4z = pl[4].normal.z, p4c = pl[4].constant;
       const p5x = pl[5].normal.x, p5y = pl[5].normal.y, p5z = pl[5].normal.z, p5c = pl[5].constant;
       const camX = cam.position.x, camZ = cam.position.z, farLim = cam.far;
+      // 視錐與鏡頭位置未變動時略過全部叢集剔除
+      let sameView = false;
+      if (!warmup && cur.valid && Math.abs(camX - cur.camX) <= 1e-4 && Math.abs(camZ - cur.camZ) <= 1e-4 && farLim === cur.far) {
+        const sp = cur.planes;
+        if (Math.abs(p0x - sp[0]) <= 1e-5 && Math.abs(p0y - sp[1]) <= 1e-5 && Math.abs(p0z - sp[2]) <= 1e-5 && Math.abs(p0c - sp[3]) <= 1e-5 &&
+            Math.abs(p1x - sp[4]) <= 1e-5 && Math.abs(p1y - sp[5]) <= 1e-5 && Math.abs(p1z - sp[6]) <= 1e-5 && Math.abs(p1c - sp[7]) <= 1e-5 &&
+            Math.abs(p2x - sp[8]) <= 1e-5 && Math.abs(p2y - sp[9]) <= 1e-5 && Math.abs(p2z - sp[10]) <= 1e-5 && Math.abs(p2c - sp[11]) <= 1e-5 &&
+            Math.abs(p3x - sp[12]) <= 1e-5 && Math.abs(p3y - sp[13]) <= 1e-5 && Math.abs(p3z - sp[14]) <= 1e-5 && Math.abs(p3c - sp[15]) <= 1e-5 &&
+            Math.abs(p4x - sp[16]) <= 1e-5 && Math.abs(p4y - sp[17]) <= 1e-5 && Math.abs(p4z - sp[18]) <= 1e-5 && Math.abs(p4c - sp[19]) <= 1e-5 &&
+            Math.abs(p5x - sp[20]) <= 1e-5 && Math.abs(p5y - sp[21]) <= 1e-5 && Math.abs(p5z - sp[22]) <= 1e-5 && Math.abs(p5c - sp[23]) <= 1e-5) {
+          sameView = true;
+        }
+      }
+      if (sameView && !(hasColor && cur.colorDirty)) {
+        cur.mesh.visible = cur.count > 0;
+        lastSlot = cur.mesh.visible ? si : -1;
+        if (cur.glowMat) setSharedGlowSource(0, cur.glowMat, cur.glowCol, cur.glowCount, 0, false);
+        return;
+      }
       const mask = cur.visMask;
       let maskChanged = !cur.valid || warmup;
-      for (let i = 0; i < cCount; i++) {
-        const cl = clusters[i];
-        let v = 1;
-        if (!warmup) {
-          const r = cl.r, dx = cl.cx - camX, dz = cl.cz - camZ, lim = farLim + r, d2 = dx * dx + dz * dz;
-          if (d2 > lim * lim) v = 0;
-          else {
-            // 背面群剔除：向量(群→鏡頭) = (-dx, -dz)；若完全背對鏡頭則 FrontSide 不可見
-            const dot = -dx * cl.nx - dz * cl.nz;
-            if (dot < -(r + Math.sqrt(d2) * cl.sinCone)) v = 0;
-            else if (
-              p0x * cl.cx + p0y * cl.cy + p0z * cl.cz + p0c + r < 0 ||
-              p1x * cl.cx + p1y * cl.cy + p1z * cl.cz + p1c + r < 0 ||
-              p2x * cl.cx + p2y * cl.cy + p2z * cl.cz + p2c + r < 0 ||
-              p3x * cl.cx + p3y * cl.cy + p3z * cl.cz + p3c + r < 0 ||
-              p4x * cl.cx + p4y * cl.cy + p4z * cl.cz + p4c + r < 0 ||
-              p5x * cl.cx + p5y * cl.cy + p5z * cl.cz + p5c + r < 0) v = 0;
+      if (!sameView) {
+        const sp = cur.planes;
+        sp[0] = p0x; sp[1] = p0y; sp[2] = p0z; sp[3] = p0c;
+        sp[4] = p1x; sp[5] = p1y; sp[6] = p1z; sp[7] = p1c;
+        sp[8] = p2x; sp[9] = p2y; sp[10] = p2z; sp[11] = p2c;
+        sp[12] = p3x; sp[13] = p3y; sp[14] = p3z; sp[15] = p3c;
+        sp[16] = p4x; sp[17] = p4y; sp[18] = p4z; sp[19] = p4c;
+        sp[20] = p5x; sp[21] = p5y; sp[22] = p5z; sp[23] = p5c;
+        cur.camX = camX; cur.camZ = camZ; cur.far = farLim;
+        for (let i = 0, o7 = 0; i < cCount; i++, o7 += 7) {
+          let v = 1;
+          if (!warmup) {
+            const cx = cBox[o7], cy = cBox[o7 + 1], cz = cBox[o7 + 2], r = cBox[o7 + 3];
+            const dx = cx - camX, dz = cz - camZ, lim = farLim + r, d2 = dx * dx + dz * dz;
+            if (d2 > lim * lim) v = 0;
+            else {
+              // 背面群剔除：向量(群→鏡頭) = (-dx, -dz)；若完全背對鏡頭則 FrontSide 不可見
+              const dot = -dx * cBox[o7 + 4] - dz * cBox[o7 + 5];
+              if (dot < -(r + Math.sqrt(d2) * cBox[o7 + 6])) v = 0;
+              else if (
+                p0x * cx + p0y * cy + p0z * cz + p0c + r < 0 ||
+                p1x * cx + p1y * cy + p1z * cz + p1c + r < 0 ||
+                p2x * cx + p2y * cy + p2z * cz + p2c + r < 0 ||
+                p3x * cx + p3y * cy + p3z * cz + p3c + r < 0 ||
+                p4x * cx + p4y * cy + p4z * cz + p4c + r < 0 ||
+                p5x * cx + p5y * cy + p5z * cz + p5c + r < 0) v = 0;
+            }
           }
+          if (mask[i] !== v) { mask[i] = v; maskChanged = true; }
         }
-        if (mask[i] !== v) { mask[i] = v; maskChanged = true; }
       }
       if (!maskChanged && !(hasColor && cur.colorDirty)) {
         cur.mesh.visible = cur.count > 0;
-        if (cur.glowMat) setSharedGlowSource(0, cur.glowMat, cur.glowCol, cur.glowCount, 0);
+        lastSlot = cur.mesh.visible ? si : -1;
+        if (cur.glowMat) setSharedGlowSource(0, cur.glowMat, cur.glowCol, cur.glowCount, 0, false);
         return;
       }
       cur.valid = !warmup;
@@ -1901,7 +1973,7 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
       let n = 0, gn = 0;
       for (let i = 0; i < cCount; i++) {
         if (!mask[i]) continue;
-        const cl = clusters[i], s0 = cl.start, cnt = cl.count;
+        const s0 = cStart[i], cnt = cLen[i];
         if (maskChanged) {
           mArr.set(srcMat.subarray(s0 * 16, (s0 + cnt) * 16), n * 16);
           if (hasSlot) sArr.set(srcSlot.subarray(s0, s0 + cnt), n);
@@ -1925,9 +1997,10 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
       cur.count = n;
       cur.mesh.count = n;
       cur.mesh.visible = n > 0;
+      lastSlot = n > 0 ? si : -1;
       if (cur.glowMat) {
         cur.glowCount = gn;
-        setSharedGlowSource(0, cur.glowMat, cur.glowCol, gn, 0);
+        setSharedGlowSource(0, cur.glowMat, cur.glowCol, gn, 0, true);
       }
       if (n > 0) {
         if (maskChanged) {
@@ -1953,8 +2026,8 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
   return pool;
 }
 
-function makeSignalAtlasMesh(items, tex, transparent, uUv, uTint) {
-  const N = uUv.length;
+function makeSignalAtlasMesh(items, tex, transparent, uUv, uTint, count) {
+  const N = count;
   const g = new THREE.PlaneGeometry(1, 1);
   const mat = glowing(basic(0xffffff, { map: tex, transparent, depthWrite: !transparent,
     ...markOffset(transparent ? 5 : 2) }));
@@ -2327,27 +2400,31 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
     });
   }, 2);
   const tW = sigTransCols * SIG_CELL, tH = sigTransRows * SIG_CELL;
-  sigTransUv = []; sigTransTint = [];
+  const tUvList = [], tTintList = [];
   const transItems = [];
   for (let i = 0; i < K; i++) {
     const key = KEYS[i].key;
     countSlots[key] = i;
-    sigTransUv.push(cellUv(sigTransCols, sigTransRows, i, tW, tH));
-    sigTransTint.push(new THREE.Color(0xffffff));
+    tUvList.push(cellUv(sigTransCols, sigTransRows, i, tW, tH));
+    tTintList.push(new THREE.Color(0xffffff));
     for (const it of (counts[key] || [])) transItems.push({ ...it, slot: i });
   }
   directions.forEach((kind, i) => {
     for (const it of arrowFaces[kind]) {
       const slots = (arrowSlots[it.key] ??= [{}, {}])[it.phase];
       if (slots[kind] === undefined) {
-        slots[kind] = sigTransUv.length;
-        sigTransUv.push(cellUv(sigTransCols, sigTransRows, K + i, tW, tH));
-        sigTransTint.push(new THREE.Color(LAMP_OFF[2]));
+        slots[kind] = tUvList.length;
+        tUvList.push(cellUv(sigTransCols, sigTransRows, K + i, tW, tH));
+        tTintList.push(new THREE.Color(LAMP_OFF[2]));
       }
       transItems.push({ ...it, slot: slots[kind] });
     }
   });
-  if (transItems.length) makeSignalAtlasMesh(transItems, sigTransTex, true, sigTransUv, sigTransTint);
+  sigTransUv = new Float32Array(tUvList.length * 4);
+  sigTransTint = new Float32Array(tTintList.length * 3);
+  tUvList.forEach((v, i) => v.toArray(sigTransUv, i * 4));
+  tTintList.forEach((c, i) => c.toArray(sigTransTint, i * 3));
+  if (transItems.length) makeSignalAtlasMesh(transItems, sigTransTex, true, sigTransUv, sigTransTint, tUvList.length);
 
   // 不透明行人號誌（各組行人倒數 + 紅人及綠人步態圖格）合為單一圖集與單次繪製（~14 → 1 次繪製；小人走路與閃爍僅改 uniform，零貼圖上傳）
   sigOpqCols = 4;
@@ -2360,24 +2437,28 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   const oW = sigOpqCols * SIG_CELL, oH = sigOpqRows * SIG_CELL;
   manRedUv = cellUv(sigOpqCols, sigOpqRows, K, oW, oH);
   manGreenUv = walkPoses.map((_,i) => cellUv(sigOpqCols, sigOpqRows, K + 1 + i, oW, oH));
-  sigOpqUv = []; sigOpqTint = [];
+  const oUvList = [], oTintList = [];
   const opqItems = [];
   for (let i = 0; i < K; i++) {
     const key = KEYS[i].key;
     pedNumSlots[key] = i;
     KEYS[i].digitUv = cellUv(sigOpqCols, sigOpqRows, i, oW, oH);
-    sigOpqUv.push(manRedUv.clone());
-    sigOpqTint.push(new THREE.Color(0xffffff));
+    oUvList.push(manRedUv);
+    oTintList.push(new THREE.Color(0xffffff));
     for (const it of (pedNums[key] || [])) opqItems.push({ ...it, slot: i });
   }
   for (let i = 0; i < K; i++) {
-    const key = KEYS[i].key, slot = sigOpqUv.length;
+    const key = KEYS[i].key, slot = oUvList.length;
     pedManSlots[key] = slot;
-    sigOpqUv.push(KEYS[i].digitUv.clone());
-    sigOpqTint.push(new THREE.Color(0xffffff));
+    oUvList.push(KEYS[i].digitUv);
+    oTintList.push(new THREE.Color(0xffffff));
     for (const it of (pedMen[key] || [])) opqItems.push({ ...it, slot });
   }
-  if (opqItems.length) makeSignalAtlasMesh(opqItems, sigOpqTex, false, sigOpqUv, sigOpqTint);
+  sigOpqUv = new Float32Array(oUvList.length * 4);
+  sigOpqTint = new Float32Array(oTintList.length * 3);
+  oUvList.forEach((v, i) => v.toArray(sigOpqUv, i * 4));
+  oTintList.forEach((c, i) => c.toArray(sigOpqTint, i * 3));
+  if (opqItems.length) makeSignalAtlasMesh(opqItems, sigOpqTex, false, sigOpqUv, sigOpqTint, oUvList.length);
 }
 tagNew('號誌');
 cityObjs.push(...scene.children.filter((o) => o.isMesh && !cityObjs.includes(o)));   // 紅綠燈與行人號誌
@@ -2395,7 +2476,7 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
       shown.arrow = arrowState;
       for (let phase = 0; phase < 2; phase++) for (const kind in slots[phase]) {
         const lit = arrowState & (1 << phase);
-        sigTransTint[slots[phase][kind]].setHex(lit ? LAMP_ON[2] : LAMP_OFF[2]);
+        tmpColor.setHex(lit ? LAMP_ON[2] : LAMP_OFF[2]).toArray(sigTransTint, slots[phase][kind] * 3);
         tmpColor.setHex(lit ? LAMP_ON[2] : 0).multiplyScalar(0.36);   // 箭頭發光面積小，照到帽簷的光約為圓燈三分之一
         for (const [pool, n] of arrowVisors[key][phase][kind]) pool.setColor(n, tmpColor);
       }
@@ -2418,7 +2499,7 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
       shown.num = num;
       // 紅燈時清空該組數字圖格，作下方熄滅的燈面。
       drawDigitsInAtlas(sigOpqTex, sigOpqCols, top, walk ? String(num) : '', '#ffc400');
-      sigOpqUv[top].copy(walk ? shown.digitUv : manRedUv);
+      (walk ? shown.digitUv : manRedUv).toArray(sigOpqUv, top * 4);
     }
     // 以剩餘時間銜接快慢步。最後五秒加倍，亮燈段夠長可看見連續五格步態。
     const hurry = walk && walkTime <= 5;
@@ -2428,9 +2509,9 @@ export function updateLights() {   // 每格呼叫；燈色、小人顏色有變
     const wantIdx = walk ? (frame%count+count)%count : -1;
     if (shown.man !== wantIdx) {
       shown.man = wantIdx;
-      sigOpqUv[bottom].copy(walk ? manGreenUv[wantIdx] : shown.digitUv);
+      (walk ? manGreenUv[wantIdx] : shown.digitUv).toArray(sigOpqUv, bottom * 4);
     }
-    if (shown.blink !== blinkOff) { shown.blink = blinkOff; sigOpqTint[bottom].setHex(blinkOff ? 0x202020 : 0xffffff); }
+    if (shown.blink !== blinkOff) { shown.blink = blinkOff; tmpColor.setHex(blinkOff ? 0x202020 : 0xffffff).toArray(sigOpqTint, bottom * 3); }
     // 罩子內側：上格是紅色小人或黃色秒數，下格是綠色小人（閃爍時一起滅）
     const pedState = walk ? (num > 9 ? 2 : 1) + (blinkOff ? 2 : 0) : 0, pv = pedVisors[key];
     if (pv && shown.pedVisor !== pedState) {
@@ -2595,29 +2676,39 @@ export function instanceGeometry(base) {
   return geo;
 }
 
-// 等過街和候車的人共用裁切邏輯。每個鏡頭看完整的包圍球，鏡子和主畫面各自保留上次的可見名單。
-export function standingCrowd(base, capacity, category = '候車人') {
-  const people = [], sphere = new THREE.Sphere(new THREE.Vector3(), 1.3);
-  const passes = [0, 1].map(() => {
+// 等過街和候車的人共用裁切邏輯。5 鏡頭槽各自保留上次的可見名單與 Float64 視錐快取，免鏡子輪拍彼此覆寫。
+export function standingCrowd(base, capacity, category = '候車人', parentGroups = citySlotGroups) {
+  const people = [];
+  const passes = Array.from({ length: SIG_SLOTS }, (_, pi) => {
     const geo = instanceGeometry(base);
     const colors = new THREE.InstancedInterleavedBuffer(new Float32Array(capacity * 12), 12).setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < 4; i++) geo.setAttribute('aC' + i, new THREE.InterleavedBufferAttribute(colors, 3, i * 3));
     const mesh = new THREE.InstancedMesh(geo, multiTintMat4, capacity);
     mesh.userData.perfCat = category;
+    mesh.userData._managed = true;
     mesh.frustumCulled = false; mesh.visible = false; mesh.count = 0;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    scene.add(freezeStatic(mesh));
-    return { mesh, colors, ids: new Uint16Array(capacity) };
+    (parentGroups ? parentGroups[pi] : scene).add(freezeStatic(mesh));
+    return { mesh, colors, ids: new Uint16Array(capacity), planes: new Float64Array(24), valid: false };
   });
+  let lastSlot = -1;
+  function hideAll() {
+    if (lastSlot >= 0) { passes[lastSlot].mesh.visible = false; lastSlot = -1; }
+  }
   function clear() {
     people.length = 0;
-    for (const { mesh } of passes) { mesh.count = 0; mesh.visible = false; }
+    lastSlot = -1;
+    for (let i = 0; i < passes.length; i++) {
+      const p = passes[i];
+      p.mesh.count = 0; p.mesh.visible = false; p.valid = false;
+    }
   }
-  function prepare(frustum, pass) {
-    const { mesh, colors, ids } = passes[pass], matrix = mesh.instanceMatrix;
-    passes[1 - pass].mesh.visible = false;
+  function prepare(frustum, slot) {
+    const si = slot >= 0 && slot < SIG_SLOTS ? slot : 4;
+    const cur = passes[si], { mesh, colors, ids } = cur, matrix = mesh.instanceMatrix;
+    if (lastSlot >= 0 && lastSlot !== si) passes[lastSlot].mesh.visible = false;
     const total = people.length;
-    if (!total) { mesh.count = 0; mesh.visible = false; return; }
+    if (!total) { mesh.count = 0; mesh.visible = false; lastSlot = -1; return; }
     const pl = frustum.planes;
     const p0x = pl[0].normal.x, p0y = pl[0].normal.y, p0z = pl[0].normal.z, p0c = pl[0].constant + 1.3;
     const p1x = pl[1].normal.x, p1y = pl[1].normal.y, p1z = pl[1].normal.z, p1c = pl[1].constant + 1.3;
@@ -2625,6 +2716,25 @@ export function standingCrowd(base, capacity, category = '候車人') {
     const p3x = pl[3].normal.x, p3y = pl[3].normal.y, p3z = pl[3].normal.z, p3c = pl[3].constant + 1.3;
     const p4x = pl[4].normal.x, p4y = pl[4].normal.y, p4z = pl[4].normal.z, p4c = pl[4].constant + 1.3;
     const p5x = pl[5].normal.x, p5y = pl[5].normal.y, p5z = pl[5].normal.z, p5c = pl[5].constant + 1.3;
+    const sp = cur.planes;
+    if (cur.valid &&
+        Math.abs(p0x - sp[0]) <= 1e-5 && Math.abs(p0y - sp[1]) <= 1e-5 && Math.abs(p0z - sp[2]) <= 1e-5 && Math.abs(p0c - sp[3]) <= 1e-5 &&
+        Math.abs(p1x - sp[4]) <= 1e-5 && Math.abs(p1y - sp[5]) <= 1e-5 && Math.abs(p1z - sp[6]) <= 1e-5 && Math.abs(p1c - sp[7]) <= 1e-5 &&
+        Math.abs(p2x - sp[8]) <= 1e-5 && Math.abs(p2y - sp[9]) <= 1e-5 && Math.abs(p2z - sp[10]) <= 1e-5 && Math.abs(p2c - sp[11]) <= 1e-5 &&
+        Math.abs(p3x - sp[12]) <= 1e-5 && Math.abs(p3y - sp[13]) <= 1e-5 && Math.abs(p3z - sp[14]) <= 1e-5 && Math.abs(p3c - sp[15]) <= 1e-5 &&
+        Math.abs(p4x - sp[16]) <= 1e-5 && Math.abs(p4y - sp[17]) <= 1e-5 && Math.abs(p4z - sp[18]) <= 1e-5 && Math.abs(p4c - sp[19]) <= 1e-5 &&
+        Math.abs(p5x - sp[20]) <= 1e-5 && Math.abs(p5y - sp[21]) <= 1e-5 && Math.abs(p5z - sp[22]) <= 1e-5 && Math.abs(p5c - sp[23]) <= 1e-5) {
+      mesh.visible = mesh.count > 0;
+      lastSlot = mesh.visible ? si : -1;
+      return;
+    }
+    sp[0] = p0x; sp[1] = p0y; sp[2] = p0z; sp[3] = p0c;
+    sp[4] = p1x; sp[5] = p1y; sp[6] = p1z; sp[7] = p1c;
+    sp[8] = p2x; sp[9] = p2y; sp[10] = p2z; sp[11] = p2c;
+    sp[12] = p3x; sp[13] = p3y; sp[14] = p3z; sp[15] = p3c;
+    sp[16] = p4x; sp[17] = p4y; sp[18] = p4z; sp[19] = p4c;
+    sp[20] = p5x; sp[21] = p5y; sp[22] = p5z; sp[23] = p5c;
+    cur.valid = true;
     const a = matrix.array, cArr = colors.array;
     let n = 0, changed = false;
     for (let i = 0; i < total; i++) {
@@ -2643,11 +2753,12 @@ export function standingCrowd(base, capacity, category = '候車人') {
       n++;
     }
     mesh.count = n; mesh.visible = n > 0;
+    lastSlot = n > 0 ? si : -1;
     if (!changed) return;
     matrix.clearUpdateRanges(); matrix.addUpdateRange(0, n * 16); matrix.needsUpdate = true;
     colors.clearUpdateRanges(); colors.addUpdateRange(0, n * 12); colors.needsUpdate = true;
   }
-  return { people, clear, prepare };
+  return { people, clear, prepare, hideAll };
 }
 
 let stopFigHi = null, stopFigLo = null;
@@ -2666,18 +2777,28 @@ function rebuildStopFigs(cx, cz) {
   }
 }
 export function prepareCityForCamera(frustum, pass, slot = pass === 1 ? 4 : 0, cam = camera) {
-  if (app.school) { prepareCells(frustum, false, true, slot); return; }
+  if (app.school) {
+    if (lastCitySlot >= 0) { citySlotGroups[lastCitySlot].visible = false; lastCitySlot = -1; }
+    prepareCells(frustum, false, true, slot);
+    return;
+  }
+  const si = slot >= 0 && slot < SIG_SLOTS ? slot : 4;
+  if (lastCitySlot !== si) {
+    if (lastCitySlot >= 0) citySlotGroups[lastCitySlot].visible = false;
+    citySlotGroups[si].visible = true;
+    lastCitySlot = si;
+  }
   // 首次畫城市主畫面時一併上傳全部靜態網格，避免行駛中轉彎才一次上傳數 MB。
   const warmup = pass === 1 && !cityUploaded;
-  prepareCells(frustum, warmup, false, slot);
-  for (let i = 0; i < signalPools.length; i++) signalPools[i].prepare(cam, frustum, pass, warmup);
+  prepareCells(frustum, warmup, false, si);
+  for (let i = 0; i < signalPools.length; i++) signalPools[i].prepare(cam, frustum, si, warmup);
   if (warmup) cityUploaded = true;
   if (!stopFigHi) return;
   // 細節仍依主鏡頭距離切換，不能因後照鏡輪拍而變動。
   const { x, z } = camera.position, dx = x - lastStopLodX, dz = z - lastStopLodZ;
   if (stopsDirty || dx * dx + dz * dz > 64) lodStops(x, z);
-  stopFigHi.prepare(frustum, pass);
-  stopFigLo.prepare(frustum, pass);
+  stopFigHi.prepare(frustum, si);
+  stopFigLo.prepare(frustum, si);
 }
 
 // level: js/levels.js 的一筆關卡設定。route.halves：依序經過的半邊（js/roadnet.js 的 routeHalves），換關卡時換掉

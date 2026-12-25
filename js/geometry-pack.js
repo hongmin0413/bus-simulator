@@ -7,7 +7,21 @@ function equal(v, a, b, size) {
   return true;
 }
 function pick(from, to, first, count, size) {
-  for (let i = 0, at = 0; i < count; i++) for (let c = 0, s = first[i] * size; c < size; c++) to[at++] = from[s + c];
+  if (size === 3) {
+    for (let i = 0, at = 0; i < count; i++, at += 3) {
+      const s = first[i] * 3;
+      to[at] = from[s]; to[at + 1] = from[s + 1]; to[at + 2] = from[s + 2];
+    }
+  } else if (size === 2) {
+    for (let i = 0, at = 0; i < count; i++, at += 2) {
+      const s = first[i] * 2;
+      to[at] = from[s]; to[at + 1] = from[s + 1];
+    }
+  } else if (size === 1) {
+    for (let i = 0; i < count; i++) to[i] = from[first[i]];
+  } else {
+    for (let i = 0, at = 0; i < count; i++) for (let c = 0, s = first[i] * size; c < size; c++) to[at++] = from[s + c];
+  }
 }
 
 // 合併、烘焙完成後才壓成索引網格。保留三角形順序與 drawRange；法線、顏色、染色槽、骨架等也完全相同才共用。
@@ -18,19 +32,48 @@ export function indexGeometry(g) {
   const attrs = Object.values(g.attributes);
   if (attrs.some(a => a.isInterleavedBufferAttribute || a.isInstancedBufferAttribute || a.count !== n)) return g;
   const bits = new Uint32Array(position.array.buffer, position.array.byteOffset, n * 3);
-  const slots = n > 65535 ? 16 : 12, recent = new Int32Array(1 << slots).fill(-1);   // 大網格用大表格，山坡路的共用頂點才找得到
+  const slots = n > 65535 ? 16 : 12, shift = 32 - slots, recent = new Int32Array(1 << slots).fill(-1);   // 大網格用大表格，山坡路的共用頂點才找得到
   const indices = n > 65535 ? new Uint32Array(n) : new Uint16Array(n);
   // 一律用同一種陣列（位元內容）比對與複製，引擎才能最佳化；其他型別先轉成浮點數再比
-  const views = attrs.map(({ array }) => { const f = array instanceof Float32Array ? array : Float32Array.from(array); return new Uint32Array(f.buffer, f.byteOffset, f.length); });
-  const sizes = attrs.map(a => a.itemSize), kinds = attrs.length, first = new Uint32Array(n);   // first：保留下來的頂點原本是第幾個
+  const otherViews = [], otherSizes = [];
+  for (let k = 0; k < attrs.length; k++) {
+    const a = attrs[k];
+    if (a === position) continue;
+    const f = a.array instanceof Float32Array ? a.array : Float32Array.from(a.array);
+    otherViews.push(new Uint32Array(f.buffer, f.byteOffset, f.length));
+    otherSizes.push(a.itemSize);
+  }
+  const oKinds = otherViews.length, first = new Uint32Array(n);   // first：保留下來的頂點原本是第幾個
   let count = 0;
-  for (let i = 0; i < n; i++) {
-    const p = i * 3;
+  for (let i = 0, p = 0; i < n; i++, p += 3) {
+    const b0 = bits[p], b1 = bits[p + 1], b2 = bits[p + 2];
     // 讓三軸正負號落在不同位元，對稱方塊的八個角才不會全擠在兩個桶裡。
-    const key = (Math.imul(bits[p], 73856093) ^ Math.imul(bits[p + 1] >>> 1, 19349663) ^ Math.imul(bits[p + 2] >>> 2, 83492791)) >>> 32 - slots;
+    const key = (Math.imul(b0, 73856093) ^ Math.imul(b1 >>> 1, 19349663) ^ Math.imul(b2 >>> 2, 83492791)) >>> shift;
     const j = recent[key];
-    let same = j >= 0;
-    for (let k = 0; same && k < kinds; k++) same = equal(views[k], i * sizes[k], j * sizes[k], sizes[k]);
+    let same = false;
+    if (j >= 0) {
+      const jp = j * 3;
+      const q0 = bits[jp], q1 = bits[jp + 1], q2 = bits[jp + 2];
+      if ((b0 === q0 || ((b0 | q0) << 1) === 0) &&
+          (b1 === q1 || ((b1 | q1) << 1) === 0) &&
+          (b2 === q2 || ((b2 | q2) << 1) === 0)) {
+        same = true;
+        for (let k = 0; k < oKinds; k++) {
+          const v = otherViews[k], sz = otherSizes[k];
+          let a = i * sz, b = j * sz;
+          if (sz === 3) {
+            const x0 = v[a], y0 = v[b], x1 = v[a + 1], y1 = v[b + 1], x2 = v[a + 2], y2 = v[b + 2];
+            if ((x0 !== y0 && ((x0 | y0) << 1) !== 0) || (x1 !== y1 && ((x1 | y1) << 1) !== 0) || (x2 !== y2 && ((x2 | y2) << 1) !== 0)) { same = false; break; }
+          } else if (sz === 2) {
+            const x0 = v[a], y0 = v[b], x1 = v[a + 1], y1 = v[b + 1];
+            if ((x0 !== y0 && ((x0 | y0) << 1) !== 0) || (x1 !== y1 && ((x1 | y1) << 1) !== 0)) { same = false; break; }
+          } else if (sz === 1) {
+            const x0 = v[a], y0 = v[b];
+            if (x0 !== y0 && ((x0 | y0) << 1) !== 0) { same = false; break; }
+          } else if (!equal(v, a, b, sz)) { same = false; break; }
+        }
+      }
+    }
     if (same) indices[i] = indices[j]; else { first[count] = i; indices[i] = count++; }
     recent[key] = i;
   }

@@ -386,7 +386,17 @@ export function buildBus(spec, opts = {}) {
       wristRotation.slerp(rimPose, 1 - reachAmount);
       fist.quaternion.slerp(wristRotation, handPoseReady && reachAmount > 0.005 ? Math.min(1, dt * 24) : 1);
     };
-    const toLocal = (obj) => drv.worldToLocal(obj.getWorldPosition(w.set(0, 0, 0)));
+    const toLocal = (obj) => {
+      w.set(0, 0, 0);
+      let cur = obj;
+      while (cur && cur !== cabGrp && cur !== ext) {
+        if (cur.matrixAutoUpdate) cur.updateMatrix();
+        w.applyMatrix4(cur.matrix);
+        cur = cur.parent;
+      }
+      if (cur === ext) w.y -= cabGrp.position.y;
+      return w;
+    };
     // 交叉換手（角度以駕駛視角從盤面左側往上算）。往右轉時左手推過頂端，右手跨過左手臂接手往下拉；往左轉鏡像。
     // 方向盤每轉 CYCLE 度兩手各換一次，左右各三圈剛好是五個循環，所以打到底和回正時手都正好在定位，不會停了還多換一次。
     // hold 是握著的是第幾個循環的位置；swing 是換手進度，跟著方向盤走，轉得慢或停住時在 SWING 秒內完成。
