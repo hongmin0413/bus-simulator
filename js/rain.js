@@ -30,6 +30,8 @@ function makeStreaks() {
         vec3 fall = vec3(0.6, -9.0 - 2.0 * aSeed.x, 0.3);
         // 以鏡頭為中心的循環方塊：雨絲固定在世界座標，車子開過去才有迎面而來的感覺
         vec3 p = mod(aSeed.xyz * BOX + fall * uTime - mid, BOX) - BOX * 0.5 + mid;
+        vec4 vp = viewMatrix * vec4(p, 1.0);
+        if (vp.z > -0.8 || (far && vp.z < -46.0)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         vec2 d = p.xz - uEnvBeam.xy;
         float ahead = dot(d, uEnvBeam.zw), lat = abs(dot(d, vec2(uEnvBeam.w, -uEnvBeam.z))), h = p.y - uEnvBeam2.y;
         float near = distance(p, cameraPosition);
@@ -87,21 +89,25 @@ function glassFor(rig) {
           return s >= 0.0 && s <= 1.0 ? s : -1.0;
         #endif
       }
-      float ageAt(vec2 p) {
-        float total = uWipe.w + uWipe.y * ${PERIOD.toFixed(1)} + uWipe.z, s = swept(p);
-        if (s < 0.0 || uWipe.y <= 0.0) return total;
+      float ageAt(vec2 p, float total) {
+        if (uWipe.y <= 0.0) return total;
+        float s = swept(p);
+        if (s < 0.0) return total;
         float t = acos(1.0 - 2.0 * s) / 6.2831853;
         // 去程在 t、回程在 1 - t 經過這一點，取最近的一次
         float since = min(fract(uWipe.x - t + 1.0), fract(uWipe.x + t));
         return since > uWipe.y ? total : since * ${PERIOD.toFixed(1)} + uWipe.z;
       }
-      vec4 drops(vec2 p, float size, float wait, vec2 seed) {
-        vec2 id = floor(p / size), at = fract(p / size) - 0.5;
+      vec4 drops(vec2 p, float size, float wait, vec2 seed, float total) {
+        vec2 sc = p / size, id = floor(sc), at = fract(sc) - 0.5;
         vec3 h = hash(id + seed);
-        float age = ageAt((id + 0.5) * size) - h.x * wait;
+        vec2 off = at - (h.xy - 0.5) * 0.4;
+        float rMax = 0.1 + 0.24 * h.z;
+        if (dot(off, off) >= rMax * rMax) return vec4(0.0);
+        float age = ageAt((id + 0.5) * size, total) - h.x * wait;
         if (age < 0.0) return vec4(0.0);
-        float r = (0.1 + 0.24 * h.z) * smoothstep(-0.4, 1.4, age);
-        vec2 n = (at - (h.xy - 0.5) * 0.4) / r;
+        float r = rMax * smoothstep(-0.4, 1.4, age);
+        vec2 n = off / r;
         float d = dot(n, n);
         if (d > 1.0) return vec4(0.0);
         // 水珠裡的影像上下顛倒：下半亮、上半暗
@@ -109,9 +115,10 @@ function glassFor(rig) {
         return vec4(color, (0.28 + 0.4 * d) * (1.0 - smoothstep(0.75, 1.0, d)));
       }
       void main() {
-        float age = ageAt(vP);
+        float total = uWipe.w + uWipe.y * ${PERIOD.toFixed(1)} + uWipe.z;
+        float age = ageAt(vP, total);
         vec4 c = vec4(uEnvSky * 0.9 + 0.015, 0.3 * smoothstep(1.0, 26.0, age));   // 水膜：越久越霧
-        vec4 a = drops(vP, 0.034, 9.0, vec2(3.0, 7.0)), b = drops(vP, 0.017, 6.0, vec2(51.0, 13.0));
+        vec4 a = drops(vP, 0.034, 9.0, vec2(3.0, 7.0), total), b = drops(vP, 0.017, 6.0, vec2(51.0, 13.0), total);
         c = mix(c, vec4(b.rgb, max(b.a, c.a)), step(0.001, b.a));
         c = mix(c, vec4(a.rgb, max(a.a, c.a)), step(0.001, a.a));
         gl_FragColor = c;

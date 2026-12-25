@@ -165,12 +165,12 @@ export function facadeMaterial(map, stops) {
   const material = new THREE.MeshBasicMaterial({ map, vertexColors: true });
   const names = [...shops.map(([name]) => name), ...stops.map((p) => p.name)], uOpen = { value: new Float32Array(names.length) };
   onEnvironment((env) => names.forEach((name, i) => { uOpen.value[i] = isOpen(name, env.time) ? 1 : 0; }));
+  const texW = map.image.width, texH = map.image.height;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uOpen = uOpen;
     shader.fragmentShader = shader.fragmentShader.replace('void main() {', () => `uniform float uOpen[${names.length}];\nvoid main() {`).replace('#include <opaque_fragment>', `
       if (uEnv.z > 0.0) {
-        vec2 size = vec2(textureSize(map, 0)), px = vec2(vMapUv.x, 1.0 - vMapUv.y) * size;
-        vec2 lot = floor(vEnvP.xz / 17.0);
+        vec2 px = vec2(vMapUv.x, 1.0 - vMapUv.y) * vec2(${texW}.0, ${texH}.0);
         float dim = uEnv.z;   // 跟路燈一起開，傍晚較淡
         if (px.y >= ${UPPER}.0) {
           // 一樓：營業中的店招是燈箱，店內透出暖光；打烊的店、空店面與側牆不亮
@@ -185,6 +185,7 @@ export function facadeMaterial(map, stops) {
           if (id < 8.0) outgoingLight = max(outgoingLight, diffuseColor.rgb * dim * uOpen[clamp(int(id + 8.0 * floor(px.y / ${SHOP_H}.0)), 0, ${names.length - 1})]);
         } else {
           // 樓上：每扇窗各自決定亮不亮；遠看窗格比像素小時改用平均值，避免閃爍
+          vec2 lot = floor(vEnvP.xz / 17.0);
           vec2 cell = vec2(${WALL_W / 8}.0, 32.0), id = floor(px / cell), at = fract(px / cell);
           float lit = step(0.7, fract(sin(dot(id + lot * 7.0, vec2(41.3, 17.7))) * 9631.7));
           float pane = step(0.17, at.x) * step(at.x, 0.83) * step(0.22, at.y) * step(at.y, 0.66);

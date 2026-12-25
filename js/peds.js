@@ -20,9 +20,12 @@ const upperBaseGeo = indexGeometry(walkingGeo(pieces.upper));
 const armBaseGeo = indexGeometry(walkingGeo(pieces.arm));
 const legBaseGeo = indexGeometry(walkingGeo(pieces.leg));
 const limbMat = lambert(0xffffff, { vertexColors:true });
-const standingPeds = standingCrowd(standingFigure(1), MAX, '行人');
+const MIRROR_MAX_PEDS = 128;
+const pedPasses = [makePedPass(MIRROR_MAX_PEDS), makePedPass(MIRROR_MAX_PEDS), makePedPass(MIRROR_MAX_PEDS), makePedPass(MIRROR_MAX_PEDS), makePedPass(MAX)];
+const pedSlotGroups = pedPasses.map((p) => p.grp);
+const standingPeds = standingCrowd(standingFigure(1), MAX, '行人', pedSlotGroups);
 // 60 公尺外的人在畫面上只剩十幾個像素高，用跟候車人相同的遠景模型。一律依主鏡頭距離切換，後照鏡輪拍才不會跳動
-const farPeds = standingCrowd(standingFigure(0), MAX, '行人'), FAR2 = 60 ** 2;
+const farPeds = standingCrowd(standingFigure(0), MAX, '行人', pedSlotGroups), FAR2 = 60 ** 2;
 let sortedX = -1e9, sortedZ = -1e9;
 const walkingPeds = [];
 let standingDirty = false;
@@ -35,36 +38,39 @@ function rebuildStandingPeds() {
   for (const p of peds) if (!p.walking) ((p.wx - x) ** 2 + (p.wz - z) ** 2 < FAR2 ? standingPeds : farPeds).people.push(p);
 }
 
-// 鏡子（pass 0）與主畫面（pass 1）各自獨立動態緩衝，僅處理正在過馬路的行人
-function makePedPass() {
+// 5 鏡頭槽（0..3 鏡面、4 主畫面）各自獨立動態緩衝，免鏡子輪拍彼此覆寫，僅處理正在過馬路的行人
+function makePedPass(cap) {
   const g = instanceGeometry(upperBaseGeo);
-  const cBuf = new THREE.InstancedInterleavedBuffer(new Float32Array(MAX * 9), 9).setUsage(THREE.DynamicDrawUsage);
+  const cBuf = new THREE.InstancedInterleavedBuffer(new Float32Array(cap * 9), 9).setUsage(THREE.DynamicDrawUsage);
   g.setAttribute('aC0', new THREE.InterleavedBufferAttribute(cBuf, 3, 0));
   g.setAttribute('aC1', new THREE.InterleavedBufferAttribute(cBuf, 3, 3));
   g.setAttribute('aC2', new THREE.InterleavedBufferAttribute(cBuf, 3, 6));
-  const upper = new THREE.InstancedMesh(g, multiTintMat, MAX);
+  const grp = new THREE.Group();
+  grp.visible = false;
+  const upper = new THREE.InstancedMesh(g, multiTintMat, cap);
   upper.userData.perfCat = '行人';
   upper.frustumCulled = false; upper.count = 0; upper.visible = false;
   upper.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  freezeStatic(upper); scene.add(upper);
+  grp.add(upper);
   const makeLimb = (base, material) => {
-    const m = new THREE.InstancedMesh(instanceGeometry(base), material, MAX * 2);
+    const m = new THREE.InstancedMesh(instanceGeometry(base), material, cap * 2);
     m.userData.perfCat = '行人';
     m.frustumCulled = false; m.count = 0; m.visible = false;
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    freezeStatic(m); scene.add(m);
+    grp.add(m);
     return m;
   };
   const arm = makeLimb(armBaseGeo,multiTintMat), leg = makeLimb(legBaseGeo,limbMat);
   // 左右手共用一組衣服和膚色，不增加手掌的繪製次數。
-  const sleeves = new THREE.InstancedInterleavedBuffer(new Float32Array(MAX*6),6,2).setUsage(THREE.DynamicDrawUsage);
+  const sleeves = new THREE.InstancedInterleavedBuffer(new Float32Array(cap*6),6,2).setUsage(THREE.DynamicDrawUsage);
   for (const [name,offset] of [['aC0',0],['aC1',3],['aC2',0]]) {
     arm.geometry.setAttribute(name,new THREE.InterleavedBufferAttribute(sleeves,3,offset));
   }
-  leg.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX*6),3).setUsage(THREE.DynamicDrawUsage);
-  return { upper, cBuf, tints: [], leg, arm, sleeves };
+  leg.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap*6),3).setUsage(THREE.DynamicDrawUsage);
+  freezeStatic(grp); scene.add(grp);
+  return { grp, cap, upper, cBuf, tints: [], leg, arm, sleeves };
 }
-const pedPasses = [makePedPass(), makePedPass()];
+let lastPedSlot = -1;
 
 const tmpColor = new THREE.Color(), tmp = {};
 const pedBodyA = {}, pedBodyO = {};
@@ -84,17 +90,23 @@ function writeLimbMat(arr, idx, px, py, pz, cs, sn, rx) {
   arr[o + 12] = px; arr[o + 13] = py; arr[o + 14] = pz; arr[o + 15] = 1;
 }
 
-export function preparePedsForCamera(cam, pass, frustum) {
-  const cur = pedPasses[pass], oth = pedPasses[1 - pass];
-  oth.upper.visible = oth.leg.visible = oth.arm.visible = false;
+export function preparePedsForCamera(cam, slot, frustum) {
+  const si = slot >= 0 && slot < pedPasses.length ? slot : 4;
+  const cur = pedPasses[si];
+  if (lastPedSlot >= 0 && lastPedSlot !== si) pedPasses[lastPedSlot].grp.visible = false;
   if (app.school || !peds.length) {
     cur.upper.count = cur.leg.count = cur.arm.count = 0;
-    cur.upper.visible = cur.leg.visible = cur.arm.visible = false;
+    cur.grp.visible = cur.upper.visible = cur.leg.visible = cur.arm.visible = false;
+    lastPedSlot = -1;
+    standingPeds.hideAll?.();
+    farPeds.hideAll?.();
     return;
   }
+  cur.grp.visible = true;
+  lastPedSlot = si;
   if (standingDirty || (camera.position.x - sortedX) ** 2 + (camera.position.z - sortedZ) ** 2 > 25) rebuildStandingPeds();
-  standingPeds.prepare(frustum, pass);
-  farPeds.prepare(frustum, pass);
+  standingPeds.prepare(frustum, si);
+  farPeds.prepare(frustum, si);
   const total = walkingPeds.length;
   if (!total) {
     cur.upper.count = cur.leg.count = cur.arm.count = 0;
@@ -109,10 +121,10 @@ export function preparePedsForCamera(cam, pass, frustum) {
   const p4x = pl[4].normal.x, p4y = pl[4].normal.y, p4z = pl[4].normal.z, p4c = pl[4].constant + 1.3;
   const p5x = pl[5].normal.x, p5y = pl[5].normal.y, p5z = pl[5].normal.z, p5c = pl[5].constant + 1.3;
   const uMat = cur.upper.instanceMatrix.array, lMat = cur.leg.instanceMatrix.array, aMat = cur.arm.instanceMatrix.array;
-  const uc = cur.cBuf.array, lc = cur.leg.instanceColor.array, ac = cur.sleeves.array;
+  const uc = cur.cBuf.array, lc = cur.leg.instanceColor.array, ac = cur.sleeves.array, cap = cur.cap;
   const cx = cam.position.x, cz = cam.position.z, farLim = cam.far + 1.5, farLim2 = farLim * farLim;
   let n = 0, recolor = false;
-  for (let i = 0; i < total; i++) {
+  for (let i = 0; i < total && n < cap; i++) {
     const p = walkingPeds[i], wx = p.wx, wy = p.wy, wz = p.wz, dx = wx - cx, dz = wz - cz;
     if (dx * dx + dz * dz > farLim2) continue;
     const cy = wy + 0.9;
@@ -275,7 +287,8 @@ export function resetPeds(count, rng = 220) {
   }
   walkingPeds.length = 0;
   standingDirty = true;
-  for (const pp of pedPasses) { pp.upper.count = pp.leg.count = pp.arm.count = 0; pp.upper.visible = pp.leg.visible = pp.arm.visible = false; }
+  for (const pp of pedPasses) { pp.upper.count = pp.leg.count = pp.arm.count = 0; pp.grp.visible = pp.upper.visible = pp.leg.visible = pp.arm.visible = false; }
+  lastPedSlot = -1;
   resetPedIndex();
   updatePeds(0);
   rebuildStandingPeds();

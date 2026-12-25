@@ -42,10 +42,23 @@ function buildDepot() {
   scene.remove(depotBase.mesh);
   depotBase.mesh.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(depotBase.mesh.matrixWorld).invert();
+  const depotMats = new Map();
+  const instMat = (m) => {
+    if (m === vcMat) return vcMatInst;
+    if (m === vehicleShade) return vehicleShadeInst;
+    let c = depotMats.get(m);
+    if (!c) {
+      c = m.clone();
+      c.onBeforeCompile = m.onBeforeCompile;
+      c.customProgramCacheKey = m.customProgramCacheKey;
+      depotMats.set(m, c);
+    }
+    return c;
+  };
   depotBase.mesh.traverse((o) => {
     if (!o.isMesh) return;
     for (let p = o; p; p = p.parent) if (!p.visible && p !== depotBase.mesh) return;   // 看不到的（例如沒有乘客的乘客網格）不放
-    const mat = o.material === vcMat ? vcMatInst : o.material === vehicleShade ? vehicleShadeInst : o.material;
+    const mat = Array.isArray(o.material) ? o.material.map(instMat) : instMat(o.material);
     const rel = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
     // 同一形狀各建正序、倒序兩個網格，共用頂點。實例只能從頭畫幾個，兩種順序才能跳過任一端看不到的車
     for (const reverse of [0, 1]) {
@@ -109,6 +122,7 @@ export function setBusModel(school) {
   rig.steeringWheel.rotation.z = rig.extWheel.rotation.z = 0;
   rig.resetDriverGrip();
   rig.setDoorT(0);
+  rig.setWiperSweep?.(0);
   rig.setWipersActive?.(false);
   for (const wiper of rig.wipers) {
     wiper.rotation.z = 0;
@@ -611,18 +625,25 @@ function updateModel(dt, braking) {
   }
   // 雨刷：開著就一直來回擺；關掉後擺完這一趟回到原位才停
   const wiperActive = bus.wiper || bus.wiperT > 0;
-  rig.setWipersActive?.(wiperActive);
   if (wiperActive) {
     const before = bus.wiperT;
     bus.wiperT += dt / 1.3;
     if (before < 0.5 && bus.wiperT >= 0.5) sfx.wiper();
     if (bus.wiperT >= 1) { bus.wiperT = bus.wiper ? bus.wiperT - 1 : 0; sfx.wiper(); }
     const s = (1 - Math.cos(bus.wiperT * 2 * Math.PI)) / 2;   // 0 = 站著（停放），1 = 擺到最外側
-    for (const wp of wipers) {
-      const u = wp.userData;
-      wp.rotation.z = u.dir * s * u.sweep;
-      if (wp.parallel) wp.parallel.rotation.z = -wp.rotation.z;
+    if (rig.setWiperSweep) {
+      rig.setWiperSweep(s);
+    } else {
+      rig.setWipersActive?.(true);
+      for (const wp of wipers) {
+        const u = wp.userData;
+        wp.rotation.z = u.dir * s * u.sweep;
+        if (wp.parallel) wp.parallel.rotation.z = -wp.rotation.z;
+      }
     }
+  } else {
+    rig.setWiperSweep?.(0);
+    rig.setWipersActive?.(false);
   }
   const c = rig.controls;
   rig.setControlsActive?.(
@@ -651,6 +672,7 @@ export function syncBusMesh() {
     rig.doorLamp = bus.doors;
     rig.dashDoorMat.color.setHex(bus.doors ? 0x5dd787 : 0x687077);
   }
+  rig.syncBusLamps?.();
   rig.glow.sync();
   setRoadBeams(bus, rig.zf);
   const { mesh: busMesh, ext, cabin, doorRoot, axles } = rig;

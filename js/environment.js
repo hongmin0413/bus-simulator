@@ -55,40 +55,44 @@ vec3 envLight(vec3 p) {
     vec2 lamp = texture2D(uLampMap, (p.xz - uLampBox.xy) * uLampBox.zw).rg;
     light = vec3(1.0, 0.86, 0.66) * lamp.r * uEnv.z * (1.0 - smoothstep(-2.2, 0.4, p.y - lamp.g * 40.0));
   }
-  vec2 d = p.xz - uEnvBeam.xy;
-  float ahead = dot(d, uEnvBeam.zw), lat = abs(dot(d, vec2(uEnvBeam.w, -uEnvBeam.z)));
-  float h = p.y - uEnvBeam2.y - uEnvBeam2.z * ahead;
-  if (uEnvBeam2.x > 0.5 && ahead > 0.0 && ahead < 105.0) {
-    // 近光有明暗截止線，照地面約 40 m；遠光照到約 100 m，也照高處
-    float low = (1.0 - smoothstep(1.0 + ahead * 0.2, 2.2 + ahead * 0.5, lat)) * smoothstep(0.1, 3.5, ahead)
-      * (1.0 - smoothstep(12.0, 42.0, ahead)) * (1.0 - 0.86 * smoothstep(0.75, 1.5, h));
-    light += vec3(1.0, 0.94, 0.8) * 1.05 * low;
-    if (uEnvBeam2.x > 1.5) {
-      float high = (1.0 - smoothstep(1.0 + ahead * 0.1, 2.4 + ahead * 0.26, lat)) * smoothstep(2.0, 12.0, ahead)
-        * (1.0 - smoothstep(38.0, 102.0, ahead)) * (1.0 - smoothstep(4.0, 9.0, h));
-      light += vec3(0.95, 0.97, 1.0) * 0.95 * high;
+  if (uEnvBeam2.x > 0.5 || uEnv.w > 0.0) {
+    vec2 d = p.xz - uEnvBeam.xy;
+    float ahead = dot(d, uEnvBeam.zw), lat = abs(dot(d, vec2(uEnvBeam.w, -uEnvBeam.z)));
+    float h = p.y - uEnvBeam2.y - uEnvBeam2.z * ahead;
+    if (uEnvBeam2.x > 0.5 && ahead > 0.0 && ahead < 105.0) {
+      // 近光有明暗截止線，照地面約 40 m；遠光照到約 100 m，也照高處
+      float low = (1.0 - smoothstep(1.0 + ahead * 0.2, 2.2 + ahead * 0.5, lat)) * smoothstep(0.1, 3.5, ahead)
+        * (1.0 - smoothstep(12.0, 42.0, ahead)) * (1.0 - 0.86 * smoothstep(0.75, 1.5, h));
+      light += vec3(1.0, 0.94, 0.8) * 1.05 * low;
+      if (uEnvBeam2.x > 1.5) {
+        float high = (1.0 - smoothstep(1.0 + ahead * 0.1, 2.4 + ahead * 0.26, lat)) * smoothstep(2.0, 12.0, ahead)
+          * (1.0 - smoothstep(38.0, 102.0, ahead)) * (1.0 - smoothstep(4.0, 9.0, h));
+        light += vec3(0.95, 0.97, 1.0) * 0.95 * high;
+      }
     }
+    // 車廂燈只照車身範圍內；駕駛座附近調暗，才不會映在擋風玻璃上
+    if (ahead < 0.0 && ahead > -uEnvBeam2.w && lat < 1.21 && h > 0.35 && h < 3.3)
+      light += vec3(1.0, 0.95, 0.86) * uEnv.w * mix(0.3, 1.0, smoothstep(1.6, 3.4, -ahead));
   }
-  // 車廂燈只照車身範圍內；駕駛座附近調暗，才不會映在擋風玻璃上
-  if (ahead < 0.0 && ahead > -uEnvBeam2.w && lat < 1.21 && h > 0.35 && h < 3.3)
-    light += vec3(1.0, 0.95, 0.86) * uEnv.w * mix(0.3, 1.0, smoothstep(1.6, 3.4, -ahead));
   return light;
 }
 `;
 // ENV_GLOW：自己會發光的材質，數字是最低亮度。ENV_FULL：最低亮度 1，不受環境影響，光照整段略過
 const BODY = `
   #ifndef ENV_FULL
+  vec3 _envL = vec3(0.0);
   if (uEnv.x > 0.5) {
+    _envL = envLight(vEnvP);
     #ifdef ENV_UNLIT
       // 環境光越亮，燈光補得越少：白色標線照到燈也不會比白天亮
-      vec3 envTotal = uEnvAmb + envLight(vEnvP) * (1.0 - uEnvAmb);
+      vec3 envTotal = uEnvAmb + _envL * (1.0 - uEnvAmb);
       #ifdef ENV_GLOW
         envTotal = max(envTotal, vec3(ENV_GLOW));
       #endif
       outgoingLight *= envTotal;
     #else
       // 車身與人物多是立面，受路燈照的量比路面少
-      outgoingLight += diffuseColor.rgb * envLight(vEnvP) * (1.0 - uEnvAmb) * 0.6;
+      outgoingLight += diffuseColor.rgb * _envL * (1.0 - uEnvAmb) * 0.6;
     #endif
   }
   #endif

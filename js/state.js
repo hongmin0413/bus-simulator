@@ -31,6 +31,7 @@ export const app = { look: 0, lookV: 0, knob: { x: 2, y: 0, drag: false }, reach
 // 載重係數：空車重 ÷ 目前總重（空車 = 1，載滿約 0.74）。同樣的力，加速度要乘上這個數
 export const loadFactor = () => BUS_MASS / (BUS_MASS + game.onboard.length * PAX_MASS);
 // 車身中心（世界座標）
+export const busCenterInto = (out) => { out.x = bus.x + Math.sin(bus.h) * dims.mid; out.z = bus.z + Math.cos(bus.h) * dims.mid; return out; };
 export const busCenter = () => ({ x: bus.x + Math.sin(bus.h) * dims.mid, z: bus.z + Math.cos(bus.h) * dims.mid });
 let gridX = NaN, gridZ = NaN, gridH = NaN, gridMid = NaN;
 export function refreshGrid() {

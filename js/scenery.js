@@ -215,18 +215,18 @@ export function roadMaterial(material) {
       }`).replace('#include <opaque_fragment>', `
       if (uEnv.y > 0.5) {
         vec3 view = normalize(cameraPosition - vEnvP);
-        float grazing = pow(1.0 - clamp(view.y, 0.0, 1.0), 5.0);
-        vec3 wetRoad = outgoingLight * 0.62 + (uEnvSky * 0.55 + envLight(vEnvP) * 0.1) * grazing;
+        float g1 = 1.0 - clamp(view.y, 0.0, 1.0), g2 = g1 * g1, grazing = g2 * g2 * g1;
+        vec3 wetRoad = outgoingLight * 0.62 + (uEnvSky * 0.55 + _envL * 0.1) * grazing;
         // 水窪：俯視圖給大致範圍，加上起伏讓水岸不規則
         float depth = vEnvP.y > 0.15 ? 0.0 : texture2D(uLampMap, (vEnvP.xz - uLampBox.xy) * uLampBox.zw).b;
-        if (depth > 0.3) {
+        if (depth > 0.315) {
           vec2 q = vEnvP.xz;
           depth += 0.055 * sin(q.x * 1.5 + 1.7 * sin(q.y * 1.3)) + 0.03 * sin(q.y * 3.6 + 1.4 * sin(q.x * 3.7)) + 0.02 * sin(q.x * 11.0 + q.y * 9.0);
           float water = smoothstep(0.5, 0.56, depth), range = distance(cameraPosition, vEnvP);
           if (depth > 0.42) {
             vec2 tilt = range > 28.0 ? vec2(0.0) : (ripple(q * 2.6, 0.0) + ripple(q * 3.7 + 5.3, 4.0)) * 0.05 * (1.0 - smoothstep(12.0, 28.0, range));
             vec3 up = normalize(vec3(tilt.x, 1.0, tilt.y)), ray = reflect(-view, up);
-            float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(dot(view, up), 0.0, 1.0), 4.0);
+            float f1 = 1.0 - clamp(dot(view, up), 0.0, 1.0), f2 = f1 * f1, fresnel = 0.03 + 0.97 * f2 * f2;
             // 倒映的天空往上越暗；低角度被兩側樓房擋住一部分
             vec3 mirror = uEnvSky * mix(1.35, 0.8, clamp(ray.y * 2.5, 0.0, 1.0)) * (0.82 + 0.18 * sin(atan(ray.x, ray.z) * 9.0 + q.x * 0.05));
             if (uEnv.z > 0.0) {
@@ -256,8 +256,8 @@ export function pavementMaterial(material) {
       if (uEnv.y > 0.5) {
         vec2 q = vEnvP.xz;
         float soak = 0.5 + 0.25 * sin(q.x * 0.9 + 1.6 * sin(q.y * 0.7)) + 0.25 * sin(q.y * 1.3 + 1.4 * sin(q.x * 0.6));
-        float grazing = pow(1.0 - clamp(normalize(cameraPosition - vEnvP).y, 0.0, 1.0), 5.0);
-        outgoingLight = outgoingLight * mix(0.48, 0.34, soak) + (uEnvSky * 0.36 + envLight(vEnvP) * 0.07) * grazing * mix(0.7, 1.0, soak);
+        float g1 = 1.0 - clamp(normalize(cameraPosition - vEnvP).y, 0.0, 1.0), g2 = g1 * g1, grazing = g2 * g2 * g1;
+        outgoingLight = outgoingLight * mix(0.48, 0.34, soak) + (uEnvSky * 0.36 + _envL * 0.07) * grazing * mix(0.7, 1.0, soak);
       }
       #include <opaque_fragment>`);
   };

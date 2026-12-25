@@ -89,10 +89,13 @@ export function initSharedGlow(scene, max = 3072) {
   return sharedGlow;
 }
 
-export function setSharedGlowSource(slot, matArr, colArr, count, mode) {
+export function setSharedGlowSource(slot, matArr, colArr, count, mode, dirty = true) {
   const s = sharedSlots[slot];
   if (!s) return;
-  s.mat = matArr; s.col = colArr; s.count = count | 0; s.mode = mode;
+  const c = count | 0;
+  if (!dirty && s.mat === matArr && s.col === colArr && s.count === c && s.mode === mode) return;
+  if (c === 0 && s.count === 0) return;
+  s.mat = matArr; s.col = colArr; s.count = c; s.mode = mode;
   sharedDirty = true;
 }
 
