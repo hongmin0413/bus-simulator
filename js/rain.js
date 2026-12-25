@@ -2,37 +2,43 @@
 import * as THREE from '../lib/three.module.min.js';
 import { scene } from './world.js';
 import { bus, app } from './state.js';
-import { env, envShader, envClock } from './environment.js';
+import { env, envShader, envClock, rainClock } from './environment.js';
 
-const COUNT = [500, 900, 1400];   // 依畫質（低、中、高）的雨絲數
-const uTime = { value: 0 }, uVel = { value: new THREE.Vector3() };
+const COUNT = [1500, 2700, 4200];   // 依畫質（低、中、高）的雨絲數：三分之一在近處（15 m 內），其餘在遠處（約 11～45 m，再遠只剩雨霧，見 environment.js 的 fog）
+const uTime = rainClock, uVel = { value: new THREE.Vector3() };
 
 function makeStreaks() {
-  const geo = new THREE.InstancedBufferGeometry(), n = COUNT[2], seeds = new Float32Array(n * 3);
+  const geo = new THREE.InstancedBufferGeometry(), n = COUNT[2], seeds = new Float32Array(n * 4);
   geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3));
   geo.setIndex([0, 1, 2, 0, 2, 3]);
   // 黃金比例數列：均勻散布，又不消耗車流用的亂數
-  for (let i = 0; i < n; i++) { seeds[3 * i] = i * 0.8191725134 % 1; seeds[3 * i + 1] = i * 0.6710436067 % 1; seeds[3 * i + 2] = i * 0.5497004779 % 1; }
-  geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 3));
+  for (let i = 0; i < n; i++) {
+    const far = i % 3 > 0, k = far ? i - Math.floor(i / 3) : i / 3;
+    seeds.set([k * 0.8191725134 % 1, k * 0.6710436067 % 1, k * 0.5497004779 % 1, far ? 1 : 0], 4 * i);
+  }
+  geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 4));
   const mat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
     uniforms: { ...envShader.uniforms, uTime, uVel },
     vertexShader: `${envShader.head}
-      attribute vec3 aSeed; uniform float uTime; uniform vec3 uVel; varying vec4 vRain;
+      attribute vec4 aSeed; uniform float uTime; uniform vec3 uVel; varying vec4 vRain;
       void main() {
-        const vec3 BOX = vec3(30.0, 16.0, 30.0);
+        bool far = aSeed.w > 0.5;
+        // 遠處的方塊放在鏡頭前方偏上，少浪費在背後與地面以下
+        vec3 BOX = far ? vec3(76.0, 24.0, 76.0) : vec3(30.0, 16.0, 30.0), mid = cameraPosition;
+        if (far) mid += vec3(-30.0 * viewMatrix[0][2], 8.0, -30.0 * viewMatrix[2][2]);
         vec3 fall = vec3(0.6, -9.0 - 2.0 * aSeed.x, 0.3);
         // 以鏡頭為中心的循環方塊：雨絲固定在世界座標，車子開過去才有迎面而來的感覺
-        vec3 p = mod(aSeed * BOX + fall * uTime - cameraPosition, BOX) - BOX * 0.5 + cameraPosition;
+        vec3 p = mod(aSeed.xyz * BOX + fall * uTime - mid, BOX) - BOX * 0.5 + mid;
         vec2 d = p.xz - uEnvBeam.xy;
         float ahead = dot(d, uEnvBeam.zw), lat = abs(dot(d, vec2(uEnvBeam.w, -uEnvBeam.z))), h = p.y - uEnvBeam2.y;
         float near = distance(p, cameraPosition);
         // 車廂裡不下雨
-        if (ahead < 0.35 && ahead > -uEnvBeam2.w - 0.2 && lat < 1.45 && h < 3.7 || near < 1.2) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-        vec3 along = (fall - uVel) * 0.034, view = normalize(p - cameraPosition);
-        vec3 wide = normalize(cross(along, view)) * (0.0035 + 0.0007 * near);
+        if (ahead < 0.35 && ahead > -uEnvBeam2.w - 0.2 && lat < 1.45 && h < 3.7 || near < 1.2 || far && (near < 11.0 || near > 45.0)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        vec3 along = (fall - uVel) * (far ? 0.055 : 0.034), view = normalize(p - cameraPosition);
+        vec3 wide = normalize(cross(along, view)) * (0.0035 + (far ? 0.0006 : 0.0007) * near);
         vec3 light = uEnvSky * 1.15 + 0.05 + envLight(p) * 0.55;
-        vRain = vec4(light, 0.34 * (1.0 - smoothstep(9.0, 15.0, near)));
+        vRain = vec4(light, far ? 0.26 * smoothstep(11.0, 16.0, near) * (1.0 - smoothstep(18.0, 45.0, near)) : 0.34 * (1.0 - smoothstep(9.0, 15.0, near)));
         gl_Position = projectionMatrix * viewMatrix * vec4(p + wide * position.x - along * position.y, 1.0);
       }`,
     fragmentShader: `varying vec4 vRain;

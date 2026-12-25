@@ -482,7 +482,7 @@ function sides(parent,s,n,rig){
    });
    if(Array.isArray(n))numberLabel(b,u(s.zf-.4),.609-.0715,.028,.447,.07,n,'#faf8ec');
   }
-  const min=s.zr+.13,max=s.zf-.13;
+  const min=s.zr+.13,max=s.zf-.13,vent=s.zr+.775;   // vent：散熱格柵中心
   const pieces=[];let prev=min;
   for(const dz of doors){pieces.push([prev,dz-.65]);prev=dz+.65}
   if(prev<max)pieces.push([prev,max]);
@@ -528,6 +528,7 @@ function sides(parent,s,n,rig){
    }
    for(let j=from+.35;j<to-.15;j+=1.13){
     if(Math.abs(j)<.71||Math.abs(j-s.wb)<.73)continue;
+    if(j>vent-.44&&j<vent+.64)continue;   // 艙門接縫與左邊的把手都不壓到散熱格柵
     box(b,u(j),.799,.003,.012,.64,.012,0x495553);
     panel(b,u(j-.143),1.045,.014,.105,.034,.019,.008,dark);
    }
@@ -549,8 +550,7 @@ function sides(parent,s,n,rig){
     Object.assign(decal.material,{polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
    }
   }
-  const vx=u(s.zr+.775);
-  for(let i=0;i<10;i++)box(b,vx,.61+.045*i,.026,.831,.021,.021,0x202d32);
+  for(let i=0;i<10;i++)box(b,u(vent),.61+.045*i,.026,.831,.021,.021,0x202d32);
   for(const z of [s.zr+.2,-.8,.86,s.wb-.79,s.wb+.694]){
    if(doors.some(d=>Math.abs(z-d)<.697))continue;
    panel(b,u(z),.782,.033,.127,.055,.036,.012,dark);

@@ -2,7 +2,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import { WORLD, warp, warpH } from './config.js';
 import { cacheGet, cachePut } from './geom-cache.js';
-import { env, skyUniforms, roadUniforms } from './environment.js';
+import { env, skyUniforms, roadUniforms, rainClock } from './environment.js';
 
 const texCache = (await cacheGet('scenery-tex')) || {};
 let texCacheDirty = false;
@@ -203,15 +203,65 @@ export function roadMaterial(material) {
   const compile = material.onBeforeCompile;
   material.onBeforeCompile = shader => {
     compile(shader);
-    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+    shader.uniforms.uRainTime = rainClock;
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      uniform float uRainTime;
+      // 雨滴漣漪：每格一圈往外擴的水紋，回傳水面傾斜量
+      vec2 ripple(vec2 p, float seed) {
+        vec2 id = floor(p), h = fract(sin(vec2(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3))) + seed) * 43758.5453);
+        vec2 d = fract(p) - 0.3 - 0.4 * h;
+        float t = fract(uRainTime * 1.5 + h.x * 7.0 + h.y * 3.0), r = length(d);
+        return d / max(r, 0.01) * sin((r - t * 0.45) * 42.0) * smoothstep(0.09, 0.0, abs(r - t * 0.45)) * (1.0 - t);
+      }`).replace('#include <opaque_fragment>', `
       if (uEnv.y > 0.5) {
         vec3 view = normalize(cameraPosition - vEnvP);
         float grazing = pow(1.0 - clamp(view.y, 0.0, 1.0), 5.0);
-        outgoingLight = outgoingLight * 0.62 + (uEnvSky * 0.55 + envLight(vEnvP) * 0.1) * grazing;
+        vec3 wetRoad = outgoingLight * 0.62 + (uEnvSky * 0.55 + envLight(vEnvP) * 0.1) * grazing;
+        // 水窪：俯視圖給大致範圍，加上起伏讓水岸不規則
+        float depth = vEnvP.y > 0.15 ? 0.0 : texture2D(uLampMap, (vEnvP.xz - uLampBox.xy) * uLampBox.zw).b;
+        if (depth > 0.3) {
+          vec2 q = vEnvP.xz;
+          depth += 0.055 * sin(q.x * 1.5 + 1.7 * sin(q.y * 1.3)) + 0.03 * sin(q.y * 3.6 + 1.4 * sin(q.x * 3.7)) + 0.02 * sin(q.x * 11.0 + q.y * 9.0);
+          float water = smoothstep(0.5, 0.56, depth), range = distance(cameraPosition, vEnvP);
+          if (depth > 0.42) {
+            vec2 tilt = range > 28.0 ? vec2(0.0) : (ripple(q * 2.6, 0.0) + ripple(q * 3.7 + 5.3, 4.0)) * 0.05 * (1.0 - smoothstep(12.0, 28.0, range));
+            vec3 up = normalize(vec3(tilt.x, 1.0, tilt.y)), ray = reflect(-view, up);
+            float fresnel = 0.03 + 0.97 * pow(1.0 - clamp(dot(view, up), 0.0, 1.0), 4.0);
+            // 倒映的天空往上越暗；低角度被兩側樓房擋住一部分
+            vec3 mirror = uEnvSky * mix(1.35, 0.8, clamp(ray.y * 2.5, 0.0, 1.0)) * (0.82 + 0.18 * sin(atan(ray.x, ray.z) * 9.0 + q.x * 0.05));
+            if (uEnv.z > 0.0) {
+              // 沿反射方向走到燈頭高度，落在光斑中心附近就映出路燈；其餘是街上店面與窗戶的餘光
+              float lamp = texture2D(uLampMap, (q + ray.xz / max(ray.y, 0.05) * 8.6 - uLampBox.xy) * uLampBox.zw).r;
+              mirror += (vec3(1.0, 0.82, 0.56) * smoothstep(0.44, 0.64, lamp) * 1.1 + vec3(0.075, 0.07, 0.07)) * uEnv.z;
+            }
+            // 水岸先吸水變暗，再進到水面
+            wetRoad *= 1.0 - 0.35 * smoothstep(0.42, 0.5, depth);
+            wetRoad = mix(wetRoad, wetRoad * 0.7 + mirror * fresnel, water);
+          }
+        }
+        outgoingLight = wetRoad;
       }
       #include <opaque_fragment>`);
   };
   material.customProgramCacheKey = () => 'roadBeams';
+  return material;
+}
+// 人行道：地磚吸水變深，乾濕略有深淺；表面比柏油粗，反光較弱，也沒有水窪
+export function pavementMaterial(material) {
+  material.onBeforeCompile = shader => {
+    shader.uniforms.uEnvSky = { value: roadUniforms.uEnvSky };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uEnvSky;')
+      .replace('#include <opaque_fragment>', `
+      if (uEnv.y > 0.5) {
+        vec2 q = vEnvP.xz;
+        float soak = 0.5 + 0.25 * sin(q.x * 0.9 + 1.6 * sin(q.y * 0.7)) + 0.25 * sin(q.y * 1.3 + 1.4 * sin(q.x * 0.6));
+        float grazing = pow(1.0 - clamp(normalize(cameraPosition - vEnvP).y, 0.0, 1.0), 5.0);
+        outgoingLight = outgoingLight * mix(0.48, 0.34, soak) + (uEnvSky * 0.36 + envLight(vEnvP) * 0.07) * grazing * mix(0.7, 1.0, soak);
+      }
+      #include <opaque_fragment>`);
+  };
+  material.customProgramCacheKey = () => 'wetPavement';
   return material;
 }
 export const sidewalk = paving(true);

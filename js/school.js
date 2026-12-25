@@ -8,7 +8,7 @@
 // 場地用自己的一套座標（公尺；x 往東、z 往北；朝向 h = 0 朝北、π 朝南、π/2 朝東），整塊擺在離城市很遠的地方：
 // 世界座標 = 場地座標 + (OX, OZ)
 import { dims, clamp } from './config.js';
-import { localGlow } from './lamp-glow.js';
+import { localGlow, visorGlow } from './lamp-glow.js';
 import { body, rect as block } from './collide.js';
 import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, fixGlassSides, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV, roundRect } from './world.js';
 import { getTurf, asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
@@ -587,7 +587,8 @@ const coachRigs = [], COACH_PROTO = new Map();   // COACH_PROTO：每種顏色�
 // 車頭兩角超過紅綠燈停止線多少公尺（負的是還沒到）；只算停止線附近（沿線 4 公尺內），別的路段穿過這條線的延長線不算
 export function slPast(x, z, h) { const S = LAYOUT.SL; if (!S) return -99; const nx = Math.sin(S.hr), nz = Math.cos(S.hr), fx = Math.sin(h), fz = Math.cos(h); let m = -99; for (const lx of [-1.25, 1.25]) { const px = x + lx * fz + dims.zf * fx - S.p[0], pz = z - lx * fx + dims.zf * fz - S.p[1]; if (Math.abs(px * nz - pz * nx) < 4) m = Math.max(m, px * nx + pz * nz); } return m; }
 const lightCv = document.createElement('canvas'), lightTex = new THREE.CanvasTexture(lightCv); let lightShown = '';   // 紅綠燈旁邊的秒數
-let signalGlow;
+let signalGlow, signalVisor, visorShown = -1;
+const visorColor = new THREE.Color();
 const lampMats = LAMP_OFF.map((c) => ledFace(glowing(basic(c))));
 function buildSchoolScene() {
   // 地面：場地內是柏油，外面是草地
@@ -1150,7 +1151,14 @@ function buildSchoolScene() {
       { const b = new THREE.Mesh(bezel, bezelMat), [bx2, bz2] = LPs(-0.5 - k * 1.2, LA - 0.28); b.position.set(bx2, LY, bz2); b.rotation.y = HA + PI; group.add(b); }
       const v = new THREE.Mesh(hood, hoodMat), [vx, vz] = LPs(-0.5 - k * 1.2, LA); v.position.set(vx, LY, vz); v.rotation.y = HA; group.add(v); });
     signalGlow=localGlow(group,group.children.filter(o=>lampMats.includes(o.material)));
+    signalGlow.mesh.material.defines.VISOR = 1;
     group.add(signalGlow.mesh);
+    // 帽簷內側的反光（同市區號誌），順序是紅、黃、綠
+    const vg = visorGlow(), at = new THREE.Object3D();
+    signalVisor = new THREE.InstancedMesh(vg.geo, vg.mat, 3);
+    for (let k = 0; k < 3; k++) { const [lx, lz] = LPs(-0.5 - k * 1.2, LA - 0.29); at.position.set(lx, LY, lz); at.rotation.y = HA + PI; at.updateMatrix(); signalVisor.setMatrixAt(k, at.matrix); signalVisor.setColorAt(k, visorColor.setHex(0)); }
+    signalVisor.frustumCulled = false;
+    group.add(signalVisor);
     lightCv.width = 128; lightCv.height = 128; lightTex.colorSpace = THREE.SRGBColorSpace; lightTex.anisotropy = 8;   // 2 倍解析度，數字才不會糊
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), glowing(basic(0xffffff, { map: lightTex, transparent: true }))), [sx, sz] = LPs(-1.7, LA - 0.292); sign.position.set(sx, LY, sz); sign.rotation.y = HA + PI; group.add(sign); }   // 秒數蓋在中間黃燈的燈面上（紅燈、綠燈時黃燈不亮，使用者）
   // 平交道：兩側各一支交叉形標誌
@@ -1626,6 +1634,16 @@ export function updateSchool(dt) {
   const on = 'ryg'.indexOf(school.light), ON = LAMP_ON, OFF = LAMP_OFF;
   lampMats.forEach((m, k) => m.color.setHex(k === on ? ON[k] : OFF[k]));
   signalGlow?.sync();
+  // 黃燈的帽簷在顯示秒數時染上秒數的顏色（紅或綠），亮度同市區
+  const visorKey = on * 3 + (on === 1 ? 0 : school.lightSec > 0 ? String(school.lightSec).length : 0);
+  if (signalVisor && visorKey !== visorShown) {
+    visorShown = visorKey;
+    for (let k = 0; k < 3; k++) {
+      const dim = k === on ? 1 : k === 1 ? [0, 0.17, 0.25][visorKey - on * 3] : 0;
+      signalVisor.setColorAt(k, visorColor.setHex(ON[on]).multiplyScalar(dim));
+    }
+    signalVisor.instanceColor.needsUpdate = true;
+  }
 }
 
 // 目前這一項的名稱、目標位置（場地座標）與操作提示

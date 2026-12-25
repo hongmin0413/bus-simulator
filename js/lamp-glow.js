@@ -1,6 +1,6 @@
 // 柔光面片與燈具一起做深度測試，不照亮牆後的物件，也不需要全螢幕後製。
 import * as T from '../lib/three.module.min.js';
-import { envGlow } from './environment.js';
+import { envGlow, envVisor } from './environment.js';
 
 // 預烘焙徑向衰減查表，取代 fragment shader 每像素 exp() 運算。
 const glowLutData = new Uint8Array(64 * 4);
@@ -13,6 +13,9 @@ const glowLut = new T.DataTexture(glowLutData, 64, 1, T.RGBAFormat);
 glowLut.minFilter = glowLut.magFilter = T.LinearFilter;
 glowLut.needsUpdate = true;
 
+// 號誌：帽簷擋住往旁邊的光，越從側面看柔光越淡，不會漏到罩子外的燈箱上
+const VISOR_FADE = `vec3 axis=normalize(mat3(modelViewMatrix)*instanceMatrix[2].xyz);
+          vPower*=smoothstep(.66,.93,dot(axis,normalize(-(modelViewMatrix*instanceMatrix[3]).xyz)));`;
 const glowMeshes = [];
 let glowGlobalOn = true;
 let sharedGlow = null, sharedModeAttr = null, sharedMax = 0, sharedDirty = false;
@@ -47,6 +50,8 @@ export function initSharedGlow(scene, max = 3072) {
           p.xy+=position.xy*clamp(length(instanceMatrix[0])*.62,.085,.19)*(1.+1.1*envGlow)*(level>1.2 ? 1.+1.2*envGlow : 1.);   // 亮度超過 1.2 的是頭燈
           p.z+=.025;
         }else{
+          ${VISOR_FADE}
+          if(vPower==0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
           p=modelViewMatrix*instanceMatrix*vec4(position.xy*(2.0+.7*envGlow),.006,1.);
         }
         gl_Position=projectionMatrix*p;
@@ -161,6 +166,9 @@ function glowMesh(count, traffic=false) {
           p.xy+=position.xy*clamp(length(instanceMatrix[0])*.62,.085,.19);
           p.z+=.025;
         #else
+          #ifdef VISOR
+          ${VISOR_FADE}
+          #endif
           vec4 p=modelViewMatrix*instanceMatrix*vec4(position.xy*(1.+.5*envGlow),.006,1.);
         #endif
         gl_Position=projectionMatrix*p;
@@ -188,34 +196,54 @@ function glowMesh(count, traffic=false) {
 }
 
 // 路燈的發光面：全部燈頭一次繪製。面片永遠朝向鏡頭，越遠相對越大，遠處仍看得到一排燈。
-// points：[x, y, z]，世界座標
+// 近看是燈具底下的透鏡面在亮，光點核心到遠處才出現。燈具外殼擋住往上的光，光暈只在透鏡面以下。points：[x, y, z, 朝馬路的 x、z]，世界座標，y 是透鏡面高度
+export const LAMP_TILT = 10 * Math.PI / 180;   // 燈具仰角
 export function streetLampGlow(points) {
-  const geo = new T.InstancedBufferGeometry(), plane = new T.PlaneGeometry(2, 2);
-  geo.index = plane.index; geo.setAttribute('position', plane.attributes.position);
-  geo.setAttribute('aLamp', new T.InstancedBufferAttribute(new Float32Array(points.flat()), 3));
+  // 前四點是面向鏡頭的光暈，後四點（z 為 1）是透鏡面，朝下
+  const geo = new T.InstancedBufferGeometry(), data = new T.InstancedInterleavedBuffer(new Float32Array(points.flat()), 5);
+  geo.setAttribute('position', new T.Float32BufferAttribute([-1,-1,0, 1,-1,0, 1,1,0, -1,1,0, -1,-1,1, 1,-1,1, 1,1,1, -1,1,1], 3));
+  geo.setIndex([0,1,2, 0,2,3, 4,5,6, 4,6,7]);
+  geo.setAttribute('aLamp', new T.InterleavedBufferAttribute(data, 3, 0));
+  geo.setAttribute('aDir', new T.InterleavedBufferAttribute(data, 2, 3));
   geo.instanceCount = points.length;
   const mat = new T.ShaderMaterial({
-    transparent: true, blending: T.AdditiveBlending, depthWrite: false, uniforms: { envGlow },
+    transparent: true, blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide, uniforms: { envGlow },
     vertexShader: `
       uniform float envGlow;
       attribute vec3 aLamp;
+      attribute vec2 aDir;
       varying vec2 vRadial;
-      varying float vPower;
+      varying float vPower, vCore, vAbove;
       void main(){
         vRadial=position.xy;
         vec4 p=viewMatrix*vec4(aLamp,1.);
         float far=-p.z;
         vPower=envGlow*(1.-smoothstep(170.,420.,far));
-        p.xy+=position.xy*(.75+.006*far);
+        vCore=smoothstep(14.,45.,far);
+        // 鏡頭越接近燈的正下方，越看得到整圈光暈；鏡頭比燈高時看不到發光面
+        float under=normalize(aLamp-cameraPosition).y;
+        vAbove=smoothstep(.55,.95,under);
+        vPower*=smoothstep(-.12,0.,under);
+        if(position.z>.5){
+          vCore=-1.;
+          p=viewMatrix*vec4(aLamp+vec3(aDir.x*${Math.cos(LAMP_TILT).toFixed(4)},${Math.sin(LAMP_TILT).toFixed(4)},aDir.y*${Math.cos(LAMP_TILT).toFixed(4)})*position.y*.21+vec3(aDir.y,0.,-aDir.x)*position.x*.125,1.);
+        }else p.xy+=position.xy*(.75+.006*far);
         gl_Position=vPower<=0. ? vec4(2.,2.,2.,1.) : projectionMatrix*p;
       }`,
     fragmentShader: `
       varying vec2 vRadial;
-      varying float vPower;
+      varying float vPower, vCore, vAbove;
       void main(){
+        if(vCore<0.){
+          gl_FragColor=vec4(1.,.95,.84,min(1.,vPower*1.3));
+          #include <colorspace_fragment>
+          return;
+        }
         float d=length(vRadial);
         if(d>=1.) discard;
-        float core=1.-smoothstep(.14,.27,d), halo=(1.-d)*(1.-d)*.34;
+        float below=mix(1.-smoothstep(-.04,.06,vRadial.y),1.,vAbove);
+        // 遠處的光點壓扁並切掉上半，貼著燈具底面
+        float core=(1.-smoothstep(.12,.23,length(vRadial*vec2(1.,mix(2.,1.,vAbove)))))*vCore*below, halo=(1.-d)*(1.-d)*.34*below;
         gl_FragColor=vec4(mix(vec3(1.,.78,.5),vec3(1.,.95,.86),core),min(1.,core+halo)*vPower);
         #include <colorspace_fragment>
       }`,
@@ -277,4 +305,49 @@ export function localGlow(root,lights) {
       mesh.visible=glowGlobalOn&&!mesh.userData._driverHidden&&anyLit;
     }
   }};
+}
+
+// 號誌帽簷內側被燈照亮的那一面：比帽簷（半徑 0.56）略小的圓弧筒，只畫朝內的面，越靠近燈面越亮。
+// 座標同燈面：原點在燈心，+z 朝駕駛。顏色用各實例的燈色，沒亮的燈不畫
+// square：行人號誌的方形淺罩（同 world.js 的 hoodGeo(0.6, 0.57, 0.15)），只有上、左、右三面
+export function visorGlow(square = false) {
+  const depth = 0.51;
+  const geo = square ? squareVisor() : new T.CylinderGeometry(0.55, 0.55, depth, 12, 1, true, Math.PI - 1.92, 3.84).rotateX(Math.PI / 2).translate(0, 0, depth / 2);
+  const mat = new T.ShaderMaterial({
+    transparent: true, blending: T.AdditiveBlending, depthWrite: false, side: square ? T.DoubleSide : T.BackSide,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+    uniforms: { envVisor },
+    vertexShader: `
+      varying vec3 vLight; varying float vOut, vArrow;
+      void main() {
+        vLight = instanceColor; vOut = uv.y;
+        float level = max(vLight.r, max(vLight.g, vLight.b));
+        bool lit = level > 0.1;
+        vArrow = level < 0.5 ? 1.0 : 0.0;   // 箭頭與秒數的燈色在 world.js 調暗過
+        gl_Position = lit ? projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+      }`,
+    fragmentShader: `
+      uniform float envVisor; varying vec3 vLight; varying float vOut, vArrow;
+      void main() {
+        float fall = exp(-2.6 * vOut) * (1.0 - 0.6 * vOut);
+        // 箭頭與秒數只有中間發光、離罩子較遠：靠燈面那一圈不是最亮，往外才散開
+        fall *= mix(1.0, smoothstep(-0.12, 0.3, vOut), vArrow);
+        gl_FragColor = vec4(vLight * fall * 0.85 * envVisor, 1.0);
+        #include <colorspace_fragment>
+      }`,
+  });
+  return { geo, mat };
+}
+function squareVisor() {
+  const line = [[-0.272, -0.285], [-0.272, 0.227], [-0.263, 0.248], [-0.242, 0.257], [0.242, 0.257], [0.263, 0.248], [0.272, 0.227], [0.272, -0.285]];
+  const pos = [], uv = [], idx = [];
+  line.forEach(([x, y], i) => {
+    pos.push(x, y, 0.002, x, y, 0.098); uv.push(0, 0, 0, 0.33);
+    if (i) { const k = 2 * i; idx.push(k - 2, k, k - 1, k, k + 1, k - 1); }
+  });
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  return geo;
 }

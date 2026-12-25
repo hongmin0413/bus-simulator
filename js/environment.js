@@ -15,12 +15,12 @@ export const gripFactor = () => env.rain ? WET_GRIP : 1;
 // top：天空上方的顏色；mix：天空換成漸層的比例；sky：有給時天空只乘上這個顏色，不疊漸層；sunColor：平行光顏色；wet：雨絲、玻璃水珠與濕路反光映出的天色，沒給就用霧色；lamp：路燈亮度；cabin：車廂燈；shade：建築與樹影的深度；glow：燈具光暈
 const LOOK = {
   'day-clear': { amb: [1, 1, 1], hemi: 1, sun: 1, fog: [0xd4e2e6, 160, 520], top: 0x438fce, mix: 0, lamp: 0, cabin: 0, shade: 0.63, glow: 0 },
-  'day-rain': { amb: [0.56, 0.6, 0.64], hemi: 0.78, sun: 0.22, fog: [0xa3adb3, 45, 330], top: 0x737e88, mix: 0.86, lamp: 0, cabin: 0.12, shade: 0.18, glow: 0.35 },
+  'day-rain': { amb: [0.56, 0.6, 0.64], hemi: 0.78, sun: 0.22, fog: [0xa3adb3, 12, 230], top: 0x737e88, mix: 0.86, lamp: 0, cabin: 0.12, shade: 0.18, glow: 0.35 },
   // 傍晚與晚上的明暗取自 #33 的 astra 版（使用者 2026-12-25 選定）。amb、sky、fog 為 0xRRGGBB
   'dusk-clear': { amb: 0xd79b86, hemi: 0.76, sun: 0.31, sunColor: 0xffb481, fog: [0xbd8c89, 160, 520], sky: 0xffab89, lamp: 0.55, cabin: 0.12, shade: 0.3, glow: 0.7 },
-  'dusk-rain': { amb: 0xd79b86, hemi: 0.76, sun: 0.31, sunColor: 0xffb481, fog: [0xbd8c89, 65, 340], sky: 0xffab89, cloud: true, wet: 0x7d777d, lamp: 0.65, cabin: 0.12, shade: 0.1, glow: 0.8 },
+  'dusk-rain': { amb: 0xd79b86, hemi: 0.76, sun: 0.31, sunColor: 0xffb481, fog: [0xbd8c89, 15, 250], sky: 0xffab89, cloud: true, wet: 0x7d777d, lamp: 0.65, cabin: 0.12, shade: 0.1, glow: 0.8 },
   'night-clear': { amb: 0x657da5, hemi: 0.51, sun: 0.07, fog: [0x273552, 160, 520], sky: 0x24345a, lamp: 1, cabin: 0.18, shade: 0.06, glow: 1 },
-  'night-rain': { amb: 0x657da5, hemi: 0.51, sun: 0.07, fog: [0x273552, 65, 340], sky: 0x24345a, cloud: true, wet: 0x272d39, lamp: 1, cabin: 0.18, shade: 0.03, glow: 1 },
+  'night-rain': { amb: 0x657da5, hemi: 0.51, sun: 0.07, fog: [0x273552, 15, 250], sky: 0x24345a, cloud: true, wet: 0x272d39, lamp: 1, cabin: 0.18, shade: 0.03, glow: 1 },
 };
 const CLOUD = new THREE.Color(0x8295ac);   // 傍晚與晚上下雨時，天色、霧與環境光往雲的灰色靠
 
@@ -33,9 +33,11 @@ const uEnvBeam = new Float32Array(4);    // 車頭中央的 x、z 與朝向 x、
 const uEnvBeam2 = new Float32Array(4);   // x 燈（0 關、1 近光、2 遠光）、y 車頭地面高度、z 坡度、w 車長
 const uLampBox = new Float32Array([0, 0, 1, 1]);
 export const envGlow = { value: 0 };     // 燈具光暈（lamp-glow.js）
+export const envVisor = { value: 0 };    // 號誌帽簷內側的反光，晚上為 1；帽簷裡白天也是陰影，所以不會是 0
 export const skyUniforms = { envMul: { value: new THREE.Color(1, 1, 1) }, envTop: { value: new THREE.Color() }, envLow: { value: new THREE.Color() }, envMix: { value: 0 } };
 export const envClock = { value: 0 };    // 其他車的雨刷：0～1 一個來回，負值為收起
-const lampMap = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGFormat);
+export const rainClock = { value: 0 };    // 雨的時間（秒）：雨絲與水窪漣漪共用
+const lampMap = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat);   // R 路燈亮度、G 燈頭高度、B 積水
 lampMap.needsUpdate = true;
 lampMap.clone = () => lampMap;           // 材質預設值複製時沿用同一張貼圖
 
@@ -109,7 +111,15 @@ for (const key of ['basic', 'lambert', 'phong']) {
       }`);
   lib.fragmentShader = lib.fragmentShader
     .replace('#include <fog_pars_fragment>', () => '#include <fog_pars_fragment>\nvarying vec3 vEnvP;\n' + (key === 'basic' ? '#define ENV_UNLIT\n' : '') + HEAD)
-    .replace('#include <opaque_fragment>', () => BODY);
+    .replace('#include <opaque_fragment>', () => BODY)
+    // 號誌與車燈的亮光穿透雨霧，不跟著景物一起變淡
+    .replace('#include <fog_fragment>', () => `#ifdef ENV_FULL
+      vec3 envLit = gl_FragColor.rgb;
+      #endif
+      #include <fog_fragment>
+      #ifdef ENV_FULL
+      if (uEnv.y > 0.5) gl_FragColor.rgb = mix(gl_FragColor.rgb, envLit, 0.75 * max(envLit.r, max(envLit.g, envLit.b)));
+      #endif`);
 }
 // 會發光的 Basic 材質：level 是最暗時仍保留的亮度
 export function glowing(material, level = 1) {
@@ -119,7 +129,8 @@ export function glowing(material, level = 1) {
 
 // ───────── 路燈光照圖 ─────────
 // lamps：{ x, z 光斑中心（世界座標）, tx, tz 道路方向, y 燈頭高度, long, wide 光斑半長 }
-export function setLampMap(lamps) {
+// puddles：見 puddles.js。B 由中心往外遞減，0.5 是水窪邊緣
+export function setLampMap(lamps, puddles = []) {
   const PX = 1, PAD = 30;
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (const l of lamps) { x0 = Math.min(x0, l.x); z0 = Math.min(z0, l.z); x1 = Math.max(x1, l.x); z1 = Math.max(z1, l.z); }
@@ -138,8 +149,16 @@ export function setLampMap(lamps) {
         if (d < 1) light[k] += (1 - d) ** 1.6 * 0.62;
       }
   }
-  const data = new Uint8Array(w * h * 2);
-  for (let k = 0; k < light.length; k++) { data[2 * k] = 255 * Math.min(1, light[k]); data[2 * k + 1] = Math.min(255, high[k] / 40 * 255); }
+  const data = new Uint8Array(w * h * 4);
+  for (let k = 0; k < light.length; k++) { data[4 * k] = 255 * Math.min(1, light[k]); data[4 * k + 1] = Math.min(255, high[k] / 40 * 255); }
+  for (const p of puddles) {
+    const R = 2 * p.long + 1;
+    for (let j = Math.max(1, Math.floor((p.z - R - z0) / PX)); j < Math.min(h - 1, (p.z + R - z0) / PX); j++)
+      for (let i = Math.max(1, Math.floor((p.x - R - x0) / PX)); i < Math.min(w - 1, (p.x + R - x0) / PX); i++) {
+        const dx = x0 + (i + 0.5) * PX - p.x, dz = z0 + (j + 0.5) * PX - p.z, k = 4 * (j * w + i) + 2;
+        data[k] = Math.max(data[k], 255 * (1 - 0.5 * Math.hypot((dx * p.tx + dz * p.tz) / p.long, (dx * p.tz - dz * p.tx) / p.wide)));
+      }
+  }
   lampMap.dispose();
   lampMap.image = { data, width: w, height: h };
   lampMap.minFilter = lampMap.magFilter = THREE.LinearFilter;
@@ -166,6 +185,7 @@ export function setEnvironment({ time = 'day', weather = 'clear' } = {}) {
     ambColor.toArray(uEnvAmb);
   } else uEnvAmb.set(L.amb);
   envGlow.value = L.glow;
+  envVisor.value = env.night ? 1 : env.time === 'dusk' ? 0.5 : env.rain ? 0.3 : 0.18;
   const [color, near, far] = L.fog;
   scene.fog.color.setHex(color); if (L.cloud) scene.fog.color.lerp(CLOUD, 0.16); scene.fog.near = near; scene.fog.far = far;
   ambColor.copy(scene.fog.color);

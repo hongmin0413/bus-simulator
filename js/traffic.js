@@ -15,7 +15,7 @@ import { issuePlate, plateShader } from './vehicle-plates.js';
 import { vehicleModel, WIPER_GLSL, wheelRadius, coloredBody, scooterLamps, FRONT_RIGHT, REAR_LEFT, REAR_RIGHT } from './vehicle-model.js';
 import { setSharedGlowSource } from './lamp-glow.js';
 import { vehicleShadeInst } from './scenery.js';
-import { env, envClock, envShader, gripFactor } from './environment.js';
+import { env, envClock, envShader, glowing, gripFactor } from './environment.js';
 
 export const cars = [];   // 每一筆都有 kind、w（車寬）、len（車長），公車碰撞判定會用到；parked = true 是違停車
 const parked = [];        // cars 裡違停的那幾台
@@ -168,7 +168,7 @@ if (cachedModels?.meta && cachedModels?.buf) {
   });
 }
 const sedanGlassGeo = BODY_BASE_GEOS.car.glass, truckGlassGeo = BODY_BASE_GEOS.truck.glass;
-const lampBasicMat = basic(0xffffff);
+const lampBasicMat = glowing(basic(0xffffff));   // 燈具自己發光，不跟著天色變暗
 const shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 
 // 近光燈照在路面的光斑：每台車一片，只在天色暗時畫
@@ -435,7 +435,7 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
       const ud = c.mesh.userData;
       if (lit) {
         nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.head, wx, wz, cs, sn, 1.5, 1.42, 1.22);
-        if (!ud.brake.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.tail, wx, wz, cs, sn, 0.42, 0.02, 0.015);
+        if (!ud.brake.visible) nLamp = pushLamps(lArr, lCol, nLamp, maxLamps, ls.tail, wx, wz, cs, sn, 0.62, 0.015, 0.012);   // 比燈殼亮、比煞車燈暗
         if (pools) {
           const reach = c.kind === 'scooter' ? 9 : 13;
           writeLocalBoxMat(bmArr, nBeam, wx, wz, cs, sn, c.kind === 'scooter' ? 3.4 : 5.6, 1, reach, 0, 0.06, c.len / 2);

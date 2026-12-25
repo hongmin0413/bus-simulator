@@ -254,8 +254,10 @@ export function updateAudio(dt) {
   set(master.gain, app.muted ? 0 : 0.9, 0.05);
   if (app.muted && horn) setHorn(false);
   const inside = app.camMode === 0;
-  set(cabinLP.frequency, inside ? (app.school ? 1900 : 1450) : 9000, 0.15);
-  set(cabinGain.gain, inside ? 0.4 : 0.7, 0.15);
+  // 車門打開時外面的聲音直接傳進來：變亮變大，但人還在車內，只到車內與車外之間（引擎也在車尾，不會跟站在車外一樣）
+  const open = 0.55 * bus.doorT, leak = (closed, out) => inside ? closed * (out / closed) ** open : out;
+  set(cabinLP.frequency, leak(app.school ? 1900 : 1450, 9000), 0.15);
+  set(cabinGain.gain, leak(0.4, 0.7), 0.15);
   set(dashGain.gain, inside ? 1 : 0.48, 0.15);
   const load = eng.on ? clamp(eng.thr * 0.72 + Math.max(0, eng.tq) * 0.32, 0, 1) : 0;
   setEngine(n.engine, eng.rpm, load, eng.on, set);
@@ -295,7 +297,7 @@ export function updateAudio(dt) {
   // 倒車警報裝在車外、朝外響，駕駛座聽到的再減半（2026-12-05 使用者：車內太大聲）
   const toggled = reversing !== (beepT !== null);
   if (toggled) set(turnAlertGain.gain, reversing ? 0 : 1, 0.004);
-  set(reverseAlertGain.gain, reversing ? (inside ? 0.5 : 1) : 0, toggled ? 0.004 : 0.1);
+  set(reverseAlertGain.gain, reversing ? leak(0.5, 1) : 0, toggled ? 0.004 : 0.1);
   if (reversing) {
     beepT = beepT === null ? 0 : beepT - dt;
     if (beepT <= 1e-8) {
@@ -397,7 +399,7 @@ export const sfx = {
   // 車外轉彎警報跟方向燈同步。車內聽到經車廂衰減的蜂鳴。
   tick(on) {
     if (!on || reverseAlarmOn()) return;
-    const gain = app.camMode === 0 ? 0.12 : 0.5;   // 駕駛座：儀表旁的蜂鳴器，聽得到但不刺耳（#15：車內外都再減半）
+    const gain = app.camMode === 0 ? 0.12 + 0.05 * bus.doorT : 0.5;   // 駕駛座：聽得到但不刺耳（#15：車內外都再減半），開門時略大
     tone('triangle', TURN_ALERT_HZ, TURN_ALERT_HZ, ALERT_BEEP_DURATION, 0.44 * gain, {
       attack: 0.008, hold: 0.16, dest: turnAlertGain,
     });
