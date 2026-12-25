@@ -2,6 +2,7 @@
 import { THREE as T, mergeStatic } from './world.js';
 import { busShape, capsule, rect as collisionRect } from './collide.js';
 import { localGlow } from './lamp-glow.js';
+import { glowing } from './environment.js';
 import { cabin, floorAt, slopeEnd, firstStep, secondStep } from './city-interior.js';
 const pi=Math.PI;
 const materials=new Map(),texCache=new Map(),sharedGeos=new Set();
@@ -15,18 +16,18 @@ const windshieldGlass=new T.MeshPhongMaterial({color:0x6b90a3,side:T.DoubleSide,
 const unifiedGlass=new T.MeshPhongMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,transparent:true,depthWrite:false,specular:0x59788d,shininess:40});
 unifiedGlass.forceSinglePass=true;
 function makeBusLampMat(rig){
- const m=new T.MeshBasicMaterial({color:0xffffff});
+ const m=glowing(new T.MeshBasicMaterial({color:0xffffff}));
  const cols=rig.lampMats.map(mat=>mat.color);
  m.onBeforeCompile=shader=>{
   shader.uniforms.uBusLamps={value:cols};
   shader.vertexShader=shader.vertexShader
-   .replace('#include <common>','#include <common>\nattribute float aLamp;\nuniform vec3 uBusLamps[7];\nvarying vec3 vBusLamp;')
+   .replace('#include <common>','#include <common>\nattribute float aLamp;\nuniform vec3 uBusLamps['+cols.length+'];\nvarying vec3 vBusLamp;')
    .replace('#include <begin_vertex>','#include <begin_vertex>\nint li=int(aLamp+0.5);\nvBusLamp=uBusLamps[li];');
   shader.fragmentShader=shader.fragmentShader
    .replace('#include <common>','#include <common>\nvarying vec3 vBusLamp;')
    .replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb*=vBusLamp;');
  };
- m.customProgramCacheKey=()=>'busLamps7';
+ m.customProgramCacheKey=()=>'busLamps'+cols.length;
  return m;
 }
 const specBaseColor=new T.Color(0x24282a);
@@ -171,6 +172,7 @@ function growSheet(s,height){
 function newSheet(lit,size,pad,height){
  const map=new T.CanvasTexture();map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
  const material=new (lit?T.MeshBasicMaterial:T.MeshLambertMaterial)({map,transparent:true,depthWrite:false,vertexColors:!lit});
+ if(lit)glowing(material,.9);   // 儀表、按鈕字與螢幕夜間有背光
  const s={ctx:null,material,size,x:pad,y:pad,row:0};
  growSheet(s,height);
  if(lit)litSheet=s;else lambertSheet=s;
@@ -274,7 +276,7 @@ function fleetNumbers(spots,texts){
  mat.onBeforeCompile=shader=>{
   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float aRow;\nattribute float aFlat;\nvarying float vFlat;').replace('#include <uv_vertex>','#include <uv_vertex>\nvMapUv.y -= aRow;\nvFlat = aFlat;');
   // 車牌跟其他車一樣是固定亮度，噴在車身上的車號才受光
-  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vFlat;').replace('#include <opaque_fragment>','outgoingLight = mix(outgoingLight, diffuseColor.rgb, vFlat);\n#include <opaque_fragment>');
+  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vFlat;').replace('#include <opaque_fragment>','outgoingLight = mix(outgoingLight, diffuseColor.rgb * (uEnv.x > .5 ? max(uEnvAmb, vec3(.4)) : vec3(1.)), vFlat);\n#include <opaque_fragment>');
  };
  mat.customProgramCacheKey=()=>'fleetNumbers';
  const mesh=new T.InstancedMesh(geo,mat,texts.length);mesh.renderOrder=5;mesh.name='fleet-numbers';
@@ -300,7 +302,7 @@ function plate(p,y,z,n,city){
   const c=a.getContext('2d');c.scale(a.width/.39,a.height/.17);
   plateFace(c,n,city);
   const t=new T.CanvasTexture(a);t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;
-  texCache.set(key,new T.MeshBasicMaterial({map:t,transparent:true,depthWrite:false}));
+  texCache.set(key,glowing(new T.MeshBasicMaterial({map:t,transparent:true,depthWrite:false}),.4));   // 牌照燈
  }
  const m=add(p,new T.PlaneGeometry(.39,.17),texCache.get(key),0,y,z+.009);m.renderOrder=5;return m;
 }
@@ -462,7 +464,7 @@ function fascia(parent,s,n,rig){
   box(surround,a*1.121,2.114,.029,.041,1.064,.025,black);
   panel(r,a*.989,1.13,.047,.207,.72,.094,.086,dark);
   [0x622402,0x8f1215,0xe8e6d9].forEach((col,i)=>lens(r,a*.989,1.34-.21*i,.061,.072,col,i===0?rig.sigMat[a>0?'R':'L']:i===1?rig.brakeMat:rig.reverseMat));
-  for(const g of [r,f])lens(g,a*1.033,3.155,.024,.034,g===r?0xc0231d:0xff9d21);
+  for(const g of [r,f])lens(g,a*1.033,3.155,.024,.034,g===r?0xc0231d:0xff9d21,rig.topMat[g===r?'rear':'front']);
  }
  plate(r,city?.564:.536,city?.085:.113,n,city);
 }
@@ -508,7 +510,6 @@ function sides(parent,s,n,rig){
    }
    if(city){
     box(b,x,2.862,.002,w,.367,.029,0x171e24);
-    for(let j=from+.45;j<to-.25;j+=2.55)panel(b,u(j),1.291,.024,.109,.048,.029,.017,0xffa22c);
    }else{
     box(b,x,1.745,.005,w,.533,.037,s.paint);
     const start=from+.042,end=Math.min(to-.035,5.96);
@@ -553,7 +554,7 @@ function sides(parent,s,n,rig){
   for(const z of [s.zr+.2,-.8,.86,s.wb-.79,s.wb+.694]){
    if(doors.some(d=>Math.abs(z-d)<.697))continue;
    panel(b,u(z),.782,.033,.127,.055,.036,.012,dark);
-   box(b,u(z),.784,.046,.102,.029,.009,rig.sigMat[a>0?'L':'R']);
+   box(b,u(z),.784,.046,.102,.029,.009,rig.sideMat[a>0?'L':'R']);
   }
   for(const z of [0,s.wb]){
    const wh=group(b,u(z),.5,0);
@@ -1475,7 +1476,7 @@ function stopPanel(rig,p,z,w,h,mini){
  if(!rig.stopAtlas){
   const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=512;
   const tex=new T.CanvasTexture(canvas);tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=8;
-  rig.stopAtlas={ctx:canvas.getContext('2d'),tex,mat:new T.MeshBasicMaterial({map:tex})};
+  rig.stopAtlas={ctx:canvas.getContext('2d'),tex,mat:glowing(new T.MeshBasicMaterial({map:tex}))};
  }
  const {ctx,tex,mat}=rig.stopAtlas;
  const cw=mini?384:1024,ch=Math.round(cw*h/w),oy=mini?220:0;

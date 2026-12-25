@@ -3,6 +3,7 @@ import * as THREE from '../lib/three.module.min.js';
 import { warp, warpH } from './config.js';
 import { paint } from './scenery.js';
 import { rect } from './collide.js';
+import { onEnvironment } from './environment.js';
 
 const W = 1536, UPPER = 640, SHOP_W = 192, SHOP_H = 96, WALL_W = 224, FLAG_X = WALL_W * 6;
 const FONT = '"Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif';
@@ -11,6 +12,12 @@ const shops = [
   ['山城書店', '#375876'], ['小滿食堂', '#af4539'], ['春和麵包', '#a56639'], ['長青車業', '#186e92'],
   ['青禾花坊', '#58704c'], ['建新電器', '#ac3d30'], ['', '#5e686a'], ['', '#847a6a'],
 ];
+// 傍晚（約六點）與晚上（約八、九點）還開著的店，依台灣一般營業時間：早餐店兩個時段都打烊，五金、車業、花坊只開到傍晚
+const HOURS = {
+  dusk: /藥局|五金|沐茶|書店|食堂|麵包|車業|花坊|電器|車站|捷運|轉運|醫院|百貨|夜市|市場|圖書館|體育館|文化|美術館/,
+  night: /藥局|沐茶|書店|食堂|麵包|電器|車站|捷運|轉運|醫院|百貨|夜市|圖書館|體育館/,
+};
+export const isOpen = (name, time) => !!HOURS[time]?.test(name);
 const market = /市場|夜市/;
 const terminal = /車站|捷運|轉運/;
 const office = /園區|百貨/;
@@ -153,6 +160,45 @@ function entrance(g, i, name, color) {
   g.restore();
 }
 
+// 建築材質。天色暗時，依圖集座標把部分窗戶與營業中的店面、招牌點亮，不另存發光貼圖。stops：站名順序同圖集
+export function facadeMaterial(map, stops) {
+  const material = new THREE.MeshBasicMaterial({ map, vertexColors: true });
+  const names = [...shops.map(([name]) => name), ...stops.map((p) => p.name)], uOpen = { value: new Float32Array(names.length) };
+  onEnvironment((env) => names.forEach((name, i) => { uOpen.value[i] = isOpen(name, env.time) ? 1 : 0; }));
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uOpen = uOpen;
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', () => `uniform float uOpen[${names.length}];\nvoid main() {`).replace('#include <opaque_fragment>', `
+      if (uEnv.z > 0.0) {
+        vec2 size = vec2(textureSize(map, 0)), px = vec2(vMapUv.x, 1.0 - vMapUv.y) * size;
+        vec2 lot = floor(vEnvP.xz / 17.0);
+        float dim = uEnv.z;   // 跟路燈一起開，傍晚較淡
+        if (px.y >= ${UPPER}.0) {
+          // 一樓：營業中的店招是燈箱，店內透出暖光；打烊的店、空店面與側牆不亮
+          vec2 tile = vec2(${SHOP_W}.0, ${SHOP_H}.0), at = vec2(px.x, px.y - ${UPPER}.0), id = floor(at / tile);
+          at -= id * tile;
+          float open = uOpen[clamp(int(id.x + 8.0 * id.y), 0, ${names.length - 1})] * dim;
+          float inside = step(8.0, at.x) * step(at.x, 184.0) * step(27.0, at.y) * step(at.y, 92.0);
+          outgoingLight = max(outgoingLight, diffuseColor.rgb * open);
+          outgoingLight += (diffuseColor.rgb * 0.5 + 0.16) * vec3(1.0, 0.8, 0.52) * inside * open;
+        } else if (px.x >= ${FLAG_X}.0) {
+          float id = floor((px.x - ${FLAG_X}.0) / 24.0);
+          if (id < 8.0) outgoingLight = max(outgoingLight, diffuseColor.rgb * dim * uOpen[clamp(int(id + 8.0 * floor(px.y / ${SHOP_H}.0)), 0, ${names.length - 1})]);
+        } else {
+          // 樓上：每扇窗各自決定亮不亮；遠看窗格比像素小時改用平均值，避免閃爍
+          vec2 cell = vec2(${WALL_W / 8}.0, 32.0), id = floor(px / cell), at = fract(px / cell);
+          float lit = step(0.7, fract(sin(dot(id + lot * 7.0, vec2(41.3, 17.7))) * 9631.7));
+          float pane = step(0.17, at.x) * step(at.x, 0.83) * step(0.22, at.y) * step(at.y, 0.66);
+          float far = smoothstep(7.0, 20.0, max(fwidth(px.x), fwidth(px.y)));
+          vec3 warm = mix(vec3(1.0, 0.74, 0.42), vec3(0.82, 0.92, 1.0), step(0.62, fract(id.x * 0.37 + id.y * 0.61)));
+          outgoingLight += warm * mix(lit * pane, 0.06, far) * 0.55 * dim;
+        }
+      }
+      #include <opaque_fragment>`);
+  };
+  material.customProgramCacheKey = () => 'facades';
+  return material;
+}
+
 // 一個地標只指定給一棟臨街樓；隨機公園可能在站後，找不到合適正面時保留站牌即可。
 function landmarks(buildings, stops) {
   const found = new Map();
@@ -235,5 +281,5 @@ export function cityFacades(buildings, stops, variations) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices); geo.computeVertexNormals();
-  return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map, vertexColors: true }));
+  return new THREE.Mesh(geo, facadeMaterial(map, stops));
 }

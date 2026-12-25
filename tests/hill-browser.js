@@ -19,20 +19,25 @@ function pavement() {
   const road = scene.children.find(o => o.userData.perfCat === '山坡路' && o.material.vertexColors && o.material.map);
   const ray = new THREE.Raycaster();
   ray.ray.direction.set(0,-1,0);
+  // 看不到的分格不畫（drawRange 為 0），射線也打不到。先顯示整片路面，量完還原
+  const g=road.geometry, {start,count}=g.drawRange;
   let error = 0;
-  for (let i=40; i<805; i+=1.5) {
-    const {x,z,h} = hillPose(i);
-    for (const side of [-1,1]) {
-      const u=x+side*Math.cos(h), v=z-side*Math.sin(h);
-      if (u<740 && v<115.5) continue;
-      const p=warp(u,v);
-      ray.ray.origin.set(p.x,30,p.z);
-      const r=ray.intersectObject(road)[0];
-      if (!r) throw Error('路面缺口 '+[u,v]);
-      if(Math.abs(r.point.y-hillY(u,v))>.015) throw Error('接地偏差 '+[u,v,r.point.y,hillY(u,v)]);
-      error=Math.max(error,Math.abs(r.point.y-hillY(u,v)));
+  g.setDrawRange(0,Infinity);
+  try {
+    for (let i=40; i<805; i+=1.5) {
+      const {x,z,h} = hillPose(i);
+      for (const side of [-1,1]) {
+        const u=x+side*Math.cos(h), v=z-side*Math.sin(h);
+        if (u<740 && v<115.5) continue;
+        const p=warp(u,v);
+        ray.ray.origin.set(p.x,30,p.z);
+        const r=ray.intersectObject(road)[0];
+        if (!r) throw Error('路面缺口 '+[u,v]);
+        if(Math.abs(r.point.y-hillY(u,v))>.015) throw Error('接地偏差 '+[u,v,r.point.y,hillY(u,v)]);
+        error=Math.max(error,Math.abs(r.point.y-hillY(u,v)));
+      }
     }
-  }
+  } finally { g.setDrawRange(start,count); }
   if (error>.015) throw Error('接地誤差 '+error);
   return error;
 }

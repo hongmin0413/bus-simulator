@@ -321,7 +321,7 @@ export function installAutopilot(s) {
       await this.steps(Math.max(0, n - 10)); this.chk(); s.input.brake = 0;
     },
     // 開始駕訓班並讓引擎直接運轉、打左燈起步
-    async begin() { this.lpDec = undefined; await s.startLevel(0); s.app.camMode = 0; s.eng.on = true; s.eng.rpm = 600; s.bus.hand = false; s.step(5); this.sig('L'); s.bus.v = 0.6; s.step(40); this.out = []; this.hits = []; this.lastDir = 0; this.gearOverride = null; this.shiftT = 0; },
+    async begin(when) { this.lpDec = undefined; await s.startLevel(0, when); s.app.camMode = 0; s.eng.on = true; s.eng.rpm = 600; s.bus.hand = false; s.step(5); this.sig('L'); s.bus.v = 0.6; s.step(40); this.out = []; this.hits = []; this.lastDir = 0; this.gearOverride = null; this.shiftT = 0; },
     // ───────── 駕訓班整條路線（依 school.js 的 LAYOUT 與 SFRAME 算座標，場地改了會跟著動；一段一段驗證過再加）─────────
     get P() {
       const L = M.LAYOUT, { W, S } = M.SFRAME, A = (c, r, a0, a1) => this.arc(c, r, a0, a1);
@@ -369,7 +369,7 @@ export function installAutopilot(s) {
     },
     // 曲巷調頭：右轉進直巷、到底左轉進南段、倒車退到北段、左轉出來、出巷右轉
     async runAlley() {
-      const { L, A } = this.P, { ALLEY, XA2, GARAGE } = L, z = ALLEY.z, cx = ALLEY.cx, R1 = 5, R2 = 6, R3 = 5, R4 = 7, gz = (GARAGE.z0 + GARAGE.z1) / 2, XF = XA2 + this.alleyDx;   // 出巷右轉出去早一點、轉完比較貼右邊（使用者：下一關倒車入庫也要靠右邊）
+      const { L, A } = this.P, { ALLEY, XA2, GARAGE } = L, z = ALLEY.z, cx = ALLEY.cx, R1 = 5, R2 = 6, R3 = 5, R4 = 8, gz = (GARAGE.z0 + GARAGE.z1) / 2, XF = XA2 + this.alleyDx;   // 出巷右轉出去早一點、轉完比較貼右邊（使用者：下一關倒車入庫也要靠右邊）
       // 2026-12-01 使用者（實際開也是這樣）：左轉進北段不用轉到正，前輪離盡頭黑管還有 0.9 公尺就停；倒車時一邊打方向一邊轉正、退進南段（北段從直巷邊到盡頭只有 5.4 公尺，轉正前輪一定壓到盡頭黑管）
       /* 2026-12-02 使用者：進直巷先靠右（+z 那側），左轉進北段才有更多空間：右轉後走在巷子中線右邊 DZ，左轉半徑跟著加大 DZ */
       const DZ = this.alleyDz, R2b = 5.5, zc = z + DZ - R2b;   /* 2026-12-02 使用者（試過可行）：右轉進直巷後先轉到車頭跟前方安全島平行、靠右直走，再左轉。T 字下移後直巷變短，右轉半徑 6.5、左轉 6.8 中間幾乎沒有直線；改成 5 與 5.5（大客車最小約 4.4），中間約 2.9 公尺直線 */
@@ -380,7 +380,7 @@ export function installAutopilot(s) {
         await this.follow([...bz, [cx, z + 6.5]], -1, 1.0, 2.5, 0); this.mark('alley-south'); }   // 最後再直直退 2.5 公尺把車身擺正（車尾離南端黑管約 0.5）
       await this.follow([[cx, z + 6.5], [cx, z + 5], ...A([cx - R3, z + 5], R3, 0, -PI / 2)], 1, 1.5, 3, 0); this.sig('R');   // 左彎回到直巷就先打右燈（使用者：出巷的右燈太晚）
       await this.follow([[cx - R3, z], [XF + R4, z]], 1, 1.5, 3, 0);
-      await this.follow([[XF + R4, z], ...A([XF + R4, z - R4], R4, PI / 2, PI), [XF, z - R4 - 3], [XA2, z - R4 - 6], [XA2, gz - 6 - this.garDz]], 1, 1.2, 3, 0); this.mark('alley-out');   // 轉完沿車道中線直走（2026-12-01 教練車加長後，原本轉完偏右，車頭右前角擦到車庫北邊的路邊緣石）
+      await this.follow([[XF + R4, z], ...A([XF + R4, z - R4], R4, PI / 2, PI), [XF, z - R4 - 3], [XA2, z - R4 - 6], [XA2, gz - 6 - this.garDz]], 1, 1.2, 3, 0); this.mark('alley-out');   // R4 用 7 時方向盤打到底仍貼著白線，雨天會壓線；8 的餘裕約 22 公分（2026-12-24）。轉完沿車道中線直走（2026-12-01 教練車加長後，原本轉完偏右，車頭右前角擦到車庫北邊的路邊緣石）
     },
     // 從 +z 方向轉 90 度到 +x 的路線（起點為原點）：曲率在 dIn 公尺內從 0 增到 1/r，維持一段，再於 dOut 公尺內減回 0
     easeTurn(r, dIn, dOut, step = 0.05) {

@@ -16,6 +16,7 @@ import { SHAPES, busShape, rect, body, bodyInto, bodyIntoSC, gap, postGap } from
 import { updateRules, updateComfort, checkDoors } from './rules.js';
 import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES, SCHOOL_OBSTACLES } from './school.js';
 import { setRoadBeams } from './scenery.js';
+import { env, setEnvBeam, gripFactor } from './environment.js';
 import { packMerged } from './geometry-pack.js';
 import { buildBus, CITY, SCHOOL_BUS, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
 function prepareRig(spec) {
@@ -427,6 +428,7 @@ function crash(text, points = FINE.hitObject) {
   if (hard && hitCooldown <= 0) { if (app.school) schoolCrash(); else addPoints(points, text); sfx.thump(0.5); hitCooldown = 1.5; }
 }
 
+const MAX_GRIP = 6;   // 乾地輪胎抓地力上限（m/s²）
 export function updateBus(dt) {
   hitCooldown -= dt;
 
@@ -466,13 +468,19 @@ export function updateBus(dt) {
   // 煞車的力道是固定的，車越重減速越慢；輪胎抓地力有上限，所以空車踩到八成多就到頂（6 m/s²），載滿時踩到底約 5.3
   const load = loadFactor();
   const pedalBrake = brk * (1 - 0.55 * (1 - brk) ** 2);
-  const brakeA = Math.min(6, pedalBrake * 7.2 * load) + (hand ? (Math.abs(bus.v) > 0.5 ? 3.5 * load : 8) : 0);
+  const brakeA = Math.min(MAX_GRIP, pedalBrake * 7.2 * load) + (hand ? (Math.abs(bus.v) > 0.5 ? 3.5 * load : 8) : 0);
   // 坡道：重力沿著車身方向的分量（上坡時往後拉），市區山路及駕訓班共用
   const grav = -9.81 * Math.sin(bus.pitch), drive = engA + grav;
-  let a = drive;
+  // 濕地用摩擦圓：驅動、煞車與轉彎的合力超過輪胎抓地力時一起打折，所以煞車變長、轉彎會推頭。坡度重力與空氣阻力不占用抓地力
+  let grip = 1;
+  if (env.rain) {
+    const demand = Math.hypot(engA - Math.sign(v0) * brakeA, v0 * v0 * Math.tan(bus.steer) / dims.wb);
+    if (demand > 0) grip = Math.min(1, MAX_GRIP * gripFactor() * Math.cos(bus.pitch) / demand);
+  }
+  let a = grav + grip * engA;
   // 滾動阻力：大客車輪胎的滾動阻力係數約 0.008，加上軸承與傳動的損耗，約 0.09 m/s²（跟車重成正比，所以減速度不受載重影響）
   // 風阻：風阻係數 0.65、迎風面積 7.5 平方公尺，力道 = 2.93 × v²，除以空車 12 噸；車越重越不容易被風拖慢
-  if (v0 !== 0) a -= Math.sign(bus.v) * (brakeA + 0.09) + bus.v * Math.abs(bus.v) * 0.000244 * load;
+  if (v0 !== 0) a -= Math.sign(bus.v) * (grip * brakeA + 0.09) + bus.v * Math.abs(bus.v) * 0.000244 * load;
   bus.v += a * dt;
   const braking = brk > 0.02 || hand;
   if (v0 !== 0 && v0 * bus.v < 0 && (braking || Math.abs(drive) < 0.09)) bus.v = 0;
@@ -488,7 +496,7 @@ export function updateBus(dt) {
   const drivePitch = clamp(bus.jolt * (0.0035 + 0.00065 * Math.min(4, Math.abs(bus.jolt))), -0.031, 0.031);
   bus.drivePitch += (drivePitch - bus.drivePitch) * Math.min(1, dt * 6);
   // 轉彎時車身往外側傾斜：側向加速度每 1 m/s² 傾約 0.7 度，最多 2.5 度（右轉時往左倒，roll 為正）
-  const latAcc = (bus.v * bus.v / dims.wb) * Math.tan(bus.steer);
+  const latAcc = grip * (bus.v * bus.v / dims.wb) * Math.tan(bus.steer);
   bus.roll += (clamp(latAcc * 0.012, -0.045, 0.045) - bus.roll) * Math.min(1, dt * 4);
   // 放開煞車踏板：煞車氣室的氣從排氣閥噴出來，「嘶」一聲，踩得越重聲音越大
   peakP = Math.max(peakP, brk);
@@ -496,7 +504,7 @@ export function updateBus(dt) {
   prevBrk = input.brake;
   updateComfort(dt, hitCooldown > 1.3);
 
-  const nh = bus.h - (bus.v / dims.wb) * Math.tan(bus.steer) * dt;
+  const nh = bus.h - grip * (bus.v / dims.wb) * Math.tan(bus.steer) * dt;
   const nx = bus.x + Math.sin(nh) * bus.v * dt, nz = bus.z + Math.cos(nh) * bus.v * dt;
   const moving = Math.abs(bus.v) > 1e-5;
   let hit = null, wall = false, safeX = bus.x, safeZ = bus.z, safeH = bus.h;
@@ -629,12 +637,16 @@ function updateModel(dt, braking) {
   for (const side of ['L', 'R']) sigMat[side].color.setHex(lampOn(side) ? 0xff6800 : 0x592100);
   syncBusMesh();
 }
+const SIDES = ['L', 'R'];
 export function syncBusMesh() {
   if (rig.lightMode !== bus.headlights) {
     rig.lightMode = bus.headlights;
     rig.headBeam.color.setHex(bus.headlights === 2 ? 0xffffff : bus.headlights ? 0xfff0c4 : 0x85939d);
     rig.dashHeadMat.color.setHex(bus.headlights ? 0x5dd787 : 0x687077);
+    rig.topMat.front.color.setHex(bus.headlights ? 0xd87000 : 0x592100);
+    rig.topMat.rear.color.setHex(bus.headlights ? 0xc81a1a : 0x551012);
   }
+  for (const side of SIDES) rig.sideMat[side].color.setHex(lampOn(side) ? 0xff6800 : bus.headlights ? 0xc65400 : 0x592100);
   if (rig.doorLamp !== bus.doors) {
     rig.doorLamp = bus.doors;
     rig.dashDoorMat.color.setHex(bus.doors ? 0x5dd787 : 0x687077);
@@ -684,4 +696,5 @@ export function syncBusMesh() {
   axles.rotation.x = bus.drivePitch - bus.impact * 0.004;
   axles.rotation.z = bus.roll;
   ext.rotation.z = cabin.rotation.z = doorRoot.rotation.z = -bus.viewRoll;   // 整個車身繞著地面的縱軸傾斜
+  setEnvBeam(bus, dims.zf, dims.zf - dims.zr);
 }

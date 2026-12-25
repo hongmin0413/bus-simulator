@@ -19,7 +19,7 @@ export const FINE = {
   stopLine: -30, lwaitFull: -30, boxStop: -30,                  // 不遵守標線、號誌，第 60 條 900～1800 元
   innerLane: -30, boxJam: -30,                                  // 第 45 條第 1 項第 4 款 600～1800 元；第 58 條第 3 款 600～1200 元
   line: -30, laneUse: -30, cutCorner: -30, speeding: -30,       // 第 48、49、40 條
-  signal: -30, earlyLeave: -30,                                 // 第 42 條 1200～3600 元
+  signal: -30, lights: -30, earlyLeave: -30,                    // 第 42 條 1200～3600 元
   stationSignal: -20, uTurnPause: -20, lwaitTail: -20, curb: -20,   // 大客車放寬
   harsh: -10,
 };

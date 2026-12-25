@@ -134,4 +134,6 @@
 
 - `tests/version-compare.cjs`：電腦上比兩版的效能、像素、記憶體、顯示卡重置、開頁與長跑，用法在檔案開頭。像素比對要駕訓班與市區都跑；先拿同一版自比，駕訓班應為 0。
 - `tests/perf-compare.mjs`：使用者在手機用 `?performance` 按「下載量測結果」得到修改前後的 `.md`（2026-12-24 起；舊 `.json` 也能讀），用它直接比較。舊 JSON 轉 `.md` 用 `tests/perf-report.mjs`，格式由 `js/perf-report.js` 產生與讀回。條件不同（充電、起始處理器速度、畫布）時會先警告。
+- 用射線量靜態網格前，先把 `geometry.setDrawRange(0, Infinity)`，量完還原。分格裁切會把視野外的分格設成不畫，射線打不到，會誤判成破洞（2026-12-24 山坡路面誤報缺口）。
 - 山坡路破洞檢查：`tests/hill-browser.js` 的 `holes(from, to)` 沿自強路 158 點，用第一視角與車外四個方向找看得到底面的地方，可分段平行跑，跑完重新整理頁面。改路面、坡面、路肩或減少三角形後都要跑，並另外看第一視角截圖；只看車外俯視圖會漏掉裂縫。
+- 無頭 Chrome 影格正常更新時，`turn-areas.js` 的 `wrongAll()` 會被遊戲主迴圈干擾而誤報（main 也會）。先把 `requestAnimationFrame` 包成延後 650 ms 再跑；不可整個停掉，進關要等畫面，會逾時（2026-12-25）。

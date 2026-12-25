@@ -2,6 +2,7 @@
 import { busSeatBelt } from './vehicle-model.js';
 import { THREE, scene, boxGeo, vcMat, lambert, basic, prismGeo, person, passengerGeo, seatOnly, mergeStatic, indexGeometry } from './world.js';
 import { turn, stander, limbGeo } from './passengers.js';
+import { glowing } from './environment.js';
 
 // 兩台車：城市關卡的 12 公尺市區公車，與駕訓班關卡專用的教練車。各自一個 rig，換關卡時切換（setBusModel）
 // 城市公車取甲類大客車（12 公尺級市區公車）常見的數值：長 12、寬 2.5、高約 3.5（含車頂冷氣）、軸距 6、前懸 2.7、後懸 3.3 公尺
@@ -41,7 +42,9 @@ export function buildBus(spec, opts = {}) {
   const brakeMat = new THREE.MeshBasicMaterial({color:0x741311}), reverseMat = new THREE.MeshBasicMaterial({color:0x89939e});
   const sigMat = { L: new THREE.MeshBasicMaterial({color:0x592100}), R: new THREE.MeshBasicMaterial({color:0x592100}) };
   const headBeam = basic(0x85939d), dashHeadMat = basic(0x687077), dashDoorMat = basic(0x687077);
-  const lampMats = [sigMat.L, sigMat.R, brakeMat, reverseMat, headBeam, dashHeadMat, dashDoorMat];
+  // 車側燈：開大燈時微亮，打方向燈時閃得更亮；車頂示廓燈（前橘後紅）跟大燈一起亮
+  const sideMat = { L: basic(0x592100), R: basic(0x592100) }, topMat = { front: basic(0x592100), rear: basic(0x551012) };
+  const lampMats = [sigMat.L, sigMat.R, brakeMat, reverseMat, headBeam, dashHeadMat, dashDoorMat, sideMat.L, sideMat.R, topMat.front, topMat.rear];
   const frontWheels = [], wipers = [];
   const axles = new THREE.Group();
   axles.rotation.order = 'ZXY';
@@ -185,7 +188,7 @@ export function buildBus(spec, opts = {}) {
   };
   drawSign(spec.sign);
   // 路線牌（前後黑色、有號碼與站名的那片）：四個角是圓弧（跟車頂邊一樣半徑 0.12，使用者：直角看起來怪），寬度跟原本一樣貼齊左右兩邊
-  const signMat = basic(0xffffff, { map: signTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });   /* 路線牌兩端壓在車角圓柱面上 1.5 公分、只差約 4 毫米，遠看深度分不清會閃黑（2026-12-09 使用者）：深度往前偏，固定畫在車角前面 */
+  const signMat = glowing(basic(0xffffff, { map: signTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));   /* 路線牌兩端壓在車角圓柱面上 1.5 公分、只差約 4 毫米，遠看深度分不清會閃黑（2026-12-09 使用者）：深度往前偏，固定畫在車角前面 */
   const tinted = spec.oneDoor ? tintedCoach : tintedCity;
   const WY = spec.oneDoor ? 2.55 : 2.29, WH = spec.oneDoor ? 1.05 : 1.58, E2 = [];   // 側窗的高度位置：低地板的窗從 1.5 開始往上
   // 市區公車：側窗最上面一條（2.68～3.08，跟車門上方的黑板子同高）是黑色板子，兩側都是；前門前面到車角那一小段整段是黑板子（2026-12-01 使用者圈的）
@@ -639,7 +642,7 @@ export function buildBus(spec, opts = {}) {
   mesh.rotation.order = 'YXZ';   // 先轉朝向，再依坡度抬頭
   (opts.parent ?? scene).add(mesh);
   cabin.visible = false;
-  const rig = { mesh, ext, outerPosts, doorRoot, cabin, brakeMat, reverseMat, sigMat, headBeam, dashHeadMat, dashDoorMat, lampMats, frontWheels, wheels, axles, wipers,
+  const rig = { mesh, ext, outerPosts, doorRoot, cabin, brakeMat, reverseMat, sigMat, sideMat, topMat, headBeam, dashHeadMat, dashDoorMat, lampMats, frontWheels, wheels, axles, wipers,
     doorZs, glassTop, controls: { headlights: lightSwitch, hazard: hazBtn, door: doorSw, ign: ignKey },
     extWheel, shifter, pedals, mirrors, mirrorViews, zf, animDriver, resetDriverGrip, setSign: drawSign, signMat,
     eyeY: spec.oneDoor ? 2.66 : 1.91, cabGrp, extPivot };

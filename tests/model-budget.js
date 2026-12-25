@@ -89,7 +89,13 @@ export async function trafficModels(){
           if(total!==expected) throw Error([kind,pass,near,state,total,expected].join(' '));
           const color=meshes.find(o=>o.geometry.attributes.aC1).geometry.attributes;
           const {aAxle,aRoll}=color;
-          if(aRoll.getX(0)!==0||aRoll.getY(0)!==1||new Set(aAxle.array.filter((v,i)=>i%2)).size!==3)
+          // 車身與前後輪各一組。X 為 0、Y 不為 0 的是雨刷，汽車、計程車、貨車各兩支
+          const axles=new Set(), blades=new Set();
+          for(let i=0;i<aAxle.count;i++){
+            const x=aAxle.getX(i), y=aAxle.getY(i);
+            if(x===0&&y!==0) blades.add(y); else if(x>=0) axles.add(y);
+          }
+          if(aRoll.getX(0)!==0||aRoll.getY(0)!==1||axles.size!==3||blades.size!==(kind==='scooter'?0:2))
             throw Error('前後輪與車身分組或旋轉錯誤 '+kind);
           if(sedan){
             if((color.aC1.getX(0)>1)!==(state==='L')||(color.aC2.getX(0)>1)!==(state==='R'))

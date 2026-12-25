@@ -2,6 +2,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import { WORLD, warp, warpH } from './config.js';
 import { cacheGet, cachePut } from './geom-cache.js';
+import { env, skyUniforms, roadUniforms } from './environment.js';
 
 const texCache = (await cacheGet('scenery-tex')) || {};
 let texCacheDirty = false;
@@ -90,15 +91,19 @@ export function skyDome() {
   for (let i = 0; i < uv.count; i++) uv.setY(i, (H - horizon + position.getY(i) * W / (2 * Math.PI)) / H);
   // 只套旋轉，深度固定在裁切面最遠端。最後才填沒有被建物擋住的天空，鏡頭 far 不影響山景。
   const sky = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, uniforms: { panorama: { value: map } },
+    side: THREE.BackSide, depthWrite: false, uniforms: { panorama: { value: map }, ...skyUniforms },
     vertexShader: `varying vec2 vUv;
       void main() {
         vUv = uv;
         gl_Position = (projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0)).xyww;
       }`,
+    // 傍晚、晚上、雨天：把白天的全景調色，再依高度疊上漸層。山稜與雲的輪廓仍淡淡看得到，不必另畫一張天空
     fragmentShader: `uniform sampler2D panorama; varying vec2 vUv;
+      uniform vec3 envMul; uniform vec3 envTop; uniform vec3 envLow; uniform float envMix;
       void main() {
         gl_FragColor = texture2D(panorama, vUv);
+        gl_FragColor.rgb *= envMul;
+        if (envMix > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(envLow, envTop, smoothstep(0.08, 0.85, vUv.y)), envMix);
         #include <colorspace_fragment>
       }`,
   }));
@@ -156,8 +161,8 @@ export function getTurf() {
 // 地面用預烘焙的基本材質。直接在原有地表計算兩道光斑，坡道與鏡面共用車頭座標。
 const beamPose = new THREE.Vector4(), beamMode = { value: 0 };
 export function setRoadBeams(bus, front) {
-  beamMode.value = bus.headlights;
-  if (!bus.headlights) return;
+  beamMode.value = env.dark ? 0 : bus.headlights;   // 天色暗時由 environment.js 的光束照亮所有物件
+  if (!beamMode.value) return;
   const x = Math.sin(bus.h), z = Math.cos(bus.h);
   beamPose.set(bus.x + front*x, bus.z + front*z, x, z);
 }
@@ -166,6 +171,7 @@ export function roadMaterial(material) {
   material.onBeforeCompile = shader => {
     shader.uniforms.beamPose = { value: beamPose };
     shader.uniforms.beamMode = beamMode;
+    shader.uniforms.uEnvSky = { value: roadUniforms.uEnvSky };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         uniform vec4 beamPose;
@@ -176,6 +182,7 @@ export function roadMaterial(material) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform float beamMode;
+        uniform vec3 uEnvSky;
         varying vec2 vBeam;`)
       .replace('#include <opaque_fragment>', `
         float ahead = vBeam.y;
@@ -191,6 +198,18 @@ export function roadMaterial(material) {
           }
         }
         #include <opaque_fragment>`);
+  };
+  // 雨天路面吸水變深，斜看時反射天空與路燈。接在環境光之後
+  const compile = material.onBeforeCompile;
+  material.onBeforeCompile = shader => {
+    compile(shader);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      if (uEnv.y > 0.5) {
+        vec3 view = normalize(cameraPosition - vEnvP);
+        float grazing = pow(1.0 - clamp(view.y, 0.0, 1.0), 5.0);
+        outgoingLight = outgoingLight * 0.62 + (uEnvSky * 0.55 + envLight(vEnvP) * 0.1) * grazing;
+      }
+      #include <opaque_fragment>`);
   };
   material.customProgramCacheKey = () => 'roadBeams';
   return material;

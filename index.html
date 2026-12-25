@@ -64,6 +64,9 @@
 <link rel="modulepreload" href="js/vehicle-model.js">
 <link rel="modulepreload" href="js/vehicle-plates.js">
 <link rel="modulepreload" href="js/perf.js">
+<link rel="modulepreload" href="js/environment.js">
+<link rel="modulepreload" href="js/street-lamps.js">
+<link rel="modulepreload" href="js/rain.js">
 </head>
 <body>
 <svg class="iconDefs" width="0" height="0" aria-hidden="true">
@@ -197,6 +200,13 @@
     <button id="levelCancel" hidden>取消，回到暫停選單</button>
   </div>
 </div>
+<!-- 點關卡或「下一關」後選時段與天氣，預選這一關上次的選擇 -->
+<dialog id="envDialog" aria-labelledby="envTitle">
+  <h1 id="envTitle">環境條件</h1>
+  <div class="setRow" role="radiogroup" aria-labelledby="envTodLbl"><span id="envTodLbl" class="setName">時段</span><span class="setTabs"><button type="button" role="radio" data-time="day">白天</button><button type="button" role="radio" data-time="dusk">傍晚</button><button type="button" role="radio" data-time="night">晚上</button></span></div>
+  <div class="setRow" role="radiogroup" aria-labelledby="envWeatherLbl"><span id="envWeatherLbl" class="setName">天氣</span><span class="setTabs"><button type="button" role="radio" data-weather="clear">晴天</button><button type="button" role="radio" data-weather="rain">雨天</button></span></div>
+  <div id="envBtns"><button type="button" id="envCancel">取消</button><button type="button" id="envStart" class="main" autofocus>開始</button></div>
+</dialog>
 <dialog id="settings" aria-labelledby="settingsTitle">
   <form method="dialog"><h1 id="settingsTitle">設定</h1><button id="settingsClose">關閉</button></form>
   <div class="setRow" data-set="quality" role="radiogroup" aria-labelledby="setQuality"><span id="setQuality" class="setName">畫質</span><span class="setTabs"><button role="radio" data-v="0">低</button><button role="radio" data-v="1">中</button><button role="radio" data-v="2">高</button></span></div>
@@ -214,11 +224,12 @@
       <li><b>起步</b>：踩離合器，拖排檔桿進 1 或 2 檔，按「P」放開手煞車，離合器慢慢放，同時補油門。放太快車身會前後頓，甚至熄火。停車前要先踩離合器，不然也會熄火。</li>
       <li><b>換檔</b>：離合器踩到底才推得進檔。拖到中間是空檔；R 檔要停車後從空檔往左多推一點才進得去。高檔低速硬拖，車身會一直抖，要退檔。</li>
       <li><b>方向燈</b>：轉彎與變換車道前按 ◀ 或 ▶。進站打右燈，出站起步打左燈。</li>
-      <li><b>大燈</b>：按「大燈」依序切換近光、遠光、關閉。</li>
+      <li><b>大燈</b>：按「大燈」依序切換近光、遠光、關閉。傍晚、晚上、雨天行車要開大燈；傍晚與晚上對向有車或前方 100 公尺內有車時要用近光，否則扣分。</li>
+      <li><b>雨刷</b>：雨天要開，沒開會提示，玻璃上的水珠越積越多。雨天路滑，煞車距離變長，要提早煞車。</li>
       <li><b>到站</b>：停進白線標示的公車停靠區，按「車門」讓乘客上下車。等上下車完，再按一次關門。</li>
       <li><b>回總站</b>：末站下客後，在前方路口左轉，再從黃網線左轉進總站。打雙黃燈，倒進中間車位，換 N 檔、拉手煞車、熄火後結算。</li>
       <li><b>交通規則</b>：紅燈時車頭要停在停止線前，駛入機車停等區會扣分。綠燈和黃燈時駛入停等區不扣這項。有左轉箭頭的路口要等箭頭亮才左轉，箭頭熄滅後亮 3 秒黃燈再轉紅。沒有箭頭的路口左轉要讓對向直行車，出總站和通過無號誌路口時先禮讓來車。闖紅燈、超速、逆向、未禮讓行人及碰撞都會扣分。</li>
-      <li><b>駕訓班</b>：依序過 11 個項目，100 分起算、70 分及格。壓黃色壓管、壓白線、熄火、沒打方向燈會扣分。</li>
+      <li><b>駕訓班</b>：依序過 11 個項目，100 分起算、70 分及格。壓黃色壓管、壓白線、熄火、沒打方向燈、雨天沒開大燈會扣分。</li>
       <li><b>其他</b>：點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="切換視角"><use href="#icon-camera"/></svg> 切換駕駛座與車外。車外可拖曳轉動、用兩指捏合縮放。倒車時自動顯示車後畫面。點手煞車、發動鈕上面的轉頭鈕，會自動轉頭看左邊、右邊再轉回來（鍵盤 Z、C），車子照常開。左上「II」暫停，點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="切換全螢幕"><use href="#icon-fullscreen"/></svg> 切換全螢幕。駕訓班有「FSD」鈕：從目前的項目開始自動駕駛，再按一次關掉、換你開。</li>
       <li><b>設定</b>：在關卡選單或暫停選單點 <svg class="helpIcon" viewBox="0 0 24 24" role="img" aria-label="設定"><use href="#icon-settings"/></svg>，可調畫質、轉向靈敏度（傾斜、拖曳和鍵盤都適用）和聲音，點了立即生效。畫面不順時把畫質調低。</li>
     </ul>

@@ -18,6 +18,7 @@ import { buildBus, SCHOOL_BUS } from './busmodel.js';
 import { MARK_LAYER, markOffset } from './markings.js';
 import { bus, eng, game, app, wiperAng, input } from './state.js';
 import { toast } from './ui.js';
+import { glowing } from './environment.js';
 import { sfx } from './audio.js';
 import { signalTurned } from './signals.js';
 
@@ -587,7 +588,7 @@ const coachRigs = [], COACH_PROTO = new Map();   // COACH_PROTO：每種顏色�
 export function slPast(x, z, h) { const S = LAYOUT.SL; if (!S) return -99; const nx = Math.sin(S.hr), nz = Math.cos(S.hr), fx = Math.sin(h), fz = Math.cos(h); let m = -99; for (const lx of [-1.25, 1.25]) { const px = x + lx * fz + dims.zf * fx - S.p[0], pz = z - lx * fx + dims.zf * fz - S.p[1]; if (Math.abs(px * nz - pz * nx) < 4) m = Math.max(m, px * nx + pz * nz); } return m; }
 const lightCv = document.createElement('canvas'), lightTex = new THREE.CanvasTexture(lightCv); let lightShown = '';   // 紅綠燈旁邊的秒數
 let signalGlow;
-const lampMats = LAMP_OFF.map((c) => ledFace(basic(c)));
+const lampMats = LAMP_OFF.map((c) => ledFace(glowing(basic(c))));
 function buildSchoolScene() {
   // 地面：場地內是柏油，外面是草地
   // 草地與柏油只差 1 毫米，兩片又是幾百公尺的大三角形，手機的深度精度分不出上下，倒車畫面會整片閃綠色（#35）。
@@ -1151,7 +1152,7 @@ function buildSchoolScene() {
     signalGlow=localGlow(group,group.children.filter(o=>lampMats.includes(o.material)));
     group.add(signalGlow.mesh);
     lightCv.width = 128; lightCv.height = 128; lightTex.colorSpace = THREE.SRGBColorSpace; lightTex.anisotropy = 8;   // 2 倍解析度，數字才不會糊
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), basic(0xffffff, { map: lightTex, transparent: true })), [sx, sz] = LPs(-1.7, LA - 0.292); sign.position.set(sx, LY, sz); sign.rotation.y = HA + PI; group.add(sign); }   // 秒數蓋在中間黃燈的燈面上（紅燈、綠燈時黃燈不亮，使用者）
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), glowing(basic(0xffffff, { map: lightTex, transparent: true }))), [sx, sz] = LPs(-1.7, LA - 0.292); sign.position.set(sx, LY, sz); sign.rotation.y = HA + PI; group.add(sign); }   // 秒數蓋在中間黃燈的燈面上（紅燈、綠燈時黃燈不亮，使用者）
   // 平交道：兩側各一支交叉形標誌
   const board = lambert(0xf2f2f2);
   for (const [px, pz] of [[xA1(RAIL.stop) + Math.max(4.2, aR(RAIL.stop) + 1.2), RAIL.stop - 0.5]]) {   // 2026-12-01 使用者：安全島那一側（停大客車那邊）的平交道警示桿不用了，只留外側那根
@@ -1307,6 +1308,8 @@ export function schoolTech(why) {
   st.tech += 2;
   pen(2, why, 'tech', 0);
 }
+// 雨天未開頭燈。評分表沒有這一項，依同屬燈光使用的「未依規定顯示方向燈」扣 16 分
+export function schoolLights() { pen(16, '未依規定使用燈光（雨天未開頭燈）', 'lights'); }
 // 擦撞圍牆
 export function schoolCrash() { pen(16, '擦撞場地設施', 'crash', 3); }
 
