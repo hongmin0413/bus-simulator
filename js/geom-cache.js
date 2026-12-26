@@ -64,8 +64,8 @@ export function cachePut(key, value) {
       tx.objectStore(STORE).put(val, CACHE_VER + ':' + key);
     } catch { /* 容量不足或無痕模式直接忽略 */ }
   });
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(write, { timeout: 500 });
-  else setTimeout(write, 150);
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(write, { timeout: 3000 });
+  else setTimeout(write, 800);
 }
 
 // ── 扁平單一 ArrayBuffer 打包器（消除 IndexedDB 數千個巢狀 JS 物件結構化複製開銷）──

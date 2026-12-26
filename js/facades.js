@@ -186,48 +186,66 @@ function entrance(g, i, name, color) {
 // 建築材質。天色暗時，依圖集座標把部分窗戶與營業中的店面、招牌點亮，不另存發光貼圖。stops：站名順序同圖集
 export function facadeMaterial(map, stops) {
   const material = new THREE.MeshBasicMaterial({ map, vertexColors: true });
-  const names = [...shops.map(([name]) => name), ...stops.map((p) => p.name)], uOpen = { value: new Float32Array(names.length) };
-  onEnvironment((env) => names.forEach((name, i) => { uOpen.value[i] = isOpen(name, env.time) ? 1 : 0; }));
+  const names = [...shops.map(([name]) => name), ...stops.map((p) => p.name)];
+  // 以 4 個 14-bit 整數遮罩（共支援 56 店，上限 16383 安全落於 mediump int 範圍）取代 40 元素 uniform 陣列
+  const uOpenMask = { value: new THREE.Vector4() };
+  onEnvironment((env) => {
+    let m0 = 0, m1 = 0, m2 = 0, m3 = 0;
+    for (let i = 0; i < names.length; i++) {
+      if (!isOpen(names[i], env.time)) continue;
+      const w = (i / 14) | 0, b = 1 << (i - w * 14);
+      if (w === 0) m0 |= b; else if (w === 1) m1 |= b; else if (w === 2) m2 |= b; else if (w === 3) m3 |= b;
+    }
+    uOpenMask.value.set(m0, m1, m2, m3);
+  });
   const texW = map.image.width, texH = map.image.height;
   const signs = signAtlas([...shops, ...stops.map(({ name }) => [name.endsWith('路口') ? '' : name, landmarkColor(name)])]);
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uOpen = uOpen; shader.uniforms.uSigns = { value: signs.map };
-    shader.fragmentShader = shader.fragmentShader.replace('void main() {', () => `uniform float uOpen[${names.length}]; uniform sampler2D uSigns;\nvoid main() {`).replace('#include <map_fragment>', () => `
-      vec4 texel = texture2D(map, vMapUv);
-      {
-        vec2 sp = vec2(vMapUv.x, 1.0 - vMapUv.y) * vec2(${texW}.0, ${texH}.0), sdx = dFdx(sp), sdy = dFdy(sp);
-        vec2 ss = vec2(${SIGN.w}.0 / ${SHOP_W}.0, ${SIGN.h}.0 / 26.0), so = vec2(-1.0), cell;
-        if (sp.y >= ${UPPER}.0) {
-          cell = floor((sp - vec2(0.0, ${UPPER}.0)) / vec2(${SHOP_W}.0, ${SHOP_H}.0));
-          vec2 at = sp - vec2(0.0, ${UPPER}.0) - cell * vec2(${SHOP_W}.0, ${SHOP_H}.0);
-          float id = cell.x + 8.0 * cell.y;
-          if (at.y < 25.8 && id < ${names.length}.0 && id != 10.0 && id != 11.0) so = vec2(mod(id, 4.0) * ${SIGN.w}.0, floor(id / 4.0) * ${SIGN.h}.0) + at * ss;
-        } else if (sp.x >= ${FLAG_X}.0 && sp.x < ${FLAG_X + 192}.0) {
-          ss = vec2(${SIGN.flagW}.0 / 24.0, ${SIGN.flagH}.0 / ${SHOP_H}.0);
-          cell = floor(vec2(sp.x - ${FLAG_X}.0, sp.y) / vec2(24.0, ${SHOP_H}.0));
-          float id = cell.x + 8.0 * cell.y;
-          if (id < ${names.length}.0) so = vec2(mod(id, 32.0) * ${SIGN.flagW}.0, ${signs.flagY}.0 + floor(id / 32.0) * ${SIGN.flagH}.0) + (vec2(sp.x - ${FLAG_X}.0, sp.y) - cell * vec2(24.0, ${SHOP_H}.0)) * ss;
-        }
-        if (so.x >= 0.0) {
-          vec2 k = vec2(1.0, -1.0) / vec2(${SIGN.W}.0, ${signs.H}.0);
-          texel = textureGrad(uSigns, vec2(0.0, 1.0) + so * k, sdx * ss * k, sdy * ss * k);
-        }
+    shader.uniforms.uOpenMask = uOpenMask; shader.uniforms.uSigns = { value: signs.map };
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', () => `uniform vec4 uOpenMask; uniform sampler2D uSigns;
+float shopOpen(int idx) {
+  int i = clamp(idx, 0, ${names.length - 1});
+  int w = i / 14, b = i - w * 14;
+  int m = w == 0 ? int(uOpenMask.x + 0.5) : (w == 1 ? int(uOpenMask.y + 0.5) : (w == 2 ? int(uOpenMask.z + 0.5) : int(uOpenMask.w + 0.5)));
+  return float((m >> b) & 1);
+}
+void main() {`).replace('#include <map_fragment>', () => `
+      vec4 texel;
+      vec2 sp = vec2(vMapUv.x, 1.0 - vMapUv.y) * vec2(${texW}.0, ${texH}.0);
+      vec2 sdx = dFdx(sp), sdy = dFdy(sp);
+      vec2 ss = vec2(${SIGN.w}.0 / ${SHOP_W}.0, ${SIGN.h}.0 / 26.0), so = vec2(-1.0);
+      if (sp.y >= ${UPPER}.0) {
+        vec2 cell = floor((sp - vec2(0.0, ${UPPER}.0)) / vec2(${SHOP_W}.0, ${SHOP_H}.0));
+        vec2 at = sp - vec2(0.0, ${UPPER}.0) - cell * vec2(${SHOP_W}.0, ${SHOP_H}.0);
+        float id = cell.x + 8.0 * cell.y;
+        if (at.y < 25.8 && id < ${names.length}.0 && id != 10.0 && id != 11.0) so = vec2(mod(id, 4.0) * ${SIGN.w}.0, floor(id / 4.0) * ${SIGN.h}.0) + at * ss;
+      } else if (sp.x >= ${FLAG_X}.0 && sp.x < ${FLAG_X + 192}.0) {
+        ss = vec2(${SIGN.flagW}.0 / 24.0, ${SIGN.flagH}.0 / ${SHOP_H}.0);
+        vec2 cell = floor(vec2(sp.x - ${FLAG_X}.0, sp.y) / vec2(24.0, ${SHOP_H}.0));
+        float id = cell.x + 8.0 * cell.y;
+        if (id < ${names.length}.0) so = vec2(mod(id, 32.0) * ${SIGN.flagW}.0, ${signs.flagY}.0 + floor(id / 32.0) * ${SIGN.flagH}.0) + (vec2(sp.x - ${FLAG_X}.0, sp.y) - cell * vec2(24.0, ${SHOP_H}.0)) * ss;
+      }
+      if (so.x >= 0.0) {
+        vec2 k = vec2(1.0, -1.0) / vec2(${SIGN.W}.0, ${signs.H}.0);
+        texel = textureGrad(uSigns, vec2(0.0, 1.0) + so * k, sdx * ss * k, sdy * ss * k);
+      } else {
+        texel = texture2D(map, vMapUv);
       }
       diffuseColor *= texel;`).replace('#include <opaque_fragment>', `
       if (uEnv.z > 0.0) {
-        vec2 px = vec2(vMapUv.x, 1.0 - vMapUv.y) * vec2(${texW}.0, ${texH}.0);
+        vec2 px = sp;
         float dim = uEnv.z;   // 跟路燈一起開，傍晚較淡
         if (px.y >= ${UPPER}.0) {
           // 一樓：營業中的店招是燈箱，店內透出暖光；打烊的店、空店面與側牆不亮
           vec2 tile = vec2(${SHOP_W}.0, ${SHOP_H}.0), at = vec2(px.x, px.y - ${UPPER}.0), id = floor(at / tile);
           at -= id * tile;
-          float open = uOpen[clamp(int(id.x + 8.0 * id.y), 0, ${names.length - 1})] * dim;
+          float open = shopOpen(int(id.x + 8.0 * id.y)) * dim;
           float inside = step(8.0, at.x) * step(at.x, 184.0) * step(27.0, at.y) * step(at.y, 92.0);
           outgoingLight = max(outgoingLight, diffuseColor.rgb * open);
           outgoingLight += (diffuseColor.rgb * 0.5 + 0.16) * vec3(1.0, 0.8, 0.52) * inside * open;
         } else if (px.x >= ${FLAG_X}.0) {
           float id = floor((px.x - ${FLAG_X}.0) / 24.0);
-          if (id < 8.0) outgoingLight = max(outgoingLight, diffuseColor.rgb * dim * uOpen[clamp(int(id + 8.0 * floor(px.y / ${SHOP_H}.0)), 0, ${names.length - 1})]);
+          if (id < 8.0) outgoingLight = max(outgoingLight, diffuseColor.rgb * dim * shopOpen(int(id + 8.0 * floor(px.y / ${SHOP_H}.0))));
         } else {
           // 樓上：每扇窗各自決定亮不亮；遠看窗格比像素小時改用平均值，避免閃爍
           vec2 lot = floor(vEnvP.xz / 17.0);

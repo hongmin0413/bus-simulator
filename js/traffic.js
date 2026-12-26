@@ -391,11 +391,20 @@ let _vcSedanMoved = false, _vcTruckMoved = false, _vcShadeMoved = false, _vcBeam
 let _vcSedanPool = null, _vcTruckPool = null;
 let _vcNSedanGl = 0, _vcNTruckGl = 0, _vcNLamp = 0, _vcNShade = 0, _vcNBeam = 0;
 
-function writeSwipe(pool, i, c, tint, seats) {
+let _vcSedanSwipe = false, _vcTruckSwipe = false;
+function writeSwipe(pool, i, c, tint, seats, isTruck) {
   if (!env.rain) return;
-  const a = pool.geometry.attributes.aSwipe, p = tint[0] * 3.1 + tint[1] * 7.7 + tint[2] * 5.3 + seats * 0.37;
-  const v = Math.fround(c.parked ? -1 : p - Math.floor(p));
-  if (a.array[i] !== v) { a.array[i] = v; a.needsUpdate = true; }
+  const a = pool.geometry.attributes.aSwipe;
+  let v = c._swipeV;
+  if (v === undefined || c._swipeTint !== tint || c._swipeSeats !== seats) {
+    c._swipeTint = tint; c._swipeSeats = seats;
+    const p = tint[0] * 3.1 + tint[1] * 7.7 + tint[2] * 5.3 + seats * 0.37;
+    v = c._swipeV = Math.fround(c.parked ? -1 : p - Math.floor(p));
+  }
+  if (a.array[i] !== v) {
+    a.array[i] = v;
+    if (isTruck) _vcTruckSwipe = true; else _vcSedanSwipe = true;
+  }
 }
 function visitCar(c) {
   const wx = c.wx, wz = c.wz, dx = wx - _vcCx, dz = wz - _vcCz, d2 = dx * dx + dz * dz;
@@ -439,9 +448,9 @@ function visitCar(c) {
     slot.recolor = true;
   }
   if (c.kind === 'car' || c.kind === 'taxi') {
-    if (_vcNSedanGl < _vcMaxCars) writeSwipe(_vcSedanPool, _vcNSedanGl, c, tint, seats), _vcSedanMoved = writeYawMat(_vcSgArr, _vcNSedanGl++, wx, wz, cs, sn) || _vcSedanMoved;
+    if (_vcNSedanGl < _vcMaxCars) writeSwipe(_vcSedanPool, _vcNSedanGl, c, tint, seats, false), _vcSedanMoved = writeYawMat(_vcSgArr, _vcNSedanGl++, wx, wz, cs, sn) || _vcSedanMoved;
   } else if (c.kind === 'truck') {
-    if (_vcNTruckGl < _vcMaxCars) writeSwipe(_vcTruckPool, _vcNTruckGl, c, tint, seats), _vcTruckMoved = writeYawMat(_vcTgArr, _vcNTruckGl++, wx, wz, cs, sn) || _vcTruckMoved;
+    if (_vcNTruckGl < _vcMaxCars) writeSwipe(_vcTruckPool, _vcNTruckGl, c, tint, seats, true), _vcTruckMoved = writeYawMat(_vcTgArr, _vcNTruckGl++, wx, wz, cs, sn) || _vcTruckMoved;
   }
   const startLamp = _vcNLamp, ls = LAMP_SPECS[c.kind];
   if (c.parked) _vcNLamp = pushLamps(_vcLArr, _vcLCol, _vcNLamp, _vcMaxLamps, ls.flash, wx, wz, cs, sn, _vcFR, _vcFG, _vcFB);
@@ -508,6 +517,8 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   _vcSgArr = sgArr; _vcTgArr = tgArr; _vcShArr = shArr; _vcBmArr = bmArr;
   _vcFR = fR; _vcFG = fG; _vcFB = fB; _vcLit = lit; _vcPools = pools;
   _vcSedanMoved = false; _vcTruckMoved = false; _vcShadeMoved = false; _vcBeamMoved = false;
+  _vcSedanSwipe = false; _vcTruckSwipe = false;
+  _lampMatDirty = false; _lampColDirty = false;
   _vcNSedanGl = 0; _vcNTruckGl = 0; _vcNLamp = 0; _vcNShade = 0; _vcNBeam = 0;
   // 以攝影機視錐 2D AABB 查世界座標 32 m 活躍格；格數少於活躍車數時直接區域剔除
   const e = cam.matrixWorld.elements, far = cam.far;
@@ -539,8 +550,10 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
     flushBody(bp.lo, bp.nLo);
   }
   flushPool(cur.sedanGlass, _vcNSedanGl, null, false, _vcSedanMoved);
+  if (_vcSedanSwipe && _vcNSedanGl > 0) { const a = cur.sedanGlass.geometry.attributes.aSwipe; a.clearUpdateRanges(); a.addUpdateRange(0, _vcNSedanGl); a.needsUpdate = true; }
   flushPool(cur.shade, _vcNShade, null, false, _vcShadeMoved);
   flushPool(cur.truckGlass, _vcNTruckGl, null, false, _vcTruckMoved);
+  if (_vcTruckSwipe && _vcNTruckGl > 0) { const a = cur.truckGlass.geometry.attributes.aSwipe; a.clearUpdateRanges(); a.addUpdateRange(0, _vcNTruckGl); a.needsUpdate = true; }
   flushPool(cur.beam, _vcNBeam, null, false, _vcBeamMoved);
   const lampChanged = _lampMatDirty || _lampColDirty || _vcNLamp !== cur.lamp.count;
   flushPool(cur.lamp, _vcNLamp, null, _lampColDirty, _lampMatDirty);
@@ -2119,7 +2132,7 @@ export function extrapolateTraffic(dt) {
 export function applyTrafficSnapshot(buf) {
   extrapSteps = 0;
   const v = viewSnapshot(buf), hdr = v.hdr, ca = v.cars, cm = v.carMeta;
-  const nCars = hdr[0] | 0;
+  const nCars = hdr[0] | 0, isFull = hdr[12] > 0.5;
   flashOn = hdr[2] > 0.5;
   flasher.color.setHex(flashOn ? 0xff6800 : 0x592100);
   STATS.blocks = hdr[3] | 0; STATS.crashes = hdr[4] | 0; STATS.removed = hdr[5] | 0;
@@ -2191,22 +2204,25 @@ export function applyTrafficSnapshot(buf) {
       c.mesh.position.x = nwx; c.mesh.position.y = nel; c.mesh.position.z = nwz;
       if (wryChanged) c.mesh.rotation.y = nwry;
     }
-    const ud = c.mesh.userData;
-    if (ud.brake) ud.brake.visible = (flags & 4) !== 0;
-    if (ud.L) ud.L.visible = (flags & 8) !== 0;
-    if (ud.R) ud.R.visible = (flags & 16) !== 0;
-    if (ud.reverse) ud.reverse.visible = (flags & 32) !== 0;
-    c.lwHold = (flags & 64) !== 0;
-    c.crash = (flags & 128) !== 0;
-    c.phase = (flags >> 8) & 3;
+    if (c._flags !== flags) {
+      c._flags = flags;
+      const ud = c.mesh.userData;
+      if (ud.brake) ud.brake.visible = (flags & 4) !== 0;
+      if (ud.L) ud.L.visible = (flags & 8) !== 0;
+      if (ud.R) ud.R.visible = (flags & 16) !== 0;
+      if (ud.reverse) ud.reverse.visible = (flags & 32) !== 0;
+      c.lwHold = (flags & 64) !== 0;
+      c.crash = (flags & 128) !== 0;
+      c.phase = (flags >> 8) & 3;
+    }
     const hfId = cm[m + 1], hinId = cm[m + 2], nodeId = cm[m + 3], lwHId = cm[m + 4];
-    c.hf = hfId >= 0 ? (halfById[hfId] ?? null) : null;
-    c.hin = hinId >= 0 ? (halfById[hinId] ?? null) : null;
-    c.node = nodeId >= 0 ? (nodeById[nodeId] ?? null) : null;
-    c.lwH = lwHId >= 0 ? (halfById[lwHId] ?? null) : null;
+    if (c._hfId !== hfId) { c._hfId = hfId; c.hf = hfId >= 0 ? (halfById[hfId] ?? null) : null; }
+    if (c._hinId !== hinId) { c._hinId = hinId; c.hin = hinId >= 0 ? (halfById[hinId] ?? null) : null; }
+    if (c._nodeId !== nodeId) { c._nodeId = nodeId; c.node = nodeId >= 0 ? (nodeById[nodeId] ?? null) : null; }
+    if (c._lwHId !== lwHId) { c._lwHId = lwHId; c.lwH = lwHId >= 0 ? (halfById[lwHId] ?? null) : null; }
     c.lane = cm[m + 5]; c.s = cm[m + 6] * 0.1; c.lat = cm[m + 7] * 0.01;
   }
-  if (seenExisting < prevLen) {
+  if (isFull && seenExisting < prevLen) {
     for (let i = cars.length - 1; i >= 0; i--) {
       const c = cars[i];
       if (c._snap === stamp) continue;

@@ -29,9 +29,13 @@ const SWIPE = `
     if (vSwipe.w >= 0.0) {
       vec3 g = vSwipe.xyz;
       float d = 0.974 - g.z, t = max(0.0, g.z > 1.6 ? (g.y - 1.21) / 0.9026 : d / (0.93 - 0.074 * d)), since = 9.0;
+      float t2 = t * t;
       for (int i = 0; i < 2; i++) {
-        float u = (i == 0 ? ${WIPER_PIVOTS[0].toFixed(3)} : ${WIPER_PIVOTS[1].toFixed(3)}) - g.x, r = length(vec2(u, t)), s = atan(t, u) / ${(2 * WIPER_SWING).toFixed(2)};
-        if (r > (i == 0 ? ${WIPER_LENGTHS[0]} : ${WIPER_LENGTHS[1]}) || s > 1.0) continue;
+        float u = (i == 0 ? ${WIPER_PIVOTS[0].toFixed(3)} : ${WIPER_PIVOTS[1].toFixed(3)}) - g.x;
+        float lim = (i == 0 ? ${(WIPER_LENGTHS[0] * WIPER_LENGTHS[0]).toFixed(6)} : ${(WIPER_LENGTHS[1] * WIPER_LENGTHS[1]).toFixed(6)});
+        if (u * u + t2 > lim) continue;
+        float s = atan(t, u) / ${(2 * WIPER_SWING).toFixed(2)};
+        if (s > 1.0) continue;
         float at = acos(1.0 - 2.0 * s) / 6.2831853;
         since = min(since, min(fract(vSwipe.w - at + 1.0), fract(vSwipe.w + at)));
       }
@@ -43,12 +47,17 @@ const main = (wipers) => `
     if (vWet.z > 0.5) {
       float keep = 1.0;${wipers ? SWIPE : ''}
       float close = 1.0 - smoothstep(0.004, 0.012, wetPx);
-      float run = hash(vec2(floor(vWet.x / 0.05), 5.0)).x, streak = sin(vWet.x * 47.0 + sin(vWet.y * 3.0 + run * 6.0) * 0.8) * sin(vWet.x * 19.0 + 1.3);
-      wetOver(gl_FragColor, vec4(uWetSky * 0.9 + 0.015, (0.1 + 0.1 * (1.0 - close) * smoothstep(0.1, 0.9, streak)) * keep));
+      float farA = 0.0;
+      if (close < 1.0) {
+        float run = hash(vec2(floor(vWet.x / 0.05), 5.0)).x, streak = sin(vWet.x * 47.0 + sin(vWet.y * 3.0 + run * 6.0) * 0.8) * sin(vWet.x * 19.0 + 1.3);
+        farA = 0.1 * (1.0 - close) * smoothstep(0.1, 0.9, streak);
+      }
+      wetOver(gl_FragColor, vec4(uWetSky * 0.9 + 0.015, (0.1 + farA) * keep));
       if (close > 0.0) {
         vec4 fine = wetDrops(vWet.xy, 0.011, vec2(51.0, 13.0)), big = wetDrops(vWet.xy, 0.024, vec2(3.0, 7.0));
-        fine.a *= close * min(keep, 1.0); big.a *= close * min(keep, 1.0);
-        wetOver(gl_FragColor, fine); wetOver(gl_FragColor, big);
+        float ck = close * min(keep, 1.0);
+        if (fine.a > 0.0) { fine.a *= ck; wetOver(gl_FragColor, fine); }
+        if (big.a > 0.0) { big.a *= ck; wetOver(gl_FragColor, big); }
       }
     }
   }

@@ -194,7 +194,9 @@ export function roadMaterial(material) {
         return d / max(r, 0.01) * sin((r - t * 0.45) * 42.0) * smoothstep(0.09, 0.0, abs(r - t * 0.45)) * (1.0 - t);
       }`).replace('#include <opaque_fragment>', `
       if (uEnv.y > 0.5) {
-        vec3 view = normalize(cameraPosition - vEnvP);
+        vec3 dp = cameraPosition - vEnvP;
+        float range2 = dot(dp, dp), invRange = inversesqrt(max(range2, 1e-6));
+        vec3 view = dp * invRange;
         float g1 = 1.0 - clamp(view.y, 0.0, 1.0), g2 = g1 * g1, grazing = g2 * g2 * g1;
         // 市區草地、山坡與路面同一個網格，用頂點色的綠色分辨
         bool grass = false;
@@ -202,14 +204,14 @@ export function roadMaterial(material) {
           grass = vColor.g > vColor.r * 1.35 && vColor.g > vColor.b * 1.35;
         #endif
         vec3 wetRoad = grass ? ${WET_GRASS} : outgoingLight * 0.62 + (uEnvSky * 0.55 + _envL * 0.1) * grazing;
-        // 水窪：俯視圖給大致範圍，加上起伏讓水岸不規則
-        float depth = grass || vEnvP.y > 0.15 ? 0.0 : texture2D(uLampMap, (vEnvP.xz - uLampBox.xy) * uLampBox.zw).b;
+        // 水窪：俯視圖給大致範圍，加上起伏讓水岸不規則；夜間直接複用 envLight 已取樣的 _envLampSample.b
+        float depth = grass || vEnvP.y > 0.15 ? 0.0 : (uEnv.z > 0.0 ? _envLampSample.b : texture2D(uLampMap, (vEnvP.xz - uLampBox.xy) * uLampBox.zw).b);
         if (depth > 0.315) {
           vec2 q = vEnvP.xz;
           depth += 0.055 * sin(q.x * 1.5 + 1.7 * sin(q.y * 1.3)) + 0.03 * sin(q.y * 3.6 + 1.4 * sin(q.x * 3.7)) + 0.02 * sin(q.x * 11.0 + q.y * 9.0);
-          float water = smoothstep(0.5, 0.56, depth), range = distance(cameraPosition, vEnvP);
           if (depth > 0.42) {
-            vec2 tilt = range > 28.0 ? vec2(0.0) : (ripple(q * 2.6, 0.0) + ripple(q * 3.7 + 5.3, 4.0)) * 0.05 * (1.0 - smoothstep(12.0, 28.0, range));
+            float water = smoothstep(0.5, 0.56, depth);
+            vec2 tilt = range2 > 784.0 ? vec2(0.0) : (ripple(q * 2.6, 0.0) + ripple(q * 3.7 + 5.3, 4.0)) * 0.05 * (1.0 - smoothstep(12.0, 28.0, range2 * invRange));
             vec3 up = normalize(vec3(tilt.x, 1.0, tilt.y)), ray = reflect(-view, up);
             float f1 = 1.0 - clamp(dot(view, up), 0.0, 1.0), f2 = f1 * f1, fresnel = 0.03 + 0.97 * f2 * f2;
             // 倒映的天空往上越暗；低角度被兩側樓房擋住一部分

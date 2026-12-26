@@ -1805,7 +1805,7 @@ const citySlotGroups = Array.from({ length: SIG_SLOTS }, () => {
   return g;
 });
 let lastCitySlot = -1;
-function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = false, glow = false } = {}) {
+function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = false, glow = false, skipDark = false } = {}) {
   const N = items.length;
   const groups = new Map();
   for (let i = 0; i < N; i++) {
@@ -1974,9 +1974,21 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
       const gMat = cur.glowMat;
       const gCol = cur.glowCol;
       let n = 0, gn = 0;
+      const matDirty = maskChanged || (skipDark && cur.colorDirty);
       for (let i = 0; i < cCount; i++) {
         if (!mask[i]) continue;
         const s0 = cStart[i], cnt = cLen[i];
+        if (skipDark) {
+          for (let k = 0; k < cnt; k++) {
+            const idx = s0 + k, sc3 = idx * 3, cr = srcCol[sc3], cg = srcCol[sc3 + 1], cb = srcCol[sc3 + 2];
+            if (cr <= 0.1 && cg <= 0.1 && cb <= 0.1) continue;
+            const dm16 = n * 16, sm16 = idx * 16, dc3 = n * 3;
+            for (let j = 0; j < 16; j++) mArr[dm16 + j] = srcMat[sm16 + j];
+            cArr[dc3] = cr; cArr[dc3 + 1] = cg; cArr[dc3 + 2] = cb;
+            n++;
+          }
+          continue;
+        }
         if (maskChanged) {
           mArr.set(srcMat.subarray(s0 * 16, (s0 + cnt) * 16), n * 16);
           if (hasSlot) sArr.set(srcSlot.subarray(s0, s0 + cnt), n);
@@ -2006,7 +2018,7 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
         setSharedGlowSource(0, cur.glowMat, cur.glowCol, gn, 0, true);
       }
       if (n > 0) {
-        if (maskChanged) {
+        if (matDirty) {
           cur.mesh.instanceMatrix.clearUpdateRanges();
           cur.mesh.instanceMatrix.addUpdateRange(0, n * 16);
           cur.mesh.instanceMatrix.needsUpdate = true;
@@ -2390,7 +2402,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   const visorItems = [];
   for (const id in lamps) { const [key, k] = id.split(':'); for (const it of lamps[id]) visorItems.push({ ...it, c: 0, key, k: +k }); }
   for (const kind in arrowFaces) for (const it of arrowFaces[kind]) visorItems.push({ ...it, c: 0, arrow: kind });
-  const visor = visorGlow(), visorPool = createSignalPool(visor.geo, visor.mat, visorItems, { hasColor: true });
+  const visor = visorGlow(), visorPool = createSignalPool(visor.geo, visor.mat, visorItems, { hasColor: true, skipDark: true });
   visorItems.forEach((it, i) => {
     if (it.arrow) (((arrowVisors[it.key] ??= [{}, {}])[it.phase][it.arrow]) ??= []).push([visorPool, i]);
     else if (it.k === 1) (countVisors[it.key] ??= []).push([visorPool, i]);   // 黃燈的帽簷也會被紅燈秒數照亮，另外換色
@@ -2400,7 +2412,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   // 行人號誌的方形淺罩：上格與下格
   const pedVisorItems = [];
   [pedNums, pedMen].forEach((faces, cell) => { for (const key in faces) for (const it of faces[key]) pedVisorItems.push({ ...it, sx: it.sx / 0.54, sy: it.sy / 0.54, c: 0, key, cell }); });
-  const pedVisor = visorGlow(true), pedVisorPool = createSignalPool(pedVisor.geo, pedVisor.mat, pedVisorItems, { hasColor: true });
+  const pedVisor = visorGlow(true), pedVisorPool = createSignalPool(pedVisor.geo, pedVisor.mat, pedVisorItems, { hasColor: true, skipDark: true });
   pedVisorItems.forEach((it, i) => ((pedVisors[it.key] ??= [[], []])[it.cell]).push([pedVisorPool, i]));
 
   // 各組紅燈倒數和三種箭頭共用圖集，箭頭依方向與時相分配著色槽。
@@ -2731,7 +2743,7 @@ export function standingCrowd(base, capacity, category = '候車人', parentGrou
       p.mesh.count = 0; p.mesh.visible = false; p.valid = false;
     }
   }
-  function prepare(frustum, slot) {
+  function prepare(frustum, slot, cam = camera) {
     const si = slot >= 0 && slot < SIG_SLOTS ? slot : 4;
     const cur = passes[si], { mesh, colors, ids } = cur, matrix = mesh.instanceMatrix;
     if (lastSlot >= 0 && lastSlot !== si) passes[lastSlot].mesh.visible = false;
@@ -2763,28 +2775,32 @@ export function standingCrowd(base, capacity, category = '候車人', parentGrou
     sp[16] = p4x; sp[17] = p4y; sp[18] = p4z; sp[19] = p4c;
     sp[20] = p5x; sp[21] = p5y; sp[22] = p5z; sp[23] = p5c;
     cur.valid = true;
-    const a = matrix.array, cArr = colors.array;
-    let n = 0, changed = false;
+    const cx = cam.position.x, cz = cam.position.z, farLim = cam.far + 1.5, farLim2 = farLim * farLim;
+    const a = matrix.array, cArr = colors.array, prevCount = mesh.count;
+    let n = 0, minDirty = 1e9, maxDirty = -1;
     for (let i = 0; i < total; i++) {
-      const f = people[i], wx = f.wx, cy = f.wy + 0.9, wz = f.wz;
+      const f = people[i], wx = f.wx, wz = f.wz, dx = wx - cx, dz = wz - cz;
+      if (dx * dx + dz * dz > farLim2) continue;
+      const cy = f.wy + 0.9;
       if (p0x * wx + p0y * cy + p0z * wz + p0c < 0 || p1x * wx + p1y * cy + p1z * wz + p1c < 0 ||
           p2x * wx + p2y * cy + p2z * wz + p2c < 0 || p3x * wx + p3y * cy + p3z * wz + p3c < 0 ||
           p4x * wx + p4y * cy + p4z * wz + p4c < 0 || p5x * wx + p5y * cy + p5z * wz + p5c < 0) continue;
-      if (n >= mesh.count || ids[n] !== i) {
+      if (n >= prevCount || ids[n] !== i) {
         ids[n] = i;
         const o = n * 16;   // InstancedMesh 預填單位矩陣，只改水平旋轉和位移
         a[o] = f.cs; a[o + 2] = -f.sn; a[o + 8] = f.sn; a[o + 10] = f.cs;
         a[o + 12] = wx; a[o + 13] = f.wy; a[o + 14] = wz;
         cArr.set(f.tints, n * 12);
-        changed = true;
+        if (n < minDirty) minDirty = n;
+        maxDirty = n;
       }
       n++;
     }
     mesh.count = n; mesh.visible = n > 0;
     lastSlot = n > 0 ? si : -1;
-    if (!changed) return;
-    matrix.clearUpdateRanges(); matrix.addUpdateRange(0, n * 16); matrix.needsUpdate = true;
-    colors.clearUpdateRanges(); colors.addUpdateRange(0, n * 12); colors.needsUpdate = true;
+    if (maxDirty < 0) return;
+    matrix.clearUpdateRanges(); matrix.addUpdateRange(minDirty * 16, (maxDirty - minDirty + 1) * 16); matrix.needsUpdate = true;
+    colors.clearUpdateRanges(); colors.addUpdateRange(minDirty * 12, (maxDirty - minDirty + 1) * 12); colors.needsUpdate = true;
   }
   const setBase = (next) => { for (const p of passes) swapGeometry(p.mesh.geometry, next); };
   return { people, clear, prepare, hideAll, setBase };
@@ -2832,8 +2848,8 @@ export function prepareCityForCamera(frustum, pass, slot = pass === 1 ? 4 : 0, c
   // 細節仍依主鏡頭距離切換，不能因後照鏡輪拍而變動。
   const { x, z } = camera.position, dx = x - lastStopLodX, dz = z - lastStopLodZ;
   if (stopsDirty || dx * dx + dz * dz > 64) lodStops(x, z);
-  stopFigHi.prepare(frustum, si);
-  stopFigLo.prepare(frustum, si);
+  stopFigHi.prepare(frustum, si, cam);
+  stopFigLo.prepare(frustum, si, cam);
 }
 
 // level: js/levels.js 的一筆關卡設定。route.halves：依序經過的半邊（js/roadnet.js 的 routeHalves），換關卡時換掉

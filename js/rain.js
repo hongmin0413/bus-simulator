@@ -40,12 +40,15 @@ function makeStreaks() {
         vec3 p = mod(start * BOX + fall * uTime - mid, BOX) - BOX * 0.5 + mid;
         vec4 vp = viewMatrix * vec4(p, 1.0);
         if (vp.z > -0.8 || (far && vp.z < -46.0)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        vec3 dp = p - cameraPosition;
+        float near2 = dot(dp, dp);
+        if (near2 < 1.44 || (far && (near2 < 64.0 || near2 > 2025.0))) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
         vec2 d = p.xz - uEnvBeam.xy;
-        float ahead = dot(d, uEnvBeam.zw), lat = abs(dot(d, vec2(uEnvBeam.w, -uEnvBeam.z))), h = p.y - uEnvBeam2.y;
-        float near = distance(p, cameraPosition);
+        float ahead = dot(d, uEnvBeam.zw), lat = abs(d.x * uEnvBeam.w - d.y * uEnvBeam.z), h = p.y - uEnvBeam2.y;
         // 車廂裡不下雨
-        if (ahead < 0.35 && ahead > -uEnvBeam2.w - 0.2 && lat < 1.45 && h < 3.7 || near < 1.2 || far && (near < 8.0 || near > 45.0)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-        vec3 along = (fall - uVel) * (far ? 0.055 : 0.034) * (0.65 + 0.7 * vary.z), view = normalize(p - cameraPosition);
+        if (ahead < 0.35 && ahead > -uEnvBeam2.w - 0.2 && lat < 1.45 && h < 3.7) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        float near = sqrt(near2);
+        vec3 along = (fall - uVel) * (far ? 0.055 : 0.034) * (0.65 + 0.7 * vary.z), view = dp / near;
         // 主畫面的雨絲約一個像素寬：大雨是雨滴變多，不是變粗
         vec3 wide = normalize(cross(along, view)) * ((uWide > 1.0 ? 0.0028 : 0.0006) + (far ? 0.0006 : 0.0007) * near) * uWide;
         vec3 light = uEnvSky * 1.15 + 0.05 + envLight(p) * 0.55;
@@ -127,14 +130,16 @@ function glassFor(rig) {
       void main() {
         // 只畫在玻璃露出來的範圍（半寬、中心高、半高、圓角），窗框與車角上不能有水珠
         vec2 edge = abs(vec2(vP.x, vP.y - uOpen.y)) - uOpen.xz + uOpen.w;
-        if (length(max(edge, 0.0)) + min(max(edge.x, edge.y), 0.0) > uOpen.w) discard;
+        if (uOpen.w > 0.0 ? (length(max(edge, 0.0)) + min(max(edge.x, edge.y), 0.0) > uOpen.w) : (edge.x > 0.0 || edge.y > 0.0)) discard;
         float total = uWipe.w + uWipe.y * ${PERIOD.toFixed(1)} + uWipe.z;
-        float age = ageAt(vP, total);
+        float age = uWipe.y > 0.0 ? ageAt(vP, total) : total;
         vec4 c = vec4(uEnvSky * 0.9 + 0.015, 0.3 * smoothstep(1.0, 26.0, age));   // 水膜：越久越霧
-        vec4 a = drops(vP, 0.034, 9.0, vec2(3.0, 7.0), total), b = drops(vP, 0.017, 6.0, vec2(51.0, 13.0), total);
         float close = 1.0 - smoothstep(0.004, 0.012, max(fwidth(vP.x), fwidth(vP.y)));   // 車外看，水珠比像素小就只剩水膜
-        c = mix(c, vec4(b.rgb, max(b.a, c.a)), step(0.001, b.a) * close);
-        c = mix(c, vec4(a.rgb, max(a.a, c.a)), step(0.001, a.a) * close);
+        if (close > 0.0) {
+          vec4 a = drops(vP, 0.034, 9.0, vec2(3.0, 7.0), total), b = drops(vP, 0.017, 6.0, vec2(51.0, 13.0), total);
+          if (b.a > 0.001) c = mix(c, vec4(b.rgb, max(b.a, c.a)), close);
+          if (a.a > 0.001) c = mix(c, vec4(a.rgb, max(a.a, c.a)), close);
+        }
         gl_FragColor = c;
         #include <colorspace_fragment>
       }`,

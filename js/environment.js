@@ -48,36 +48,50 @@ uniform vec4 uEnvBeam;
 uniform vec4 uEnvBeam2;
 uniform vec4 uLampBox;
 uniform sampler2D uLampMap;
+vec3 _envLampSample = vec3(0.0);
 vec3 envLight(vec3 p) {
-  // 路燈：R 是亮度、G 是燈頭高度（40 m 為 1），燈頭以上不受光
+  // 路燈：R 是亮度、G 是燈頭高度（40 m 為 1），燈頭以上不受光；同時留存 B 給路面水窪複用免重複取樣
   vec3 light = vec3(0.0);
   if (uEnv.z > 0.0) {   // 白天雨天沒有路燈，不取樣
-    vec2 lamp = texture2D(uLampMap, (p.xz - uLampBox.xy) * uLampBox.zw).rg;
-    light = vec3(1.0, 0.86, 0.66) * lamp.r * uEnv.z * (1.0 - smoothstep(-2.2, 0.4, p.y - lamp.g * 40.0));
+    _envLampSample = texture2D(uLampMap, (p.xz - uLampBox.xy) * uLampBox.zw).rgb;
+    light = vec3(1.0, 0.86, 0.66) * _envLampSample.r * uEnv.z * (1.0 - smoothstep(-2.2, 0.4, p.y - _envLampSample.g * 40.0));
   }
-  if (uEnvBeam2.x > 0.5 || uEnv.w > 0.0) {
+  if (uEnvBeam2.x > 0.5) {
     vec2 d = p.xz - uEnvBeam.xy;
-    float ahead = dot(d, uEnvBeam.zw), lat = abs(dot(d, vec2(uEnvBeam.w, -uEnvBeam.z)));
-    float h = p.y - uEnvBeam2.y - uEnvBeam2.z * ahead;
-    if (uEnvBeam2.x > 0.5 && ahead > 0.0 && ahead < 105.0) {
-      // 近光有明暗截止線，照地面約 40 m；遠光照到約 100 m，也照高處
-      float low = (1.0 - smoothstep(1.0 + ahead * 0.2, 2.2 + ahead * 0.5, lat)) * smoothstep(0.1, 3.5, ahead)
-        * (1.0 - smoothstep(12.0, 42.0, ahead)) * (1.0 - 0.86 * smoothstep(0.75, 1.5, h));
-      light += vec3(1.0, 0.94, 0.8) * 1.05 * low;
-      if (uEnvBeam2.x > 1.5) {
-        float high = (1.0 - smoothstep(1.0 + ahead * 0.1, 2.4 + ahead * 0.26, lat)) * smoothstep(2.0, 12.0, ahead)
-          * (1.0 - smoothstep(38.0, 102.0, ahead)) * (1.0 - smoothstep(4.0, 9.0, h));
-        light += vec3(0.95, 0.97, 1.0) * 0.95 * high;
+    if (abs(d.x) + abs(d.y) < 150.0) {
+      float ahead = dot(d, uEnvBeam.zw);
+      if (ahead > 0.0 && ahead < 105.0) {
+        float lat = abs(d.x * uEnvBeam.w - d.y * uEnvBeam.z);
+        float h = p.y - uEnvBeam2.y - uEnvBeam2.z * ahead;
+        // 近光有明暗截止線，照地面約 40 m；遠光照到約 100 m，也照高處
+        float low = (1.0 - smoothstep(1.0 + ahead * 0.2, 2.2 + ahead * 0.5, lat)) * smoothstep(0.1, 3.5, ahead)
+          * (1.0 - smoothstep(12.0, 42.0, ahead)) * (1.0 - 0.86 * smoothstep(0.75, 1.5, h));
+        light += vec3(1.0, 0.94, 0.8) * 1.05 * low;
+        if (uEnvBeam2.x > 1.5) {
+          float high = (1.0 - smoothstep(1.0 + ahead * 0.1, 2.4 + ahead * 0.26, lat)) * smoothstep(2.0, 12.0, ahead)
+            * (1.0 - smoothstep(38.0, 102.0, ahead)) * (1.0 - smoothstep(4.0, 9.0, h));
+          light += vec3(0.95, 0.97, 1.0) * 0.95 * high;
+        }
       }
     }
-    // 車廂燈只照車身範圍內；駕駛座附近調暗，才不會映在擋風玻璃上
-    if (ahead < 0.0 && ahead > -uEnvBeam2.w && lat < 1.21 && h > 0.35 && h < 3.3)
-      light += vec3(1.0, 0.95, 0.86) * uEnv.w * mix(0.3, 1.0, smoothstep(1.6, 3.4, -ahead));
+  }
+  // 車廂燈只照車身範圍內；先以粗框早退，避免全城像素做點積
+  if (uEnv.w > 0.0) {
+    vec2 dc = p.xz - uEnvBeam.xy;
+    if (abs(dc.x) < 14.0 && abs(dc.y) < 14.0) {
+      float ahead = dot(dc, uEnvBeam.zw);
+      if (ahead < 0.0 && ahead > -uEnvBeam2.w) {
+        float lat = abs(dc.x * uEnvBeam.w - dc.y * uEnvBeam.z);
+        float h = p.y - uEnvBeam2.y - uEnvBeam2.z * ahead;
+        if (lat < 1.21 && h > 0.35 && h < 3.3)
+          light += vec3(1.0, 0.95, 0.86) * uEnv.w * mix(0.3, 1.0, smoothstep(1.6, 3.4, -ahead));
+      }
+    }
   }
   return light;
 }
 `;
-// ENV_GLOW：自己會發光的材質，數字是最低亮度。ENV_FULL：最低亮度 1，不受環境影響，光照整段略過
+// ENV_GLOW：自己會發光的材質，數字由 uniform uEnvGlowMin 指定（不同最低亮度共用同一著色程式）。ENV_FULL：最低亮度 1，不受環境影響，光照整段略過
 const BODY = `
   #ifndef ENV_FULL
   vec3 _envL = vec3(0.0);
@@ -87,7 +101,7 @@ const BODY = `
       // 環境光越亮，燈光補得越少：白色標線照到燈也不會比白天亮
       vec3 envTotal = uEnvAmb + _envL * (1.0 - uEnvAmb);
       #ifdef ENV_GLOW
-        envTotal = max(envTotal, vec3(ENV_GLOW));
+        envTotal = max(envTotal, vec3(uEnvGlowMin));
       #endif
       outgoingLight *= envTotal;
     #else
@@ -114,7 +128,7 @@ for (const key of ['basic', 'lambert', 'phong']) {
         vEnvP = (modelMatrix * envW).xyz;
       }`);
   lib.fragmentShader = lib.fragmentShader
-    .replace('#include <fog_pars_fragment>', () => '#include <fog_pars_fragment>\nvarying vec3 vEnvP;\n' + (key === 'basic' ? '#define ENV_UNLIT\n' : '') + HEAD)
+    .replace('#include <fog_pars_fragment>', () => '#include <fog_pars_fragment>\nvarying vec3 vEnvP;\n' + (key === 'basic' ? '#define ENV_UNLIT\n#ifdef ENV_GLOW\nuniform float uEnvGlowMin;\n#endif\n' : '') + HEAD)
     .replace('#include <opaque_fragment>', () => BODY)
     // 號誌與車燈的亮光穿透雨霧，不跟著景物一起變淡
     .replace('#include <fog_fragment>', () => `#ifdef ENV_FULL
@@ -127,41 +141,78 @@ for (const key of ['basic', 'lambert', 'phong']) {
 }
 // 會發光的 Basic 材質：level 是最暗時仍保留的亮度
 export function glowing(material, level = 1) {
-  material.defines = { ...material.defines, ...(level >= 1 ? { ENV_FULL: 1 } : { ENV_GLOW: level.toFixed(2) }) };
+  if (level >= 1) {
+    material.defines = { ...material.defines, ENV_FULL: 1 };
+    return material;
+  }
+  material.defines = { ...material.defines, ENV_GLOW: 1 };
+  const prevCompile = material.onBeforeCompile;
+  const uMin = { value: level };
+  material.onBeforeCompile = (shader, renderer) => {
+    prevCompile?.call(material, shader, renderer);
+    shader.uniforms.uEnvGlowMin = uMin;
+  };
+  const prevKey = material.customProgramCacheKey;
+  material.customProgramCacheKey = () => (prevKey ? prevKey.call(material) : '') + '|envGlow';
   return material;
 }
 
 // ───────── 路燈光照圖 ─────────
 // lamps：{ x, z 光斑中心（世界座標）, tx, tz 道路方向, y 燈頭高度, long, wide 光斑半長 }
 // puddles：見 puddles.js。B 由中心往外遞減，0.5 是水窪邊緣
+const POW16_N = 512, POW16_LUT = new Float32Array(POW16_N + 1);
+for (let i = 0; i <= POW16_N; i++) POW16_LUT[i] = (1 - i / POW16_N) ** 1.6 * 0.62;
 export function setLampMap(lamps, puddles = []) {
   const PX = 1, PAD = 30;
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
-  for (const l of lamps) { x0 = Math.min(x0, l.x); z0 = Math.min(z0, l.z); x1 = Math.max(x1, l.x); z1 = Math.max(z1, l.z); }
-  x0 = Math.floor(x0 - PAD); z0 = Math.floor(z0 - PAD);
-  const w = Math.ceil((x1 + PAD - x0) / PX), h = Math.ceil((z1 + PAD - z0) / PX);
-  const light = new Float32Array(w * h), high = new Float32Array(w * h), near = new Float32Array(w * h);
-  for (const l of lamps) {
-    const R = Math.max(l.long, l.wide) + 2;
-    for (let j = Math.max(1, Math.floor((l.z - R - z0) / PX)); j < Math.min(h - 1, (l.z + R - z0) / PX); j++)
-      for (let i = Math.max(1, Math.floor((l.x - R - x0) / PX)); i < Math.min(w - 1, (l.x + R - x0) / PX); i++) {
-        const dx = x0 + (i + 0.5) * PX - l.x, dz = z0 + (j + 0.5) * PX - l.z;
-        const a = (dx * l.tx + dz * l.tz) / l.long, b = (dx * l.tz - dz * l.tx) / l.wide, d = a * a + b * b, k = j * w + i;
-        // 高度取最近那盞，範圍比光斑大一點，貼圖內插時才不會把邊緣拉低
-        const f = 1 / (1 + d);
-        if (d < 1.6 && f > near[k]) { near[k] = f; high[k] = l.y; }
-        if (d < 1) light[k] += (1 - d) ** 1.6 * 0.62;
-      }
+  for (let n = 0; n < lamps.length; n++) {
+    const l = lamps[n];
+    if (l.x < x0) x0 = l.x; if (l.z < z0) z0 = l.z;
+    if (l.x > x1) x1 = l.x; if (l.z > z1) z1 = l.z;
   }
-  const data = new Uint8Array(w * h * 4);
-  for (let k = 0; k < light.length; k++) { data[4 * k] = 255 * Math.min(1, light[k]); data[4 * k + 1] = Math.min(255, high[k] / 40 * 255); }
-  for (const p of puddles) {
-    const R = 2 * p.long + 1;
-    for (let j = Math.max(1, Math.floor((p.z - R - z0) / PX)); j < Math.min(h - 1, (p.z + R - z0) / PX); j++)
-      for (let i = Math.max(1, Math.floor((p.x - R - x0) / PX)); i < Math.min(w - 1, (p.x + R - x0) / PX); i++) {
-        const dx = x0 + (i + 0.5) * PX - p.x, dz = z0 + (j + 0.5) * PX - p.z, k = 4 * (j * w + i) + 2;
-        data[k] = Math.max(data[k], 255 * (1 - 0.5 * Math.hypot((dx * p.tx + dz * p.tz) / p.long, (dx * p.tz - dz * p.tx) / p.wide)));
+  x0 = Math.floor(x0 - PAD); z0 = Math.floor(z0 - PAD);
+  const w = Math.ceil((x1 + PAD - x0) / PX), h = Math.ceil((z1 + PAD - z0) / PX), total = w * h;
+  const light = new Float32Array(total), high = new Float32Array(total), near = new Float32Array(total);
+  const S16 = Math.sqrt(1.6);
+  for (let n = 0; n < lamps.length; n++) {
+    const l = lamps[n], lx = l.x, lz = l.z, tx = l.tx, tz = l.tz, invL = 1 / l.long, invW = 1 / l.wide, ly = l.y;
+    const rx = Math.hypot(l.long * tx, l.wide * tz) * S16 + 1, rz = Math.hypot(l.long * tz, l.wide * tx) * S16 + 1;
+    const j0 = Math.max(1, Math.floor(lz - rz - z0)), j1 = Math.min(h - 1, Math.ceil(lz + rz - z0));
+    const i0 = Math.max(1, Math.floor(lx - rx - x0)), i1 = Math.min(w - 1, Math.ceil(lx + rx - x0));
+    for (let j = j0; j < j1; j++) {
+      const dz = z0 + j + 0.5 - lz, row = j * w;
+      for (let i = i0; i < i1; i++) {
+        const dx = x0 + i + 0.5 - lx;
+        const a = (dx * tx + dz * tz) * invL, b = (dx * tz - dz * tx) * invW, d = a * a + b * b;
+        if (d >= 1.6) continue;
+        const k = row + i, f = 1 / (1 + d);
+        if (f > near[k]) { near[k] = f; high[k] = ly; }
+        if (d < 1) light[k] += POW16_LUT[(d * POW16_N + 0.5) | 0];
       }
+    }
+  }
+  const data = new Uint8Array(total * 4);
+  for (let k = 0, p = 0; k < total; k++, p += 4) {
+    const lv = light[k];
+    data[p] = lv >= 1 ? 255 : (lv * 255) | 0;
+    const hv = high[k] * (255 / 40);
+    data[p + 1] = hv >= 255 ? 255 : hv | 0;
+  }
+  for (let n = 0; n < puddles.length; n++) {
+    const p = puddles[n], px = p.x, pz = p.z, tx = p.tx, tz = p.tz, invL = 1 / p.long, invW = 1 / p.wide;
+    const rx = Math.hypot(p.long * tx, p.wide * tz) * 2 + 1, rz = Math.hypot(p.long * tz, p.wide * tx) * 2 + 1;
+    const j0 = Math.max(1, Math.floor(pz - rz - z0)), j1 = Math.min(h - 1, Math.ceil(pz + rz - z0));
+    const i0 = Math.max(1, Math.floor(px - rx - x0)), i1 = Math.min(w - 1, Math.ceil(px + rx - x0));
+    for (let j = j0; j < j1; j++) {
+      const dz = z0 + j + 0.5 - pz, row = j * w;
+      for (let i = i0; i < i1; i++) {
+        const dx = x0 + i + 0.5 - px;
+        const a = (dx * tx + dz * tz) * invL, b = (dx * tz - dz * tx) * invW, d2 = a * a + b * b;
+        if (d2 >= 4) continue;
+        const v = (255 * (1 - 0.5 * Math.sqrt(d2))) | 0, k = ((row + i) << 2) + 2;
+        if (v > data[k]) data[k] = v;
+      }
+    }
   }
   lampMap.dispose();
   lampMap.image = { data, width: w, height: h };

@@ -122,8 +122,8 @@ export function preparePedsForCamera(cam, slot, frustum) {
   cur.grp.visible = true;
   lastPedSlot = si;
   if (standingDirty || (camera.position.x - sortedX) ** 2 + (camera.position.z - sortedZ) ** 2 > 25) rebuildStandingPeds();
-  standingPeds.prepare(frustum, si);
-  farPeds.prepare(frustum, si);
+  standingPeds.prepare(frustum, si, cam);
+  farPeds.prepare(frustum, si, cam);
   const total = walkingPeds.length;
   if (!total) {
     cur.upper.count = cur.leg.count = cur.arm.count = 0;

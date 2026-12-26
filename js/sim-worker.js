@@ -672,6 +672,7 @@ function spawnCar(kind = 'car', minDist = 45) {
     targetExit(c);
     syncWorld(c);
     cars.push(c);
+    carsRosterDirty = true;
     c._k16 = carGrid16.add(c); c._k32 = carGrid32.add(c);
     return c;
   }
@@ -794,6 +795,7 @@ function unjam() {
     releaseSlot(c);
     carGrid16.remove(c, c._k16); carGrid32.remove(c, c._k32);
     cars.splice(k, 1);
+    carsRosterDirty = true;
     const active = act.indexOf(c);
     if (active >= 0) act.splice(active, 1);
   }
@@ -1284,19 +1286,28 @@ function updatePeds(stepDt, farDt, first) {
   }
 }
 
+let carsRosterDirty = true;
 function packSnapshot(buf) {
   const v = viewSnapshot(buf);
-  const nCars = Math.min(cars.length, MAX_CARS), nPeds = Math.min(peds.length, MAX_PEDS);
+  const nTotal = Math.min(cars.length, MAX_CARS), nPeds = Math.min(peds.length, MAX_PEDS);
+  const isFull = carsRosterDirty;
+  carsRosterDirty = false;
   const h = v.hdr;
-  h[0] = nCars; h[1] = nPeds; h[2] = (simTime % 0.9 < 0.45) ? 1 : 0;
+  h[1] = nPeds; h[2] = (simTime % 0.9 < 0.45) ? 1 : 0;
   h[3] = STATS.blocks; h[4] = STATS.crashes; h[5] = STATS.removed; h[6] = STATS.retries;
   h[7] = STATS.failures; h[8] = pendingCars.length; h[9] = STATS.windowHolds; h[10] = STATS.deadHolds;
   h[11] = ++stepSeq;
+  h[12] = isFull ? 1 : 0;
   const ca = v.cars, cm = v.carMeta;
-  for (let i = 0; i < nCars; i++) {
-    const c = cars[i], o = i * CAR_FLOATS, m = i * CAR_META_STRIDE;
-    const kId = KIND_TO_ID[c.kind] ?? 0;
+  let out = 0;
+  for (let i = 0; i < nTotal; i++) {
+    const c = cars[i];
     const full = c.active || c._syncLeft > 0;
+    if (!isFull && !full && !c._wasActive) continue;
+    c._wasActive = c.active;
+    const o = out * CAR_FLOATS, m = out * CAR_META_STRIDE;
+    out++;
+    const kId = KIND_TO_ID[c.kind] ?? 0;
     ca[o] = c.id;
     if (!full) {
       // 未啟用且主執行緒已有初始座標的休眠車：僅寫入 id 與精簡 flags（bit 13 = sparse），大幅縮減雙核心記憶體搬運
@@ -1319,6 +1330,7 @@ function packSnapshot(buf) {
     cm[m + 6] = Math.max(-32767, Math.min(32767, Math.round((c.s ?? 0) * 10)));
     cm[m + 7] = Math.max(-32767, Math.min(32767, Math.round((c.lat ?? 0) * 100)));
   }
+  h[0] = out;
   const pa = v.peds, pf = v.pedFlags;
   for (let i = 0; i < nPeds; i++) {
     const p = peds[i], o = i * PED_FLOATS, f = i * PED_FLAG_STRIDE;
@@ -1356,6 +1368,7 @@ self.onmessage = ({ data }) => {
     // 待轉格掛在路網上，不隨車輛清空。沒放掉的格子會一直算有車，換幾次關卡後待轉機車全被擋在停止線，後面的車跟著停住
     for (const h of HALVES) for (const s of h.turnBox?.slots ?? []) s.occ = null;
     cars.length = 0; parkedByHalf.clear(); act.length = 0; pendingCars.length = 0; peds.length = 0;
+    carsRosterDirty = true;
     carGrid16.clear(); carGrid32.clear(); pedGrid16.clear(); walkPedGrid16.clear();
     actT = unjamT = retryTime = retryMisses = 0;
     STATS.blocks = STATS.crashes = STATS.removed = STATS.retries = STATS.failures = STATS.windowHolds = STATS.deadHolds = 0;
