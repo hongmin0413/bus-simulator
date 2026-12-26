@@ -1883,7 +1883,9 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
     const glowCol = glow && pi === 4 ? new Float32Array(N * 3) : null;
     freezeStatic(mesh);
     citySlotGroups[pi].add(mesh);
-    return { mesh, glowMat, glowCol, slotAttr, visMask: new Uint8Array(cCount), planes: new Float64Array(24), camX: NaN, camZ: NaN, far: NaN, valid: false, colorDirty: true, count: 0, glowCount: 0 };
+    return { mesh, glowMat, glowCol, slotAttr,
+      nearby: new Uint32Array(cCount), nearbyCount: 0, anchorX: NaN, anchorZ: NaN,
+      visible: new Uint32Array(cCount), visibleCount: 0, planes: new Float64Array(24), camX: NaN, camZ: NaN, far: NaN, valid: false, colorDirty: true, count: 0, glowCount: 0 };
   });
   let lastSlot = -1;
   const pool = {
@@ -1928,8 +1930,8 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
         if (cur.glowMat) setSharedGlowSource(0, cur.glowMat, cur.glowCol, cur.glowCount, 0, false);
         return;
       }
-      const mask = cur.visMask;
-      let maskChanged = !cur.valid || warmup;
+      const { nearby, visible } = cur;
+      let listChanged = !cur.valid || warmup;
       if (!sameView) {
         const sp = cur.planes;
         sp[0] = p0x; sp[1] = p0y; sp[2] = p0z; sp[3] = p0c;
@@ -1938,8 +1940,22 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
         sp[12] = p3x; sp[13] = p3y; sp[14] = p3z; sp[15] = p3c;
         sp[16] = p4x; sp[17] = p4y; sp[18] = p4z; sp[19] = p4c;
         sp[20] = p5x; sp[21] = p5y; sp[22] = p5z; sp[23] = p5c;
+        // 鏡頭離中心 32 m 內，依三角不等式，圈外的群不可能通過原距離測試。
+        // 只快取候選群，依原順序逐格重算距離、朝向與六個視錐平面。
+        const ax = camX - cur.anchorX, az = camZ - cur.anchorZ;
+        if (warmup || !cur.valid || farLim !== cur.far || ax * ax + az * az > 32 * 32) {
+          cur.anchorX = camX; cur.anchorZ = camZ;
+          let count = 0;
+          for (let i = 0, o = 0; i < cCount; i++, o += 7) {
+            const dx = cBox[o] - camX, dz = cBox[o + 2] - camZ, lim = farLim + cBox[o + 3] + 32 + 1e-6;
+            if (warmup || dx * dx + dz * dz <= lim * lim) nearby[count++] = i;
+          }
+          cur.nearbyCount = count;
+        }
         cur.camX = camX; cur.camZ = camZ; cur.far = farLim;
-        for (let i = 0, o7 = 0; i < cCount; i++, o7 += 7) {
+        let count = 0;
+        for (let j = 0; j < cur.nearbyCount; j++) {
+          const i = nearby[j], o7 = i * 7;
           let v = 1;
           if (!warmup) {
             const cx = cBox[o7], cy = cBox[o7 + 1], cz = cBox[o7 + 2], r = cBox[o7 + 3];
@@ -1958,10 +1974,14 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
                 p5x * cx + p5y * cy + p5z * cz + p5c + r < 0) v = 0;
             }
           }
-          if (mask[i] !== v) { mask[i] = v; maskChanged = true; }
+          if (!v) continue;
+          if (visible[count] !== i) { visible[count] = i; listChanged = true; }
+          count++;
         }
+        if (count !== cur.visibleCount) listChanged = true;
+        cur.visibleCount = count;
       }
-      if (!maskChanged && !(hasColor && cur.colorDirty)) {
+      if (!listChanged && !(hasColor && cur.colorDirty)) {
         cur.mesh.visible = cur.count > 0;
         lastSlot = cur.mesh.visible ? si : -1;
         if (cur.glowMat) setSharedGlowSource(0, cur.glowMat, cur.glowCol, cur.glowCount, 0, false);
@@ -1974,10 +1994,10 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
       const gMat = cur.glowMat;
       const gCol = cur.glowCol;
       let n = 0, gn = 0;
-      for (let i = 0; i < cCount; i++) {
-        if (!mask[i]) continue;
+      for (let j = 0; j < cur.visibleCount; j++) {
+        const i = visible[j];
         const s0 = cStart[i], cnt = cLen[i];
-        if (maskChanged) {
+        if (listChanged) {
           mArr.set(srcMat.subarray(s0 * 16, (s0 + cnt) * 16), n * 16);
           if (hasSlot) sArr.set(srcSlot.subarray(s0, s0 + cnt), n);
         }
@@ -2006,7 +2026,7 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
         setSharedGlowSource(0, cur.glowMat, cur.glowCol, gn, 0, true);
       }
       if (n > 0) {
-        if (maskChanged) {
+        if (listChanged) {
           cur.mesh.instanceMatrix.clearUpdateRanges();
           cur.mesh.instanceMatrix.addUpdateRange(0, n * 16);
           cur.mesh.instanceMatrix.needsUpdate = true;
@@ -2016,7 +2036,7 @@ function createSignalPool(baseGeo, mat, items, { hasColor = false, hasSlot = fal
             cur.slotAttr.needsUpdate = true;
           }
         }
-        if (hasColor && (maskChanged || cur.colorDirty)) {
+        if (hasColor && (listChanged || cur.colorDirty)) {
           cur.mesh.instanceColor.clearUpdateRanges();
           cur.mesh.instanceColor.addUpdateRange(0, n * 3);
           cur.mesh.instanceColor.needsUpdate = true;

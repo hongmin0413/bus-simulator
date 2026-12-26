@@ -21,7 +21,7 @@
 | reference-game-engine-skill | 每次需要時讀取本機 game-engine 技能，並依本專案架構與手機需求調整做法 | [reference-game-engine-skill.md](reference-game-engine-skill.md) |
 | reference-codebase-memory | 程式碼知識圖譜（可選）：何時用與不用、索引設定與排除項、確認索引狀態、自動更新、手動重新索引、不開 persistence 的原因 | [reference-codebase-memory.md](reference-codebase-memory.md) |
 | reference-environment | 時段與天氣（#33）：使用者決定、亮度來源、共用著色器與發光材質、路燈與總站燈、店家營業時間、車側燈、效能改善方向、雨與雨刷、大燈鈕三段、雨天行人與騎士、車窗明暗、燈光扣分依據、濕路抓地力來源、測試 | [reference-environment.md](reference-environment.md) |
-| reference-traffic-performance | 車輪滾動與轉彎碰撞回歸、四車種與人物正式整合、滿載效能、GC 和切關、方格裁切與記憶體、頂點壓縮與圖集限制、開頁時間、對照 main 的結果、人物減面、三角形上限、junctionJams 超時追查與直行讓機車回歸、雨天路口卡住的五個原因、#16 與 #14 基準、圓環與計分板效能、鏡面與主畫面 VAO 共用緩衝、遠距行人與碰撞回歸、台灣街景 CPU／GPU 與緩衝對照、單左轉及 #11、#22 同步前後量測、同車流重播與五種子長跑、逐鏡像素、切關與實機待驗項目 | [reference-traffic-performance.md](reference-traffic-performance.md) |
+| reference-traffic-performance | 號誌候選群與車燈分段上傳、四場景 rAF 對照、車輪滾動與轉彎碰撞回歸、四車種與人物正式整合、滿載效能、GC 和切關、方格裁切與記憶體、頂點壓縮與圖集限制、開頁時間、對照 main 的結果、人物減面、三角形上限、junctionJams 超時追查與直行讓機車回歸、雨天路口卡住的五個原因、#16 與 #14 基準、圓環與計分板效能、鏡面與主畫面 VAO 共用緩衝、遠距行人與碰撞回歸、台灣街景 CPU／GPU 與緩衝對照、單左轉及 #11、#22 同步前後量測、同車流重播與五種子長跑、逐鏡像素、切關與實機待驗項目 | [reference-traffic-performance.md](reference-traffic-performance.md) |
 | reference-testing-tips | 換行字元設定、碰撞與扣分測試、OG 圖中央車站構圖與號誌更新、兩版比較工具與手機 JSON 比較、測試注意事項：無頭 Chrome CDP、#32 場景回歸、`__sim`、手工車輛與號誌初態、開發模式 `__DEBUG__`、手機尺寸與命中測試、鏡面像素回歸、模擬手機安全區、碰撞形狀對模型外形比對、實體鍵盤怪行為、改場地檢查清單、俯視圖畫法、暫存測試工具、換行與改檔陷阱、手機 ?fps 實測、`perf-diagnostics`、`frames` 起訖雜湊、影格計時與長間隔、電腦模擬手機效能的環境與校準、兩台量測電腦（Acer、ASUS）的規格與基準數字、渲染改動的驗收流程、單獨畫一台車的做法與遠景零件逐件比對、og-image 重拍 | [reference-testing-tips.md](reference-testing-tips.md) |
 | reference-phone-access | 在手機上玩：為什麼要 HTTPS、自簽憑證、連不到時的排查、GitHub Pages、改圖示要加版本參數 | [reference-phone-access.md](reference-phone-access.md) |
 

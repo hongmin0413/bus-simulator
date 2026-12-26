@@ -19,6 +19,8 @@ const VISOR_FADE = `vec3 axis=normalize(mat3(modelViewMatrix)*instanceMatrix[2].
 const glowMeshes = [];
 let glowGlobalOn = true;
 let sharedGlow = null, sharedModeAttr = null, sharedMax = 0, sharedDirty = false;
+// 號誌在前、車燈在後。車燈每格移動時可沿用整段號誌。
+let signalDirty = true, signalCount = 0;
 const sharedSlots = [
   { mat: null, col: null, count: 0, mode: 0 },
   { mat: null, col: null, count: 0, mode: 1 },
@@ -96,6 +98,7 @@ export function setSharedGlowSource(slot, matArr, colArr, count, mode, dirty = t
   if (!dirty && s.mat === matArr && s.col === colArr && s.count === c && s.mode === mode) return;
   if (c === 0 && s.count === 0) return;
   s.mat = matArr; s.col = colArr; s.count = c; s.mode = mode;
+  if (slot === 0) signalDirty = true;
   sharedDirty = true;
 }
 
@@ -103,8 +106,11 @@ function flushSharedGlow() {
   if (!sharedGlow || !sharedDirty) return;
   sharedDirty = false;
   const dMat = sharedGlow.instanceMatrix.array, dCol = sharedGlow.instanceColor.array, dMod = sharedModeAttr.array;
-  let n = 0;
-  for (let si = 0; si < sharedSlots.length; si++) {
+  const start = signalDirty ? 0 : signalCount;
+  let n = start;
+  let colorStart = sharedMax, colorEnd = 0, modeStart = sharedMax, modeEnd = 0;
+  if (signalDirty) signalCount = 0;
+  for (let si = signalDirty ? 0 : 1; si < sharedSlots.length; si++) {
     const s = sharedSlots[si];
     if (!s.count || !s.mat || !s.col) continue;
     const sm = s.mat, sc = s.col, cnt = s.count, mode = s.mode;
@@ -114,23 +120,38 @@ function flushSharedGlow() {
       if (r <= 0.36 && g <= 0.36 && b <= 0.36) continue;
       const m16 = i * 16, dm = n * 16, dc = n * 3;
       for (let k = 0; k < 16; k++) dMat[dm + k] = sm[m16 + k];
-      dCol[dc] = r; dCol[dc + 1] = g; dCol[dc + 2] = b;
-      dMod[n] = mode;
+      // 移動通常只改矩陣。顏色或光源類別真的變動時才更新該段。
+      if (dCol[dc] !== r || dCol[dc + 1] !== g || dCol[dc + 2] !== b) {
+        dCol[dc] = r; dCol[dc + 1] = g; dCol[dc + 2] = b;
+        if (n < colorStart) colorStart = n;
+        colorEnd = n + 1;
+      }
+      if (dMod[n] !== mode) {
+        dMod[n] = mode;
+        if (n < modeStart) modeStart = n;
+        modeEnd = n + 1;
+      }
       n++;
     }
+    if (si === 0) signalCount = n;
   }
+  signalDirty = false;
   sharedGlow.count = n;
-  if (n > 0) {
-    sharedGlow.instanceMatrix.clearUpdateRanges();
-    sharedGlow.instanceMatrix.addUpdateRange(0, n * 16);
-    sharedGlow.instanceMatrix.needsUpdate = true;
-    sharedGlow.instanceColor.clearUpdateRanges();
-    sharedGlow.instanceColor.addUpdateRange(0, n * 3);
-    sharedGlow.instanceColor.needsUpdate = true;
-    sharedModeAttr.clearUpdateRanges();
-    sharedModeAttr.addUpdateRange(0, n);
-    sharedModeAttr.needsUpdate = true;
+  if (n > start) {
+    uploadGlow(sharedGlow.instanceMatrix, start, n);
+    if (colorEnd) uploadGlow(sharedGlow.instanceColor, colorStart, colorEnd);
+    if (modeEnd) uploadGlow(sharedModeAttr, modeStart, modeEnd);
   }
+}
+
+function uploadGlow(attr, start, end) {
+  // 尚未繪製的批次也要保留，包含暫時縮到 count 之外、之後可能再用的尾段。
+  const pending = attr.updateRanges[0];
+  const offset = Math.min(start * attr.itemSize, pending?.start ?? Infinity);
+  const limit = Math.max(end * attr.itemSize, pending ? pending.start + pending.count : 0);
+  attr.clearUpdateRanges();
+  attr.addUpdateRange(offset, limit - offset);
+  attr.needsUpdate = true;
 }
 
 export function setGlowVisible(on) {

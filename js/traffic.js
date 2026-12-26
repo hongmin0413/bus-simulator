@@ -508,6 +508,8 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   _vcSgArr = sgArr; _vcTgArr = tgArr; _vcShArr = shArr; _vcBmArr = bmArr;
   _vcFR = fR; _vcFG = fG; _vcFB = fB; _vcLit = lit; _vcPools = pools;
   _vcSedanMoved = false; _vcTruckMoved = false; _vcShadeMoved = false; _vcBeamMoved = false;
+  // 各鏡頭有自己的燈具緩衝，只提交本次巡訪改寫的欄位。
+  _lampMatDirty = _lampColDirty = false;
   _vcNSedanGl = 0; _vcNTruckGl = 0; _vcNLamp = 0; _vcNShade = 0; _vcNBeam = 0;
   // 以攝影機視錐 2D AABB 查世界座標 32 m 活躍格；格數少於活躍車數時直接區域剔除
   const e = cam.matrixWorld.elements, far = cam.far;
@@ -542,6 +544,8 @@ export function prepareTrafficForCamera(cam, pass, frustum) {
   flushPool(cur.shade, _vcNShade, null, false, _vcShadeMoved);
   flushPool(cur.truckGlass, _vcNTruckGl, null, false, _vcTruckMoved);
   flushPool(cur.beam, _vcNBeam, null, false, _vcBeamMoved);
+  // 新露出的尾段可能在上次 GPU 上傳範圍外。
+  if (_vcNLamp > cur.lamp.count) _lampMatDirty = _lampColDirty = true;
   const lampChanged = _lampMatDirty || _lampColDirty || _vcNLamp !== cur.lamp.count;
   flushPool(cur.lamp, _vcNLamp, null, _lampColDirty, _lampMatDirty);
   if (slotIdx === 4) setSharedGlowSource(1, cur.lamp.instanceMatrix.array, cur.lamp.instanceColor.array, _vcNLamp, 1, lampChanged);
