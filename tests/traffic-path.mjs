@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STOP_LINE } from '../js/config.js';
-import { HALVES, laneCenter, laneFor, isSolid, detour } from '../js/roadnet.js';
+import { HALVES, laneCenter, laneFor, laneAllows, isSolid, detour } from '../js/roadnet.js';
 import { vehiclePath, pathIndex, pathTurn } from '../js/traffic-path.js';
 
 test('從合法出口繞回錯過的站牌，終點與站牌同向', () => {
@@ -17,17 +17,20 @@ test('從合法出口繞回錯過的站牌，終點與站牌同向', () => {
 const vehicles = [
   ['car', 4.3, 1.9], ['taxi', 4.4, 1.9], ['truck', 5.2, 2],
   ['scooter', 1.9, 0.7, 'mid'], ['scooter', 1.9, 0.7, 'edge'], ['scooter', 1.9, 0.7, 'split'],
+  ['scooter', 1.9, 0.7, 'inner'],   // 沒有待轉格、先靠內側再左轉
 ];
 for (const [kind, len, w, pref] of vehicles) test([kind, pref].join(' ').trim() + ' 路口掃掠', () => {
   const bike = kind === 'scooter';
   function offset(h, lane) {
     if (!bike) return laneCenter(h, lane);
+    if (pref === 'inner' && h.type.name !== 'L') return h.type.lanes[0];
     if (pref === 'split' && h.type.n > 1) return h.type.bounds.at(-2) + 0.6;
     return pref === 'mid' ? h.type.lanes.at(-1) : h.type.half - 1.15;
   }
   for (const h of HALVES) for (const { half: out, turn } of h.exits) {
-    if (bike && turn === 'L' && (h.turnBox || h.type.name === 'L')) continue;
-    const lane = bike ? h.type.n - 1 : laneFor(h, turn) === -2 ? 0 : laneFor(h, turn);
+    if (bike && turn === 'L' && (h.turnBox || h.type.name === 'L') || pref === 'inner' && turn !== 'L') continue;
+    const nearest = (r, v) => r.type.lanes.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
+    const lane = pref === 'inner' ? 0 : bike ? h.type.n - 1 : laneFor(h, turn) === -2 ? 0 : laneFor(h, turn);
     const off = offset(h, lane), dest = offset(out, turn === 'R' ? out.type.n - 1 : turn === 'L' ? 0 : lane);
     const s = h.stopBase(bike, lane) - 1.6 - len / 2, p = h.P(s, off);
     const car = { kind, len, w, hf: h, lane, s, off, x: p.x, z: p.z, fx: p.tx, fz: p.tz, turn };
@@ -48,9 +51,9 @@ for (const [kind, len, w, pref] of vehicles) test([kind, pref].join(' ').trim() 
         assert.ok(!isSolid(x, z), where + ' 路緣');
         const a = h.project(x, z), b = out.project(x, z);
         if (Math.abs(a.lat) <= h.type.half && a.s < h.stopS(bike, lane) + h.xs(a.lat))
-          assert.ok(Math.abs(a.lat - (bike ? h.type.lanes.at(-1) : off)) <= 1.7, where + ' 進口');
+          assert.ok(Math.abs(a.lat - (bike ? nearest(h, off) : off)) <= 1.7, where + ' 進口');
         if (Math.abs(b.lat) <= out.type.half && b.s > out.sIn + (out.from.xwalk ? STOP_LINE : 0.8) + out.xin(b.lat))
-          assert.ok(Math.abs(b.lat - (bike ? out.type.lanes.at(-1) : dest)) <= 1.7, where + ' 出口');
+          assert.ok(Math.abs(b.lat - (bike ? nearest(out, dest) : dest)) <= 1.7, where + ' 出口');
       }
     }
     assert.ok(arrived, where + ' 未出路口');
@@ -70,6 +73,25 @@ test('路口快取命中後，待轉車出發仍有軌跡', () => {
       assert.ok(path?.length && path.flat().every(Number.isFinite), kind + ' ' + h.id + ' → ' + out.id + ' phase ' + c.phase);
     }
   }
+});
+
+test('對向直行的內側車道在路口裡不會靠太近', () => {
+  const route = (h, out, len) => {
+    const off = laneCenter(h, 0), s = h.stopBase(false, 0) - 0.6 - len / 2, p = h.P(s, off);
+    return vehiclePath({ kind: 'car', len, w: 2, hf: h, lane: 0, s, ts0: s, off, x: p.x, z: p.z, fx: p.tx, fz: p.tz, turn: null, phase: 0 },
+      out, laneCenter(out, 0), Math.min(out.sIn + 3, out.len / 2));
+  };
+  let pairs = 0;
+  for (const h of HALVES) for (const { half: out, turn } of h.to.rb ? [] : h.exits) {
+    const back = out.rev;
+    if (turn !== 'S' || back.id < h.id || !back.exits.some((e) => e.half === h.rev && e.turn === 'S')) continue;
+    if (!laneAllows(h, 0, 'S') || !laneAllows(back, 0, 'S')) continue;
+    const other = route(back, h.rev, 5.2);
+    const near = Math.min(...route(h, out, 4.3).map(([x, z]) => Math.min(...other.map((q) => Math.hypot(q[0] - x, q[1] - z)))));
+    pairs++;
+    assert.ok(near > 3, `路口 ${h.to.id} 的 ${h.id} 與 ${back.id} 只隔 ${near.toFixed(2)} m`);   // 貨車寬 2 m，兩車之間還要 0.45 m
+  }
+  assert.ok(pairs > 30);
 });
 
 test('前視點越過取樣點時連續，抵達終點不外插', () => {

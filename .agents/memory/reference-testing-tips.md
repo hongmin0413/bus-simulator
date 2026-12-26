@@ -45,6 +45,9 @@
 - **檔案換行**（2026-12-22 根治）：根目錄 `.gitattributes` 固定用 LF（`.bat` 用 CRLF），還原檔案或 stash 不會再變 CRLF，不必手動轉。以前全域 `core.autocrlf=true` 會寫成 CRLF，轉回 LF 後檔案大小與 git 索引不同，SourceGit 就列出一堆「僅有換行字元差異」的檔案。若又出現，用 `git diff --quiet -- 檔案` 確認內容相同，再 `git add` 該檔重新登記，不會暫存任何內容。
 - 載入時間：先下載約 20 個 JS（含 1.2 MB 的 three.js）再執行，電腦約 0.7 秒、手機會慢好幾倍；`performance.mark('app-ready')` 方便量。
 
+- 自己包一層 `ap.steps` 跑 FSD 時，`fsdRun()` 開頭會把 `pace` 設回 1，要在呼叫之後才設 `ap.pace = 0`，不然照真實時間跑（約 8 分鐘）；改對後約 15 秒跑完。
+- 斷言要實際開過去，不要只測幾何函式：安全島抬升的函式正確，但 `bus.js` 在呼叫前就先返回，只有實際行駛的測試抓得到（#37）。
+
 ## 改檔的陷阱（都真的踩過）
 - **改 `school.js` 這種大檔，不要用「切字串再拼回去」（slice 加 indexOf）改**：2026-11-28 一次寫錯把檔案截到只剩 453 行。一律用有 includes 檢查的 replace；大改之前先 cp 一份備份。Claude 的 file-history 只備份用 Edit／Write 工具改的檔，用 bash／node 改的不會備份；救援方法是從對話紀錄（`.claude/projects/…/*.jsonl`）抽出每道改檔指令，從 git HEAD 起在暫存目錄照順序重播。
 - 用 node 的 `String.replace` 改檔時，替換字串含 `$'`、`$&` 等會被當特殊樣式展開（曾把 `hud.js` 搞壞）；一律用 `replace(a, () => b)`。
@@ -53,10 +56,12 @@
 
 ## 其他
 - 測結算畫面會寫入 localStorage 的最佳紀錄；駕訓班的 `bus-best2` 不用刪（使用者說的），`bus-best`（舊）的假資料要刪。
-- 更新 og-image 時固定沿用中央車站原構圖、站旁公園及標題，不隨新增道路改拍攝地點。站旁是不是公園由亂數決定（約 13%），要在載入前固定 `Math.random` 種子，挑 `BUILDINGS` 在 x 112～205、z 108～150 沒有房子的城市。用真實影格推進，不要呼叫 `__sim.step()`：背景 Worker 的快照不含車輛路徑，接著同步步進會在 `updateCars` 丟例外。直接呼叫 view.render 拍攝前要先跑 world.updateLights()，否則車用號誌仍是初始全暗狀態。
+- 更新 og-image 時固定沿用中央車站原構圖、站旁公園及標題，不隨新增道路改拍攝地點。站旁是不是公園由亂數決定（約 13%），要在載入前固定 `Math.random` 種子，挑 `BUILDINGS` 在 x 112～205、z 108～150 沒有房子的城市。2026-12-26 用種子 111（產生器同 `s = imul(s, 1664525) + 1013904223`）與 `startLevel(2)`（新手練習，路線牌 31），城市生成改過就要重找。用真實影格推進，不要呼叫 `__sim.step()`：背景 Worker 的快照不含車輛路徑，接著同步步進會在 `updateCars` 丟例外。直接呼叫 view.render 拍攝前要先跑 world.updateLights()，否則車用號誌仍是初始全暗狀態。
 - 要把畫面存成圖檔：較簡單的做法是 Playwright 把視窗設成 1200×630、隱藏 `#hud` 並觸發 resize（後照鏡跟著關）、`world.js` 的 `beam.scale` 設成極小藏光柱、`app.camMode = 1` 調 `app.orbit`，標題用 DOM 疊上後直接 `page.screenshot`（2026-12-04 重拍 og-image 用這個）；2026-12-07 新路網重拍：新手練習第 1 站、orbit { yaw: -2.88, pitch: 0.34, dist: 16 }、左側深藍漸層＋白色大標＋黃色副標（startLevel 後公車在總站，要用 state.js 的 placeBusAt(warp(149, 111.17)，朝 +x) 放到中央車站站位），直接用 browser_take_screenshot 的 filename 存到 images/og-image.png（2026-12-18 改用無頭 Chrome CDP：`Emulation.setDeviceMetricsOverride` 1200×630，`placeBusAt(149, 111.17, Math.PI / 2)` 不要 warp，其餘同上，`Page.captureScreenshot` png）。另一種：把 `app.running` 暫時設成 false 後呼叫 `view.render(0)`，同一段程式裡立刻把 WebGL 畫布畫到另一張 2D 畫布，再用 fetch 把 data URL 送到暫時開的本機 Node 接收程式存檔。
 
 - 單看某車種外觀（2026-12-18）：在無頭 Chrome 裡 `__sim.app.running = false`，用 `world.js` 的 `THREE` 與 `renderer` 另建場景（半球光加平行光）、加 `traffic.buildMesh(kind)`，`renderer.render(場景, 自己的鏡頭)` 後同一段程式立刻 `drawImage` 到 2D 畫布取 dataURL。把 `buildMesh` 的車加進主場景不會畫出來。
+
+- 測試自己用 `addTrafficCar` 放車、又會讓出主執行緒（`tick()`）時，先設 `sim.app.paused = true`，不然遊戲迴圈會照 Sim Worker 的名單把車清掉。`turn-areas.js` 的 `wrongAll()` 曾因此誤報雙黃線（2026-12-26 已修）。
 
 ## 測不到的項目
 - 手指實際的手感、旋轉手機、聲音、手機溫度與流暢度。回報時要明講。

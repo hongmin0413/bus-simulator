@@ -431,7 +431,8 @@ export async function speedLimit() {
 // 車身照指定的橫向位置（公尺，右側為正）沿路平移，不經過轉向模型。at(秒) 回傳道路平面座標與方向
 async function glide(at, sec, speed) {
   const sim = window.__sim, first = at(0);
-  placeBusAt(first.x, first.z, first.h); resetBusContacts(); resetRules(); sim.game.stats.penalties = {};
+  placeBusAt(first.x, first.z, first.h); resetBusContacts(); resetRules();
+  updateRules(1 / 60); sim.game.stats.penalties = {};   // 規則重設後以為車在總站，先停著判定一格，不然會多一條出總站未打方向燈
   Object.assign(sim.bus, { hand: false, doors: false }); sim.eng.on = true;
   for (let i = 0; i < sec * 60; i++) {
     const p = at(i / 60); placeBusAt(p.x, p.z, p.h); sim.bus.v = speed; updateRules(1 / 60);
@@ -442,6 +443,7 @@ async function glide(at, sec, speed) {
 export async function wrongAll() {
   const sim = window.__sim, out = [];
   await sim.startLevel(4);
+  sim.app.paused = true;   // glide 讓出主執行緒時，遊戲迴圈會照 Worker 的名單清掉測試放的違停車
   const smooth = (u) => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
   const along = (h, s0, v, latAt) => (t) => { const s = s0 + v * t, lat = latAt(s, t), P = h.P(s, lat), slope = (latAt(s + .5, t + .5 / v) - latAt(s - .5, t - .5 / v)); return { x: P.x, z: P.z, h: Math.atan2(P.tx, P.tz) - Math.atan(slope) }; };
   const check = (name, got, item, want) => { out.push({ name, got: got.join('、') || '無' }); if (got.some((p) => p.includes(item)) !== want) throw Error('判定不符 ' + JSON.stringify(out)); };

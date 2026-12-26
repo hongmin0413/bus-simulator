@@ -2,6 +2,8 @@
 import * as THREE from '../lib/three.module.min.js';
 
 const paint = -1, jacket = -2, helmet = -3;
+// 機車騎士的長褲：晴天用原色，雨天換成跟外套同色的雨衣褲（aTint 為 -1，見 traffic.js 的 carInst）
+const RIDER_PANTS = 0x283248;
 const black = 0x10151d, trim = 0x272e38, chrome = 0xb3c1cc, skin = 0xc58b68;
 const sides = [-1, 1], tau = Math.PI * 2;
 const circle = (count, fn) => Array.from({ length: count }, (_, i) => fn(tau * i / count));
@@ -23,7 +25,7 @@ class Surface {
     this.xyz.push(...p);
     const c = this.color.setHex(color < 0 ? 0xffffff : color);
     this.colors.push(c.r * shade, c.g * shade, c.b * shade);
-    return this.slots.push(color < 0 ? -color : 0) - 1;
+    return this.slots.push(color < 0 ? -color : this.wetSlot ?? 0) - 1;
   }
   panel(points, color, shade = 1) {
     const a = this.slots.length;
@@ -265,6 +267,33 @@ function scooterHelmet(m,center) {
   }
 }
 
+// 騎士的全身式雨衣，只在雨天畫（aTint 為 -2，見 traffic.js 的 carInst）：帽子塞在安全帽下蓋住脖子，下襬蓋過大腿、膝蓋到小腿，後面垂在坐墊兩側
+function riderRaincoat(m, p) {
+  const white = 0xffffff, hi = m.hi;
+  m.wetSlot = -2;
+  const around = (rows, n, from, to, shades) => m.grid(rows.map(([y, w, d, z]) => Array.from({ length: n + 1 }, (_, i) => {
+    const a = from + (to - from) * i / n;
+    return p(w * Math.sin(a), y, z + d * Math.cos(a));
+  })), white, false, shades);
+  // 雨衣帽從肩膀收進安全帽下緣，後面與兩側蓋住脖子；正面領口開低，露出一點脖子。每列最後一項是正面往下降多少
+  const hood = hi ? [[0.44,0.195,0.145,0.097,0],[0.482,0.132,0.122,0.104,0.012],[0.522,0.106,0.11,0.112,0.03],[0.58,0.104,0.112,0.118,0.075]]
+    : [[0.44,0.195,0.145,0.097,0],[0.5,0.114,0.114,0.107,0.02],[0.58,0.104,0.112,0.118,0.075]];
+  const n = hi ? 14 : 6;
+  m.grid(hood.map(([y, w, d, z, dip]) => Array.from({ length: n + 1 }, (_, i) => {
+    const a = tau * i / n;
+    return p(w * Math.sin(a), y - dip * Math.max(0, Math.cos(a)), z + d * Math.cos(a));
+  })), white, false, hi ? [0.96,0.86,0.97,0.84] : [0.96,0.9,0.86]);
+  // 每列：高度、前後、半寬，兩側往下與往後垂多少
+  const lap = hi ? [[0.17,0.215,0.175,0.05,0.03],[0.115,0.29,0.24,0.13,0],[0.075,0.41,0.264,0.14,0],[0.01,0.5,0.268,0.1,0.09],[-0.13,0.505,0.264,0.03,0.16],[-0.3,0.465,0.25,0,0.18]]
+    : [[0.17,0.215,0.175,0.05,0.03],[0.075,0.41,0.264,0.14,0],[-0.3,0.48,0.255,0,0.18]];
+  m.grid(lap.map(([y, z, w, down, back]) => (hi ? [-1,-0.97,-0.72,0,0.72,0.97,1] : [-1,-0.8,0.8,1]).map(x => {
+    const side = Math.abs(x) === 1 ? 1 : Math.abs(x) > 0.9 ? 0.35 : 0;
+    return p(x*w, y-down*side-(x ? 0 : 0.012), z-back*side);
+  })), white, false, hi ? [0.9,0.98,1,0.96,0.86,0.8] : [0.95,1,0.82]);
+  if (hi) around([[0.15,0.19,0.16,0.055],[0.02,0.24,0.2,0.05],[-0.13,0.272,0.27,0.05]],9,Math.PI*0.3,Math.PI*1.7,[0.9,0.94,0.82]);
+  m.wetSlot = 0;
+}
+
 // 三點式織帶沿胸前折向肩後，腰帶繞過兩側。兩種軀幹的前緣深度不同。
 function seatBelt(m, p, bus = false) {
   const belt = 0x101218;
@@ -325,7 +354,9 @@ function person(m, bike, truck, seat = 0) {
   }
   m.hull([[y,0.15,z-0.081,z+0.176,0.076,x],[y+0.22,0.173,z-0.064,z+0.2,0.082,x],
     [y+0.443,0.21,z-0.041,z+0.236,0.106,x],[y+0.51,0.096,z+0.015,z+0.17,0.064,x]], shirt,[0.48,0.86,1,0.72]);
+  if (bike) riderRaincoat(m, p);
   m.tube(p(0,0.474,0.096),p(0,0.585,0.129),0.063,skin);
+  m.wetSlot = 0;
   if (bike) {
     scooterHelmet(m,p(0,0.702,0.122));
     m.line([p(-0.128,0.745,0.292),p(0,0.765,0.331),p(0.128,0.745,0.292)],0.008,0x667e91);
@@ -352,8 +383,10 @@ function person(m, bike, truck, seat = 0) {
       m.tube(p(s*0.162,0.697,0.166),p(s*0.176,0.697,0.166),0.03,trim);
       const knee = p(s*0.167,-0.034,0.43), ankle = p(s*0.155,-0.433,0.293);
       const hip = p(s*0.1,0.046,0);
+      m.wetSlot = -1;
       m.line([hip,along(hip,knee,0.8),bend(hip,knee,ankle),along(knee,ankle,0.2),ankle],
-        [0.098,0.082,0.076,0.074,0.053],0x283248,m.hi ? 9 : 5);
+        [0.098,0.082,0.076,0.074,0.053],RIDER_PANTS,m.hi ? 9 : 5);
+      m.wetSlot = 0;
       m.oval(...p(s*0.155,-0.449,0.364),0.069,0.065,0.148,trim);
       m.oval(...p(s*0.155,-0.487,0.364),0.071,0.032,0.151,0xb3b5b2,10,4);
     } else {
@@ -613,12 +646,13 @@ function sedanTrim(m, hl) {
 
 // 雨刷（轎車、計程車、貨車共用）：同向式兩支，關閉時平放；at(x) 回傳該車擋風玻璃下緣在 x 處的雨刷高度與前後位置
 // lean：車種代號（1 轎車、-1 貨車）。左駕車的轉軸在駕駛側（+X）那一端，雨天由 WIPER_GLSL 繞轉軸擺動
-const WIPER_PIVOTS = [-0.018, 0.622], WIPER_LENGTH = 0.593;
+// 長度由轉軸到刷片末端：副駕側較短、駕駛側較長（真車刷片約 16 吋與 26 吋，另有刷臂），平放時兩支不重疊
+export const WIPER_PIVOTS = [-0.02, 0.73], WIPER_LENGTHS = [0.64, 0.74], WIPER_SWING = 0.76;   // WIPER_SWING：擺動角度的一半
 function wipers(m, at, lean) {
   const parts = m.hi ? 3 : 2;   // 刷片順著玻璃弧度微彎，分段才不會切進玻璃
   WIPER_PIVOTS.forEach((pivot, k) => {
     const start = m.slots.length;
-    m.line(Array.from({ length: parts + 1 }, (_, i) => { const x = pivot - WIPER_LENGTH * (1 - i / parts); return [x, ...at(x)]; }), 0.012, black, 4);
+    m.line(Array.from({ length: parts + 1 }, (_, i) => { const x = pivot - WIPER_LENGTHS[k] * (1 - i / parts); return [x, ...at(x)]; }), 0.012, black, 4);
     (m.wipers ??= []).push({ start, end: m.slots.length, code: (k + 1) * lean });
   });
 }
@@ -693,7 +727,7 @@ function truckBody(m, glass) {
       m.box(s*1.029,0.794,z,0.044,0.073,0.145,chrome);
       m.box(s*1.03,1.142,z,0.04,0.119,0.041,chrome);
     }
-    m.box(s*0.712,0.933,-2.597,0.396,0.041,0.015,0xf3f0dc);
+    m.box(s*0.712,0.933,-2.597,0.396,0.041,0.015,0x5a5e60);
     m.box(s*0.841,0.933,-2.607,0.145,0.041,0.014,0xc0261b);
     for (const axle of [-1.53,1.63]) truckArch(m,s,axle);
   }
@@ -842,12 +876,17 @@ function distantScooter(m) {
   m.tube([-0.151,0.211,-0.255],[-0.179,0.384,-0.884],0.062,trim,0.093,4);
   m.hull([[0.824,0.15,-0.198,0.059,0.076],[1.267,0.21,-0.158,0.119,0.106],
     [1.334,0.096,-0.102,0.053,0.064]],jacket,[0.48,1,0.72]);
+  riderRaincoat(m,(a,b,c)=>[a,0.824+b,-0.117+c]);
+  m.wetSlot = -1;
   m.tube([0,1.298,-0.021],[0,1.409,0.012],0.063,skin,0.063,4);
+  m.wetSlot = 0;
   scooterHelmet(m,[0,1.526,0.005]);
   for (const s of sides) {
     m.tube([s*0.094,0.248,0.676],[s*0.094,0.776,0.547],0.036,trim,0.026,3);
     m.line([[s*0.181,1.252,-0.03],[s*0.245,1.05,0.193],[s*0.284,1.175,0.469]],[0.079,0.064,0.046],jacket);
-    m.line([[s*0.1,0.87,-0.117],[s*0.167,0.79,0.313],[s*0.155,0.391,0.176]],[0.098,0.082,0.053],0x283248);
+    m.wetSlot = -1;
+    m.line([[s*0.1,0.87,-0.117],[s*0.167,0.79,0.313],[s*0.155,0.391,0.176]],[0.098,0.082,0.053],RIDER_PANTS);
+    m.wetSlot = 0;
     m.box(s*0.155,0.37,0.247,0.135,0.129,0.291,trim);
   }
 }
@@ -872,7 +911,7 @@ export function vehicleModel(kind, len, lights, detail) {
     }
     for (const spec of lights.flash) scooterLens(m,spec,false);
     for (const spec of lights.brake) scooterLens(m,spec,true);
-  } else for (const [list,ink] of [[lights.flash,0x682703],[lights.brake,0xb11520],[lights.reverse,0xc7d5db]]) {
+  } else for (const [list,ink] of [[lights.flash,0x682703],[lights.brake,0xb11520],[lights.reverse,0x4b5156]]) {
     for (const [w,h,d,x,y,z] of list) {
       const side = d > w;
       m.box(x-(side ? Math.sign(x)*0.014 : 0),y,z-(side ? 0 : Math.sign(z)*0.023),side ? 0.034 : w+0.006,h+0.006,side ? d : 0.051,ink);
@@ -923,7 +962,7 @@ export function coloredBody(source, colors) {
   if (source.attributes.aGlyph) g.setAttribute('aGlyph', source.attributes.aGlyph);
   const col = source.attributes.color.clone(), tint = source.attributes.aTint.array;
   const palette = colors.map(x=>new THREE.Color(x));
-  for (let i=0;i<tint.length;i++) if (tint[i]) {
+  for (let i=0;i<tint.length;i++) if (tint[i] > 0) {
     const c = palette[tint[i]-1];
     col.setXYZ(i,col.getX(i)*c.r,col.getY(i)*c.g,col.getZ(i)*c.b);
   }

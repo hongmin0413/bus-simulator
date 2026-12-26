@@ -2,7 +2,7 @@
 import * as THREE from '../lib/three.module.min.js';
 import { WORLD, warp, warpH } from './config.js';
 import { cacheGet, cachePut } from './geom-cache.js';
-import { env, skyUniforms, roadUniforms, rainClock } from './environment.js';
+import { skyUniforms, roadUniforms, rainClock } from './environment.js';
 
 const texCache = (await cacheGet('scenery-tex')) || {};
 let texCacheDirty = false;
@@ -158,67 +158,52 @@ export function getTurf() {
   return _turf;
 }
 
-// 地面用預烘焙的基本材質。直接在原有地表計算兩道光斑，坡道與鏡面共用車頭座標。
-const beamPose = new THREE.Vector4(), beamMode = { value: 0 };
-export function setRoadBeams(bus, front) {
-  beamMode.value = env.dark ? 0 : bus.headlights;   // 天色暗時由 environment.js 的光束照亮所有物件
-  if (!beamMode.value) return;
-  const x = Math.sin(bus.h), z = Math.cos(bus.h);
-  beamPose.set(bus.x + front*x, bus.z + front*z, x, z);
+// 草地淋濕：變深、更綠，只有很斜的角度略微反光，沒有水窪
+const WET_GRASS = 'outgoingLight * vec3(0.5, 0.62, 0.42) + uEnvSky * 0.12 * grazing';
+export function grassMaterial(material) {
+  material.onBeforeCompile = shader => {
+    shader.uniforms.uEnvSky = { value: roadUniforms.uEnvSky };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uEnvSky;')
+      .replace('#include <opaque_fragment>', `
+      if (uEnv.y > 0.5) {
+        float g1 = 1.0 - clamp(normalize(cameraPosition - vEnvP).y, 0.0, 1.0), g2 = g1 * g1, grazing = g2 * g2 * g1;
+        outgoingLight = ${WET_GRASS};
+      }
+      #include <opaque_fragment>`);
+  };
+  material.customProgramCacheKey = () => 'wetGrass';
+  return material;
 }
 
+// 地面用預烘焙的基本材質。白天的日照比大燈強上百倍，路面看不到光斑，所以只有天色暗時由 environment.js 畫光束。
 export function roadMaterial(material) {
-  material.onBeforeCompile = shader => {
-    shader.uniforms.beamPose = { value: beamPose };
-    shader.uniforms.beamMode = beamMode;
-    shader.uniforms.uEnvSky = { value: roadUniforms.uEnvSky };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>
-        uniform vec4 beamPose;
-        varying vec2 vBeam;`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vec2 delta = (modelMatrix * vec4(position,1.0)).xz - beamPose.xy;
-        vBeam = vec2(dot(delta,vec2(beamPose.w,-beamPose.z)), dot(delta,beamPose.zw));`);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>
-        uniform float beamMode;
-        uniform vec3 uEnvSky;
-        varying vec2 vBeam;`)
-      .replace('#include <opaque_fragment>', `
-        float ahead = vBeam.y;
-        if (beamMode > 0.5 && ahead > 0.0 && ahead < 50.0) {
-          float lat = abs(vBeam.x);
-          float low = (1.0 - smoothstep(0.95 + ahead*0.12, 1.85 + ahead*0.35, lat))
-                    * smoothstep(0.2, 3.0, ahead) * (1.0 - smoothstep(7.0, 22.0, ahead));
-          outgoingLight += vec3(0.032,0.028,0.018) * low;
-          if (beamMode > 1.5) {
-            float high = (1.0 - smoothstep(0.85 + ahead*0.09, 1.85 + ahead*0.24, lat))
-                       * smoothstep(3.0, 11.0, ahead) * (1.0 - smoothstep(18.0, 50.0, ahead));
-            outgoingLight += vec3(0.038,0.042,0.048) * high;
-          }
-        }
-        #include <opaque_fragment>`);
-  };
   // 雨天路面吸水變深，斜看時反射天空與路燈。接在環境光之後
-  const compile = material.onBeforeCompile;
   material.onBeforeCompile = shader => {
-    compile(shader);
+    shader.uniforms.uEnvSky = { value: roadUniforms.uEnvSky };
     shader.uniforms.uRainTime = rainClock;
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
       uniform float uRainTime;
+      uniform vec3 uEnvSky;
       // 雨滴漣漪：每格一圈往外擴的水紋，回傳水面傾斜量
       vec2 ripple(vec2 p, float seed) {
         vec2 id = floor(p), h = fract(sin(vec2(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3))) + seed) * 43758.5453);
-        vec2 d = fract(p) - 0.3 - 0.4 * h;
-        float t = fract(uRainTime * 1.5 + h.x * 7.0 + h.y * 3.0), r = length(d);
+        float beat = uRainTime * 1.5 + h.x * 7.0 + h.y * 3.0, t = fract(beat);
+        vec2 d = fract(p) - 0.3 - 0.4 * fract(h + floor(beat) * vec2(0.7549, 0.5698));   // 每一圈換位置
+        float r = length(d);
         return d / max(r, 0.01) * sin((r - t * 0.45) * 42.0) * smoothstep(0.09, 0.0, abs(r - t * 0.45)) * (1.0 - t);
       }`).replace('#include <opaque_fragment>', `
       if (uEnv.y > 0.5) {
         vec3 view = normalize(cameraPosition - vEnvP);
         float g1 = 1.0 - clamp(view.y, 0.0, 1.0), g2 = g1 * g1, grazing = g2 * g2 * g1;
-        vec3 wetRoad = outgoingLight * 0.62 + (uEnvSky * 0.55 + _envL * 0.1) * grazing;
+        // 市區草地、山坡與路面同一個網格，用頂點色的綠色分辨
+        bool grass = false;
+        #ifdef USE_COLOR
+          grass = vColor.g > vColor.r * 1.35 && vColor.g > vColor.b * 1.35;
+        #endif
+        vec3 wetRoad = grass ? ${WET_GRASS} : outgoingLight * 0.62 + (uEnvSky * 0.55 + _envL * 0.1) * grazing;
         // 水窪：俯視圖給大致範圍，加上起伏讓水岸不規則
-        float depth = vEnvP.y > 0.15 ? 0.0 : texture2D(uLampMap, (vEnvP.xz - uLampBox.xy) * uLampBox.zw).b;
+        float depth = grass || vEnvP.y > 0.15 ? 0.0 : texture2D(uLampMap, (vEnvP.xz - uLampBox.xy) * uLampBox.zw).b;
         if (depth > 0.315) {
           vec2 q = vEnvP.xz;
           depth += 0.055 * sin(q.x * 1.5 + 1.7 * sin(q.y * 1.3)) + 0.03 * sin(q.y * 3.6 + 1.4 * sin(q.x * 3.7)) + 0.02 * sin(q.x * 11.0 + q.y * 9.0);

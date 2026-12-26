@@ -5,7 +5,7 @@ import * as THREE from '../lib/three.module.min.js';
 export const TIMES = [['day', '白天'], ['dusk', '傍晚'], ['night', '晚上']];
 export const WEATHERS = [['clear', '晴天'], ['rain', '雨天']];
 export const DEFAULT_ENV = { time: 'day', weather: 'clear' };
-// 目前的環境。dark：依規定要開頭燈（傍晚、晚上、雨天）；night：夜間；rain：雨天
+// 目前的環境。dark：依規定要開燈（白天晴天以外都要開大燈）；night：夜間；rain：雨天
 export const env = { ...DEFAULT_ENV, dark: false, night: false, rain: false };
 // 雨天輪胎抓地力是乾地的幾倍。公車乾地上限 6 m/s²，乘上後是 4.2，等於 FHWA 濕地緊急減速度 13.8 ft/s²；一般瀝青濕／乾摩擦係數約 0.5～0.6／0.8～0.9，比例相近
 export const WET_GRIP = 0.7;
@@ -207,7 +207,7 @@ export function setEnvironment({ time = 'day', weather = 'clear' } = {}) {
   envClock.value = env.rain ? 0 : -1;
   for (const fn of listeners) fn(env);
 }
-// 每格更新公車車頭位置（白天的淡光束另由 scenery.js 的 roadMaterial 畫）
+// 每格更新公車車頭位置（白天看不到光束）
 export function setEnvBeam(bus, front, length) {
   if (!env.dark) return;
   const x = Math.sin(bus.h), z = Math.cos(bus.h), slope = Math.tan(bus.pitch);

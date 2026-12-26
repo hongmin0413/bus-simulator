@@ -1,10 +1,12 @@
 // 行人：在有斑馬線的路口（號誌路口、圓環）走斑馬線過馬路。號誌路口要行人綠燈、而且剩下的時間夠走完才會起步；圓環沒有號誌，看兩邊沒車開過來才走
 import { XWALK, warp, warpH, rand, pick } from './config.js';
 import { NODES, curbLat, offRoad } from './roadnet.js';
-import { THREE, scene, camera, lambert, walkLeftFor, walkingGeo, pedestrianParts, standingFigure, multiTintMat, freezeStatic, indexGeometry, instanceGeometry, standingCrowd } from './world.js';
+import { THREE, scene, camera, lambert, walkLeftFor, walkingGeo, pedestrianParts, standingFigure, multiTintMat, freezeStatic, indexGeometry, instanceGeometry, standingCrowd, swapGeometry, setWaitingRain } from './world.js';
+import { wetPedestrians, wetWaiting, RAINCOATS } from './rain-gear.js';
+import { env, onEnvironment } from './environment.js';
 import { bg, bus, app } from './state.js';
 import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, setPedWalking, carBody, roadBodyInto, busBody } from './traffic.js';
-import { SHAPES, body, gap } from './collide.js';
+import { SHAPES, body, gap, pedShape } from './collide.js';
 import { PED_FLOATS, PED_FLAG_STRIDE, viewSnapshot } from './sim-layout.js';
 
 export const peds = [];   // { x, z, walking, ... }（道路平面座標）；walking = 正在馬路上
@@ -23,9 +25,10 @@ const limbMat = lambert(0xffffff, { vertexColors:true });
 const MIRROR_MAX_PEDS = 128;
 const pedPasses = [makePedPass(MIRROR_MAX_PEDS), makePedPass(MIRROR_MAX_PEDS), makePedPass(MIRROR_MAX_PEDS), makePedPass(MIRROR_MAX_PEDS), makePedPass(MAX)];
 const pedSlotGroups = pedPasses.map((p) => p.grp);
-const standingPeds = standingCrowd(standingFigure(1), MAX, '行人', pedSlotGroups);
+const dryFigures = { upper: upperBaseGeo, near: standingFigure(1), far: standingFigure(0) };
+const standingPeds = standingCrowd(dryFigures.near, MAX, '行人', pedSlotGroups);
 // 60 公尺外的人在畫面上只剩十幾個像素高，用跟候車人相同的遠景模型。一律依主鏡頭距離切換，後照鏡輪拍才不會跳動
-const farPeds = standingCrowd(standingFigure(0), MAX, '行人', pedSlotGroups), FAR2 = 60 ** 2;
+const farPeds = standingCrowd(dryFigures.far, MAX, '行人', pedSlotGroups), FAR2 = 60 ** 2;
 let sortedX = -1e9, sortedZ = -1e9;
 const walkingPeds = [];
 let standingDirty = false;
@@ -37,6 +40,20 @@ function rebuildStandingPeds() {
   sortedX = x; sortedZ = z;
   for (const p of peds) if (!p.walking) ((p.wx - x) ** 2 + (p.wz - z) ** 2 < FAR2 ? standingPeds : farPeds).people.push(p);
 }
+
+const dressPed = (p, rain) => { p.tints = rain ? p.wetTints : p.dryTints; p.umbrella = rain && p.wetTints[0] < 1.5; };   // 記號 +2 是穿雨衣的人
+// 雨天行人撐傘或穿連帽雨衣，造型併進身體的網格，不增加繪製次數。候車的人站在候車亭屋簷下，只把雨具拿在手上
+let wetFigures = null, waitingFigures = null, wetOn = false;
+onEnvironment(({ rain }) => {
+  if (rain === wetOn) return;
+  wetOn = rain;
+  const w = rain ? wetFigures ??= wetPedestrians() : dryFigures;
+  for (const p of pedPasses) swapGeometry(p.upper.geometry, w.upper);
+  standingPeds.setBase(w.near); farPeds.setBase(w.far);
+  for (const p of peds) dressPed(p, rain);
+  standingDirty = true;
+  setWaitingRain(rain ? waitingFigures ??= wetWaiting() : null);
+});
 
 // 5 鏡頭槽（0..3 鏡面、4 主畫面）各自獨立動態緩衝，免鏡子輪拍彼此覆寫，僅處理正在過馬路的行人
 function makePedPass(cap) {
@@ -121,7 +138,7 @@ export function preparePedsForCamera(cam, slot, frustum) {
   const p4x = pl[4].normal.x, p4y = pl[4].normal.y, p4z = pl[4].normal.z, p4c = pl[4].constant + 1.3;
   const p5x = pl[5].normal.x, p5y = pl[5].normal.y, p5z = pl[5].normal.z, p5c = pl[5].constant + 1.3;
   const uMat = cur.upper.instanceMatrix.array, lMat = cur.leg.instanceMatrix.array, aMat = cur.arm.instanceMatrix.array;
-  const uc = cur.cBuf.array, lc = cur.leg.instanceColor.array, ac = cur.sleeves.array, cap = cur.cap;
+  const wet = env.rain, uc = cur.cBuf.array, lc = cur.leg.instanceColor.array, ac = cur.sleeves.array, cap = cur.cap;
   const cx = cam.position.x, cz = cam.position.z, farLim = cam.far + 1.5, farLim2 = farLim * farLim;
   let n = 0, recolor = false;
   for (let i = 0; i < total && n < cap; i++) {
@@ -131,21 +148,22 @@ export function preparePedsForCamera(cam, slot, frustum) {
     if (p0x * wx + p0y * cy + p0z * wz + p0c < 0 || p1x * wx + p1y * cy + p1z * wz + p1c < 0 ||
         p2x * wx + p2y * cy + p2z * wz + p2c < 0 || p3x * wx + p3y * cy + p3z * wz + p3c < 0 ||
         p4x * wx + p4y * cy + p4z * wz + p4c < 0 || p5x * wx + p5y * cy + p5z * wz + p5c < 0) continue;
-    const cs = p.cs, sn = p.sn, sw = p.sw;
+    const cs = p.cs, sn = p.sn, sw = p.sw, tints = p.tints;
     writeUpperMat(uMat, n, wx, wy, wz, cs, sn);
     const i0 = n * 2, i1 = i0 + 1, l0 = i0 * 3, l1 = i1 * 3;
     writeLimbMat(lMat, i0, wx - 0.104 * cs, wy + 0.66, wz + 0.104 * sn, cs, sn, -sw);
     writeLimbMat(lMat, i1, wx + 0.104 * cs, wy + 0.66, wz - 0.104 * sn, cs, sn, sw);
     writeLimbMat(aMat, i0, wx - 0.252 * cs, wy + 1.233, wz + 0.252 * sn, cs, sn, sw * 0.9);
+    if (wet && tints[0] < 1.5) aMat.fill(0, i0 * 16, i0 * 16 + 12);   // 撐傘的右手在身體的網格裡，縮掉擺動的這隻
     writeLimbMat(aMat, i1, wx + 0.252 * cs, wy + 1.233, wz - 0.252 * sn, cs, sn, -sw * 0.9);
-    // 同一槽位仍是同一組配色時，只更新動作矩陣。tints 於建立行人時固定。
-    if (cur.tints[n] !== p.tints) {
-      cur.tints[n] = p.tints;
+    // 同一槽位仍是同一組配色時，只更新動作矩陣。配色於建立行人時固定，晴天與雨天各一組。
+    if (cur.tints[n] !== tints) {
+      cur.tints[n] = tints;
       recolor = true;
       const c9 = n * 9;
-      for (let j = 0; j < 9; j++) uc[c9 + j] = p.tints[j];
+      for (let j = 0; j < 9; j++) uc[c9 + j] = tints[j];
       lc[l0] = lc[l1] = p.pr; lc[l0 + 1] = lc[l1 + 1] = p.pg; lc[l0 + 2] = lc[l1 + 2] = p.pb;
-      for (let j = 0; j < 6; j++) ac[l0+j] = p.tints[j];
+      for (let j = 0; j < 6; j++) ac[l0+j] = tints[j];
     }
     n++;
   }
@@ -207,8 +225,8 @@ function pedBlocked(p, ns) {
 function stepBlocked(p, ns, off) {
   const nx = p.cx + p.ux * off + p.px * ns, nz = p.cz + p.uz * off + p.pz * ns;
   const heading = Math.atan2(p.px * p.dir, p.pz * p.dir);
-  const A = roadBodyInto(pedBodyA, SHAPES.ped, nx, nz, heading, curbHeight(p, ns));
-  const O = roadBodyInto(pedBodyO, SHAPES.ped, p.x, p.z, heading, curbHeight(p, p.s));
+  const A = roadBodyInto(pedBodyA, pedShape(p), nx, nz, heading, curbHeight(p, ns));
+  const O = roadBodyInto(pedBodyO, pedShape(p), p.x, p.z, heading, curbHeight(p, p.s));
   if (!app.school && Math.abs(bg.x - nx) < 12 && Math.abs(bg.z - nz) < 12) {
     const B = busBody(), g = gap(A, B, 0.08);
     if (g < 0.08 && g < gap(O, B) - 1e-5) return true;
@@ -280,7 +298,14 @@ export function resetPeds(count, rng = 220) {
     tmpColor.set(skin); p.kr = tmpColor.r; p.kg = tmpColor.g; p.kb = tmpColor.b;
     tmpColor.set(pants); p.pr = tmpColor.r; p.pg = tmpColor.g; p.pb = tmpColor.b;
     tmpColor.set(hair); p.hr = tmpColor.r; p.hg = tmpColor.g; p.hb = tmpColor.b;
-    p.tints = new Float32Array([p.sr, p.sg, p.sb, p.kr, p.kg, p.kb, p.hr, p.hg, p.hb, p.pr, p.pg, p.pb]);
+    p.dryTints = p.wetTints = new Float32Array([p.sr, p.sg, p.sb, p.kr, p.kg, p.kb, p.hr, p.hg, p.hb, p.pr, p.pg, p.pb]);
+    // 每三人有一人雨天穿雨衣，其餘撐傘。雨衣蓋掉上衣的顏色，記號加在紅色值上（+2），著色器會扣掉
+    if (peds.length % 3 === 2) {
+      p.wetTints = p.dryTints.slice();
+      tmpColor.setHex(RAINCOATS[peds.length % 9 === 8 ? 1 : 0]).toArray(p.wetTints);
+      p.wetTints[0] += 2;
+    }
+    dressPed(p, env.rain);
     p.ph = rand(0, 6.28);
     syncPedWorld(p);
     peds.push(p); grp.push(p);
@@ -321,14 +346,19 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
         trafficTrace.add({ time: app.time, reason: '行人下一步受阻', id: car.id, kind: car.kind,
           car: [car.x, car.z, car.h, car.v], pedestrian: [p.x, p.z, p.dir, p.speed], crossing: p.node });
       }
-      if (p.waitingFor || (dt > 0 && pedBlocked(p, ns))) halt = true; else p.s = ns;
+      // 差一步就上人行道，卻被站在路緣等候的人擋住：2 秒後從人縫走過去，一上人行道就停。否則會一直站在車道邊，車也一直讓。
+      const crowded = dt > 0 && !p.waitingFor && pedBlocked(p, ns), squeeze = p.crowdT > 2;
+      p.crowdT = squeeze || (crowded && p.s * p.dir > p.half - 1.5) ? (p.crowdT || 0) + dt : 0;
+      if (p.waitingFor || (crowded && !squeeze)) halt = true; else p.s = ns;
       // 被同一台車擋住超過 4 秒（車頭停在斑馬線上、車又在讓我）：掉頭走回原來那側，之後再等下一次綠燈。
       // 以前人等車、車等人，後面的車跟著卡在路口裡（2026-12-07 互卡）。被公車擋住照樣等公車開走
       p.haltT = car?.kind && car === previousBlocker ? (p.haltT || 0) + dt : 0;
+      if (p.haltT > 0.5 && car.kind) p.offT = car.fx * p.ux + car.fz * p.uz > 0 ? 1.4 : -1.4;   // 被停下來的車頭擋住：從車頭前面繞過去，車子不必倒退
       if (p.haltT > 4) { p.dir = -p.dir; p.haltT = 0; }
       // 已走上對側人行道但等候點擠滿人：原地等下一輪，避免在兩人之間反覆側移，讓路口車流一直等。
       const arrived = p.s * p.dir >= p.edge;
-      if (arrived || (halt && !car && p.s * p.dir > p.half && offRoad(p.x, p.z) > 0.2)) {
+      if (arrived || ((halt || squeeze) && !car && p.s * p.dir > p.half && offRoad(p.x, p.z) > 0.2)) {
+        p.crowdT = 0;
         if (arrived) p.s = p.dir * p.edge;
         p.dir = -p.dir; p.walking = false; p.yieldedTo = false; p._inWalk = false; setPedWalking(p, false); p.wait = rand(4, 25);
         const wi = walkingPeds.indexOf(p); if (wi >= 0) { const last = walkingPeds.pop(); if (wi < walkingPeds.length) walkingPeds[wi] = last; }
@@ -357,7 +387,7 @@ export function serializePedsForWorker() {
       node: p.node, half: p.half, edge: p.edge, rightCurb: p.rightCurb, leftCurb: p.leftCurb,
       cx: p.cx, cz: p.cz, px: p.px, pz: p.pz, ux: p.ux, uz: p.uz, off: p.off, offT: p.offT,
       s: p.s, dir: p.dir, walking: p.walking, yieldedTo: p.yieldedTo, wait: p.wait, speed: p.speed,
-      x: p.x, z: p.z, wx: p.wx, wy: p.wy, wz: p.wz, cs: p.cs, sn: p.sn, sw: p.sw, ph: p.ph,
+      x: p.x, z: p.z, wx: p.wx, wy: p.wy, wz: p.wz, cs: p.cs, sn: p.sn, sw: p.sw, ph: p.ph, umbrella: p.umbrella,
     };
   }
   return out;

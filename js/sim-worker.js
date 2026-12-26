@@ -2,9 +2,9 @@
 import { dims, EDGE, warp, warpH, clamp, rand, pick, angDiff, DEPOT } from './config.js';
 import { hillY, worldHillY } from './hill.js';
 import { hillEntry, hillTrack, hillPose, onHill, startHill, hillSpeed } from './hill-traffic.js';
-import { cubicPath, pathIndex, pathTurn, vehiclePath } from './traffic-path.js';
+import { cubicPath, pathIndex, pathTurn, vehiclePath, isRude, goesFirst, crossingRoom } from './traffic-path.js';
 import { NODES, HALVES, hillRoad, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft, junctionPath, laneCenter, offRoad, walkLeftOf } from './roadnet.js';
-import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
+import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap, pedShape } from './collide.js';
 import { MAX_CARS, MAX_PEDS, CAR_FLOATS, CAR_META_STRIDE, PED_FLOATS, PED_FLAG_STRIDE, KIND_TO_ID, viewSnapshot } from './sim-layout.js';
 
 const KINDS = {
@@ -46,6 +46,8 @@ const scooterMin = (c, road) => road.name === 'L' ? road.bounds[road.n - 1] + c.
 function laneOff(c, h, lane) {
   const road = h.type;
   if (c.kind !== 'scooter') return lane === -1 ? (h.ext?.off ?? EXT_LANE.off) : road.lanes[Math.max(0, Math.min(lane, road.n - 1))];
+  if (c.inner > 0 && road.name !== 'L') return road.lanes[0];   // 沒有待轉格、直接左轉的機車先靠內側
+  if (c.inner < 0) return road.half - EDGE - 0.75;              // 右轉的先靠路邊
   if (c.pref === 'split' && road.n > 1) return road.bounds[road.n - 1] + 0.6;
   if (c.pref === 'mid') return road.lanes[road.n - 1];
   return road.half - EDGE - 0.75;
@@ -76,7 +78,7 @@ function makeGrid(cellSize, pad, stride) {
       const last = b.pop();
       if (idx < b.length) b[idx] = last;
     },
-    clear() { for (let i = 0; i < used.length; i++) cells[used[i]].length = 0; used.length = 0; },
+    clear() { for (let i = 0; i < used.length; i++) cells[used[i]].length = 0; },   // 格子陣列留著重用，used 不可清空，否則下次清除會漏掉、舊車留在格內擋路
     queryInto(out, x, z, reach) {
       out.length = 0;
       let i0 = Math.floor((x - reach) / cellSize) + pad, i1 = Math.floor((x + reach) / cellSize) + pad;
@@ -214,7 +216,7 @@ function reroute(c) {
 }
 function enterRoad(c, hout, lane, customPath = null) {
   const hin = c.hf;
-  c.lwH = null; c.lwHold = false; c.leftGap = 0;
+  c.lwH = null; c.lwHold = c.cut = false; c.leftGap = 0;
   const outLane = Math.max(0, Math.min(lane, hout.type.n - 1)), offOut = laneOff(c, hout, outLane), sTo = Math.min(hout.sIn + 3, hout.len / 2);
   let path = customPath || vehiclePath(c, hout, offOut, sTo);
   if (!path?.length) { const q = hout.P(sTo, offOut, tmpP2); path = [[q.x, q.z]]; }
@@ -225,17 +227,17 @@ function enterRoad(c, hout, lane, customPath = null) {
 
 function oncoming(c, h = c.hf, movingOnly = false) {
   const opp = h.armIn.opp, n = h.to, dxU = -h.armIn.u.x, dzU = -h.armIn.u.z;
-  const near = carsNear(n.x, n.z, 65);
+  const near = carsNear(n.x, n.z, 65), rude = h === c.hf && isRude(c), reach = Math.hypot(n.x - c.x, n.z - c.z), mine = (1 + reach / 5) * 0.85;
   for (let i = 0; i < near.length; i++) {
     const o = near[i];
     if (o.parked || o === c || !o.active) continue;
     if (o.phase === 0 && opp && o.hf === opp.in) {
-      if (o.v > 1.5 && o.turn !== 'L' && Math.hypot(o.tx - o.x, o.tz - o.z) < 30) return true;
+      if (o.v > 1.5 && o.turn !== 'L' && Math.hypot(o.tx - o.x, o.tz - o.z) < (rude ? mine * o.v - reach : 30)) return true;
     } else if (o.phase === 1 && o.node === n && !(o.leftGap && o.v < 0.2) && (!movingOnly || o.v > 0.5)) {
       if (o.fx * dxU + o.fz * dzU < -0.7) return true;
     }
   }
-  if (h !== c.hf && opp && bus.v > 1.5 && bus.signal !== 'L' && bg.fx * dxU + bg.fz * dzU < -0.7) {
+  if (opp && bus.v > 1.5 && bus.signal !== 'L' && bg.fx * dxU + bg.fz * dzU < -0.7) {
     const dx = n.x - bg.x, dz = n.z - bg.z, d = Math.hypot(dx, dz);
     if (d < 45 && dx * bg.fx + dz * bg.fz > -n.radius && Math.abs(dx * bg.fz - dz * bg.fx) < 14) return true;
   }
@@ -279,7 +281,10 @@ function ringExitAngle(h, n) {
 }
 function ringBusy(c) {
   const h = c.hf, n = h.to;
-  const E = h.P(h.sOut + 11, c.off, tmpP2), aE = Math.atan2(E.z - n.z, E.x - n.x);
+  const E = h.P(h.sOut + 11, c.off, tmpP2), aE = Math.atan2(E.z - n.z, E.x - n.x), ring = Math.hypot(E.x - n.x, E.z - n.z);
+  // 比較兩車抵達匯入點的時間：環內車會在本車前後通過就等。不守規矩的只避開快撞上的
+  const run = Math.max(0, h.sOut + 11 - c.s), v0 = Math.max(0, c.v), tE = (Math.sqrt(v0 * v0 + 2 * c.acc * run) - v0) / c.acc;
+  const rude = isRude(c), before = rude ? 0.4 : 1.3, after = rude ? 0.8 : 2.2;
   const { cells, stride, keyOf } = carGrid32;
   const first = keyOf(E.x - 45, E.z - 45), last = keyOf(E.x + 45, E.z + 45);
   const width = last % stride - first % stride;
@@ -292,14 +297,14 @@ function ringBusy(c) {
         if (o === c || o.phase !== 1 || o.node !== n || !o.active || o.parked) continue;
         const dx = E.x - o.x, dz = E.z - o.z;
         if (Math.abs(dx) > 45 || Math.abs(dz) > 45) continue;
-        if (o.hin === h) { const x = o.x - c.x, z = o.z - c.z; if (x * x + z * z < 144) return true; continue; }
+        if (o.hin === h) { const x = o.x - c.x, z = o.z - c.z; if (x * x + z * z < 144 && (o.v > 0.2 || x * c.fx + z * c.fz > 0)) return true; continue; }
         const d2 = dx * dx + dz * dz;
         if (d2 < 81 && o.v < 3) return true;
         if (o.hf.armOut === h.armIn || dx * o.fx + dz * o.fz <= 0) continue;
         const aO = Math.atan2(o.z - n.z, o.x - n.x), toE = (aO - aE + TAU) % TAU;
         if (toE < TAU - 0.1 && (aO - ringExitAngle(o.hf, n) + TAU) % TAU < toE - 0.4) continue;
-        const early = o.v * 1.5, late = 7 + o.v * 4;
-        if (d2 > early * early && d2 < late * late) return true;
+        const tO = (toE > TAU - 0.1 ? 0 : toE) * ring / Math.max(3, o.v);
+        if (tO > tE - before && tO < tE + after) return true;
       }
     }
   }
@@ -431,7 +436,7 @@ function leftGapStop(c, h, q) {
 }
 function enterLeftGap(c) {
   const h = c.hf, out = c.next, lane = exitLane(c);
-  if (c.kind === 'scooter' || lightFor(h) !== 'g') return false;
+  if (c.kind === 'scooter' && c.inner !== 1 || lightFor(h) !== 'g') return false;
   let used = 0;
   const near = carsNear(h.to.x, h.to.z, h.to.radius + 28);
   for (let i = 0; i < near.length; i++) { const o = near[i]; if (o.active && o.lwH === h && o.leftGap && o.phase === 1) used += o.len + 2.6; }
@@ -485,8 +490,10 @@ function proceed(c) {
   const n = c.hf.to, hout = c.next;
   if (signalBlocked(c)) return false;
   if (n.signal && c.kind !== 'scooter') {
+    // 綠燈快結束時，還在往前的機車也可能趕不上而停下，不能跟在後面進路口
+    const ending = clearanceWindow(n.cls, c.hf.armIn.group, simTime, c.turn === 'L' && protectedLeft(c.hf)) < 5;
     for (const o of carsNear(c.x, c.z, 10)) {
-      if (o.kind !== 'scooter' || o.hf !== c.hf || o.phase !== 0 || o.v > 0.5) continue;
+      if (o.kind !== 'scooter' || o.hf !== c.hf || o.phase !== 0 || o.v > 0.5 && !ending) continue;
       const dx = o.x - c.x, dz = o.z - c.z, ahead = dx * c.fx + dz * c.fz;
       if (ahead > 0 && ahead < c.len / 2 + 5 && Math.abs(dx * c.fz - dz * c.fx) < (c.w + o.w) / 2 + 0.25) return false;
     }
@@ -504,6 +511,7 @@ function proceed(c) {
   const lw = c.turn === 'L' && c.hf.lwait && c.hf.signal && lightFor(c.hf, true) !== 'g' ? c.hf : null;
   enterRoad(c, hout, exitLane(c));
   c.lwH = lw; c.lwHold = !!lw;
+  c.cut = !lw && c.turn === 'L' && !n.rb && isRude(c);
   return true;
 }
 
@@ -555,7 +563,7 @@ function gapAt(c, x, z, h, previous = null, margin = 0) {
       for (let k = 0; k < b.length; k++) {
         const p = b[k], dx = p.x - x, dz = p.z - z;
         if (dx * dx + dz * dz > pedR2) continue;
-        const B = roadBodyInto(pedBodyTmp, SHAPES.ped, p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir), curbHeight(p, p.s));
+        const B = roadBodyInto(pedBodyTmp, pedShape(p), p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir), curbHeight(p, p.s));
         const d = gap(A, B, limit);
         if (d < limit && d < best && (!previous || (d < margin && d < gap(previous, B) - 1e-5))) { best = d; blocker = null; blockPed = p; }
       }
@@ -678,7 +686,7 @@ function makeCar(init) {
     s: 0, lat: 0, off: 0, lane: 0, wantLane: 0, pk: -1,
     tx: 0, tz: 0, ts: 0, ts0: 0, changeAt: 40,
     path: null, pi: 0, go: false, twoStage: false,
-    hold: false, sigHold: false, windowHold: false, lwH: null, lwHold: false, leftGap: 0,
+    hold: false, sigHold: false, windowHold: false, lwH: null, lwHold: false, leftGap: 0, inner: 0, cut: false,
     waiting: false, nearBus: false, going: false, lead: null,
     blockBy: null, giveTo: null, backAt: null, crash: false, ovBy: null,
     blockT: 0, obsBlockT: 0, backT: 0, giveT: 0, stuckT: 0, holdT: 0, heldT: 0, jamT: 0, okT: 0, ovT: 0, proceedT: 0,
@@ -687,7 +695,7 @@ function makeCar(init) {
     wx: 0, wz: 0, wry: 0, wcs: 1, wsn: 0, elevation: 0, pitch: 0, bank: 0, contact: null,
     roll: 0, brake: false, sigL: false, sigR: false, rev: false,
     hillS: undefined, mergeOffset: undefined, hillPose: undefined, _syncLeft: 0,
-    _k16: 0, _k32: 0, _tx: NaN, _tz: NaN, _thf: undefined, _lgCache: null,
+    _k16: 0, _k32: 0, _tx: NaN, _tz: NaN, _thf: undefined, _lgCache: null, _fut: undefined,
   }, init);
 }
 
@@ -727,8 +735,20 @@ function waitRing(c) {
   }
   return false;
 }
+// 路口裡幾台車預留交會空間而繞成一圈互等，車身沒碰到，不會有 blockBy。由圈裡編號最大、退得動的退開，回傳在等它的那台
+function leadRing(c) {
+  if (c.phase !== 1 || !(c.still > 4) || cannotBack(c)) return null;
+  for (let o = c.lead, k = 0; o && k < 8; k++, o = o.lead) {
+    if (o === c || o.parked || o.phase !== 1 || Math.abs(o.v) > 0.2 || (o.id > c.id && !cannotBack(o))) return null;
+    if (o.lead === c) return o;
+  }
+  return null;
+}
 function queueing(c) {
   let o = c.lead;
+  // 前車繞一圈回到自己就是互等，圈裡有車正在反應或退讓也一樣，不能當成排隊
+  for (let k = 0; o && k < 8; k++, o = o.lead) if (o === c) return false;
+  o = c.lead;
   for (let k = 0; o && k < 24; k++) {
     if (o === c || o.parked) return false;
     if (!o.lead || o.waiting || o.phase === 3 || Math.abs(o.v) > 0.2) return true;
@@ -742,7 +762,7 @@ function unjam() {
   for (let ai = 0; ai < act.length; ai++) {
     const c = act[ai];
     if (c.parked || c.hillS != null) continue;
-    c.stuckT = c.v < 0.2 && !c.waiting && c.phase !== 3 && (c.phase === 1 || c.phase === 2 || !queueing(c)) ? (c.stuckT || 0) + 0.5 : 0;
+    c.stuckT = c.v < 0.2 && !c.waiting && c.phase !== 3 && (c.phase === 1 || c.phase === 2 || !queueing(c)) ? (c.stuckT || 0) + (c.phase && queueing(c) ? 0.25 : 0.5) : 0;
     if ((c.stuckT > (c.phase === 1 || c.phase === 2 ? 6 : 14) || c.heldT > 50) && Math.hypot(c.x - bg.x, c.z - bg.z) > 30) unjamBad.add(c);
     if (c.backAt && Math.hypot(c.x - c.backAt.x, c.z - c.backAt.z) > 8) c.backAt = null;
     if (c.backAt?.n >= 3) unjamBad.add(c);
@@ -866,7 +886,7 @@ function updateCars(stepDt, farDt, first) {
         if (!windowTooShort(c, c.node.cls, c.lwH.armIn.group, true, remaining) && !exitBlocked(c, c.hf, c.lane)) c.lwHold = false;
       }
       if (c.lwHold) { lwaitPos(c.lwH.lwait, c.x, c.z, lwq); const g = c.lwH.lwait.front(lwq.lat) - 0.3 - (lwq.t + c.len / 2); want = g < 0.2 ? 0 : Math.min(want, Math.sqrt(7 * g)); }
-    } else if (c.phase === 0 && dist < 14) want = Math.min(want, c.turn ? 5.5 : 8);
+    } else if (c.phase === 0 && dist < 14) want = Math.min(want, (c.turn ? 5.5 : 8) * (c.hf.signal ? 1 : Math.sqrt(grip)));
 
     const wantNow = c.wantLane === -1 && c.s < (c.hf.ext?.s1 ?? 1e9) + 2 ? 0 : c.wantLane;
     if (c.phase === 0 && wantNow !== c.lane && dist < c.changeAt) {
@@ -874,6 +894,17 @@ function updateCars(stepDt, farDt, first) {
       let clear = true;
       for (let l = c.lane + step; clear; l += step) { clear = laneClear(c, laneOff(c, c.hf, l)); if (l === wantNow) break; }
       if (clear && dist > 18) { c.lcSig = wantNow < c.lane ? 'L' : 'R'; c.lcT = 2.5; c.lane = wantNow; c.off = off; stopTargets(c); }
+    }
+    if (c.kind === 'scooter' && c.phase === 0) {
+      const side = c.hf.to.rb ? 0 : c.turn === 'R' ? (c.pref === 'edge' ? 0 : -1) : c.turn === 'L' && !c.twoStage && c.hf.type.name !== 'L' ? 1 : 0, was = c.inner;
+      if (side !== was && dist > 18 && (!side || dist < c.changeAt + 20)) {
+        c.inner = side;
+        const lane = side > 0 ? 0 : c.hf.type.n - 1, off = laneOff(c, c.hf, lane), step = off < c.lat ? -1.5 : 1.5;
+        let clear = laneClear(c, off);
+        for (let l = c.lat + step; clear && (off - l) * step > 0; l += step) clear = laneClear(c, l);
+        if (clear) { if (Math.abs(off - c.lat) > 1) { c.lcSig = step < 0 ? 'L' : 'R'; c.lcT = 2.5; } c.lane = c.wantLane = lane; c.off = off; stopTargets(c); }
+        else c.inner = was;
+      } else if (side && side !== was && dist < 18 && c.hf.exits.length > 1) reroute(c);   // 換不過去就改走別的方向
     }
     const gateGap = gate.left - c.x - c.len / 2 - 0.6;
     let waitGate = false;
@@ -905,11 +936,17 @@ function updateCars(stepDt, farDt, first) {
         for (let k = 0; k < b.length; k++) {
           const o = b[k], rx = o.x - cx0, rz = o.z - cz0;
           if (rx > scanR || rx < -scanR || rz > scanR || rz < -scanR) continue;
+          if (o === c || !o.active) continue;
+          if ((c.phase === 1 || c.phase === 2) && !o.parked) {   // 路口裡依兩車的路線判斷，只有幾乎平行的前車才照跟車距離
+            const w2 = crossingRoom(c, o) * 1.2;
+            if (w2 < want) { want = w2; c.lead = o; if (!want) break follow; }
+            if (o.fx * fx + o.fz * fz < 0.94) continue;
+          }
           const ahead = rx * fx + rz * fz, aside = rz * fx - rx * fz, reach = (c.w + o.len + o.w) * 0.5 + 0.5;
           if (ahead <= 0 || aside > reach || aside < -reach || o === c || !o.active) continue;
           if (c.phase === 2 && o.phase === 3 && o.node === c.node) continue;
           if (o.fx * fx + o.fz * fz < 0.3) {
-            if (o.parked || o.id > c.id || (o.blockBy === c && o.blockT > 0.3)) continue;
+            if (o.parked || goesFirst(c, o) || (o.blockBy === c && o.blockT > 0.3)) continue;
             const f2 = rx * fx + rz * fz;
             if (f2 <= 0) continue;
             const la = -rx * fz + rz * fx, a1 = -fz * o.fx + fx * o.fz, a2 = fz * o.fz + fx * o.fx, b1 = fx * o.fx + fz * o.fz, b2 = -fx * o.fz + fz * o.fx;
@@ -922,7 +959,7 @@ function updateCars(stepDt, farDt, first) {
           if (c.phase === 1 && o.phase === 1 && o.blockBy === c && o.blockT > 0.3 && !(o.backT > 0)) continue;
           if (o.parked && c.phase === 0) continue;
           const fwd = rx * fx + rz * fz, gp = (o.len + c.len) * 0.5 + 2.6;
-          const side = c.phase === 1 && o.phase === 1 && o.node === c.node ? (c.kind === 'scooter' || o.kind === 'scooter' ? 0.1 : 0.4) : c.phase === 0 && o.phase === 0 && o.hf === c.hf ? 0.12 : -0.1;
+          const side = c.phase === 0 && o.phase === 0 && o.hf === c.hf ? (c.kind === 'scooter' || o.kind === 'scooter' ? 0.12 : 0.4) : -0.1;
           if (fwd <= 0 || fwd > gp + look || Math.abs(-rx * fz + rz * fx) > (o.w + c.w) * 0.5 + side) continue;
           const w2 = Math.max(0, fwd - gp) * 1.2 * grip;   // 雨天跟車距離拉長
           if (w2 < want) { want = w2; c.lead = o; if (!want) break follow; }
@@ -974,7 +1011,7 @@ function updateCars(stepDt, farDt, first) {
           if (Math.min(side, nextSide) > width || Math.max(side, nextSide) < -width) continue;
           if (p.waitingFor && Math.abs(side) > c.w / 2 + 0.4) continue;
           yielding = true; p.yieldedTo = true;
-          if (p.waitingFor === c && forward < c.len / 2 + 1 && speed < 0.2) retreat = true;
+          if (p.waitingFor === c && p.haltT > 3 && forward < c.len / 2 + 1 && speed < 0.2) retreat = true;
         }
       }
     }
@@ -1001,7 +1038,7 @@ function updateCars(stepDt, farDt, first) {
         }
       }
       if (c.kind === 'scooter') eff = Math.max(eff, scooterMin(c, c.hf.type));
-      const A = c.hf.P(Math.min(c.s + (busPass === null ? 8 : 3.5), c.go ? c.ts0 + 3 : c.ts), eff, tmpP);
+      const A = c.hf.P(Math.min(c.s + (busPass === null ? 8 : 3.5), c.go ? c.ts0 + 3 : Math.max(c.ts, c.s + 4)), eff, tmpP);
       ax = A.x; az = A.z;
     }
     if (c.phase === 1 || (c.phase === 2 && c.path)) {
@@ -1030,12 +1067,15 @@ function updateCars(stepDt, farDt, first) {
     if (heldT > 45 && heldT - dt <= 45) STATS.deadHolds++;
     c.waiting = mustStop || (hold && heldT <= 45) || waitGate || yielding || c.react > 0 || !!c.lwHold && !(c.leftGap && lightFor(c.lwH) === 'r');
 
+    let ringWait = null;
     if (yielding) { c.backT = 0; if (retreat) want = -0.8; }
     else if (c.backT > 0) { c.backT -= dt; want = -1.2; }
-    else if (c.lead && c.lead.blockBy === c && c.lead.blockT > 2 && !cannotBack(c)) { c.backT = 2.2; c.blockT = 0; c.giveTo = c.lead; c.giveT = 6; }
-    else if (c.blockT > 2 && c.blockBy && (c.blockBy.parked || noseOut(c) || (c.phase === 1 && c.blockT > 3.5 && !cannotBack(c)) || (c.blockBy.blockBy === c ? backsOff(c, c.blockBy) : waitRing(c)))) {
+    else if (c.lead && c.lead.blockBy === c && c.lead.blockT > 4 && !cannotBack(c)) { c.backT = 2.2; c.blockT = 0; c.giveTo = c.lead; c.giveT = 6; }
+    else if (c.blockT > (c.blockBy?.parked ? 2 : 4) && c.blockBy && (c.blockBy.parked || noseOut(c) || (c.phase === 1 && c.blockT > 5 && !cannotBack(c)) || (c.blockBy.blockBy === c ? backsOff(c, c.blockBy) : waitRing(c)))) {
       c.backT = c.blockBy.parked ? 1.2 : 2.2; c.blockT = 0; if (!c.backAt) c.backAt = { x: c.x, z: c.z, n: 0 }; c.backAt.n++;
       if (!c.blockBy.parked) { c.giveTo = c.blockBy; c.giveT = 6; }
+    } else if (!(c.giveT > 0) && (ringWait = leadRing(c))) {
+      c.backT = 2.2; c.giveTo = ringWait; c.giveT = 6;
     } else if (c.giveT > 0) {
       const o = c.giveTo, gx = o.x - c.x, gz = o.z - c.z;
       c.giveT -= dt;
@@ -1162,8 +1202,8 @@ function pedBlocked(p, ns) {
 function stepBlocked(p, ns, off) {
   const nx = p.cx + p.ux * off + p.px * ns, nz = p.cz + p.uz * off + p.pz * ns;
   const heading = Math.atan2(p.px * p.dir, p.pz * p.dir);
-  const A = roadBodyInto(pedBodyA, SHAPES.ped, nx, nz, heading, curbHeight(p, ns));
-  const O = roadBodyInto(pedBodyO, SHAPES.ped, p.x, p.z, heading, curbHeight(p, p.s));
+  const A = roadBodyInto(pedBodyA, pedShape(p), nx, nz, heading, curbHeight(p, ns));
+  const O = roadBodyInto(pedBodyO, pedShape(p), p.x, p.z, heading, curbHeight(p, p.s));
   if (!schoolMode && Math.abs(bg.x - nx) < 12 && Math.abs(bg.z - nz) < 12) {
     const B = busBody(), g = gap(A, B, 0.08);
     if (g < 0.08 && g < gap(O, B) - 1e-5) return true;
@@ -1217,11 +1257,16 @@ function updatePeds(stepDt, farDt, first) {
       if (off !== p.off && !stepBlocked(p, p.s, off)) { p.off = off; placePed(p); }
       if (dt > 0) p.waitingFor = stepBlocked(p, ns, p.off) || null;
       const car = p.waitingFor;
-      if (p.waitingFor || (dt > 0 && pedBlocked(p, ns))) halt = true; else p.s = ns;
+      // 差一步就上人行道，卻被站在路緣等候的人擋住：2 秒後從人縫走過去，一上人行道就停。否則會一直站在車道邊，車也一直讓。
+      const crowded = dt > 0 && !p.waitingFor && pedBlocked(p, ns), squeeze = p.crowdT > 2;
+      p.crowdT = squeeze || (crowded && p.s * p.dir > p.half - 1.5) ? (p.crowdT || 0) + dt : 0;
+      if (p.waitingFor || (crowded && !squeeze)) halt = true; else p.s = ns;
       p.haltT = car?.kind && car === previousBlocker ? (p.haltT || 0) + dt : 0;
+      if (p.haltT > 0.5 && car.kind) p.offT = car.fx * p.ux + car.fz * p.uz > 0 ? 1.4 : -1.4;   // 被停下來的車頭擋住：從車頭前面繞過去，車子不必倒退
       if (p.haltT > 4) { p.dir = -p.dir; p.haltT = 0; }
       const arrived = p.s * p.dir >= p.edge;
-      if (arrived || (halt && !car && p.s * p.dir > p.half && offRoad(p.x, p.z) > 0.2)) {
+      if (arrived || ((halt || squeeze) && !car && p.s * p.dir > p.half && offRoad(p.x, p.z) > 0.2)) {
+        p.crowdT = 0;
         if (arrived) p.s = p.dir * p.edge;
         p.dir = -p.dir; p.walking = false; p.yieldedTo = false; setPedWalking(p, false); p.wait = rand(4, 25);
       }
@@ -1308,6 +1353,8 @@ self.onmessage = ({ data }) => {
     schoolMode = !!data.school;
     range = data.range ?? 220;
     grip = data.grip ?? 1;
+    // 待轉格掛在路網上，不隨車輛清空。沒放掉的格子會一直算有車，換幾次關卡後待轉機車全被擋在停止線，後面的車跟著停住
+    for (const h of HALVES) for (const s of h.turnBox?.slots ?? []) s.occ = null;
     cars.length = 0; parkedByHalf.clear(); act.length = 0; pendingCars.length = 0; peds.length = 0;
     carGrid16.clear(); carGrid32.clear(); pedGrid16.clear(); walkPedGrid16.clear();
     actT = unjamT = retryTime = retryMisses = 0;
@@ -1328,10 +1375,15 @@ self.onmessage = ({ data }) => {
         phase: s.phase, hf, next, hin, node, lwH, lwHold: s.lwHold, leftGap: s.leftGap,
         turn: s.turn, twoStage: s.twoStage, s: s.s, lat: s.lat, off: s.off, lane: s.lane, wantLane: s.wantLane,
         tx: s.tx, tz: s.tz, ts: s.ts, ts0: s.ts0, changeAt: s.changeAt, path: s.path, pi: s.pi,
-        go: s.go, pref: s.pref, roll: s.roll, wx: s.wx, wz: s.wz, wry: s.wry,
+        go: s.go, pref: s.pref, inner: s.inner ?? 0, turnDistance: s.turnDistance ?? 0, roll: s.roll, wx: s.wx, wz: s.wz, wry: s.wry,
         wcs: Math.cos(s.wry), wsn: Math.sin(s.wry), elevation: s.elevation, pitch: s.pitch, bank: s.bank,
         hillS: s.hillS, mergeOffset: s.mergeOffset,
       });
+      if ((c.phase === 2 || c.phase === 3) && hf?.turnBox) {   // 正在待轉的機車照位置（還在開進格子的照終點）認回自己的格子
+        let best = null, bd = 1;
+        for (const q of boxSlots(hf.turnBox)) { const d = Math.hypot(q.x - c.tx, q.z - c.tz); if (!q.occ && d < bd) { bd = d; best = q; } }
+        if (best) { best.occ = c; c.slot = best; }
+      }
       if (c.kind !== 'bus') syncWorld(c);
       cars.push(c);
       c._k16 = carGrid16.add(c); c._k32 = carGrid32.add(c);
@@ -1352,7 +1404,7 @@ self.onmessage = ({ data }) => {
         arm, node: s.node, half: s.half, edge: s.edge, rightCurb: s.rightCurb, leftCurb: s.leftCurb,
         cx: s.cx, cz: s.cz, px: s.px, pz: s.pz, ux: s.ux, uz: s.uz, off: s.off, offT: s.offT, grp,
         s: s.s, dir: s.dir, walking: s.walking, yieldedTo: s.yieldedTo, wait: s.wait, speed: s.speed,
-        x: s.x, z: s.z, wx: s.wx, wy: s.wy, wz: s.wz, cs: s.cs, sn: s.sn, sw: s.sw, ph: s.ph,
+        x: s.x, z: s.z, wx: s.wx, wy: s.wy, wz: s.wz, cs: s.cs, sn: s.sn, sw: s.sw, ph: s.ph, umbrella: s.umbrella,
         waitingFor: null, haltT: 0, nearBus: false, _pk: 0, _wk: -1,
       };
       peds.push(p); grp.push(p);

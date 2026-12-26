@@ -71,16 +71,48 @@ function upperFloors(g, kind, variations) {
   g.restore();
 }
 
-function entrance(g, i, name, color) {
-  const shop = i < shops.length, stall = market.test(name) || i === 1 || i === 5;
-  const x = i % 8, y = Math.floor(i / 8);
+// 直式招牌（24×96）與店面橫招牌（192×26）。圖集與清晰版（signAtlas）共用同一種畫法
+function flagBoard(g, name, color) {
   const rect = (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
-  g.save(); g.translate(FLAG_X + x * 24, y * SHOP_H);
   rect('#ffefc9', 0, 0, 24, 96); rect(color, 1, 2, 22, 92);
   g.font = 'bold 18px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fffdf2';
   const pitch = Math.min(21, 86 / name.length);   // 五個字的站名縮小字距，才不會超出招牌
   if (pitch < 19) g.font = 'bold ' + Math.floor(pitch) + 'px ' + FONT;
   [...name].forEach((ch, j) => g.fillText(ch, 12, 49 + (j - (name.length - 1) / 2) * pitch, 19));
+}
+function signBoard(g, name, color) {
+  const rect = (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+  rect(color, 1, 0, 190, 26); rect('#ffffff50', 1, 1, 190, 2);
+  if (name) {
+    const accent = market.test(name) || name === '朝日早餐' ? '#ffd175' : '#f4f3df';
+    rect(accent, 4, 22, 184, 2);
+    g.font = 'bold 19px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#fffaf0'; g.fillText([...name].join(' '), 96, 13, 158);
+    if (terminal.test(name)) for (const x of [16, 165]) {
+      rect('#fff', x, 7, 12, 11); rect(color, x + 2, 9, 8, 4); rect(color, x + 3, 16, 6, 2);
+    }
+  }
+}
+// 招牌字的清晰版：圖集裡每塊招牌只有 192×26 像素，近看會糊。另外畫一張 2.67 倍的，只給有字的部分用，進關時才畫，不進快取。
+const SIGN = { w: 512, h: 72, flagW: 64, flagH: 256, W: 2048 };
+function signAtlas(list) {
+  const flagY = Math.ceil(list.length / 4) * SIGN.h, H = flagY + Math.ceil(list.length / 32) * SIGN.flagH;
+  const map = paint(SIGN.W, H, (g) => list.forEach(([name, color], i) => {
+    if (!name) return;
+    g.save(); g.translate(i % 4 * SIGN.w, Math.floor(i / 4) * SIGN.h); g.scale(SIGN.w / SHOP_W, SIGN.h / 26);
+    g.beginPath(); g.rect(0, 0, SHOP_W, 26); g.clip(); g.fillStyle = color; g.fillRect(0, 0, SHOP_W, 26); signBoard(g, name, color); g.restore();
+    g.save(); g.translate(i % 32 * SIGN.flagW, flagY + Math.floor(i / 32) * SIGN.flagH); g.scale(SIGN.flagW / 24, SIGN.flagH / SHOP_H); flagBoard(g, name, color); g.restore();
+  }));
+  map.anisotropy = 8;
+  return { map, flagY, H };
+}
+
+function entrance(g, i, name, color) {
+  const shop = i < shops.length, stall = market.test(name) || i === 1 || i === 5;
+  const x = i % 8, y = Math.floor(i / 8);
+  const rect = (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+  g.save(); g.translate(FLAG_X + x * 24, y * SHOP_H);
+  flagBoard(g, name, color);
   g.restore();
   g.save(); g.translate(x * SHOP_W, UPPER + y * SHOP_H);
   rect('#bdbdb7', 0, 0, SHOP_W, SHOP_H);
@@ -147,16 +179,7 @@ function entrance(g, i, name, color) {
     }
   }
   rect('#17222f66', 3, 23, 186, 12); rect('#393633', 0, 92, 192, 4);
-  rect(color, 1, 0, 190, 26); rect('#ffffff50', 1, 1, 190, 2);
-  if (name) {
-    const accent = market.test(name) || name === '朝日早餐' ? '#ffd175' : '#f4f3df';
-    rect(accent, 4, 22, 184, 2);
-    g.font = 'bold 19px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = '#fffaf0'; g.fillText([...name].join(' '), 96, 13, 158);
-    if (terminal.test(name)) for (const x of [16, 165]) {
-      rect('#fff', x, 7, 12, 11); rect(color, x + 2, 9, 8, 4); rect(color, x + 3, 16, 6, 2);
-    }
-  }
+  signBoard(g, name, color);
   g.restore();
 }
 
@@ -166,9 +189,31 @@ export function facadeMaterial(map, stops) {
   const names = [...shops.map(([name]) => name), ...stops.map((p) => p.name)], uOpen = { value: new Float32Array(names.length) };
   onEnvironment((env) => names.forEach((name, i) => { uOpen.value[i] = isOpen(name, env.time) ? 1 : 0; }));
   const texW = map.image.width, texH = map.image.height;
+  const signs = signAtlas([...shops, ...stops.map(({ name }) => [name.endsWith('路口') ? '' : name, landmarkColor(name)])]);
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uOpen = uOpen;
-    shader.fragmentShader = shader.fragmentShader.replace('void main() {', () => `uniform float uOpen[${names.length}];\nvoid main() {`).replace('#include <opaque_fragment>', `
+    shader.uniforms.uOpen = uOpen; shader.uniforms.uSigns = { value: signs.map };
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', () => `uniform float uOpen[${names.length}]; uniform sampler2D uSigns;\nvoid main() {`).replace('#include <map_fragment>', () => `
+      vec4 texel = texture2D(map, vMapUv);
+      {
+        vec2 sp = vec2(vMapUv.x, 1.0 - vMapUv.y) * vec2(${texW}.0, ${texH}.0), sdx = dFdx(sp), sdy = dFdy(sp);
+        vec2 ss = vec2(${SIGN.w}.0 / ${SHOP_W}.0, ${SIGN.h}.0 / 26.0), so = vec2(-1.0), cell;
+        if (sp.y >= ${UPPER}.0) {
+          cell = floor((sp - vec2(0.0, ${UPPER}.0)) / vec2(${SHOP_W}.0, ${SHOP_H}.0));
+          vec2 at = sp - vec2(0.0, ${UPPER}.0) - cell * vec2(${SHOP_W}.0, ${SHOP_H}.0);
+          float id = cell.x + 8.0 * cell.y;
+          if (at.y < 25.8 && id < ${names.length}.0 && id != 10.0 && id != 11.0) so = vec2(mod(id, 4.0) * ${SIGN.w}.0, floor(id / 4.0) * ${SIGN.h}.0) + at * ss;
+        } else if (sp.x >= ${FLAG_X}.0 && sp.x < ${FLAG_X + 192}.0) {
+          ss = vec2(${SIGN.flagW}.0 / 24.0, ${SIGN.flagH}.0 / ${SHOP_H}.0);
+          cell = floor(vec2(sp.x - ${FLAG_X}.0, sp.y) / vec2(24.0, ${SHOP_H}.0));
+          float id = cell.x + 8.0 * cell.y;
+          if (id < ${names.length}.0) so = vec2(mod(id, 32.0) * ${SIGN.flagW}.0, ${signs.flagY}.0 + floor(id / 32.0) * ${SIGN.flagH}.0) + (vec2(sp.x - ${FLAG_X}.0, sp.y) - cell * vec2(24.0, ${SHOP_H}.0)) * ss;
+        }
+        if (so.x >= 0.0) {
+          vec2 k = vec2(1.0, -1.0) / vec2(${SIGN.W}.0, ${signs.H}.0);
+          texel = textureGrad(uSigns, vec2(0.0, 1.0) + so * k, sdx * ss * k, sdy * ss * k);
+        }
+      }
+      diffuseColor *= texel;`).replace('#include <opaque_fragment>', `
       if (uEnv.z > 0.0) {
         vec2 px = vec2(vMapUv.x, 1.0 - vMapUv.y) * vec2(${texW}.0, ${texH}.0);
         float dim = uEnv.z;   // 跟路燈一起開，傍晚較淡

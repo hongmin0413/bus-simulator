@@ -208,7 +208,7 @@ function runSoak(label, cfg, minutes) {
   const bus16 = new Float32Array(BUS_FLOATS);
   bus16[0] = spots[0][0]; bus16[1] = spots[0][1]; bus16[6] = spots[0][0]; bus16[7] = spots[0][1]; bus16[8] = 0; bus16[9] = 1; bus16[14] = -3; bus16[15] = 9;
   self.onmessage({ data: { type: 'world', obstacles } });
-  self.onmessage({ data: { type: 'level', epoch: 1, school: false, range: cfg.range, cars, peds, bus: bus16 } });
+  self.onmessage({ data: { type: 'level', epoch: 1, school: false, range: cfg.range, cars, peds, bus: bus16, grip: GRIP } });
 
   const buf = new ArrayBuffer(SNAP_BYTES);
   const stillSec = new Map();
@@ -318,6 +318,7 @@ function runSoak(label, cfg, minutes) {
 }
 
 const minutes = Number(process.argv[2] || 30);
+const GRIP = process.argv[3] === 'rain' ? 0.7 : 1;   // 第二個參數寫 rain 就用雨天的抓地力
 const l32 = runSoak('L3-2', { cars: 100, scooters: 150, parked: 20, peds: 50, range: 165 }, minutes);
 const l33 = runSoak('L3-3', { cars: 200, scooters: 300, parked: 50, peds: 150, range: 120 }, minutes);
 console.log(JSON.stringify({ l32, l33 }, null, 2));

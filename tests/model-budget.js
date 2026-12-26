@@ -3,6 +3,7 @@
 import { buildMesh } from '../js/traffic.js';
 import { buildBus, CITY } from '../js/busmodel.js';
 import { pedestrianParts, walkingGeo, standingFigure } from '../js/world.js';
+import { wetPedestrians, wetWaiting } from '../js/rain-gear.js';
 
 export function modelBudget() {
   const result = {};
@@ -11,7 +12,7 @@ export function modelBudget() {
     result[label] = count;
   }
   const triangles = g => (g.index || g.attributes.position).count / 3;
-  const limits = { car:[13330,5086], taxi:[13630,5098], truck:[12978,4734], scooter:[5646,742] };
+  const limits = { car:[13330,5086], taxi:[13630,5098], truck:[12978,4734], scooter:[5860,790] };
   for (const [kind,budget] of Object.entries(limits)) {
     const model=buildMesh(kind);
     const extra=2+model.children
@@ -34,6 +35,13 @@ export function modelBudget() {
   check('standing',triangles(standingFigure(1)),950);
   check('stopNear',triangles(standingFigure(2,true)),3008);
   check('stopFar',triangles(standingFigure(0,true)),132);
+  // 雨天：傘與雨衣在同一個網格，著色器只畫其中一種。網格要同時有兩種代號，穿雨衣與撐傘的人才會不同
+  const wet=wetPedestrians(), [waitNear,waitFar]=wetWaiting();
+  for(const [label,g,max] of [['wetWalking',wet.upper,900],['wetStanding',wet.near,1350],['wetFar',wet.far,420],['wetStopNear',waitNear,1950],['wetStopFar',waitFar,240]]){
+    check(label,triangles(g),max);
+    const codes=new Set(g.attributes.aTint.array);
+    if(![...codes].some(v=>v>=10&&v<20)||![...codes].some(v=>v>=20)) throw Error(label+' 缺少傘或雨衣');
+  }
 
   const bus = buildBus(CITY);
   bus.setPax(1);

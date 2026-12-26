@@ -329,13 +329,24 @@ export async function roundabout(seed, seconds = 300) {
 
 // 每個有號誌的路口各看 80 秒（公車停在附近路外，不擋車）：路口裡停住多久、有沒有繞成一圈互相擋住、有沒有車在路段上掉頭繞圈
 // （2026-12-07 使用者截圖互卡：綠燈但路口不能進時，車衝過停等點又回頭瞄準它，在路口裡繞圈橫著頂住號誌桿與別台車）
-export async function junctionJams(frames = 1600, seed = 77) {
+// 前車一路往前找，看排隊的頭是誰、在等什麼
+function leadsOf(c) {
+  const out = [];
+  for (let o = c.lead; o && out.length < 12; o = o.lead) {
+    out.push({ id: o.id, kind: o.kind, phase: o.phase, active: o.active, speed: o.v, pos: [o.x, o.z], waiting: o.waiting, turn: o.turn, leftGap: o.leftGap, blockedBy: o.blockBy?.id ?? o.blockBy, stuckT: o.stuckT });
+    if (o === c || out.some((v, i) => i < out.length - 1 && v.id === o.id)) break;
+  }
+  return out;
+}
+// weather 用 rain 時煞車、跟車距離與晴天不同，卡住的地方也不同，兩種都要跑
+export async function junctionJams(frames = 1600, seed = 77, weather = 'clear') {
   const sim = window.__sim, random = Math.random;
   const { act } = await import('../js/traffic.js'), R = await import('../js/roadnet.js'), P = await import('../js/peds.js');
   try {
-    await sim.startLevel(4);
+    const when = { time: 'day', weather };
+    await sim.startLevel(4, when);
     Math.random = seeded(seed);
-    sim.loadLevel(4);
+    sim.loadLevel(4, false, when);
     let worst = 0, worstAt = '', long = 0, cycles = 0, uturns = 0;
     const samples = [], timeouts = [], startTime = app.time;
     for (const n of R.NODES.filter((x) => x.signal && !x.rb)) {
@@ -368,7 +379,8 @@ export async function junctionJams(frames = 1600, seed = 77) {
                 turn: o.turn, twoStage: !!o.twoStage, leftWait: !!o.lwHold,
                 signal: o.phase === 0 && o.hf?.signal ? R.phaseState(o.hf.to.cls, o.hf.armIn.group, app.time,
                   o.turn === 'L' && !o.twoStage && R.protectedLeft(o.hf)) : null,
-                hold: o.hold, exitHold: o.sigHold, windowHold: o.windowHold, react: o.react });
+                hold: o.hold, exitHold: o.sigHold, windowHold: o.windowHold, react: o.react,
+                leads: leadsOf(o) });
               o = o.blockBy;
               if (chain.some(v => v.id === o?.id)) break;
             }

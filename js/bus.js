@@ -4,7 +4,7 @@ import { worldHillY } from './hill.js';
 import { isSolid, solidKind, offRoad } from './roadnet.js';
 import { THREE, scene, box, boxGeo, vcMat, vcMatInst, lambert, basic, winMat, sitter, person, stops, BUILDINGS, mergeStatic, freezeStatic, fixGlassSides, instanceGeometry } from './world.js';
 import { vehicleShade, vehicleShadeInst } from './scenery.js';
-import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor } from './state.js';
+import { bus, bg, eng, game, zone, input, tilt, app, refreshGrid, loadFactor, LAMP } from './state.js';
 import { updateEngine } from './engine.js';
 import { cars, carsNear, polesNear, pedsNear, addTrafficCar } from './traffic.js';
 import { notifyWorkerCarStopped } from './sim-bridge.js';
@@ -12,10 +12,9 @@ import { addPoints, FINE } from './ui.js';
 import { sfx } from './audio.js';
 import { updateSignals, lampOn } from './signals.js';
 import { peds, curbHeight } from './peds.js';
-import { SHAPES, busShape, rect, body, bodyInto, bodyIntoSC, gap, postGap } from './collide.js';
+import { SHAPES, busShape, rect, body, bodyInto, bodyIntoSC, gap, postGap, pedShape } from './collide.js';
 import { updateRules, updateComfort, checkDoors } from './rules.js';
-import { OX, OZ, groundY, schoolBlocked, schoolCrash, COACHES, SCHOOL_OBSTACLES } from './school.js';
-import { setRoadBeams } from './scenery.js';
+import { OX, OZ, groundY, schoolBlocked, schoolCrash, schoolCurb, curbLift, COACHES, SCHOOL_OBSTACLES } from './school.js';
 import { env, setEnvBeam, gripFactor } from './environment.js';
 import { packMerged } from './geometry-pack.js';
 import { buildBus, CITY, SCHOOL_BUS, PEDAL_REST, PEDAL_TRAVEL } from './busmodel.js';
@@ -201,6 +200,10 @@ function tireHeight(x, z, heading, halfWidth) {
 const roadContact = new Float64Array(4);
 const contactY = [0, 0, 0, 0];
 const curbL = { x: 0, z: 0 };
+function curbFine() {   // 2026-12-08 使用者：撞到分隔島要寫對（以前分隔島、人行道都寫壓到路緣石）
+  if (app.school) schoolCurb();
+  else addPoints(FINE.curb, curbKind === 'island' ? '壓上分隔島' : curbKind === 'rb' ? '壓上圓環中心島' : '壓到路緣石');
+}
 function checkCurb(dt) {
   const absV = Math.abs(bus.v), stepY = dt * (0.45 + absV * 0.5);
   // 靜止且位姿與轉向皆未變動時，沿用上一步四輪路緣與高度快取，免重跑 unwarp()／isSolid()／tireHeight()
@@ -208,7 +211,7 @@ function checkCurb(dt) {
     for (let k = 0; k < 4; k++) {
       if (wheelY[k] !== contactY[k]) wheelY[k] += clamp(contactY[k] - wheelY[k], -stepY, stepY);
     }
-    if (curbAny) { curbClearT = 0; if (!curbFined) { curbFined = true; addPoints(FINE.curb, curbKind === 'island' ? '壓上分隔島' : curbKind === 'rb' ? '壓上圓環中心島' : '壓到路緣石'); } }
+    if (curbAny) { curbClearT = 0; if (!curbFined) { curbFined = true; curbFine();  } }
     else if (curbFined && (curbClearT += dt) > 1) curbFined = false;
     return;
   }
@@ -216,11 +219,13 @@ function checkCurb(dt) {
   const fx = Math.sin(bus.h), fz = Math.cos(bus.h);
   let any = false, kind = null;
   for (let k = 0; k < 4; k++) {
-    const lx = WHEELS[k][0], lz = WHEELS[k][1];
+    const lx = WHEELS[k][0], lz = k < 2 ? 0 : dims.wb;   // 教練車的軸距比公車短
     const wx = bus.x + lx * fz + lz * fx, wz = bus.z - lx * fx + lz * fz;
-    const L = DEPOT.localInto(wx, wz, curbL);
-    let on = false, farFromCurb = false;
-    if (DEPOT.onWalk(L.x, L.z)) on = true;   // 總站前牆前面的人行道
+    const tireH = bus.h - (k < 2 ? 0 : clamp(bus.steer, -0.55, 0.55));
+    let on = false, farFromCurb = false, lift = 0;
+    const L = app.school ? null : DEPOT.localInto(wx, wz, curbL);
+    if (!L) { lift = curbLift(wx, wz, tireH, k < 2 ? 0.24 : 0.16); on = lift > 0.05; }   // 駕訓班的安全島
+    else if (DEPOT.onWalk(L.x, L.z)) on = true;   // 總站前牆前面的人行道
     else if (!DEPOT.contains(wx, wz, 0.5)) {
       unwarp(wx, wz, tmp);
       on = isSolid(tmp.x, tmp.z);
@@ -229,11 +234,11 @@ function checkCurb(dt) {
     }
     if (on !== onCurb[k] && absV > 0.3) { sfx.thump(on ? 0.22 : 0.15); if (on) bus.v *= 0.93; bus.impact = Math.max(bus.impact, on ? 1.6 : 1.15); }   // 爬上、掉下路緣：咚一聲，爬上去時被擋掉一點車速（車身抬高與傾斜見 syncBusMesh）
     onCurb[k] = on; any = any || on;
-    contactY[k] = on ? 0.2 : farFromCurb ? 0 : tireHeight(wx, wz, bus.h - (k < 2 ? 0 : clamp(bus.steer, -0.55, 0.55)), k < 2 ? 0.24 : 0.16);
+    contactY[k] = !L ? lift : on ? 0.2 : farFromCurb ? 0 : tireHeight(wx, wz, tireH, k < 2 ? 0.24 : 0.16);
     wheelY[k] += clamp(contactY[k] - wheelY[k], -stepY, stepY);
   }
   curbAny = any; curbKind = kind;
-  if (any) { curbClearT = 0; if (!curbFined) { curbFined = true; addPoints(FINE.curb, kind === 'island' ? '壓上分隔島' : kind === 'rb' ? '壓上圓環中心島' : '壓到路緣石'); } }   // 2026-12-08 使用者：撞到分隔島要寫對（以前分隔島、人行道都寫壓到路緣石）
+  if (any) { curbClearT = 0; if (!curbFined) { curbFined = true; curbFine(); } }
   else if ((curbClearT += dt) > 1) curbFined = false;
 }
 
@@ -381,9 +386,9 @@ function prepareStepSweep(nx, nz, nh) {
     const nearPeds = pedsNear(bg.x, bg.z, 10);
     for (let i = 0; i < nearPeds.length; i++) {
       const p = nearPeds[i], w = warp(p.x, p.z, tmpG);
-      if (w.x + 0.6 < minX || w.x - 0.6 > maxX || w.z + 0.6 < minZ || w.z - 0.6 > maxZ) continue;
+      if (w.x + 0.9 < minX || w.x - 0.9 > maxX || w.z + 0.9 < minZ || w.z - 0.9 > maxZ) continue;
       const idx = sweptPeds.length;
-      bodyInto(sweptPedBodies[idx] ??= {}, SHAPES.ped, w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), p.wy);
+      bodyInto(sweptPedBodies[idx] ??= {}, pedShape(p), w.x, w.z, warpH(p.x, p.z, Math.atan2(p.px * p.dir, p.pz * p.dir)), p.wy);
       sweptPeds.push(p);
     }
   }
@@ -426,12 +431,16 @@ function bodyHit(x, z, h) {
     const p = sweptPeds[i], B = sweptPedBodies[i], g = gap(N, B, 0);
     if (g < 0 && worse(g, gap(O, B)) && (!pedHit || peds.indexOf(p) < peds.indexOf(pedHit))) pedHit = p;
   }
-  return pedHit ? { ped: pedHit } : null;
+  if (!pedHit) return null;
+  // 傘比人先碰到車。人在車身的行進範圍內是撞到行人，只在旁邊擦到傘面另外算
+  const q = warp(pedHit.x, pedHit.z, tmpG), side = Math.abs((q.x - N.x) * N.fz - (q.z - N.z) * N.fx);
+  return { ped: pedHit, umbrella: pedHit.umbrella && side > 1.6 };
 }
 
 // 轉向靈敏度（低、中、高）：手機轉幾弧度打到底，約 32、23、16 度；鍵盤每秒轉多少，打到底約 1.8、1.4、1.2 秒。拖曳的在 input.js
 export const SENS = [0.55, 0.4, 0.28], KEY_RATE = [0.55, 0.7, 0.85];
 const MAX_STEER = 0.85;
+let umbrellaOnly = false;   // 上一次扣的是擦到傘
 let pedCool = 0, hitCooldown = 0, peakP = 0, prevBrk = 0;
 function crash(text, points = FINE.hitObject) {
   bus.lastHit = text;   // 測試用：最後一次撞到什麼（__sim.bus.lastHit）
@@ -548,14 +557,16 @@ export function updateBus(dt) {
   if (wall) crash('撞到圍牆');
   else if (hit && hit.ped) {   // 撞到行人：車停住（不會穿過去），重罰
     bus.v = 0; bus.obstructed = true;
-    if (pedCool <= 0) { addPoints(FINE.hitPed, '撞到行人'); sfx.thump(0.5); pedCool = 4; }
+    bus.lastHit = hit.umbrella ? '擦撞行人雨傘' : '撞到行人';
+    // 剛擦過傘又往前撞到人，仍要算撞到行人
+    if (pedCool <= 0 || umbrellaOnly && !hit.umbrella) { umbrellaOnly = !!hit.umbrella; addPoints(hit.umbrella ? FINE.hitObject : FINE.hitPed, bus.lastHit); sfx.thump(0.5); pedCool = 4; }
   } else if (hit) { if (hit.car && !hit.car.parked) { hit.car.v = 0; notifyWorkerCarStopped(hit.car.id); } crash(hit.text, !hit.car ? FINE.hitObject : hit.car.kind === 'scooter' ? FINE.hitScooter : FINE.hitCar); }
   else if (moving) bus.obstructed = false;
   bus.impact = (bus.impact || 0) * Math.exp(-dt * 10);
   refreshGrid();   // 以下的判定都在格子座標上做（bg：車身中心與朝向）
   checkDoors();
-  if (app.school) { updateModel(dt, braking); return; }
-  checkCurb(dt);   // 駕訓班：沒有車流、行人與站牌，項目的判定在 school.js
+  checkCurb(dt);
+  if (app.school) { updateModel(dt, braking); return; }   // 駕訓班：沒有車流、行人與站牌，項目的判定在 school.js
 
   // 與車輛、柱子、行人的碰撞在移動之前就判斷了（bodyHit）；這裡只剩「未禮讓行人」：車頭前 3.5 公尺內有人在過馬路還不減速
   const fx = bg.fx, fz = bg.fz;
@@ -653,7 +664,7 @@ function updateModel(dt, braking) {
     Math.abs(c.ign.rotation.z) > 1e-3
   );
   brakeMat.color.setHex(braking ? 0xff2020 : bus.headlights ? 0xb81a1e : 0x551012);
-  reverseMat.color.setHex(eng.gear === 'R' && eng.on ? 0xffffff : 0x8a8f96);
+  reverseMat.color.setHex(eng.gear === 'R' && eng.on ? 0xffffff : 0x565c62);
   updateSignals(dt);
   for (const side of ['L', 'R']) sigMat[side].color.setHex(lampOn(side) ? 0xff6800 : 0x592100);
   syncBusMesh();
@@ -662,7 +673,8 @@ const SIDES = ['L', 'R'];
 export function syncBusMesh() {
   if (rig.lightMode !== bus.headlights) {
     rig.lightMode = bus.headlights;
-    rig.headBeam.color.setHex(bus.headlights === 2 ? 0xffffff : bus.headlights ? 0xfff0c4 : 0x85939d);
+    rig.headBeam.color.setHex(bus.headlights === LAMP.high ? 0xffffff : bus.headlights === LAMP.low ? 0xfff0c4 : 0x85939d);
+    rig.smallMat.color.setHex(bus.headlights ? 0xfff0c4 : 0x85939d);
     rig.dashHeadMat.color.setHex(bus.headlights ? 0x5dd787 : 0x687077);
     rig.topMat.front.color.setHex(bus.headlights ? 0xd87000 : 0x592100);
     rig.topMat.rear.color.setHex(bus.headlights ? 0xc81a1a : 0x551012);
@@ -674,7 +686,6 @@ export function syncBusMesh() {
   }
   rig.syncBusLamps?.();
   rig.glow.sync();
-  setRoadBeams(bus, rig.zf);
   const { mesh: busMesh, ext, cabin, doorRoot, axles } = rig;
   // 坡道：前後軸所在的地面高度決定車身的高度與仰角（靜止且位姿未變時沿用快取）
   if (bus.x !== meshX || bus.z !== meshZ || bus.h !== meshH || app.school !== meshSchool) {
@@ -682,6 +693,7 @@ export function syncBusMesh() {
     if (app.school) {
       const yr = groundY(bus.x - OX, bus.z - OZ), yf = groundY(bus.x - OX + Math.sin(bus.h) * dims.wb, bus.z - OZ + Math.cos(bus.h) * dims.wb);
       bus.y = yr; bus.pitch = Math.atan2(yf - yr, dims.wb);
+      roadContact.fill(0);
     } else if (bus.x > 639) {
       const sn = Math.sin(bus.h), cs = Math.cos(bus.h);
       for (let i=0; i<4; i++) {
@@ -697,9 +709,9 @@ export function syncBusMesh() {
     bus._tanPitch = bus.pitch ? Math.tan(bus.pitch) : 0;
   }
   // 輪子壓上路緣（只有畫面）：照四個輪子底下的高度把車身抬高、前後仰、左右傾（不然輪子下緣陷進人行道裡；使用者）。WHEELS 順序：右後、左後、右前、左前
-  const cy = app.school ? 0 : (wheelY[0] + wheelY[1]) / 2, cp = app.school ? 0 : Math.atan2((wheelY[2] + wheelY[3]) / 2 - cy, dims.wb), cr = app.school ? 0 : ((wheelY[0] + wheelY[2]) - (wheelY[1] + wheelY[3])) / 2 / 2.0;
+  const cy = (wheelY[0] + wheelY[1]) / 2, cp = Math.atan2((wheelY[2] + wheelY[3]) / 2 - cy, dims.wb), cr = ((wheelY[0] + wheelY[2]) - (wheelY[1] + wheelY[3])) / 2 / 2.0;
   // 懸吊保留緩動，輪胎逐輪補回車身平均高度與接地點的落差。
-  if (!app.school) {
+  {
     const frontY = (wheelY[2] + wheelY[3]) / 2;
     for (let k = 0; k < 4; k++) {
       const axleY = (roadContact[k & 2] + roadContact[(k & 2) + 1]) / 2;

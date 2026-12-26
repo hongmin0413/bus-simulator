@@ -84,6 +84,19 @@ export async function menu() {
   assert(open(2) === 'dusk-rain', '沒有記住這一關：' + chosen()); $('envCancel').click();
   assert(open(3) === 'day-clear', '別關的選擇影響到這一關：' + chosen()); $('envCancel').click();
   assert(open(0) === 'day-rain', '駕訓班沒有記住：' + chosen()); $('envCancel').click();
+  // 重新開始也先選環境，預選這一關這次的；取消回到原本的選單
+  await S.startLevel(2, { time: 'dusk', weather: 'rain' }); $('pauseBtn').click(); $('mRestart').click();
+  assert(box.open && chosen() === 'dusk-rain', '重新開始沒有先選環境：' + chosen());
+  $('envCancel').click();
+  assert(!$('menu').hidden && S.app.paused, '取消後沒有回到選單');
+  // 重選關卡從第一頁開始，不停在載客關卡那一頁
+  $('mLevels').click();
+  assert(!$('levels').hidden && $('levelsSub').hidden && $('levelsBack').hidden, '重選關卡沒有回到第一頁');
+  $('levelCancel').click();
+  $('mRestart').click(); shown('time')[2].click(); $('envStart').click();
+  for (let i = 0; i < 200 && env.time !== 'night'; i++) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 300));
+  assert(env.time === 'night' && env.rain && $('menu').hidden, '重新開始沒有套用新的選擇');
   return JSON.parse(localStorage.getItem('bus-env'));
 }
 
@@ -132,9 +145,9 @@ export async function braking() {
   return { dry: +dry.toFixed(2), wet: +wet.toFixed(2) };
 }
 
-// 燈光扣分。直接固定車速，不管路線
+// 燈光扣分與大燈鈕。直接固定車速，不管路線
 export async function lights() {
-  const key = { off: '未依規定使用燈光（未開頭燈）', high: '未依規定使用燈光（未改用近光燈）' };
+  const key = { off: '未開大燈', high: '未改用近光燈' };
   const drive = async (when, headlights, seconds, { car = false, wiper = true, level = 3, speed = 5 } = {}) => {
     await S.startLevel(level, when);
     S.app.paused = true; S.eng.on = true; S.bus.headlights = headlights; S.bus.wiper = wiper;
@@ -147,7 +160,7 @@ export async function lights() {
     const p = S.game.stats.penalties;
     return [p[key.off]?.count ?? 0, p[key.high]?.count ?? 0, S.game.stats.penaltyTotal].join();
   };
-  const night = { time: 'night', weather: 'clear' }, rain = { time: 'day', weather: 'rain' }, clear = { time: 'day', weather: 'clear' };
+  const night = { time: 'night', weather: 'clear' }, rain = { time: 'day', weather: 'rain' }, dusk = { time: 'dusk', weather: 'clear' }, clear = { time: 'day', weather: 'clear' };
   const cases = [
     ['白天晴天不開燈', await drive(clear, 0, 60), '0,0,0'],
     ['白天晴天開遠光', await drive(clear, 2, 60, { car: true }), '0,0,0'],
@@ -159,6 +172,9 @@ export async function lights() {
     ['晚上開近光', await drive(night, 1, 60, { car: true }), '0,0,0'],
     ['晚上開遠光、前方沒車', await drive(night, 2, 60), '0,0,0'],
     ['晚上開遠光會車', await drive(night, 2, 10, { car: true }), `0,1,${-FINE.lights}`],
+    ['傍晚晴天開近光', await drive(dusk, 1, 60, { car: true }), '0,0,0'],
+    ['傍晚晴天不開燈', await drive(dusk, 0, 10), `1,0,${-FINE.lights}`],
+    ['傍晚雨天不開燈', await drive({ time: 'dusk', weather: 'rain' }, 0, 10), `1,0,${-FINE.lights}`],
     ['雨天不開燈', await drive(rain, 0, 10), `1,0,${-FINE.lights}`],
     ['雨天不開雨刷只提示', await drive(rain, 1, 60, { wiper: false }), '0,0,0'],
   ];
@@ -167,8 +183,35 @@ export async function lights() {
   await drive(rain, 1, 60, { level: 0, wiper: false });
   assert(S.school.score === 100, '駕訓班雨刷只提示');
   await drive(rain, 0, 400, { level: 0 });
-  assert(S.school.score === 84, '駕訓班未開頭燈只扣一次 16 分：' + S.school.score);
-  return cases.length + 2;
+  assert(S.school.score === 84, '駕訓班未開大燈只扣一次 16 分：' + S.school.score);
+  // 大燈鈕三段輪流，字樣跟著變；車頭小燈跟大燈一起亮
+  const { updateHud } = await import('../js/hud.js'), button = document.getElementById('headBtn'), seen = [];
+  await S.startLevel(3, dusk); S.app.paused = false; S.app.running = true;
+  for (let i = 0; i < 3; i++) {
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+    updateHud(); syncBusMesh();
+    seen.push([S.bus.headlights, button.textContent, rig.smallMat.color.getHex() === 0xfff0c4].join());
+  }
+  S.app.paused = true;
+  assert(seen.join(' ') === '1,近光,true 2,遠光,true 0,大燈,false', '大燈鈕切換錯誤：' + seen.join(' '));
+  return cases.length + 3;
+}
+
+// 終點：大燈與雨刷都關掉才算結束。市區回總站入庫，駕訓班停在終點線前
+export async function endings() {
+  const { updateService } = await import('../js/service.js'), { school, updateSchool, LAYOUT, OX, OZ } = await import('../js/school.js');
+  await S.startLevel(3); S.app.paused = true;
+  S.game.final = true; S.eng.on = false; S.bus.hand = true;
+  const city = (lights, wiper) => { S.bus.headlights = lights; S.bus.wiper = wiper; for (let i = 0; i < 90; i++) updateService(1 / 60); return S.game.lapDone; };
+  assert(!city(1, false) && !city(2, false) && !city(0, true), '市區沒關燈或雨刷就結束');
+  assert(city(0, false), '市區關燈與雨刷後沒有結束');
+  await S.startLevel(0); S.app.paused = true;
+  const last = (lights, wiper) => { S.bus.headlights = lights; S.bus.wiper = wiper; for (let i = 0; i < 90; i++) { S.app.time += 1 / 60; updateSchool(1 / 60); } return school.done; };
+  updateSchool(1 / 60);
+  school.cur = 13; S.bus.v = 0; S.bus.z = OZ + LAYOUT.FINISH + 0.5 + dims.zf;
+  assert(!last(1, false) && !last(0, true), '駕訓班沒關燈或雨刷就結束');
+  assert(last(0, false), '駕訓班關燈與雨刷後沒有結束');
+  return true;
 }
 
 // 公車沿自己的車道開過每一段路，車身（含車頭車尾）不會碰到路燈
@@ -185,6 +228,6 @@ export function laneClear() {
 
 export async function all() {
   const out = {};
-  for (const f of [lamps, laneClear, switching, menu, sideLamps, shops, braking, lights]) out[f.name] = await f();
+  for (const f of [lamps, laneClear, switching, menu, sideLamps, shops, braking, lights, endings]) out[f.name] = await f();
   return out;
 }

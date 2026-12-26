@@ -64,3 +64,32 @@ export async function school() {
   for (const o of SCHOOL_OBSTACLES) kinds.set(o.name, [...kinds.get(o.name) ?? [], o]);
   return push(kinds, 12);
 }
+// 雨傘：正面撞上算撞到行人，從旁邊只擦到傘面算擦撞行人雨傘，兩種車身都不會穿過傘；沒撐傘的人不受影響
+export async function umbrellas() {
+  const S = window.__sim, rows = {};
+  const { peds, resetPeds } = await import('../js/peds.js'), { resetTraffic, resetPedIndex } = await import('../js/traffic.js');
+  const { placeBusAt } = await import('../js/state.js'), { pedShape } = await import('../js/collide.js');
+  await S.startLevel(4, { time: 'day', weather: 'rain' }); S.app.paused = true;
+  const half = S.net.HALVES.find((h) => h.len > 150 && h.type.n > 1), q = half.P(half.len / 2, half.type.lanes.at(-1)), h = Math.atan2(q.tx, q.tz);
+  for (const [name, lateral, umbrella, want] of [['正面', 0, true, '撞到行人'], ['擦過', 1.9, true, '擦撞行人雨傘'], ['傘外', 2.3, true, null], ['沒有傘', 1.9, false, null]]) {
+    resetPeds(0); resetTraffic({ cars: 0, range: 1000 }); resetPeds(1, 1000);
+    const p = peds[0], fx = Math.sin(h), fz = Math.cos(h);
+    // 人站著面向公車，右手（傘）在公車這一側
+    Object.assign(p, { cx: q.x - fz * lateral, cz: q.z + fx * lateral, px: -fx, pz: -fz, ux: fz, uz: -fx, s: 0, off: 0, offT: 0, dir: 1, walking: false, wait: 999, umbrella });
+    p.x = p.cx; p.z = p.cz; resetPedIndex();
+    placeBusAt(q.x - fx * 14, q.z - fz * 14, h); S.eng.on = true; S.bus.hand = false; S.step(260); S.bus.lastHit = null;   // 等上一次的扣分冷卻過去
+    const score = S.game.score;
+    let least = 9;
+    for (let i = 0; i < 500 && !S.bus.lastHit; i++) {
+      S.bus.v = 2.5; S.step(1);
+      const w = warp(p.x, p.z, {});
+      least = Math.min(least, gap(bodyInto({}, busShape(dims.zr, dims.zf), S.bus.x + Math.sin(S.bus.h) * dims.mid, S.bus.z + Math.cos(S.bus.h) * dims.mid, S.bus.h, S.bus.y), bodyInto({}, pedShape(p), w.x, w.z, S.bus.h + Math.PI, p.wy)));
+    }
+    rows[name] = { hit: S.bus.lastHit ?? null, points: S.game.score - score, gap: +least.toFixed(2) };
+    if (rows[name].hit !== want) throw new Error(`${name} 判成 ${rows[name].hit}` + JSON.stringify(rows));
+    const due = { 撞到行人: -300, 擦撞行人雨傘: -60 }[want];
+    if (due && rows[name].points !== due) throw new Error(`${name} 扣分不對 ` + JSON.stringify(rows));
+    if (least < -0.03) throw new Error(`${name} 穿過 ` + JSON.stringify(rows));
+  }
+  return rows;
+}

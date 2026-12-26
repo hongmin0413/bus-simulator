@@ -140,13 +140,16 @@ function makeMultiTintMat(slots) {
   const attrs = slots === 4
     ? 'attribute float aTint;\nattribute vec3 aC0;\nattribute vec3 aC1;\nattribute vec3 aC2;\nattribute vec3 aC3;\n'
     : 'attribute float aTint;\nattribute vec3 aC0;\nattribute vec3 aC1;\nattribute vec3 aC2;\n';
-  const pickTint = slots === 4
-    ? 'if (aTint > 3.5) vColor.rgb *= aC3; else if (aTint > 2.5) vColor.rgb *= aC2; else if (aTint > 1.5) vColor.rgb *= aC1; else if (aTint > 0.5) vColor.rgb *= aC0;'
-    : 'if (aTint > 2.5) vColor.rgb *= aC2; else if (aTint > 1.5) vColor.rgb *= aC1; else if (aTint > 0.5) vColor.rgb *= aC0;';
+  // aTint 加 10 只給拿傘的人、加 20 只給雨衣的人（rain-gear.js）；aC0 的紅色值加 2 代表雨衣
+  const decode = 'bool coat = aC0.x > 1.5, hidden = false; vec3 c0 = coat ? vec3(aC0.x - 2.0, aC0.yz) : aC0; float tint = aTint;\nif (tint > 15.0) { tint -= 20.0; hidden = !coat; } else if (tint > 5.0) { tint -= 10.0; hidden = coat; }\n';
+  const pickTint = decode + (slots === 4
+    ? 'if (tint > 3.5) vColor.rgb *= aC3; else if (tint > 2.5) vColor.rgb *= aC2; else if (tint > 1.5) vColor.rgb *= aC1; else if (tint > 0.5) vColor.rgb *= c0;'
+    : 'if (tint > 2.5) vColor.rgb *= aC2; else if (tint > 1.5) vColor.rgb *= aC1; else if (tint > 0.5) vColor.rgb *= c0;');
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\n' + attrs)
-      .replace('#include <color_vertex>', '#include <color_vertex>\n' + pickTint);
+      .replace('#include <color_vertex>', '#include <color_vertex>\n' + pickTint)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nif (hidden) transformed = vec3(0.0);');
   };
   return m;
 }
@@ -2092,6 +2095,7 @@ export const redLeftFor = (h) => redLeftOf(h.to.cls, h.armIn.group, app.time);
 export const arrowFor = (h) => protectedLeft(h) && arrowOn(h.to.cls, h.armIn.group, app.time);
 export const walkLeftFor = (arm) => walkLeftOf(arm.node.cls, arm.group, app.time);   // 行人能不能開始過這條路臂（那條路的車紅燈，而且至少還有 1 秒）
 export const farLights = [];   // 每個進口停等時看的遠燈 { h, x, z, a }，測試用
+export const farTilts = [], FAR_TILT = 15 * Math.PI / 180;   // 帽簷伸出 0.55 m、比燈面大 0.08 m：偏 15 度只遮到燈面邊緣，秒數完整
 const KEYS = [];   // { key, cls, g }
 const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key === key)) KEYS.push({ key, cls: h.to.cls, g: h.armIn.group }); return key; };
 {
@@ -2155,10 +2159,26 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       hangers.push({ x: cx, y: (HY + 0.675 * size + 6.5) / 2, z: cz, sy: 6.5 - HY - 0.675 * size });
     };
     let reach = arm;   // 橫桿從桿子伸到哪
+    // 兩邊方向差不多時共用一個雙面燈箱，轉到兩邊的中間；停在停止線後的駕駛看遠燈偏超過 FAR_TILT 才拆成兩個（使用者 2026-12-26：兩個燈箱太多）
+    let shared = null;
+    if (both) {
+      const near = odd ? aimFrom(h, hx, hz) : hd + Math.PI, far = aimFrom(opp, hx, hz, STOPPED);
+      const a = far - Math.atan2(Math.sin(far - near - Math.PI), Math.cos(far - near - Math.PI)) / 2;
+      const tilt = Math.max(...[0.25, 0.5, 0.75].map((k) => { const P = opp.P(opp.stopS(false) - STOPPED, opp.type.half * k), w = warp(P.x, P.z); return wrap(Math.atan2(w.x - hx, w.z - hz) - a); }));
+      farTilts.push(tilt);
+      if (tilt < FAR_TILT) shared = a;
+    }
     if (!odd && !both) {
       const part = partAt(hx, hz);
       heads.push(part({ sx: front.length * 1.35 / 4.05, x: hx, y: 6.5, z: hz, ry: hd }));   // 燈頭放大（使用者：小螢幕看不清楚）；燈箱基本寬 4.05 放三顆
       emitFace(front, hx, hz, hd + Math.PI, part, 6.5, h);
+    } else if (shared !== null) {
+      const part = partAt(hx, hz, HY), wide = Math.max(front.length, back.length);
+      heads.push(part({ sx: wide * 1.35 / 4.05, x: hx, y: HY, z: hz, ry: shared }));
+      emitFace(front, hx, hz, shared + Math.PI, part, HY, h);
+      emitFace(back, hx, hz, shared, part, HY, opp);
+      hangers.push({ x: hx, y: (HY + 0.675 * size + 6.5) / 2, z: hz, sy: 6.5 - HY - 0.675 * size });
+      farLights.push({ h: opp, x: hx, z: hz, a: shared, shared: true });
     } else {
       // 近燈、遠燈各一個單面燈箱，並排吊在同一支橫桿下（使用者 2026-12-23）。遠燈往道路中央那側掛，正對停在停止線前的駕駛，留出轉向後不互相碰到的空隙。
       // 直路的近燈跟橫桿平行，彎的進口才轉向停止線前 15 m 的駕駛
@@ -2171,7 +2191,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
         reach = arm + t;
       }
     }
-    const barLen = reach + (both ? 0.3 : 1.6);   // 並排時收在外側吊桿旁；只有一個燈箱時尾端在燈箱裡面（燈箱半寬 2.025、圓角 0.16）
+    const barLen = reach + (both && shared === null ? 0.3 : both ? 0.5 : 1.6);   // 並排時收在外側吊桿旁；只有一個燈箱時尾端在燈箱裡面（燈箱半寬 2.025、圓角 0.16）
     arms.push({ x: p.x + lx * barLen / 2, y: 6.5, z: p.z + lz * barLen / 2, sx: barLen, ry: hd });
     // 遠端號誌：對面沒有同一組路臂（丁字路口的支路，例如海濱路）時，沒有別人的燈箱背面給它看，停在停止線前時近端燈頭在頭頂上、從駕駛座看不到。
     // 在正前方路口對面的路緣外立一根桿子，短橫桿伸回路面，吊一個單面燈頭對準這個進口的駕駛（2026-12-08 使用者：海堤那邊沒有遠紅綠燈）
@@ -2572,7 +2592,8 @@ function distantPart(part) {
   }
   return {pos,nor};
 }
-export function standingFigure(detail, atStop = false) {
+// rightArm：垂下的右手只給哪一種雨具的人（rain-gear.js 的代號），撐傘的人右手另外畫
+export function standingFigure(detail, atStop = false, rightArm = 0) {
   // 站牌的 3 是褲子、4 是頭髮；過街行人的順序相反。
   const { upper, leg, arm } = atStop ? pedestrianParts(4,3) : pedestrianParts();
   if (!detail) distantFigure(upper,leg,arm);
@@ -2580,6 +2601,7 @@ export function standingFigure(detail, atStop = false) {
     for (const part of list) {
       const p = part.slice();
       p[3] += s*x; p[4] += y;
+      if (rightArm && s < 0 && list === arm) p[9] += rightArm;
       upper.push(p);
     }
   }
@@ -2676,6 +2698,12 @@ export function instanceGeometry(base) {
   return geo;
 }
 
+// 換成另一組頂點，實例資料不動（晴雨切換時，行人換成撐傘的造型）
+export function swapGeometry(geo, base) {
+  geo.setIndex(base.index);
+  for (const k in base.attributes) geo.setAttribute(k, base.attributes[k]);
+}
+
 // 等過街和候車的人共用裁切邏輯。5 鏡頭槽各自保留上次的可見名單與 Float64 視錐快取，免鏡子輪拍彼此覆寫。
 export function standingCrowd(base, capacity, category = '候車人', parentGroups = citySlotGroups) {
   const people = [];
@@ -2758,10 +2786,17 @@ export function standingCrowd(base, capacity, category = '候車人', parentGrou
     matrix.clearUpdateRanges(); matrix.addUpdateRange(0, n * 16); matrix.needsUpdate = true;
     colors.clearUpdateRanges(); colors.addUpdateRange(0, n * 12); colors.needsUpdate = true;
   }
-  return { people, clear, prepare, hideAll };
+  const setBase = (next) => { for (const p of passes) swapGeometry(p.mesh.geometry, next); };
+  return { people, clear, prepare, hideAll, setBase };
 }
 
-let stopFigHi = null, stopFigLo = null;
+let stopFigHi = null, stopFigLo = null, stopFigDry = null;
+// 雨天換成手上有雨具的候車人（[近, 遠]），null 換回來
+export function setWaitingRain(figures) {
+  if (!stopFigHi) return;
+  const [hi, lo] = figures ?? stopFigDry;
+  stopFigHi.setBase(hi); stopFigLo.setBase(lo);
+}
 function rebuildStopFigs(cx, cz) {
   if (!stopFigHi) return;
   stopsDirty = false;
@@ -2815,7 +2850,7 @@ function crowdTemplate(k) {
         lx: SHELTER_X + (i % 2 ? -0.35 : 0.3) + rand(-0.1, 0.1),
         lz: -1.7 + Math.floor(i / 2) * 0.62,
         ry: Math.PI / 2 + rand(-0.25, 0.25),
-        tints: new Float32Array([c0.r, c0.g, c0.b, c1.r, c1.g, c1.b, c2.r, c2.g, c2.b, c3.r, c3.g, c3.b]),
+        tints: new Float32Array([c0.r + (i % 3 === 2 ? 2 : 0), c0.g, c0.b, c1.r, c1.g, c1.b, c2.r, c2.g, c2.b, c3.r, c3.g, c3.b]),
       });
     }
     CROWD_TEMPLATES[k] = list;
@@ -2959,8 +2994,9 @@ export function setRouteLines() {
   cityObjs.push(decalMesh);
 
   const maxFigs = N * FIGS;
-  stopFigHi = standingCrowd(buildStandingFigGeo(2), maxFigs);
-  stopFigLo = standingCrowd(buildStandingFigGeo(0), maxFigs);
+  stopFigDry = [buildStandingFigGeo(2), buildStandingFigGeo(0)];
+  stopFigHi = standingCrowd(stopFigDry[0], maxFigs);
+  stopFigLo = standingCrowd(stopFigDry[1], maxFigs);
   for (const m of [shMesh, glMesh, bdMesh]) { m.userData.perfCat = '站牌'; cityObjs.push(m); }
 }
 export function buildRoute(level) {

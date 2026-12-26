@@ -6,6 +6,8 @@ import { IDLE, dims, BUS_MASS, PAX_MASS, warp, unwarp, warpH, unwarpH } from './
 // y / pitch: 後軸所在的地面高度與車身仰角（上坡為正），只有駕訓班的坡道會用到；
 // roll: 轉彎時車身往外側傾斜的角度（正值 = 往左倒）；hand: 手煞車；signal: 'L'／'R'／null 方向燈；hazard: 雙黃燈；blink: 閃爍中此刻是否亮
 export const wiperAng = () => -1.45 + (1 - Math.cos(bus.wiperT * 2 * Math.PI)) / 2 * 1.75;   // 雨刷目前的角度（所有車共用玩家這台的擺動進度：橫躺 -1.45、一次擺 1.75 弧度）
+// 大燈開關的三段：關、近光、遠光。車頭小燈（示寬燈）、尾燈與側燈跟著大燈亮。著色器以 0.5、1.5 為界判斷近光與遠光
+export const LAMP = { off: 0, low: 1, high: 2 }, LAMP_ORDER = [LAMP.off, LAMP.low, LAMP.high];
 export const bus = { x: 0, z: 0, h: 0, y: 0, pitch: 0, viewY: 0, viewPitch: 0, viewRoll: 0, impact: 0, obstructed: false, v: 0, steer: 0, steerFrac: 0, doors: false, doorT: 0, jolt: 0, harsh: 0, drivePitch: 0, roll: 0, brakeP: 0, headlights: 0, wiper: false, wiperT: 0, hand: true, signal: null, hazard: false, blink: false };
 // 公車在格子座標上的位置（車身中心）與朝向；車流、行人、停靠、違規判定都用這個。每格由 refreshGrid 更新
 export const bg = { x: 0, z: 0, h: 0, fx: 0, fz: 1 };

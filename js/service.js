@@ -82,10 +82,10 @@ export function updateService(dt) {
   if (app.school || app.free) return;   // 自由駕駛：不載客、沒有時限與終點
   if (!game.started && eng.on && !bus.hand) game.started = true;   // 第一次發動並放開手煞車才開始計時
   if (game.started && !game.service) game.timeLeft -= dt;
-  // 回總站倒車入庫：車身中心在中間那格（左右偏差 1 公尺內、前後 1.5 公尺內）、車頭朝北（偏差 10 度內）、停住，還要換 N 檔、拉手煞車、熄火，撐 1 秒才算完成一圈（使用者）
+  // 回總站倒車入庫：車身中心在中間那格（左右偏差 1 公尺內、前後 1.5 公尺內）、車頭朝北（偏差 10 度內）、停住，還要換 N 檔、拉手煞車、關大燈與雨刷、熄火，撐 1 秒才算完成一圈（使用者）
   if (game.final) {
     const c = busCenter(), p = DEPOT.pose(c.x, c.z, bus.h);   // 用世界座標跟長方形車位比（車位不跟著城市彎）
-    const ok = Math.abs(p.dx) < 1.0 && Math.abs(p.dz) < 1.5 && Math.abs(p.dh) < 0.18 && Math.abs(bus.v) < 0.15 && eng.gear === 'N' && !eng.on && bus.hand;
+    const ok = Math.abs(p.dx) < 1.0 && Math.abs(p.dz) < 1.5 && Math.abs(p.dh) < 0.18 && Math.abs(bus.v) < 0.15 && eng.gear === 'N' && !eng.on && bus.hand && !bus.headlights && !bus.wiper;
     game.finalT = ok ? game.finalT + dt : 0;
     if (game.finalT > 1) { game.final = false; addPoints(100, '完成一圈'); game.lapDone = true; }
   }

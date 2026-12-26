@@ -48,6 +48,9 @@ export const SHAPES = {
     rect(0.19, 0.29, 0.09, 0, 0.66),
   ],
 };
+// 撐傘的行人多一片傘面，位置同 rain-gear.js（右手邊、偏前）。傘比轎車與機車高，只有公車和貨車碰得到
+const UMBRELLA_PED = [...SHAPES.ped, circle(0.54, 1.87, 2.1, -0.17, 0.25)];
+export const pedShape = (p) => p.umbrella ? UMBRELLA_PED : SHAPES.ped;
 const busCache = new Map();
 export function busShape(zr, zf) {
   const key = zr + ',' + zf;

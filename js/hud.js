@@ -1,9 +1,9 @@
 // 儀表、提示文字與小地圖
 import { WORLD, LIMIT_KMH, CLUTCH_BITE, warp, clamp, $ } from './config.js';
 import { EDGES, RB, detour, locate, turnOf, rbExitNo, junctionPath, hillRoad } from './roadnet.js';
-import { hillAxis, turnAround, CITY_EAST, alleyEnd, crossing, downhillStopLine, GATE } from './hill.js';
+import { hillAxis, turnAround, CITY_EAST, alleyEnd, crossing, downhillStopLine, GATE, northCurb, eastRoad } from './hill.js';
 import { cityBoundary, stops, route as busRoute, roundRect } from './world.js';
-import { bus, bg, eng, game, zone, input, busCenterInto } from './state.js';
+import { bus, bg, eng, game, zone, input, busCenterInto, LAMP } from './state.js';
 import { dims, DEPOT, angDiff } from './config.js';
 import { lampOn } from './signals.js';
 import { waitingDepart, signalOn, limitKmh } from './rules.js';
@@ -133,8 +133,11 @@ function drawBase() {
     g.beginPath(); path(g, e.line.pts); g.stroke();
   }
   // 山路與迴車圈是額外路段，未收在 EDGES。
+  // 北環大道往東延伸的那一段跟市區同寬，照實際路緣塗滿
+  g.fillStyle = g.strokeStyle;
+  g.beginPath(); path(g, [...northCurb, [CITY_EAST, eastRoad.south], [eastRoad.start, eastRoad.south], [GATE, 113.15]]); g.fill();
   g.lineWidth = 2.5;
-  g.beginPath(); line(g, 780, 100, CITY_EAST, 105); path(g, hillAxis); path(g, turnAround);
+  g.beginPath(); path(g, hillAxis); path(g, turnAround);
   line(g, ...crossing(0, 16), ...alleyEnd[0]); g.stroke();
   // 路線不畫在底圖上（顏色會隨進度變），只先算好路線上每個取樣點在小地圖的位置。圓環那段照實際繞的弧線
   route.length = 0; routeGrid.length = 0;
@@ -407,9 +410,9 @@ export function updateHud() {
   cls('wPark', 'on', bus.hand);
   cls('wDoor', 'on', bus.doors);
   cls('doorBtn', 'on', bus.doors);
-  text('headBtn', bus.headlights === 2 ? '遠光' : bus.headlights === 1 ? '近光' : '大燈');
-  cls('headBtn', 'low', bus.headlights === 1);
-  cls('headBtn', 'high', bus.headlights === 2);
+  text('headBtn', bus.headlights === LAMP.high ? '遠光' : bus.headlights === LAMP.low ? '近光' : '大燈');
+  cls('headBtn', 'low', bus.headlights === LAMP.low);
+  cls('headBtn', 'high', bus.headlights === LAMP.high);
   cls('wiperBtn', 'on', bus.wiper);
   cls('wStop', 'on', game.bell);
 
@@ -479,8 +482,8 @@ export function updateHud() {
   }
   let hint = '';
   const sv = game.service, still = Math.abs(bus.v) < 0.2;
-  const parkedFinal = !sc && game.final && (() => { const c = busCenterInto(mapBusC), p = DEPOT.pose(c.x, c.z, bus.h); return Math.abs(bus.v) < 0.15 && Math.abs(p.dx) < 1.0 && Math.abs(p.dz) < 1.5 && Math.abs(p.dh) < 0.18; })();   // 回總站停好了：接著要換 N 檔、拉手煞車、熄火才算結束
-  if (parkedFinal) hint = eng.gear !== 'N' ? '請完成停車程序' : !bus.hand ? '拉手煞車' : eng.on ? '按發動鈕熄火' : '完成';   // 順序：空檔、手煞車、熄火（2026-12-03 使用者：跟駕訓班一樣）
+  const parkedFinal = !sc && game.final && (() => { const c = busCenterInto(mapBusC), p = DEPOT.pose(c.x, c.z, bus.h); return Math.abs(bus.v) < 0.15 && Math.abs(p.dx) < 1.0 && Math.abs(p.dz) < 1.5 && Math.abs(p.dh) < 0.18; })();   // 回總站停好了：接著要換 N 檔、拉手煞車、關大燈與雨刷、熄火才算結束
+  if (parkedFinal) hint = eng.gear !== 'N' ? '請完成停車程序' : !bus.hand ? '拉手煞車' : bus.headlights ? '關閉大燈' : bus.wiper ? '關閉雨刷' : eng.on ? '按發動鈕熄火' : '完成';   // 順序：空檔、手煞車、熄火（2026-12-03 使用者：跟駕訓班一樣）
   else if (eng.crank > 0) hint = sc ? '按住「發動」，離合器不要放' : '按住「發動」到引擎點著';
   else if (!eng.on) hint = !sc || eng.clutch >= CLUTCH_BITE ? '按住「發動」到引擎點著' : '踩離合器到底，按住「發動」';
   else if (bus.doors) hint = sv && !sv.done ? '乘客上下車中…' : '按「車門」關門';

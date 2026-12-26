@@ -2,7 +2,8 @@
 import { busSeatBelt } from './vehicle-model.js';
 import { THREE, scene, boxGeo, vcMat, lambert, basic, prismGeo, person, passengerGeo, seatOnly, mergeStatic, indexGeometry } from './world.js';
 import { turn, stander, limbGeo } from './passengers.js';
-import { glowing } from './environment.js';
+import { glowing, onEnvironment, env } from './environment.js';
+import { passengerGear } from './rain-gear.js';
 
 // 兩台車：城市關卡的 12 公尺市區公車，與駕訓班關卡專用的教練車。各自一個 rig，換關卡時切換（setBusModel）
 // 城市公車取甲類大客車（12 公尺級市區公車）常見的數值：長 12、寬 2.5、高約 3.5（含車頂冷氣）、軸距 6、前懸 2.7、後懸 3.3 公尺
@@ -17,7 +18,9 @@ const DARK = 0x14171c;
 const cabSkinMat = vcMat.clone();   // 骨架和靜態街景分開快取，避免每面鏡子重選著色器
 const tintedCity = new THREE.MeshPhongMaterial({side:THREE.DoubleSide,color:0x163142,specular:0x59788d,transparent:true,opacity:.51,depthWrite:false});
 const tintedCoach = new THREE.MeshPhongMaterial({side:THREE.DoubleSide,color:0x163142,specular:0x59788d,transparent:true,opacity:.61,depthWrite:false});
+tintedCity.userData.wet = tintedCoach.userData.wet = true;   // 對外的車窗，雨天有水珠（js/wet-glass.js）
 const frontWindshieldMat = new THREE.MeshPhongMaterial({color:0x6b90a3,side:THREE.DoubleSide,transparent:true,opacity:.20,depthWrite:false});
+frontWindshieldMat.userData.wetParked = true;   // 玩家的前擋水珠由 rain.js 依雨刷計算；總站停放的車沒有，直接用車窗的水珠
 
 // 獨立成函式：寫在 buildBus 裡，setPax 會連帶留住合併用的暫存陣列（約 10 MB）
 function joinPassengers(geos) {
@@ -39,12 +42,13 @@ export function buildBus(spec, opts = {}) {
   const L = (z) => zr + (z + 3) * k;
   const mesh = new THREE.Group(), ext = new THREE.Group(), cabin = new THREE.Group();   // ext：車外看得到的部分；cabin：駕駛艙內裝
   mesh.add(ext, cabin);
-  const brakeMat = new THREE.MeshBasicMaterial({color:0x741311}), reverseMat = new THREE.MeshBasicMaterial({color:0x89939e});
+  const brakeMat = new THREE.MeshBasicMaterial({color:0x741311}), reverseMat = new THREE.MeshBasicMaterial({color:0x565c62});
   const sigMat = { L: new THREE.MeshBasicMaterial({color:0x592100}), R: new THREE.MeshBasicMaterial({color:0x592100}) };
-  const headBeam = basic(0x85939d), dashHeadMat = basic(0x687077), dashDoorMat = basic(0x687077);
+  const headBeam = basic(0x85939d), smallMat = basic(0x85939d), dashHeadMat = basic(0x687077), dashDoorMat = basic(0x687077);
+  // smallMat：市區公車保險桿兩側的小燈（示寬燈），開大燈時跟著亮
   // 車側燈：開大燈時微亮，打方向燈時閃得更亮；車頂示廓燈（前橘後紅）跟大燈一起亮
   const sideMat = { L: basic(0x592100), R: basic(0x592100) }, topMat = { front: basic(0x592100), rear: basic(0x551012) };
-  const lampMats = [sigMat.L, sigMat.R, brakeMat, reverseMat, headBeam, dashHeadMat, dashDoorMat, sideMat.L, sideMat.R, topMat.front, topMat.rear];
+  const lampMats = [sigMat.L, sigMat.R, brakeMat, reverseMat, headBeam, dashHeadMat, dashDoorMat, sideMat.L, sideMat.R, topMat.front, topMat.rear, smallMat];
   const frontWheels = [], wipers = [];
   const axles = new THREE.Group();
   axles.rotation.order = 'ZXY';
@@ -652,7 +656,7 @@ export function buildBus(spec, opts = {}) {
   mesh.rotation.order = 'YXZ';   // 先轉朝向，再依坡度抬頭
   (opts.parent ?? scene).add(mesh);
   cabin.visible = false;
-  const rig = { mesh, ext, outerPosts, doorRoot, cabin, brakeMat, reverseMat, sigMat, sideMat, topMat, headBeam, dashHeadMat, dashDoorMat, lampMats, frontWheels, wheels, axles, wipers,
+  const rig = { mesh, ext, outerPosts, doorRoot, cabin, brakeMat, reverseMat, sigMat, sideMat, topMat, headBeam, smallMat, dashHeadMat, dashDoorMat, lampMats, frontWheels, wheels, axles, wipers,
     doorZs, glassTop, controls: { headlights: lightSwitch, hazard: hazBtn, door: doorSw, ign: ignKey },
     extWheel, shifter, pedals, mirrors, mirrorViews, zf, animDriver, resetDriverGrip, setSign: drawSign, signMat,
     eyeY: spec.oneDoor ? 2.66 : 1.91, cabGrp, extPivot };
@@ -669,6 +673,13 @@ export function buildBus(spec, opts = {}) {
     }
     return stander(x, y0 ?? FL, z, sh, sk, face, tg);
   };
+  // 雨天拿雨具的手：坐著的在兩膝之間，站著的用沒抓扶手的那隻，兩手都抓著就不拿
+  const gearHand = ([x, z, y0 = FL, face, tg], seated) => {
+    if (seated) return face ? [x + face * 0.36, y0 + 0.3, z] : [x, y0 + 0.3, z + 0.36];
+    const s = !tg?.a ? 1 : !tg?.b ? -1 : 0;
+    return s ? face ? [x, y0 + 0.8, z + s * 0.19] : [x + s * 0.19, y0 + 0.8, z] : null;
+  };
+  const gearHands = [...seatPos.map((p) => [gearHand(p, true), true]), ...standPos.map((p) => [gearHand(p, false), false])];
   // 把幾個幾何體（position、normal、color 三個屬性）接成一個
   const joinGeos = (list) => {
     let n = 0; for (const g of list) n += g.attributes.position.count;
@@ -685,8 +696,17 @@ export function buildBus(spec, opts = {}) {
   if (paxGeos.length) {
     const { pg, paxOff } = joinPassengers(paxGeos);
     const pm = new THREE.Mesh(pg, vcMat); pm.frustumCulled = false; pm.visible = false; ext.add(pm);
-    let shown = -1;
-    setPax = (n) => { const k = Math.max(0, Math.min(n, paxOff.length - 1)); if (k === shown) return; shown = k; pm.visible = k > 0; pm.geometry.setDrawRange(0, paxOff[k]); };
+    // 雨天手上的雨具：另一個合併的網格，第一次下雨才建，同樣只畫前 n 位的
+    let shown = -1, gear = null, gearOff = null;
+    const showGear = () => {
+      if (env.rain && !gear) {
+        const joined = joinPassengers(gearHands.map(([hand, seated], n) => passengerGear(n, hand, seated)));
+        gearOff = joined.paxOff; gear = new THREE.Mesh(joined.pg, vcMat); gear.frustumCulled = false; gear.userData.perfCat = pm.userData.perfCat; ext.add(gear); gear.updateMatrixWorld(true);
+      }
+      if (gear) { gear.visible = env.rain && shown > 0; gear.geometry.setDrawRange(0, gearOff[Math.max(0, shown)]); }
+    };
+    onEnvironment(showGear);
+    setPax = (n) => { const k = Math.max(0, Math.min(n, paxOff.length - 1)); if (k === shown) return; shown = k; pm.visible = k > 0; pm.geometry.setDrawRange(0, paxOff[k]); showGear(); };
   }
   const pax = { length: paxGeos.length, seats: seatPos.length, stand: standPos.length };   // 上車人數以實際可顯示的乘客數為限
   return Object.assign(rig, { pax, setPax });

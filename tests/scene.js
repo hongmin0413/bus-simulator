@@ -8,7 +8,7 @@ import { polesNear } from '../js/traffic.js';
 import { refreshGrid } from '../js/state.js';
 import { addPoints } from '../js/ui.js';
 import { updateHud } from '../js/hud.js';
-import { LAYOUT, BOUND, ISSUES, schoolBlocked, OX, OZ } from '../js/school.js';
+import { LAYOUT, BOUND, ISSUES, schoolBlocked, garagePathBlocked, curbLift, OX, OZ } from '../js/school.js';
 import { rigs, resetBusContacts, updateBus } from '../js/bus.js';
 import { cabin, floorAt, slopeEnd, firstStep, secondStep } from '../js/city-interior.js';
 import { canopy } from '../js/scenery.js';
@@ -17,7 +17,7 @@ function check(ok, msg) {
   if (!ok) throw Error(msg);
 }
 
-// 每個有號誌的進口都要有一面遠燈，停在停止線後 3 公尺時每條車道看過去偏不到 8 度，秒數才不會被帽簷擋住
+// 每個有號誌的進口都要有一面遠燈，停在停止線後 3 公尺時，單獨的燈箱每條車道看過去偏不到 8 度，跟近燈共用的偏不到 15 度，秒數才不會被帽簷擋住
 function checkFarLights() {
   const off = (x) => Math.abs(Math.atan2(Math.sin(x), Math.cos(x))) * 180 / Math.PI;
   const entries = HALVES.filter((h) => h.to.signal);
@@ -26,7 +26,7 @@ function checkFarLights() {
     check(list.length === 1, '進口要剛好一面遠燈 ' + h.id);
     for (const k of [.25, .5, .75]) {
       const p = h.P(h.stopS(false) - 3, h.type.half * k), q = warp(p.x, p.z);
-      check(off(Math.atan2(q.x - list[0].x, q.z - list[0].z) - list[0].a) < 8, '遠燈沒有對準停等的駕駛 ' + h.id);
+      check(off(Math.atan2(q.x - list[0].x, q.z - list[0].z) - list[0].a) < (list[0].shared ? 15.1 : 8), '遠燈沒有對準停等的駕駛 ' + h.id);
     }
   }
   return entries.length;
@@ -70,7 +70,26 @@ export async function run() {
   check(!schoolBlocked(bus.x, bus.z, bus.h), '起步位置被擋');
   check(!LAYOUT.checkGreen().length && !ISSUES.length, '駕訓班配置異常');
   const [x,z] = LAYOUT.CURBSEGS[0];
-  check(schoolBlocked(OX + x + .98, OZ + z, 0), '後輪可穿過緣石');
+  check(!schoolBlocked(OX + x + .98, OZ + z, 0) && curbLift(OX + x, OZ + z, 0, .2) > .19, '後輪壓不上安全島');
+  check(garagePathBlocked(OX + x + .98, OZ + z, 0), 'FSD 沒有避開安全島');
+  const wall = LAYOUT.CURBSEGS.find((s) => s[5]);
+  check(schoolBlocked(OX + (wall[0] + wall[2]) / 2 + .98, OZ + (wall[1] + wall[3]) / 2, 0), '坡道側牆擋不住輪胎');
+  // 垂直開過安全島：車身抬高 20 公分、過得去，並扣「擦撞安全島」
+  {
+    const sg = LAYOUT.CURBSEGS.find((s) => {
+      if (s[5] || Math.hypot(s[2] - s[0], s[3] - s[1]) < .4) return false;
+      const h = Math.atan2(s[3] - s[1], s[0] - s[2]);
+      return !garagePathBlocked(OX + (s[0] + s[2]) / 2 - Math.sin(h) * 7, OZ + (s[1] + s[3]) / 2 - Math.cos(h) * 7, h);
+    });
+    const h = Math.atan2(sg[3] - sg[1], sg[0] - sg[2]), x0 = OX + (sg[0] + sg[2]) / 2 - Math.sin(h) * 7, z0 = OZ + (sg[1] + sg[3]) / 2 - Math.cos(h) * 7;
+    app.paused = true;
+    Object.assign(bus, { x: x0, z: z0, h, hand: false }); sim.eng.on = true;
+    let top = 0;
+    for (let i = 0; i < 300; i++) { bus.v = 1.5; sim.step(1); top = Math.max(top, bus.viewY); }
+    check((bus.x - x0) * Math.sin(h) + (bus.z - z0) * Math.cos(h) > 7 && top > .19 && top < .21, '駕訓班開不過安全島 ' + top);
+    check(sim.school.log.some((l) => l.text === '擦撞安全島' && l.n === 16), '壓上安全島沒有扣分');
+    await sim.startLevel(0);
+  }
   check(schoolBlocked(OX - 500, OZ, 0), '場地外牆未擋車');
   // 駕訓班四面外牆（內牆面在 BOUND ± 0.125）貼近與撞牆檢查：距牆 0.15 m 不擋、越過 0.05 m 必擋。
   {

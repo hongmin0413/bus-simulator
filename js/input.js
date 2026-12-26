@@ -1,6 +1,6 @@
 // 輸入：手機傾斜（方向盤）、觸控踏板與排檔、鍵盤
 import { clamp, $ } from './config.js';
-import { input, tilt, app, bus } from './state.js';
+import { input, tilt, app, bus, LAMP_ORDER } from './state.js';
 import { shift, canShift, onGear, ignition } from './engine.js';
 import { eng } from './state.js';
 import { toggleDoors } from './service.js';
@@ -341,11 +341,11 @@ bindPedal('clutch', 'clutch', 0);
   });
   draw();
 }
-// 雨刷開關
+// 大燈：關、近光、遠光輪流；雨刷開關
 function cycleHeadlights() {
   if (!app.running || app.paused) return;
   reach('R', 'headlights');
-  bus.headlights = (bus.headlights + 1) % 3;
+  bus.headlights = LAMP_ORDER[(LAMP_ORDER.indexOf(bus.headlights) + 1) % LAMP_ORDER.length];
 }
 function toggleWiper() { if (app.running) bus.wiper = !bus.wiper; }
 

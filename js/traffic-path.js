@@ -21,15 +21,90 @@ export function cubicPath(a, b, c, d) {
   return path;
 }
 
+// 少數駕駛不守路權（汽車約兩成、機車約三成，比例為估計值）：左轉搶在對向直行車前面、進圓環只等近距離的環內車。
+// 由編號決定，同一台車的個性固定，主執行緒與 Worker 結果相同。
+export const isRude = (c) => (Math.imul(c.id, 2654435761) >>> 0) % 100 < (c.kind === 'scooter' ? 30 : 20);
+// 路口裡兩台車的路線會不會交會、誰先走。沿各自的路徑每公尺取一點（車尾到前方 12 m），找出第一個車身會碰到的位置，
+// 離交會處近的先走，另一台停在交會處之前。兩台車算出的答案一定相反，不會互等，也不會擠到貼在一起才停
+const AHEAD = 12;
+function future(c) {
+  const f = c._fut ??= { x: NaN, z: NaN, path: null, tail: 0, n: 0, pts: new Float32Array(40) };
+  if (f.x === c.x && f.z === c.z && f.path === c.path) return f;
+  f.x = c.x; f.z = c.z; f.path = c.path;
+  const p = f.pts, tail = f.tail = Math.max(0, Math.round(c.len / 2 - 0.9));   // 取樣點帶半個車寬，前後端各少取一點
+  let n = 0;
+  for (let k = tail; k >= 0; k--) { p[n++] = c.x - c.fx * k; p[n++] = c.z - c.fz * k; }
+  let x = c.x, z = c.z, ux = c.fx, uz = c.fz, need = 1, i = c.pi;
+  for (let k = 0; k < AHEAD;) {
+    const q = c.path && i < c.path.length ? c.path[i] : null;
+    const dx = q ? q[0] - x : ux, dz = q ? q[1] - z : uz, d = Math.hypot(dx, dz);
+    if (q && d < need) { if (d > 1e-6) { ux = dx / d; uz = dz / d; } need -= d; x = q[0]; z = q[1]; i++; continue; }
+    ux = dx / d; uz = dz / d; x += ux * need; z += uz * need; need = 1; k++;
+    p[n++] = x; p[n++] = z;
+  }
+  f.n = n / 2;
+  return f;
+}
+// 這台車接下來會走的距離。等在路口中間的左轉車只算到等待點
+function reachOf(c) {
+  if (c.phase !== 1 && c.phase !== 2) return 0;
+  if (c.lwHold) return Math.max(0, Math.min(AHEAD, c.leftGap ? c.leftGap - c.turnDistance : 0));
+  // 剛起步時距離不隨車速變。否則先走的車一動，取樣多一格就改判對方先走，兩台輪流起步又停下
+  return Math.min(AHEAD, c.len / 2 + 3 + (c.v > 0.5 ? c.v * 1.2 : 0));
+}
+// a 的車頭往前走多遠會碰到 b 的車身或路線；body 只看 b 現在的車身
+function firstHit(a, na, b, nb, w2) {
+  const p = a.pts, q = b.pts;
+  for (let i = a.tail; i < na; i++) {
+    const x = p[2 * i], z = p[2 * i + 1];
+    for (let j = 0; j < nb; j++) { const dx = q[2 * j] - x, dz = q[2 * j + 1] - z; if (dx * dx + dz * dz < w2) return i - a.tail; }
+  }
+  return -1;
+}
+const crossRank = (c) => c.cut ? 0 : c.node.rb ? (c.turnDistance < 28 ? 2 : 0) : c.turn === 'L' || c.phase === 2 ? 1.5 : 0;
+// c 的車頭還能前進幾公尺（不必讓時回傳 Infinity）
+export function crossingRoom(c, o) {
+  const dx = o.x - c.x, dz = o.z - c.z, moving = (o.phase === 1 || o.phase === 2) && o.node === c.node;
+  const rc = reachOf(c), ro = moving ? reachOf(o) : 0, far = rc + ro + (c.len + o.len) / 2 + 2;
+  if (dx * dx + dz * dz > far * far) return Infinity;
+  const a = future(c), b = future(o), w = (c.w + o.w) / 2 + (moving ? 0.45 : 0.15), w2 = w * w;
+  const nose = Math.max(0, Math.floor(o.len / 2 - 0.5));
+  const na = a.tail + 1 + Math.ceil(rc), nb = b.tail + 1 + Math.max(Math.ceil(ro), nose);
+  const hit = firstHit(a, na, b, nb, w2);
+  if (hit < 0) return Infinity;
+  const mine = hit - c.len / 2;
+  if (moving && c.fx * o.fx + c.fz * o.fz > 0.94) {   // 幾乎並行：落後的讓
+    const behind = dx * (c.fx + o.fx) + dz * (c.fz + o.fz);
+    if (Math.abs(behind) < 0.4 ? c.id < o.id : behind < 0) return Infinity;
+  } else if (moving) {
+    const back = firstHit(b, nb, a, na, w2);
+    if (back >= 0) {
+      const his = back - o.len / 2, sa = mine <= 0 ? mine - 9 : mine + crossRank(c), sb = his <= 0 ? his - 9 : his + crossRank(o);
+      if (Math.abs(sa - sb) < 0.6 ? c.id < o.id : sa < sb) return Infinity;
+    }
+  }
+  return Math.max(0, mine - 0.6);
+}
+// 路段上的車遇到橫在前方的車：對方車頭也被自己擋住時，編號小的先走
+export function goesFirst(c, o) {
+  const x = c.x - o.x, z = c.z - o.z, ahead = x * o.fx + z * o.fz;
+  if (ahead <= 0 || c.id > o.id) return false;
+  const cos = Math.abs(c.fx * o.fx + c.fz * o.fz), sin = Math.abs(c.fx * o.fz - c.fz * o.fx);
+  return Math.abs(x * o.fz - z * o.fx) < (o.w + c.len * sin + c.w * cos) / 2 + 0.5 && ahead - (c.len * cos + c.w * sin + o.len) / 2 < 3 + Math.max(0, o.v);
+}
+
 // 預先配置暫存物件，避免路口轉彎評估時大量短命配置觸發 GC 暫停。
 const _q = {}, _aim = {}, _pose = { kind: '', fx: 0, fz: 1 };
+
+// 機車在車道裡的位置不固定，邊界以所在車道的中心計
+const nearLane = (h, off) => h.type.lanes.reduce((a, b) => (Math.abs(b - off) < Math.abs(a - off) ? b : a));
 
 // 以車身四角及兩側中點檢查路緣和分隔島；進出口的實線區另檢查車道邊界。
 function incursions(car, a, path, h, out, off, limit = Infinity) {
   let count = 0, x = a[0], z = a[1], pi = 0;
   const bike = car.kind === 'scooter';
   const start = h.stopS(bike, car.lane), end = out.sIn + (out.from.xwalk ? STOP_LINE : 0.8);
-  const fromLat = bike ? h.type.lanes.at(-1) : car.off, toLat = bike ? out.type.lanes.at(-1) : off;
+  const fromLat = bike ? nearLane(h, car.off) : car.off, toLat = bike ? nearLane(out, off) : off;
   _pose.kind = car.kind; _pose.fx = car.fx; _pose.fz = car.fz;
   const laneLimit = LANE_W / 2 - 0.02;
   let angle = Math.atan2(_pose.fx, _pose.fz);
@@ -115,6 +190,18 @@ export function vehiclePath(car, out, off, sTo, preview = false) {
     const path = cubicPath(a, [a[0] + fx * l, a[1] + fz * l], [q.x - q.tx * r, q.z - q.tz * r], d);
     if (preview) previewPathCache.set(cacheKey, path);
     return path;
+  }
+  // 微彎路口的直行先沿車道開到路口邊緣前 3 m 才轉，和出口那端對稱。從停止線就開始轉，
+  // 會和對向直行的彎錯開，內側車道只剩 2.3 m，會車時互相擋住。
+  if ((!car.turn || car.turn === 'S') && s < h.sOut - 4) {
+    const m = h.P(h.sOut - 3, car.off), b = [m.x, m.z], k = Math.hypot(b[0] - a[0], b[1] - a[1]) / 3;
+    const t = 0.64 * (i - (b[0] - a[0]) * fx - (b[1] - a[1]) * fz), u = 0.64 * j;
+    if (t > 0) {
+      const path = [...cubicPath(a, [a[0] + fx * k, a[1] + fz * k], [b[0] - m.tx * k, b[1] - m.tz * k], b),
+        ...cubicPath(b, [b[0] + m.tx * t, b[1] + m.tz * t], [q.x - q.tx * u, q.z - q.tz * u], d)];
+      if (preview) previewPathCache.set(cacheKey, path);
+      return path;
+    }
   }
   let best, score = Infinity, bestIdx = -1;
   const buildRightArc = () => {

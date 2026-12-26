@@ -3,6 +3,7 @@ import { THREE as T, mergeStatic } from './world.js';
 import { busShape, capsule, rect as collisionRect } from './collide.js';
 import { localGlow } from './lamp-glow.js';
 import { glowing } from './environment.js';
+import {wetGlass} from './wet-glass.js';
 import { cabin, floorAt, slopeEnd, firstStep, secondStep } from './city-interior.js';
 const pi=Math.PI;
 const materials=new Map(),texCache=new Map(),sharedGeos=new Set();
@@ -11,10 +12,13 @@ const lampWhite=new T.MeshBasicMaterial({color:0xfffae7});
 const fareboxGlass=new T.MeshPhongMaterial({color:0xb3e1e9,transparent:true,opacity:.24,shininess:86,depthWrite:false,side:T.DoubleSide});
 const doorGlass=new T.MeshPhongMaterial({color:0x224052,opacity:1-.48**2,transparent:true,depthWrite:false,side:T.DoubleSide});
 doorGlass.forceSinglePass=true;
+doorGlass.userData.wet=true;
+wetGlass(doorGlass);
 const dividerGlass=new T.MeshPhongMaterial({color:0x34556b,transparent:true,opacity:.48});
 const windshieldGlass=new T.MeshPhongMaterial({color:0x6b90a3,side:T.DoubleSide,transparent:true,opacity:.20,depthWrite:false});
 const unifiedGlass=new T.MeshPhongMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,transparent:true,depthWrite:false,specular:0x59788d,shininess:40});
 unifiedGlass.forceSinglePass=true;
+wetGlass(unifiedGlass,true);
 function makeBusLampMat(rig){
  if(rig.busLampMat)return rig.busLampMat;
  const m=glowing(new T.MeshBasicMaterial({color:0xffffff}));
@@ -182,8 +186,9 @@ function panel(p,x,y,z,w,h,d,r,c){
  const b=Math.min(.009,d*.32,r*.35);
  return add(p,new T.ExtrudeGeometry(rounded(w+2*b,h+2*b,r+b),{depth:d+2*b,bevelEnabled:false,curveSegments:r>.075?4:r>.042?2:1}),c,x,y,z-d-b);
 }
-function ring(p,x,y,z,w,h,r,edge,col,depth=0){
- const shape=rounded(w,h,r);shape.holes.push(rounded(w-2*edge,h-2*edge,Math.max(.003,r-edge)));
+// outer：外緣的圓角，預設與內緣同心。給小值時四角補滿，不會露出框外的玻璃
+function ring(p,x,y,z,w,h,r,edge,col,depth=0,outer=r){
+ const shape=rounded(w,h,outer);shape.holes.push(rounded(w-2*edge,h-2*edge,Math.max(.003,r-edge)));
  const segments=r>.06?5:2;
  const geo=depth?new T.ExtrudeGeometry(shape,{depth,bevelEnabled:false,curveSegments:segments}):new T.ShapeGeometry(shape,segments);
  return add(p,geo,col,x,y,z-depth);
@@ -324,7 +329,7 @@ function gradient(c,h,...colors){
 }
 // 車牌維持獨立貼圖，不寫死複製進共用圖集，保留未來每車不同車牌的彈性。
 function plateFace(c,n,city){
- const ink=city?'#fafafa':'#006832';c.fillStyle=city?'#086740':'#ffffff';c.fillRect(0,0,.39,.17);
+ const ink=city?'#fafafa':'#006832';c.fillStyle=city?'#086740':'#cfd3d0';c.fillRect(0,0,.39,.17);
  if(!city){c.strokeStyle=ink;c.lineWidth=.003;c.strokeRect(.005,.005,.38,.16);}
  text(c,n,.39/2,.092,.344,.115,ink,'Arial');
  for(const x of [.092,.298]){c.fillStyle='#4e5458';c.beginPath();c.arc(x,.017,.006,0,7);c.fill()}
@@ -443,6 +448,7 @@ function fascia(parent,s,n,rig){
  // 前擋框沿玻璃上緣收口，框的側壁接入車角，避免側看時露出空隙。
  const top=rig.glassTop,bottom=city?1.49:1.46;
  ring(surround,0,(top+bottom)/2,.028,2.31,top-bottom,.104,.042,black,.04);
+ rig.frontOpening={w:2.226,y:(top+bottom)/2,h:top-bottom-.084,r:.062};   // 黑框內緣，雨天水珠只畫在這裡面（js/rain.js）
  if(city){
   for(const end of [f,r])sign(end,2.87,.001,2.26,.38,s.signMat);
   panel(f,0,1.014,.026,2.29,.963,.061,.058,s.paint);
@@ -462,7 +468,7 @@ function fascia(parent,s,n,rig){
    // 單顆遠近一體魚眼大燈（內側）＋方向燈（外側）。
    lens(g,-a*.065,0,.029,.084,0x27313a,rig.headBeam);
    lens(g,a*.155,0,.029,.057,0x622402,rig.sigMat[a>0?'L':'R']);
-   lens(f,a*.988,.615,.096,.052,0xe0e4df);
+   lens(f,a*.988,.615,.096,.052,0xe0e4df,rig.smallMat);   // 小燈（示寬燈）
   }
   plate(f,.613,.116,n,true);
   panel(r,0,2.087,.025,2.24,1.17,.078,.04,dark);
@@ -534,7 +540,8 @@ function sides(parent,s,n,rig){
     const lo=posts[i-1],hi=posts[i],cx=u((lo+hi)/2),ww=hi-lo,cy=city?2.086:2.536,hh=city?1.179:1.021;
     if(ww<.15)continue;
     const frame=hi===max?group(rig.outerPosts,a*1.26,0,0,a*pi/2):b;
-    ring(frame,cx,cy,.01,ww,hh,city?.035:.109,.025,city?dark:s.paint);
+    const lap=city?0:.012;   // 教練車的框同車身色，外緣多蓋一點，斜看才不會露出後面的玻璃邊
+    ring(frame,cx,cy,.01,ww+2*lap,hh+2*lap,(city?.035:.109)+lap,.025+lap,city?dark:s.paint,0,.003);
     ring(frame,cx,cy,.011,ww-.043,hh-.043,city?.021:.092,.029,black);
     if(hi===max){
      const side=group(rig.driverPosts,a*1.26,0,-s.zf,a*pi/2);
@@ -1576,7 +1583,10 @@ function clipFrontGeometry(m,invExt,zCut){
  return geo;
 }
 
-function bakeGlassAndLamps(root,rig,staticLamps=false){
+// 隔熱紙兩個方向擋的光一樣多。車內暗、車外亮，所以從外面看進去是暗的，坐在裡面往外看只略暗一點。
+// 駕駛座視角的玻璃另外用這個比例的不透明度
+const INSIDE_GLASS=.42,INSIDE_DOOR=.2,doorOpacity=doorGlass.opacity;
+function bakeGlassAndLamps(root,rig,staticLamps=false,glassScale=1){
  const lampMats=rig.lampMats;
  let busLampMat=null;
  const toFinish=(m,specVal,col)=>{
@@ -1612,9 +1622,10 @@ function bakeGlassAndLamps(root,rig,staticLamps=false){
   }
   if(mat.isMeshLambertMaterial&&mat.vertexColors&&!mat.transparent&&!mat.map){toFinish(m,m.userData._wiperCode??-1,null);return;}
   if(mat.isMeshPhongMaterial&&mat.transparent&&!mat.map){
-   const n=m.geometry.attributes.position.count,c=new Float32Array(n*4),col=mat.color,op=mat.opacity;
+   const n=m.geometry.attributes.position.count,c=new Float32Array(n*4),col=mat.color,op=mat.opacity*glassScale;
    for(let i=0;i<n;i++){const o=i*4;c[o]=col.r;c[o+1]=col.g;c[o+2]=col.b;c[o+3]=op;}
    m.geometry.setAttribute('color',new T.BufferAttribute(c,4));
+   m.geometry.setAttribute('aWet',new T.BufferAttribute(new Float32Array(n).fill(mat.userData.wet||staticLamps&&mat.userData.wetParked?1:0),1));
    m.material=unifiedGlass;
    m.renderOrder=2;
   }
@@ -1696,14 +1707,14 @@ function buildViewStatics(rig,trim,body){
  };
  const driverStatic=group(rig.ext,0,0,0);
  populateDriver(driverStatic);
- bakeGlassAndLamps(driverStatic,rig);
+ bakeGlassAndLamps(driverStatic,rig,false,INSIDE_GLASS);
  mergeAndDispose(driverStatic);
 
  const driverIdle=group(rig.ext,0,0,0);
  populateDriver(driverIdle);
  cloneSubtree(driverIdle,rig.closedDoors);
  for(const c of ctrlList)cloneSubtree(driverIdle,c);
- bakeGlassAndLamps(driverIdle,rig);
+ bakeGlassAndLamps(driverIdle,rig,false,INSIDE_GLASS);
  mergeAndDispose(driverIdle);
 
  rig.desk.position.y=y;
@@ -1752,7 +1763,7 @@ function buildViewStatics(rig,trim,body){
  rig.setWiperSweep=s=>{uBusWiper.value=s;};
  rig.setControlsActive=on=>{if(on!==controlsActive){controlsActive=on;syncVis();}};
  syncVis();
- return {setMode(active){driverMode=active;syncVis();}};
+ return {setMode(active){driverMode=rig.driverView=active;doorGlass.opacity=doorOpacity*(active?INSIDE_DOOR:1);syncVis();}};
 }
 
 export function dressBus(rig,spec,opts){

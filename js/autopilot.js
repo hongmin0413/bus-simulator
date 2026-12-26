@@ -41,7 +41,7 @@ export function installAutopilot(s) {
     async fsdRun() {
       const btn = document.getElementById('fsdBtn'); if (!s.app.running || !s.app.fsdEnabled || s.app.paused || s.school.done || this.runGen !== undefined) return;
       resetDrivingInput(); this.activePath = null;
-      s.app.fsdRunning = true; this.stage = 0; this.curStep = 0; this.curLen = 0; this.curIdx = 0; this.fsdSkip = 0; this.lastT = s.school.time; this.fsdOn = true; this.fsdStop = false;   /* 先清掉上一次的進度（不然在起步階段就暫停，存到的是舊的項目與動作編號，繼續後整段被略過只會直走） */ this.pace = 1; btn.classList.add('on'); { this.timeScale = 1; const sp = document.getElementById('fsdSpd'); if (sp) { sp.hidden = false; sp.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.s === '1')); } }   // 每次開啟都回到 1 倍（使用者）
+      s.app.fsdPark = false; s.app.fsdRunning = true; this.stage = 0; this.curStep = 0; this.curLen = 0; this.curIdx = 0; this.fsdSkip = 0; this.lastT = s.school.time; this.fsdOn = true; this.fsdStop = false;   /* 先清掉上一次的進度（不然在起步階段就暫停，存到的是舊的項目與動作編號，繼續後整段被略過只會直走） */ this.pace = 1; btn.classList.add('on'); { this.timeScale = 1; const sp = document.getElementById('fsdSpd'); if (sp) { sp.hidden = false; sp.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.s === '1')); } }   // 每次開啟都回到 1 倍（使用者）
       this.gearOverride = null; this.noGas = false; this.out = []; this.hits = []; this.lastDir = 0; this.shiftT = 0;
       this.runGen = this.gen = this.gen || 0; let aborted = false;   // 換關卡（resetFsd）時 gen 加一，舊的這一輪在下一次 steps 就丟 fsd-abort 結束，不會接著在新關卡裡亂開（使用者：開著 FSD 換關卡會有問題）
       try {
@@ -468,7 +468,12 @@ export function installAutopilot(s) {
       this.sig('L'); await this.follow([...this.mid(this.seg(XB2, RAMP.dn1 + 6, XA1, RAIL.stop + 14)), at(A1, zRail + 4), at(A1, zRail)], 1, 1.8, 3.5, dims.wb * 0.25);   /* 2026-12-02 迴轉外圈縮小（W_LOUT = W_AO）後改 0.25：前外輪、後內輪離白線都約 0.4。北端迴轉追後軸前 0.25 軸距那一點：前輪往外、後輪往內的偏移差不多大（車道兩邊都只剩幾公分；追前後輪正中間時後輪會壓內線） */ await this.follow([at(A1, zRail), at(A1, zRail - 0.05)], 1, 1, 3); await this.wait(40); this.mark('rail-stop');
       /* 2026-12-02 使用者：平交道那條直線不用一直踩離合器。直線用 1.6 m/s（1 檔約 990 轉，不用踩離合器），最後 7 公尺才降到 1 m/s 停 */
       await this.follow([at(A1, zRail - 1.5), at(A1, zWalk + 7)], 1, 1.6, 3); await this.follow([at(A1, zWalk + 7), at(A1, zWalk)], 1, 1.0, 3); await this.wait(40); this.mark('walk-stop');
-      await this.follow([at(A1, zWalk - 0.6), at(A1, zFin + 7)], 1, 1.6, 3); await this.follow([at(A1, zFin + 7), at(A1, zFin)], 1, 1.0, 3); await this.wait(40); this.mark('finish');
+      await this.follow([at(A1, zWalk - 0.6), at(A1, zFin + 7)], 1, 1.6, 3); await this.follow([at(A1, zFin + 7), at(A1, zFin)], 1, 1.0, 3); await this.wait(40);
+      // 停好後依序關雨刷、大燈，等學校判定結束
+      s.app.fsdPark = true;
+      if (s.bus.wiper) { reach('R', 'wiper'); await this.wait(18); s.bus.wiper = false; await this.wait(90); }
+      if (s.bus.headlights) { reach('R', 'headlights'); await this.wait(18); s.bus.headlights = 0; }
+      await this.wait(50); this.mark('finish');
     },
   };
   s.ap = ap;

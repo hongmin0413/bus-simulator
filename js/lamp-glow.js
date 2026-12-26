@@ -13,9 +13,9 @@ const glowLut = new T.DataTexture(glowLutData, 64, 1, T.RGBAFormat);
 glowLut.minFilter = glowLut.magFilter = T.LinearFilter;
 glowLut.needsUpdate = true;
 
-// 號誌：帽簷擋住往旁邊的光，越從側面看柔光越淡，不會漏到罩子外的燈箱上
+// 號誌：帽簷擋住往旁邊的光。離正面約 30 度以上就不畫柔光，不然面片會從罩子根部外側露出來，像縫隙漏光
 const VISOR_FADE = `vec3 axis=normalize(mat3(modelViewMatrix)*instanceMatrix[2].xyz);
-          vPower*=smoothstep(.66,.93,dot(axis,normalize(-(modelViewMatrix*instanceMatrix[3]).xyz)));`;
+          vPower*=smoothstep(.87,.97,dot(axis,normalize(-(modelViewMatrix*instanceMatrix[3]).xyz)));`;
 const glowMeshes = [];
 let glowGlobalOn = true;
 let sharedGlow = null, sharedModeAttr = null, sharedMax = 0, sharedDirty = false;

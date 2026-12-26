@@ -11,7 +11,7 @@ import { dims, clamp } from './config.js';
 import { localGlow, visorGlow } from './lamp-glow.js';
 import { body, rect as block } from './collide.js';
 import { THREE, scene, lambert, basic, boxGeo, vcMat, winMat, mergeStatic, fixGlassSides, indexGeometry, ledFace, wallGeometry, drawLedRound, LAMP_ON, LAMP_OFF, HOUSING, boardGeo, pxUV, roundRect } from './world.js';
-import { getTurf, asphalt, roadMaterial, groundUV, vehicleShade } from './scenery.js';
+import { getTurf, asphalt, roadMaterial, grassMaterial, groundUV, vehicleShade } from './scenery.js';
 import { packGeometry, packMerged } from './geometry-pack.js';
 import { cellCull } from './cells.js';
 import { buildBus, SCHOOL_BUS } from './busmodel.js';
@@ -185,7 +185,7 @@ export function groundY(x, z) {
 
 // ───────── 線（車輪壓到就扣分）：白線是車道邊線；壓管一般是黃色，狹橋與坡道的是黑色 ─────────
 const pipes = {};
-const CURBSEGS = [];   // 安全島的緣石線段 [x0, z0, x1, z1, 緣石編號]：只擋輪胎（schoolBlocked），車身離地比緣石高，從上面懸空過去
+const CURBSEGS = [];   // 安全島的緣石線段 [x0, z0, x1, z1, 緣石編號, 是否為坡道側牆]：緣石可以壓上去（curbLift），側牆擋輪胎（schoolBlocked）；車身離地比緣石高，從上面懸空過去
 const WHITE = [], YELLOW = [], BLACK = [], GREEN = [], GREY = [], DECK = [], ASPHALT = [];
 // 沿著折線鋪一條平貼地面的帶子
 const PAINT_Y = 0.012;
@@ -599,6 +599,7 @@ function buildSchoolScene() {
     if (!depthWrite) {
       groundUV(m.geometry, 7);
       m.material.map = getTurf();
+      grassMaterial(m.material);
     }
     m.renderOrder = order;
     m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
@@ -908,7 +909,7 @@ function buildSchoolScene() {
       }
     }
     for (const [zc, list] of [[r.up0, YELLOW], [r.dn1, (Math.ceil((r.dn1 - r.up0) / 1.2) - 1) % 2 ? BLACK : YELLOW]]) { const yc = groundY(rxc(zc), zc), xc = xcz(zc); for (let i = 1; i + 1 < RP.length; i++) list.push(xc + RP[0][0], yc, zc, xc + RP[i][0], yc + RP[i][1], zc, xc + RP[i + 1][0], yc + RP[i + 1][1], zc); }   // 兩端的封口（斷面多邊形）
-    CURBSEGS.push([xi(r.up0), r.up0, xi(r.dn1), r.dn1]);
+    CURBSEGS.push([xi(r.up0), r.up0, xi(r.dn1), r.dn1, 0, true]);
   }
   for (const z of [r.stop0, r.stop1]) ribbon(WHITE, [[rxc(z) - LANE_W / 2, z], [rxc(z) + LANE_W / 2, z]], 0.3, (x, z) => groundY(rxc(z), z) + PAINT_Y);   // 前輪要停在這兩條粗線之間
   // 坡頂邊緣還有一條橫跨整條路的白線（使用者提醒：最上面還有一條）
@@ -1294,7 +1295,7 @@ export function resetSchool() {
   st = {
     sig: { L: -99, R: -99 }, started: false, stillT: 0, stalls: eng.stalls, reversing: false, rev: 0, tech: 0,
     g0: undefined, lastGear: 0, rin: false, jogChk: false, s: 0, sStops: 0, sStopped: false, sRev: false, parked: false, parkT: 0, armN: false, armS: false, gears: new Set(), itemT: 0, bendT: null,
-    lightT: 17, prevSl: -99, lineDone: {}, rampStop: false, rampRef: 0, neutT: 0, railStop: false, railGear: null, walkStop: false, prevNose: 0, zones: {},
+    lightT: 17, prevSl: -99, lineDone: {}, rampStop: false, rampRef: 0, neutT: 0, railStop: false, railGear: null, walkStop: false, offT: 0, prevNose: 0, zones: {},
   };
 }
 resetSchool();
@@ -1316,10 +1317,12 @@ export function schoolTech(why) {
   st.tech += 2;
   pen(2, why, 'tech', 0);
 }
-// 雨天未開頭燈。評分表沒有這一項，依同屬燈光使用的「未依規定顯示方向燈」扣 16 分
-export function schoolLights() { pen(16, '未依規定使用燈光（雨天未開頭燈）', 'lights'); }
+// 雨天未開大燈。評分表沒有這一項，依同屬燈光使用的「未依規定顯示方向燈」扣 16 分
+export function schoolLights() { pen(16, '雨天未開大燈', 'lights'); }
 // 擦撞圍牆
 export function schoolCrash() { pen(16, '擦撞場地設施', 'crash', 3); }
+// 車輪壓上安全島
+export function schoolCurb() { pen(16, '擦撞安全島', 'curb', 3); }
 
 function advance() {
   const prev = school.cur;
@@ -1356,8 +1359,28 @@ function nearSegs(segs, x, z) {
   }
   return idx.cells.get(segKey(Math.floor(x / SEG_CELL), Math.floor(z / SEG_CELL))) ?? NO_SEGS;
 }
+// 輪胎壓到安全島緣石時抬高多少（場地座標、輪子朝向、半個胎寬）。緣石高 20 公分、寬 50 公分，輪胎半徑 50 公分，碰到邊緣後沿著胎面滾上去。坡道兩側的牆不能壓
+const CURB_H = 0.2, TIRE_R = 0.5;
+export function curbLift(wx, wz, h, half) {
+  const fx = Math.sin(h), fz = Math.cos(h), x0 = wx - OX, z0 = wz - OZ;
+  let up = 0;
+  for (const o of [-half, 0, half]) {
+    const x = x0 + o * fz, z = z0 - o * fx, near = nearSegs(CURBSEGS, x, z);
+    for (let i = 0; i < near.length; i++) {
+      const s = CURBSEGS[near[i]];
+      if (s[5]) continue;
+      const dx = s[2] - s[0], dz = s[3] - s[1], t = clamp(((x - s[0]) * dx + (z - s[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+      const ex = s[0] + dx * t - x, ez = s[1] + dz * t - z, ahead = Math.abs(ex * fx + ez * fz), side = Math.abs(ex * fz - ez * fx);
+      const e = Math.max(0, ahead - 0.25);
+      if (side > 0.25 || e >= TIRE_R) continue;
+      up = Math.max(up, CURB_H - TIRE_R + Math.sqrt(TIRE_R * TIRE_R - e * e));
+    }
+  }
+  return up;
+}
 // 車身會不會撞到圍牆（x, z, h：後軸的世界座標與朝向）
-export function schoolBlocked(wx, wz, h) {
+// curbs：FSD 預看路線時，連可以壓過去的安全島緣石也要避開
+export function schoolBlocked(wx, wz, h, curbs = false) {
   const CORNER = [[-1.25, dims.zr], [1.25, dims.zr], [-1.25, dims.zf], [1.25, dims.zf]];
   // 車身外緣的取樣點：四個角、前後中點、兩側每 2.5 公尺一個（安全島有實體，碰到緣石就撞到）
   const EDGE = [...CORNER, [0, dims.zr], [0, dims.zf]];
@@ -1367,12 +1390,13 @@ export function schoolBlocked(wx, wz, h) {
     const x = wx - OX + lx * fz + lz * fx, z = wz - OZ - lx * fx + lz * fz;
     if (x < BOUND.x0 + 0.125 || x > BOUND.x1 - 0.125 || z < BOUND.z0 + 0.125 || z > BOUND.z1 - 0.125) return true;
   }
-  // 緣石只擋輪胎：車身離地約 30 公分，緣石高 20 公分，車身是從上面懸空過去的
+  // 坡道兩側的牆擋輪胎。安全島緣石高 20 公分，輪胎壓得上去（扣分見 bus.js 的 checkCurb），車身從上面懸空過去
   for (const [lx, lz, r] of [[-0.98, 0, 0.3], [0.98, 0, 0.3], [-1.13, dims.wb, 0.17], [1.13, dims.wb, 0.17]]) {
     const x = wx - OX + lx * fz + lz * fx, z = wz - OZ - lx * fx + lz * fz;
     const near = nearSegs(CURBSEGS, x, z);
     for (let i = 0; i < near.length; i++) {
       const sg = CURBSEGS[near[i]];
+      if (!curbs && !sg[5]) continue;
       if (x < Math.min(sg[0], sg[2]) - 0.9 || x > Math.max(sg[0], sg[2]) + 0.9 || z < Math.min(sg[1], sg[3]) - 0.9 || z > Math.max(sg[1], sg[3]) + 0.9) continue;
       if (distSeg(x, z, sg) < r + 0.2) return true;   // 緣石半寬 0.25 減一點容許
     }
@@ -1385,7 +1409,7 @@ const WHEEL = [[-0.95, 0, 0.25], [0.95, 0, 0.25], [-1.03, 0, 0.17], [1.03, 0, 0.
 
 // FSD 在車庫前預看一小段，沿用考驗的輪距、輪胎及壓線判定。
 export function garagePathBlocked(wx, wz, h) {
-  if (schoolBlocked(wx, wz, h)) return true;
+  if (schoolBlocked(wx, wz, h, true)) return true;
   const x = wx - OX, z = wz - OZ, fx = Math.sin(h), fz = Math.cos(h);
   return WHEEL.some(([lx, , radius], k) => {
     const lz = k < 2 ? 0 : dims.wb, px = x + lx * fz + lz * fx, pz = z - lx * fx + lz * fz, reach = radius + 0.08;
@@ -1614,8 +1638,15 @@ export function updateSchool(dt) {
     if (st.prevNose >= XWALK.stop && noseZ < XWALK.stop && !st.walkStop) pen(32, '行人穿越道未在停止線前停車');
     if (onA1 && z < XWALK.z1) advance();
   } else {
-    // 終點：車頭停在終點線前 3.5 公尺內
-    if (still && noseZ < FINISH + 3.5 && noseZ >= FINISH - 0.3) { toast('抵達終點', 'good'); finish(); }
+    // 終點：車頭停在終點線前 3.5 公尺內，大燈與雨刷都關掉才結束
+    if (!still) st.offT = 0;
+    st.atEnd = false;
+    if (still && noseZ < FINISH + 3.5 && noseZ >= FINISH - 0.3) {
+      st.atEnd = true;
+      // 都關好（雨刷也收回原位）半秒後才結算，看得到關掉的動作；FSD 由 autopilot.js 依序關
+      st.offT = bus.headlights || bus.wiper || bus.wiperT > 0 ? 0 : st.offT + dt;
+      if (st.offT > 0.5) { toast('抵達終點', 'good'); finish(); }
+    }
     else if (noseZ < FINISH - 3) { pen(16, '未停在終點線前'); finish(); }
   }
   // 平交道、行人穿越道：停車時車頭超過停止線
@@ -1664,7 +1695,7 @@ export function schoolInfo() {
   else if (cur === 10) hint = '打左燈，左彎';
   else if (cur === 11) hint = '減速到 15 以下，過停線';
   else if (cur === 12) hint = '停在停止線前';
-  else hint = '車頭停在終點線前';
+  else hint = !st.atEnd ? '車頭停在終點線前' : bus.headlights ? '關閉大燈' : bus.wiper ? '關閉雨刷' : '完成';
   const v = vis(cur);
   return { n: shown(v), total: ITEMS.length - NOSHOW.size, name: ITEMS[v], target: TARGET[v], hint };
 }

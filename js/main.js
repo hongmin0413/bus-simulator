@@ -218,7 +218,7 @@ async function startLevel(n, when = DEFAULT_ENV) {
 }
 
 // ───────── 選時段與天氣 ─────────
-// 點關卡或「下一關」後先跳出來，預選這一關上次的選擇，沒有紀錄才是白天、晴天。駕訓班只有白天
+// 點關卡、「下一關」或「重新開始」後先跳出來，預選這一關上次的選擇，沒有紀錄才是白天、晴天。駕訓班只有白天
 const envKey = 'bus-env', envSaved = store.get(envKey, {}), envDialog = $('envDialog');
 const picked = { ...DEFAULT_ENV };
 let pickedLevel = 0;
@@ -306,8 +306,11 @@ function showResult(cont = false) {
     const t = Math.round(school.time);
     $('resStars').textContent = '';   // 駕訓班只看考驗分數，不顯示星星
     $('resText').style.cssText = 'font-size:20px;font-weight:700;white-space:pre-line';
-    $('resText').textContent = `${sc} 分（70 分及格）
-用時 ${fmtTime(t)}　${envLabel()}　${modeLabel}${record ? '新紀錄！' : ''}`;
+    $('resText').textContent = `${sc} 分（70 分及格）`;
+    const info = document.createElement('span');   // 用時、環境與紀錄排一列，字比分數小
+    info.className = 'resInfo';
+    info.textContent = `用時 ${fmtTime(t)}　${envLabel()}　${modeLabel}${record ? '新紀錄！' : ''}`;
+    $('resText').appendChild(info);
     const rows = school.log.length ? school.log.map((it) => `${it.text}　−${it.n}`) : ['沒有任何扣分'];
     for (const row of rows) { const li = document.createElement('li'); li.textContent = row; $('resList').appendChild(li); }
     openMenu('result', cont);
@@ -352,13 +355,13 @@ function showResult(cont = false) {
 $('pauseBtn').addEventListener('click', () => openMenu('pause'));
 $('mResume').addEventListener('click', closeMenu);
 $('mNext').addEventListener('click', () => askEnvironment(app.level + 1));
-$('mRestart').addEventListener('click', () => startLevel(app.level, { time: env.time, weather: env.weather }));   // 重新開始沿用這次的時段與天氣
+$('mRestart').addEventListener('click', () => askEnvironment(app.level));   // 重新開始也先選環境條件，預選這次的；取消就回到原本的選單
 // 從暫停選單去選關卡：遊戲維持暫停，選了才真的換；按取消就回到原本的選單，進度不變
 $('mLevels').addEventListener('click', () => {
   $('menu').hidden = true;
   $('hud').hidden = true;
   updateLevelRecords();
-  showLevelPage(LEVELS[app.level].group);   // 回到目前這一關所在的那一頁
+  showLevelPage();   // 從第一頁開始選（使用者 2026-12-26：不要停在載客關卡那三個）
   // 從結算選單來的，取消回到結算畫面（按錯時成績還看得到）
   $('levelCancel').textContent = $('result').hidden ? '取消，回到暫停選單' : '取消，回到結算畫面';
   $('levelCancel').hidden = false;
