@@ -13,8 +13,8 @@
 ## GitHub Issues
 
 - 本專案的工單在 [bus-simulator Issues](https://github.com/hongmin0413/bus-simulator/issues/)。
-- 讀 Issue 直接用公開 API，不必開瀏覽器：`curl -s https://api.github.com/repos/hongmin0413/bus-simulator/issues/<編號>`（留言在 `/comments`）。2026-12-17 使用者指出。
-- 使用者說「處理 #X~#Y」時，從這個專案讀取並處理該範圍內的所有 Issue，含首尾兩張。
+- 用 `gh` 讀 Issue，不開瀏覽器（本機 2027-01-01 已安裝並登入）：`gh issue list --state all`、`gh issue view <編號> --json title,body,comments`，內文與全部留言都要讀。找不到 `gh` 時重開終端機程式；沒登入由使用者自己執行 `gh auth login`。token 不可寫進任何檔案。
+- 使用者說「處理 #X」就是處理這個專案的 Issue #X；「處理 #X~#Y」處理該範圍內的所有 Issue，含首尾兩張。
 
 ## git 與分支（2026-11-29 使用者交代）
 - **什麼時候可以 commit**（2026-12-22 使用者）：
