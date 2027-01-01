@@ -34,7 +34,7 @@ async function launch() {
   };
   const browser = await connect((await (await fetch(root + '/json/version')).json()).webSocketDebuggerUrl);
   return {
-    async open(url, { track = false, rate = 1, fast = false } = {}) {
+    async open(url, { track = false, rate = 1, fast = false, init = "" } = {}) {
       const tab = await (await fetch(root + '/json/new?about:blank', { method: 'PUT' })).json(), send = await connect(tab.webSocketDebuggerUrl);
       const evaluate = async (expression) => {
         const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -44,7 +44,7 @@ async function launch() {
       const call = (f, ...args) => evaluate(`(${f})(${args.map(x => JSON.stringify(x)).join(',')})`);
       await send('Emulation.setDeviceMetricsOverride', opt.desktop ? { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false } : { width: 844, height: 390, deviceScaleFactor: 2, mobile: true });
       await send('Page.enable');
-      await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${beforeLoad})(${track},${fast})` });
+      await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${beforeLoad})(${track},${fast});${init}` });
       if (rate !== 1) await send('Emulation.setCPUThrottlingRate', { rate });
       await send('Page.navigate', { url });
       for (let i = 0; !await evaluate('Boolean(window.testFrame && window.__sim?.ap)').catch(() => false); i++) { if (i > 900) throw Error('頁面沒有載入完成：' + url); await sleep(100); }
@@ -299,7 +299,8 @@ const modes = {
     }));
   },
 };
-(async () => {
+module.exports = { launch };
+if (require.main === module) (async () => {
   if (!modes[mode]) throw Error('模式：' + Object.keys(modes).join('、'));
   const browser = await launch();
   try { await modes[mode](browser); } finally { await browser.close(); }
