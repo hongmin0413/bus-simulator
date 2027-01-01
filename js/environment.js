@@ -48,36 +48,50 @@ uniform vec4 uEnvBeam;
 uniform vec4 uEnvBeam2;
 uniform vec4 uLampBox;
 uniform sampler2D uLampMap;
+vec3 _envLampSample = vec3(0.0);
 vec3 envLight(vec3 p) {
-  // 路燈：R 是亮度、G 是燈頭高度（40 m 為 1），燈頭以上不受光
+  // 路燈：R 是亮度、G 是燈頭高度（40 m 為 1），燈頭以上不受光；同時留存 B 給路面水窪複用免重複取樣
   vec3 light = vec3(0.0);
   if (uEnv.z > 0.0) {   // 白天雨天沒有路燈，不取樣
-    vec2 lamp = texture2D(uLampMap, (p.xz - uLampBox.xy) * uLampBox.zw).rg;
-    light = vec3(1.0, 0.86, 0.66) * lamp.r * uEnv.z * (1.0 - smoothstep(-2.2, 0.4, p.y - lamp.g * 40.0));
+    _envLampSample = texture2D(uLampMap, (p.xz - uLampBox.xy) * uLampBox.zw).rgb;
+    light = vec3(1.0, 0.86, 0.66) * _envLampSample.r * uEnv.z * (1.0 - smoothstep(-2.2, 0.4, p.y - _envLampSample.g * 40.0));
   }
-  if (uEnvBeam2.x > 0.5 || uEnv.w > 0.0) {
+  if (uEnvBeam2.x > 0.5) {
     vec2 d = p.xz - uEnvBeam.xy;
-    float ahead = dot(d, uEnvBeam.zw), lat = abs(dot(d, vec2(uEnvBeam.w, -uEnvBeam.z)));
-    float h = p.y - uEnvBeam2.y - uEnvBeam2.z * ahead;
-    if (uEnvBeam2.x > 0.5 && ahead > 0.0 && ahead < 105.0) {
-      // 近光有明暗截止線，照地面約 40 m；遠光照到約 100 m，也照高處
-      float low = (1.0 - smoothstep(1.0 + ahead * 0.2, 2.2 + ahead * 0.5, lat)) * smoothstep(0.1, 3.5, ahead)
-        * (1.0 - smoothstep(12.0, 42.0, ahead)) * (1.0 - 0.86 * smoothstep(0.75, 1.5, h));
-      light += vec3(1.0, 0.94, 0.8) * 1.05 * low;
-      if (uEnvBeam2.x > 1.5) {
-        float high = (1.0 - smoothstep(1.0 + ahead * 0.1, 2.4 + ahead * 0.26, lat)) * smoothstep(2.0, 12.0, ahead)
-          * (1.0 - smoothstep(38.0, 102.0, ahead)) * (1.0 - smoothstep(4.0, 9.0, h));
-        light += vec3(0.95, 0.97, 1.0) * 0.95 * high;
+    if (abs(d.x) + abs(d.y) < 150.0) {
+      float ahead = dot(d, uEnvBeam.zw);
+      if (ahead > 0.0 && ahead < 105.0) {
+        float lat = abs(d.x * uEnvBeam.w - d.y * uEnvBeam.z);
+        float h = p.y - uEnvBeam2.y - uEnvBeam2.z * ahead;
+        // 近光有明暗截止線，照地面約 40 m；遠光照到約 100 m，也照高處
+        float low = (1.0 - smoothstep(1.0 + ahead * 0.2, 2.2 + ahead * 0.5, lat)) * smoothstep(0.1, 3.5, ahead)
+          * (1.0 - smoothstep(12.0, 42.0, ahead)) * (1.0 - 0.86 * smoothstep(0.75, 1.5, h));
+        light += vec3(1.0, 0.94, 0.8) * 1.05 * low;
+        if (uEnvBeam2.x > 1.5) {
+          float high = (1.0 - smoothstep(1.0 + ahead * 0.1, 2.4 + ahead * 0.26, lat)) * smoothstep(2.0, 12.0, ahead)
+            * (1.0 - smoothstep(38.0, 102.0, ahead)) * (1.0 - smoothstep(4.0, 9.0, h));
+          light += vec3(0.95, 0.97, 1.0) * 0.95 * high;
+        }
       }
     }
-    // 車廂燈只照車身範圍內；駕駛座附近調暗，才不會映在擋風玻璃上
-    if (ahead < 0.0 && ahead > -uEnvBeam2.w && lat < 1.21 && h > 0.35 && h < 3.3)
-      light += vec3(1.0, 0.95, 0.86) * uEnv.w * mix(0.3, 1.0, smoothstep(1.6, 3.4, -ahead));
+  }
+  // 車廂燈只照車身範圍內；先以粗框早退，避免全城像素做點積
+  if (uEnv.w > 0.0) {
+    vec2 dc = p.xz - uEnvBeam.xy;
+    if (abs(dc.x) < 14.0 && abs(dc.y) < 14.0) {
+      float ahead = dot(dc, uEnvBeam.zw);
+      if (ahead < 0.0 && ahead > -uEnvBeam2.w) {
+        float lat = abs(dc.x * uEnvBeam.w - dc.y * uEnvBeam.z);
+        float h = p.y - uEnvBeam2.y - uEnvBeam2.z * ahead;
+        if (lat < 1.21 && h > 0.35 && h < 3.3)
+          light += vec3(1.0, 0.95, 0.86) * uEnv.w * mix(0.3, 1.0, smoothstep(1.6, 3.4, -ahead));
+      }
+    }
   }
   return light;
 }
 `;
-// ENV_GLOW：自己會發光的材質，數字是最低亮度。ENV_FULL：最低亮度 1，不受環境影響，光照整段略過
+// ENV_GLOW：自己會發光的材質，數字由 uniform uEnvGlowMin 指定（不同最低亮度共用同一著色程式）。ENV_FULL：最低亮度 1，不受環境影響，光照整段略過
 const BODY = `
   #ifndef ENV_FULL
   vec3 _envL = vec3(0.0);
@@ -87,7 +101,7 @@ const BODY = `
       // 環境光越亮，燈光補得越少：白色標線照到燈也不會比白天亮
       vec3 envTotal = uEnvAmb + _envL * (1.0 - uEnvAmb);
       #ifdef ENV_GLOW
-        envTotal = max(envTotal, vec3(ENV_GLOW));
+        envTotal = max(envTotal, vec3(uEnvGlowMin));
       #endif
       outgoingLight *= envTotal;
     #else
@@ -114,7 +128,7 @@ for (const key of ['basic', 'lambert', 'phong']) {
         vEnvP = (modelMatrix * envW).xyz;
       }`);
   lib.fragmentShader = lib.fragmentShader
-    .replace('#include <fog_pars_fragment>', () => '#include <fog_pars_fragment>\nvarying vec3 vEnvP;\n' + (key === 'basic' ? '#define ENV_UNLIT\n' : '') + HEAD)
+    .replace('#include <fog_pars_fragment>', () => '#include <fog_pars_fragment>\nvarying vec3 vEnvP;\n' + (key === 'basic' ? '#define ENV_UNLIT\n#ifdef ENV_GLOW\nuniform float uEnvGlowMin;\n#endif\n' : '') + HEAD)
     .replace('#include <opaque_fragment>', () => BODY)
     // 號誌與車燈的亮光穿透雨霧，不跟著景物一起變淡
     .replace('#include <fog_fragment>', () => `#ifdef ENV_FULL
@@ -127,7 +141,19 @@ for (const key of ['basic', 'lambert', 'phong']) {
 }
 // 會發光的 Basic 材質：level 是最暗時仍保留的亮度
 export function glowing(material, level = 1) {
-  material.defines = { ...material.defines, ...(level >= 1 ? { ENV_FULL: 1 } : { ENV_GLOW: level.toFixed(2) }) };
+  if (level >= 1) {
+    material.defines = { ...material.defines, ENV_FULL: 1 };
+    return material;
+  }
+  material.defines = { ...material.defines, ENV_GLOW: 1 };
+  const prevCompile = material.onBeforeCompile;
+  const uMin = { value: level };
+  material.onBeforeCompile = (shader, renderer) => {
+    prevCompile?.call(material, shader, renderer);
+    shader.uniforms.uEnvGlowMin = uMin;
+  };
+  const prevKey = material.customProgramCacheKey;
+  material.customProgramCacheKey = () => (prevKey ? prevKey.call(material) : '') + '|envGlow';
   return material;
 }
 
