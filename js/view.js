@@ -179,10 +179,16 @@ function local(p, out) {
   return out.set(bus.x + p[0] * fz + pz * fx, p[1] + bus.y + pz * Math.sin(bus.pitch), bus.z - p[0] * fx + pz * fz);
 }
 
-const shadowOf = new Map();   // 駕訓班車較晚才建，用到時才找
-function shadows() {
-  for (const r of Object.values(rigs)) if (!shadowOf.has(r)) shadowOf.set(r, r.ext.getObjectByName('shadow'));
-  return shadowOf.values();
+const shadowOf = new Map(), shadowList = [];   // 駕訓班車較晚才建，用到時才找
+let shadowRigCount = 0;
+function setShadowsVisible(v) {
+  if (shadowRigCount !== (rigs.school ? 2 : 1)) {
+    shadowRigCount = rigs.school ? 2 : 1;
+    for (const r of [rigs.city, rigs.school]) {
+      if (r && !shadowOf.has(r)) { const s = r.ext.getObjectByName('shadow'); shadowOf.set(r, s); if (s) shadowList.push(s); }
+    }
+  }
+  for (let i = 0; i < shadowList.length; i++) shadowList[i].visible = v;
 }
 let frameNo = 0;
 export function invalidateMirrors() {
@@ -251,16 +257,16 @@ export function render(dt) {
       if (mode && mon.quad.visible && (mon.dirty || (!app.paused && frame % 2 === 1))) {
         local(MONITOR[mode].pos, mon.cam.position);
         mon.cam.lookAt(local(MONITOR[mode].look, tmpV));
-        rig.cabGrp.visible = false; rig.wheel.visible = false;
+        rig.cabGrp.visible = false; rig.wheel.visible = false; rig.desk.visible = false;
         renderer.setRenderTarget(mon.rt);
         perf?.passBegin('monitor');
         try { prepareCamera(mon.cam, 0, 3); renderer.render(scene, mon.cam); }
-        finally { rig.cabGrp.visible = true; rig.wheel.visible = true; perf?.passEnd(); }
+        finally { rig.cabGrp.visible = true; rig.wheel.visible = true; rig.desk.visible = true; perf?.passEnd(); }
         mon.dirty = false;
       }
       const turn = ORDER[frame % ORDER.length];
       // 車底的假影子是平面，貼著車身一起俯仰；上坡時它會穿出路面，在鏡子裡變成一大塊黑色，所以鏡子畫面不畫它
-      for (const s of shadows()) s.visible = false;
+      setShadowsVisible(false);
       for (const m of MIRRORS) {
         if (m.monitor || !m.quad.visible || (!m.dirty && (app.paused || m.id !== turn))) continue;
         const side = rig.mirrorViews[m.keyOnBus];
@@ -276,13 +282,13 @@ export function render(dt) {
           m.cam.up.set(0, 1, 0).transformDirection(rig.ext.matrixWorld);
           m.cam.lookAt(tmpV.set(m.look[0], m.look[1], bodyZ(m.look[2])).applyMatrix4(rig.ext.matrixWorld));
         }
-        // 左右側鏡向後看，不涵蓋駕駛座骨架與方向盤（圓鏡看車頭死角仍保留）。
+        // 左右側鏡向後看，不涵蓋駕駛座骨架、方向盤與儀表台（圓鏡看車頭死角仍保留）。
         const hideCab = m.keyOnBus === 'L' || m.keyOnBus === 'R';
-        if (hideCab) { rig.cabGrp.visible = false; rig.wheel.visible = false; }
+        if (hideCab) { rig.cabGrp.visible = false; rig.wheel.visible = false; rig.desk.visible = false; }
         renderer.setRenderTarget(m.rt);
         perf?.passBegin(m.id);
         try { prepareCamera(m.cam, 0, m.slot); renderer.render(scene, m.cam); }
-        finally { if (hideCab) { rig.cabGrp.visible = true; rig.wheel.visible = true; } perf?.passEnd(); }
+        finally { if (hideCab) { rig.cabGrp.visible = true; rig.wheel.visible = true; rig.desk.visible = true; } perf?.passEnd(); }
         m.dirty = false;
       }
       renderer.setRenderTarget(null);
@@ -290,8 +296,7 @@ export function render(dt) {
     const t1 = performance.now();
     renderTime.mirrors = t1 - t0;
     // 駕駛座視角看不到車底地面假影子，僅在車外視角繪製。
-    const showShadow = app.camMode !== 0;
-    for (const s of shadows()) s.visible = showShadow;
+    setShadowsVisible(app.camMode !== 0);
     if (app.camMode === 0) {
       rig.setDriverView(true);
       if (drawMirrors) updateVisibleWorld(rig.ext, rig.mesh.matrixWorld);

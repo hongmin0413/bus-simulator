@@ -242,19 +242,19 @@ function bindCellCull(mesh, school, group, n, keys, start, count, box, ids, mesh
   const syncSuper = (grp) => { for (let r = 0; r < srCount; r++) srSup[r] = grp.superOf.get(srKeys[r]) ?? -1; };
   if (!group.dirty && group.superOf.size) syncSuper(group);
 
-  // 每鏡頭槽位（0..4）獨立快取 runs / starts / counts，靜止時零配置零複製還原
-  const slotCache = Array.from({ length: SLOTS }, () => ({ visible: false, runs: 0, starts: new Int32Array(n), counts: new Int32Array(n) }));
-  let activeRuns = 0, activeStarts = slotCache[4].starts, activeCounts = slotCache[4].counts;
+  // 每鏡頭槽位（0..4）獨立快取 runs / starts / counts / offsets / totalExtra，靜止時零配置零複製還原
+  const slotCache = Array.from({ length: SLOTS }, () => ({ visible: false, runs: 0, totalExtra: 0, starts: new Int32Array(n), counts: new Int32Array(n), offsets: new Int32Array(n) }));
+  let activeRuns = 0, activeTotalExtra = 0, activeCounts = slotCache[4].counts, activeOffsets = slotCache[4].offsets;
 
   const restore = (si) => {
     const sc = slotCache[si];
-    activeRuns = sc.runs; activeStarts = sc.starts; activeCounts = sc.counts;
+    activeRuns = sc.runs; activeTotalExtra = sc.totalExtra; activeCounts = sc.counts; activeOffsets = sc.offsets;
     mesh.visible = sc.visible;
-    g.setDrawRange(activeRuns ? activeStarts[0] : 0, activeRuns ? activeCounts[0] : 0);
+    g.setDrawRange(activeRuns ? sc.starts[0] : 0, activeRuns ? activeCounts[0] : 0);
   };
   const cull = (seen, supSeen, si, all) => {
     const sc = slotCache[si];
-    const starts = sc.starts, counts = sc.counts;
+    const starts = sc.starts, counts = sc.counts, offs = sc.offsets;
     const gap = multi ? GAP_MULTI : GAP_FALLBACK;
     let runs = 0, lastEnd = 0;
     const ms = classify(meshBox, 0);
@@ -285,9 +285,11 @@ function bindCellCull(mesh, school, group, n, keys, start, count, box, ids, mesh
         }
       }
     }
+    let totalExtra = 0;
+    for (let i = 1; i < runs; i++) { totalExtra += counts[i]; offs[i] = starts[i] * bytes; }
     const vis = runs > 0;
-    if (!all) { sc.runs = runs; sc.visible = vis; }
-    activeRuns = runs; activeStarts = starts; activeCounts = counts;
+    if (!all) { sc.runs = runs; sc.totalExtra = totalExtra; sc.visible = vis; }
+    activeRuns = runs; activeTotalExtra = totalExtra; activeCounts = counts; activeOffsets = offs;
     g.setDrawRange(runs ? starts[0] : 0, runs ? counts[0] : 0);
     return vis;
   };
@@ -297,11 +299,9 @@ function bindCellCull(mesh, school, group, n, keys, start, count, box, ids, mesh
     if (activeRuns < 2) return;
     const gl = renderer.getContext(), type = bytes === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
     if (multiEpoch !== contextEpoch) { multiEpoch = contextEpoch; multi = gl.getExtension('WEBGL_multi_draw'); }
-    let total = 0;
-    for (let i = 1; i < activeRuns; i++) { total += activeCounts[i]; offsets[i] = activeStarts[i] * bytes; }
-    if (multi) multi.multiDrawElementsWEBGL(gl.TRIANGLES, activeCounts, 1, type, offsets, 1, activeRuns - 1);
-    else for (let i = 1; i < activeRuns; i++) gl.drawElements(gl.TRIANGLES, activeCounts[i], type, offsets[i]);
-    renderer.info.update(total, gl.TRIANGLES, 1);
+    if (multi) multi.multiDrawElementsWEBGL(gl.TRIANGLES, activeCounts, 1, type, activeOffsets, 1, activeRuns - 1);
+    else for (let i = 1; i < activeRuns; i++) gl.drawElements(gl.TRIANGLES, activeCounts[i], type, activeOffsets[i]);
+    renderer.info.update(activeTotalExtra, gl.TRIANGLES, 1);
   };
   return mesh;
 }

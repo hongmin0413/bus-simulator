@@ -2751,7 +2751,7 @@ export function standingCrowd(base, capacity, category = '候車人', parentGrou
       p.mesh.count = 0; p.mesh.visible = false; p.valid = false;
     }
   }
-  function prepare(frustum, slot) {
+  function prepare(frustum, slot, cam = camera) {
     const si = slot >= 0 && slot < SIG_SLOTS ? slot : 4;
     const cur = passes[si], { mesh, colors, ids } = cur, matrix = mesh.instanceMatrix;
     if (lastSlot >= 0 && lastSlot !== si) passes[lastSlot].mesh.visible = false;
@@ -2783,28 +2783,43 @@ export function standingCrowd(base, capacity, category = '候車人', parentGrou
     sp[16] = p4x; sp[17] = p4y; sp[18] = p4z; sp[19] = p4c;
     sp[20] = p5x; sp[21] = p5y; sp[22] = p5z; sp[23] = p5c;
     cur.valid = true;
-    const a = matrix.array, cArr = colors.array;
-    let n = 0, changed = false;
+    // far 是前向深度。用投影矩陣涵蓋廣角鏡的遠平面四角，連同下方六面的 1.3 m 容差。
+    const cx = cam.position.x, cz = cam.position.z, e = cam.projectionMatrix.elements;
+    const depth = cam.far + 1.3;
+    const halfX = (depth * (1 + Math.abs(e[8])) + 1.3) / Math.abs(e[0]) + 1.3;
+    const halfY = (depth * (1 + Math.abs(e[9])) + 1.3) / Math.abs(e[5]) + 1.3;
+    const farLim2 = depth * depth + halfX * halfX + halfY * halfY;
+    const a = matrix.array, cArr = colors.array, prevCount = mesh.count;
+    let n = 0, minDirty = 1e9, maxDirty = -1;
     for (let i = 0; i < total; i++) {
-      const f = people[i], wx = f.wx, cy = f.wy + 0.9, wz = f.wz;
+      const f = people[i], wx = f.wx, wz = f.wz, dx = wx - cx, dz = wz - cz;
+      if (dx * dx + dz * dz > farLim2) continue;
+      const cy = f.wy + 0.9;
       if (p0x * wx + p0y * cy + p0z * wz + p0c < 0 || p1x * wx + p1y * cy + p1z * wz + p1c < 0 ||
           p2x * wx + p2y * cy + p2z * wz + p2c < 0 || p3x * wx + p3y * cy + p3z * wz + p3c < 0 ||
           p4x * wx + p4y * cy + p4z * wz + p4c < 0 || p5x * wx + p5y * cy + p5z * wz + p5c < 0) continue;
-      if (n >= mesh.count || ids[n] !== i) {
+      if (n >= prevCount || ids[n] !== i) {
         ids[n] = i;
         const o = n * 16;   // InstancedMesh 預填單位矩陣，只改水平旋轉和位移
         a[o] = f.cs; a[o + 2] = -f.sn; a[o + 8] = f.sn; a[o + 10] = f.cs;
         a[o + 12] = wx; a[o + 13] = f.wy; a[o + 14] = wz;
         cArr.set(f.tints, n * 12);
-        changed = true;
+        if (n < minDirty) minDirty = n;
+        maxDirty = n;
       }
       n++;
     }
     mesh.count = n; mesh.visible = n > 0;
     lastSlot = n > 0 ? si : -1;
-    if (!changed) return;
-    matrix.clearUpdateRanges(); matrix.addUpdateRange(0, n * 16); matrix.needsUpdate = true;
-    colors.clearUpdateRanges(); colors.addUpdateRange(0, n * 12); colors.needsUpdate = true;
+    if (maxDirty < 0) return;
+    // 若上一批尚未送到 GPU，仍要涵蓋那段可見實例。
+    const pending = matrix.updateRanges[0];
+    if (pending) {
+      minDirty = Math.min(minDirty, pending.start / 16);
+      maxDirty = Math.max(maxDirty, (pending.start + pending.count) / 16 - 1);
+    }
+    matrix.clearUpdateRanges(); matrix.addUpdateRange(minDirty * 16, (maxDirty - minDirty + 1) * 16); matrix.needsUpdate = true;
+    colors.clearUpdateRanges(); colors.addUpdateRange(minDirty * 12, (maxDirty - minDirty + 1) * 12); colors.needsUpdate = true;
   }
   const setBase = (next) => { for (const p of passes) swapGeometry(p.mesh.geometry, next); };
   return { people, clear, prepare, hideAll, setBase };
@@ -2852,8 +2867,8 @@ export function prepareCityForCamera(frustum, pass, slot = pass === 1 ? 4 : 0, c
   // 細節仍依主鏡頭距離切換，不能因後照鏡輪拍而變動。
   const { x, z } = camera.position, dx = x - lastStopLodX, dz = z - lastStopLodZ;
   if (stopsDirty || dx * dx + dz * dz > 64) lodStops(x, z);
-  stopFigHi.prepare(frustum, si);
-  stopFigLo.prepare(frustum, si);
+  stopFigHi.prepare(frustum, si, cam);
+  stopFigLo.prepare(frustum, si, cam);
 }
 
 // level: js/levels.js 的一筆關卡設定。route.halves：依序經過的半邊（js/roadnet.js 的 routeHalves），換關卡時換掉
