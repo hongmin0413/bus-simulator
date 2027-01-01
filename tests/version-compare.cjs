@@ -1,8 +1,10 @@
 // Node（需內建 WebSocket）：新舊兩版配對比較。自己開無頭 Chrome，測完關掉；兩版的伺服器要先開著（舊版可用 git worktree 或複製一份，換埠執行 node server.js）。
 //   node tests/version-compare.cjs perf    固定座標、同一瀏覽器交錯跑，比每格 CPU 分段與 GPU。--scenes=school,city,hill,rush --rates=1,2,4 --rounds=6 --frames=60
 //     加 --raf 依畫面更新節奏測 FPS、影格間隔與鏡面最大間隔（格），模擬仍固定每格推進 16.7 ms。
+//     perf 與 pixels 共用 --time=day|dusk|night、--weather=clear|rain，--nightRain 等同夜雨。perf 加 --perRound 列各輪。
 //   node tests/version-compare.cjs lamps   下班尖峰夜間車燈與柔光每批次上傳位元組數。--frames=300
 //   node tests/version-compare.cjs pixels  同一位置的主畫面與鏡子逐像素相減。--level=3 --count=8，可加 --nightRain
+//     pixels 加 --reverse 檢查倒車畫面，--matrix 跑 3-2、3-3 四種環境與前進／倒車。
 //     lamps 與 pixels 加 --syncTraffic 用主執行緒同步車流，排除 Worker 回傳時差。
 //   node tests/version-compare.cjs memory  進關、回收後的主記憶體。--level=4，加 --owners 另列沒掛在場景上的陣列是哪段程式建立的
 //   node tests/version-compare.cjs context 顯示卡重置兩次，前後畫面必須完全相同（手機切到背景會發生）。--level=4 --settle=5000
@@ -79,9 +81,12 @@ function beforeLoad(track, fast) {
     } });
   }
 }
-async function setupPerf(scene, raf) {
+const when = opt.nightRain ? { time: 'night', weather: 'rain' } : { time: opt.time ?? 'day', weather: opt.weather ?? 'clear' };
+async function setupPerf(scene, raf, environment) {
   const st = await import('./js/state.js'), school = await import('./js/school.js'), { renderer } = await import('./js/world.js'), { renderTime } = await import('./js/view.js'), sim = window.__sim, gl = renderer.getContext(), H = Math.PI / 2;
-  window.slowRandom(); window.reseed(1614); await sim.startLevel({ school: 0, city: 3, hill: 3, rush: 4 }[scene]); window.fastRandom(); window.reseed(77); sim.app.time = 0;
+  window.slowRandom(); window.reseed(1614); await sim.startLevel({ school: 0, city: 3, hill: 3, rush: 4 }[scene], environment); window.fastRandom(); window.reseed(77); sim.app.time = 0;
+  if (environment.time !== 'day' || environment.weather === 'rain') sim.bus.headlights = 1;
+  if (environment.weather === 'rain') sim.bus.wiper = true;
   const spots = scene === 'school' ? [.03, .2, .36, .52, .68, .85].map(k => { const c = school.CENTER, i = Math.floor(k * c.length), p = c[i], q = c[Math.min(c.length - 1, i + 2)]; return [sim.OX + p[0], sim.OZ + p[1], Math.atan2(q[0] - p[0], q[1] - p[1])]; })
     : scene === 'hill' ? [[720, 111, H], [756, 120.2, -1.7], [715, 150, -.6], [725, 205, .6], [780, 208, H], [735, 160, Math.PI]]
       : [[150, 107.5, H], [330, 107.5, H], [94.1, 300, 0], [294.75, 180, 0], [400, 92.5, -H], [160, 499.5, H]];
@@ -127,20 +132,42 @@ async function setupPerf(scene, raf) {
   };
   await window.runPerf(60);
 }
-async function setupPixels(level, nightRain, syncTraffic) {
+async function setupPixels(level, environment, syncTraffic) {
   if (syncTraffic) (await import('./js/traffic.js')).trafficTrace.enabled = true;
   const sim = window.__sim, st = await import('./js/state.js'), rn = await import('./js/roadnet.js'), { renderer } = await import('./js/world.js'), view = await import('./js/view.js'), gl = renderer.getContext(), targets = new Set();
   const set = renderer.setRenderTarget; renderer.setRenderTarget = function (t, ...a) { if (t?.isXRRenderTarget) targets.add(t); return set.call(this, t, ...a); };
-  window.slowRandom(); window.reseed(1614); await sim.startLevel(level, nightRain ? { time: 'night', weather: 'rain' } : undefined); window.fastRandom();
+  window.restoreTarget = () => { renderer.setRenderTarget = set; };
+  window.slowRandom(); window.reseed(1614); await sim.startLevel(level, environment); window.fastRandom();
   let s = 99, time = 1000; const random = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, spots = [];
   if (level === 0) { const { CENTER } = await import('./js/school.js'); while (spots.length < 60) { const k = Math.floor(random() * (CENTER.length - 3)), p = CENTER[k], q = CENTER[k + 2]; spots.push([sim.OX + p[0], sim.OZ + p[1], Math.atan2(q[0] - p[0], q[1] - p[1])]); } }
   else while (spots.length < 60) { const h = rn.HALVES[Math.floor(random() * rn.HALVES.length)], p = h.P(h.len * (.1 + .8 * random()), 3); spots.push([p.x, p.z, Math.atan2(p.tx, p.tz)]); }
-  window.takePixels = async (i) => {
+  window.takePixels = async (i, reverse, appearance) => {
     const [x, z, h] = spots[i]; window.reseed(5); sim.app.time = 5;
     if (level === 0) { Object.assign(sim.bus, { x, z, h }); st.refreshGrid(); const { school } = await import('./js/school.js'); school.score = 100; school.failShown = true; } else st.placeBusAt(x, z, h);
     sim.bus.v = 0; sim.bus.hand = true;
-    for (let k = 0; k < 3; k++) window.testFrame(time += 16.7);
+    if (environment.time !== 'day' || environment.weather === 'rain') sim.bus.headlights = i % 2 ? 2 : 1;
+    if (environment.weather === 'rain') sim.bus.wiper = true;
+    if (syncTraffic) {
+      // 固定模擬步數，避免載入時間或 Worker 排程不同影響車流與雨刷。
+      sim.step(15);
+      (await import('./js/rain.js')).updateRain(15 / 60);
+      // 車牌和座位另有亂數來源。讓第二頁沿用第一頁同一批車的外觀，不動正式程式或亂數 API。
+      if (!appearance) window.appearance = sim.cars.map(c => [c.seats, c.plate?.text, c.plate && [...c.plate.codes]]);
+      else sim.cars.forEach((c, j) => {
+        const [seats, text, codes] = appearance[j];
+        c.seats = seats;
+        if (codes) c.plate = { text, codes };
+      });
+      window.pixelState = JSON.stringify([sim.bus.x, sim.bus.z, sim.app.time,
+        sim.cars.map(c => [c.kind, c.x, c.z, c.h, c.active]), sim.peds.map(p => [p.x, p.z])]);
+    } else for (let k = 0; k < 3; k++) window.testFrame(time += 16.7);
+    if (syncTraffic) (await import('./js/world.js')).updateLights();
+    sim.eng.gear = reverse ? 'R' : 'N';
+    targets.clear();
     view.invalidateMirrors(); for (let k = 0; k < 6; k++) view.render(0);
+    if (reverse && ![...targets].some(t => t.width === 192)) throw Error('倒車螢幕未繪製');
+    if (targets.size !== (reverse ? 4 : 3)) throw Error('鏡面數量異常');
+    if (gl.getError() || renderer.info.programs.some(p => p.diagnostics?.runnable === false)) throw Error('WebGL 或 shader 錯誤');
     const images = [new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4)];
     gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, images[0]);
     for (const t of targets) { const a = new Uint8Array(t.width * t.height * 4); renderer.readRenderTargetPixels(t, 0, 0, t.width, t.height, a); images.push(a); }
@@ -192,6 +219,27 @@ async function setupLong(level) {
   };
 }
 
+async function comparePixels(pages) {
+  let visible = 0;
+  for (let i = 0; i < num('count', 8); i++) {
+    const shots = [], reverse = !!opt.reverse || (!!opt.matrix && i % 2 === 1);
+    let appearance = null;
+    for (const p of pages) {
+      await p.send('Page.bringToFront');
+      const data = await p.evaluate(`takePixels(${i},${reverse},${JSON.stringify(appearance)})`);
+      shots.push(data.map(x => zlib.gunzipSync(Buffer.from(x, 'base64'))));
+      if (opt.syncTraffic && !appearance) appearance = await p.evaluate('appearance');
+    }
+    if (opt.syncTraffic) {
+      const [a, b] = await Promise.all(pages.map(p => p.evaluate('pixelState')));
+      if (a !== b) throw Error('兩版車流或行人狀態不同，像素不可比');
+    }
+    if (shots[0].length !== shots[1].length) throw Error('鏡面數不同');
+    console.log(i, shots[0].map((a, k) => { const b = shots[1][k]; if (a.length !== b.length) throw Error('尺寸不同'); let n = 0, over = 0, max = 0; for (let j = 0; j < a.length; j += 4) { const d = Math.max(Math.abs(a[j] - b[j]), Math.abs(a[j + 1] - b[j + 1]), Math.abs(a[j + 2] - b[j + 2])); if (d) n++; if (d > 1) over++; if (d > max) max = d; } visible += over; return `${k ? '鏡' + k : '主'} 不同 ${n} 差超過1階 ${over} 最大 ${max}`; }).join('｜'));
+  }
+  console.log('差超過 1 階合計', visible, '點（先拿同一版自己比，得到車流動作造成的基準）');
+}
+
 // ── 各模式 ──
 const modes = {
   async lamps(browser) {
@@ -239,13 +287,16 @@ const modes = {
     const tabs = [];
     for (const [tag, url] of urls) tabs.push({ tag, page: await browser.open(url) });
     for (const scene of list('scenes', 'school,city,hill,rush')) {
-      for (const t of tabs) { await t.page.send('Page.bringToFront'); await t.page.call(setupPerf, scene, !!opt.raf); }
+      for (const t of tabs) { await t.page.send('Page.bringToFront'); await t.page.call(setupPerf, scene, !!opt.raf, when); }
       for (const rate of list('rates', '1,2,4')) {
         for (const t of tabs) t.runs = [];
         for (let r = -1; r < num('rounds', 6); r++) for (const t of r % 2 ? [...tabs].reverse() : tabs) {   // 每輪對調順序，第一輪只暖機
           await t.page.send('Page.bringToFront'); await t.page.send('Emulation.setCPUThrottlingRate', { rate: +rate });
           const run = await t.page.evaluate(`runPerf(${num('frames', 60)})`); await t.page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-          if (r >= 0) t.runs.push(run);
+          if (r >= 0) {
+            t.runs.push(run);
+            if (opt.perRound) console.log(scene, rate + 'x', t.tag, r + 1, 'CPU 平均/P95/P99', round(mean(run.cpu)), round(quantile(run.cpu, .95)), round(quantile(run.cpu, .99)), 'GPU', run.gpu.length ? round(mean(run.gpu)) : 'N/A');
+          }
         }
         for (const t of tabs) {
           const all = k => t.runs.flatMap(x => x[k]), first = tabs[0], keys = ['cpu', 'sim', 'mirrors', 'main', 'gpu'];
@@ -258,13 +309,18 @@ const modes = {
   },
   async pixels(browser) {
     if (urls.length < 2) throw Error('pixels 要有 --base');
-    const pages = []; for (const [, url] of urls) { const p = await browser.open(url); await p.call(setupPixels, num('level', 3), !!opt.nightRain, !!opt.syncTraffic); pages.push(p); }
-    let visible = 0;
-    for (let i = 0; i < num('count', 8); i++) {
-      const shots = []; for (const p of pages) { await p.send('Page.bringToFront'); shots.push((await p.evaluate(`takePixels(${i})`)).map(x => zlib.gunzipSync(Buffer.from(x, 'base64')))); }
-      console.log(i, shots[0].map((a, k) => { const b = shots[1][k]; if (a.length !== b.length) return '尺寸不同'; let n = 0, over = 0, max = 0; for (let j = 0; j < a.length; j += 4) { const d = Math.max(Math.abs(a[j] - b[j]), Math.abs(a[j + 1] - b[j + 1]), Math.abs(a[j + 2] - b[j + 2])); if (d) n++; if (d > 1) over++; if (d > max) max = d; } visible += over; return `${k ? '鏡' + k : '主'} 不同 ${n} 差超過1階 ${over} 最大 ${max}`; }).join('｜'));
+    const pages = [];
+    for (const [, url] of urls) pages.push(await browser.open(url));
+    const conditions = opt.matrix ? ['day', 'dusk', 'night'].map(time => ({ time, weather: 'clear' })).concat({ time: 'night', weather: 'rain' }) : [when];
+    for (const level of opt.matrix ? [3, 4] : [num('level', 3)]) for (const environment of conditions) {
+      console.log('L' + level, environment.time, environment.weather);
+      for (const p of pages) {
+        await p.send('Page.bringToFront');
+        await p.call(setupPixels, level, environment, !!opt.syncTraffic);
+      }
+      await comparePixels(pages);
+      for (const p of pages) await p.evaluate("restoreTarget()");
     }
-    console.log('差超過 1 階合計', visible, '點（先拿同一版自己比，得到車流動作造成的基準）');
   },
   async memory(browser) {
     for (const [tag, url] of urls) {

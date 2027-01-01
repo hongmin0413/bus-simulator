@@ -1,5 +1,6 @@
 // 在獨立測試分頁的關卡選單，執行 (await import('./tests/rendering.js')).run()
-import { boxGeoTint, indexGeometry, renderer, updateFigs } from '../js/world.js';
+import { Frustum, Group, PerspectiveCamera, PlaneGeometry } from '../lib/three.module.min.js';
+import { standingCrowd, boxGeoTint, indexGeometry, renderer, updateFigs } from '../js/world.js';
 import { invalidateMirrors, layout, render } from '../js/view.js';
 import { placeBusAt } from '../js/state.js';
 import { buildOtherBuses } from '../js/bus.js';
@@ -22,6 +23,37 @@ function verifyIndexing() {
   original.dispose(); packed.dispose(); expanded.dispose();
 }
 
+// 遠平面角落到鏡頭的直線距離超過 far，仍然在廣角鏡內。
+function verifyCrowd() {
+  const groups = Array.from({ length: 5 }, () => new Group());
+  const base = new PlaneGeometry(), crowd = standingCrowd(base, 3, '測試', groups);
+  const cam = new PerspectiveCamera(100, 1, .3, 150), frustum = new Frustum();
+  for (const [wx, wz] of [[0, -50], [140, -140], [0, -400]]) {
+    crowd.people.push({ wx, wz, wy: -.9, cs: 1, sn: 0, tints: new Float32Array(12) });
+  }
+  const prepare = (fov, slot, count) => {
+    cam.fov = fov;
+    cam.updateProjectionMatrix();
+    frustum.setFromProjectionMatrix(cam.projectionMatrix);
+    crowd.prepare(frustum, slot, cam);
+    const mesh = groups[slot].children[0];
+    assert(mesh.count === count && mesh.visible, '人群裁切錯誤，鏡頭 ' + slot);
+    return mesh;
+  };
+  const wide = prepare(100, 3, 2);
+  prepare(50, 0, 1);
+  prepare(100, 3, 2);
+  wide.instanceMatrix.clearUpdateRanges();
+  prepare(50, 3, 1);
+  prepare(100, 3, 2);
+  const [range] = wide.instanceMatrix.updateRanges;
+  assert(range?.start === 16 && range.count === 16, '人群重新出現未只補傳尾段');
+  crowd.clear();
+  assert(groups.every(g => !g.children[0].visible), '換關後人群殘留');
+  base.dispose();
+  for (const g of groups) { g.children[0].geometry.dispose(); g.children[0].dispose(); }
+}
+
 // 同一場景重拍全部鏡面後，靜態頂點配置應沿用暖機後的 VAO。
 function verifyBindings(snapshot) {
   const gl = renderer.getContext(), pointer = gl.vertexAttribPointer;
@@ -40,6 +72,7 @@ export function run() {
   const sim = window.__sim;
   assert(sim && !sim.app.running, '請從測試分頁的關卡選單執行');
   verifyIndexing();
+  verifyCrowd();
   const { app, eng, stops } = sim, initialLevel = app.level;
   const hud = document.getElementById('hud'), oldRender = renderer.render;
   const layoutStyle = document.getElementById('hudIn').style, mirrorWidth = layoutStyle.getPropertyValue('--mw');
