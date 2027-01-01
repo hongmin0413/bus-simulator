@@ -116,8 +116,8 @@ export async function crossings() {
         const back = far ? 60 : 20;
         placeBusAt(car.x - back * fx, car.z - back * fz, car.h);
         Object.assign(ped, { cx: car.x + fx * lead, cz: car.z + fz * lead,
-          px: -fz, pz: fx, ux: fx, uz: fz, s: -2, off: 0, offT: 0,
-          half: 6, edge: 7, dir: 1, walking: true, speed: 1.7 });
+          px: -fz, pz: fx, ux: fx, uz: fz, s: -2, off: 0, offT: 0, home: 0,
+          half: 6, edge: 7, edgeR: 7, edgeL: 7, dir: 1, walking: true, speed: 1.7 });
         ped.x = ped.cx + ped.px * ped.s;
         ped.z = ped.cz + ped.pz * ped.s;
         resetPedIndex();
@@ -473,7 +473,25 @@ export async function clearance() {
   return { windowHolds: STATS.windowHolds, released: true };
 }
 
+// 自強路上的車打方向燈要會閃（#38：以前一直亮著）；平地上看得見的車也一併檢查
+export async function blinking(seconds = 60) {
+  const S = window.__sim, { placeBusAt } = await import('../js/state.js'), seen = new Map(), steady = [];
+  await S.startLevel(3, { time: 'day', weather: 'clear' }); S.app.paused = true;
+  placeBusAt(800, 205, 0);
+  for (let i = 0; i < seconds * 60; i++) {
+    S.step(1);
+    for (const c of S.cars) {
+      const u = c.mesh.userData, on = c.active && !!(u.L?.visible || u.R?.visible), e = seen.get(c) ?? seen.set(c, { run: 0, flips: 0, last: false }).get(c);
+      if (c.hillS != null && on !== e.last) e.flips++;
+      e.last = on; e.run = on ? e.run + 1 : 0;
+      if (e.run === 60) steady.push(`${c.hillS != null ? '自強路' : '平地'} ${c.kind}`);
+    }
+  }
+  const hill = [...seen].filter(([, e]) => e.flips > 4).map(([c, e]) => [c.kind, e.flips]);
+  if (steady.length || !hill.length) throw Error(JSON.stringify({ steady, hill }));
+  return { hill };
+}
 export async function all() {
   return { wheels: await wheelMotion(), contacts: (await contacts()).length, crossings: (await crossings()).length,
-    respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers(), noScooterLanes: await noScooterLanes(), junctionJams: await junctionJams(), clearance: await clearance(), scooterClearance: await scooterClearance() };
+    respawns: await respawns(), hiddenRespawns: await hiddenRespawns(), indexes: await indexes(), bodyReach: await bodyReach(), frozenBlockers: await frozenBlockers(), noScooterLanes: await noScooterLanes(), junctionJams: await junctionJams(), clearance: await clearance(), scooterClearance: await scooterClearance(), blinking: await blinking() };
 }

@@ -13,9 +13,11 @@ const glowLut = new T.DataTexture(glowLutData, 64, 1, T.RGBAFormat);
 glowLut.minFilter = glowLut.magFilter = T.LinearFilter;
 glowLut.needsUpdate = true;
 
-// 號誌：帽簷擋住往旁邊的光。離正面約 30 度以上就不畫柔光，不然面片會從罩子根部外側露出來，像縫隙漏光
+// 號誌：帽簷擋住往旁邊的光。柔光面片放在帽簷開口（VISOR_Z，燈面前方），不可放回燈面：面片比帽簷大，斜看會從罩子根部外側露出來，像縫隙漏光。
+// 離正面約 10 度開始變淡，21 度以上不畫
+const VISOR_Z = '.53';
 const VISOR_FADE = `vec3 axis=normalize(mat3(modelViewMatrix)*instanceMatrix[2].xyz);
-          vPower*=smoothstep(.87,.97,dot(axis,normalize(-(modelViewMatrix*instanceMatrix[3]).xyz)));`;
+          vPower*=smoothstep(.93,.985,dot(axis,normalize(-(modelViewMatrix*instanceMatrix[3]).xyz)));`;
 const glowMeshes = [];
 let glowGlobalOn = true;
 let sharedGlow = null, sharedModeAttr = null, sharedMax = 0, sharedDirty = false;
@@ -54,7 +56,7 @@ export function initSharedGlow(scene, max = 3072) {
         }else{
           ${VISOR_FADE}
           if(vPower==0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
-          p=modelViewMatrix*instanceMatrix*vec4(position.xy*(2.0+.7*envGlow),.006,1.);
+          p=modelViewMatrix*instanceMatrix*vec4(position.xy*(2.0+.7*envGlow),${VISOR_Z},1.);
         }
         gl_Position=projectionMatrix*p;
       }`,
@@ -192,8 +194,10 @@ function glowMesh(count, traffic=false) {
         #else
           #ifdef VISOR
           ${VISOR_FADE}
-          #endif
+          vec4 p=modelViewMatrix*instanceMatrix*vec4(position.xy*(1.+.5*envGlow),${VISOR_Z},1.);
+          #else
           vec4 p=modelViewMatrix*instanceMatrix*vec4(position.xy*(1.+.5*envGlow),.006,1.);
+          #endif
         #endif
         gl_Position=projectionMatrix*p;
       }`,
@@ -333,13 +337,13 @@ export function localGlow(root,lights) {
 
 // 號誌帽簷內側被燈照亮的那一面：比帽簷（半徑 0.56）略小的圓弧筒，只畫朝內的面，越靠近燈面越亮。
 // 座標同燈面：原點在燈心，+z 朝駕駛。顏色用各實例的燈色，沒亮的燈不畫
-// square：行人號誌的方形淺罩（同 world.js 的 hoodGeo(0.6, 0.57, 0.15)），只有上、左、右三面
+// 不可加 polygonOffset，也不可畫雙面：側看時面片會蓋過帽簷，變成沿著罩子邊緣的細亮線。和帽簷留 5 公釐以上就不會閃爍
+// square：行人號誌的方形淺罩（同 world.js 的 hoodGeo(0.6, 0.59, 0.18)），只有上、左、右三面
 export function visorGlow(square = false) {
   const depth = 0.51;
   const geo = square ? squareVisor() : new T.CylinderGeometry(0.55, 0.55, depth, 12, 1, true, Math.PI - 1.92, 3.84).rotateX(Math.PI / 2).translate(0, 0, depth / 2);
   const mat = new T.ShaderMaterial({
-    transparent: true, blending: T.AdditiveBlending, depthWrite: false, side: square ? T.DoubleSide : T.BackSide,
-    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+    transparent: true, blending: T.AdditiveBlending, depthWrite: false, side: square ? T.FrontSide : T.BackSide,
     uniforms: { envVisor },
     vertexShader: `
       varying vec3 vLight; varying float vOut, vArrow;
@@ -363,7 +367,7 @@ export function visorGlow(square = false) {
   return { geo, mat };
 }
 function squareVisor() {
-  const line = [[-0.272, -0.285], [-0.272, 0.227], [-0.263, 0.248], [-0.242, 0.257], [0.242, 0.257], [0.263, 0.248], [0.272, 0.227], [0.272, -0.285]];
+  const line = [[-0.27, -0.285], [-0.27, 0.237], [-0.261, 0.256], [-0.242, 0.265], [0.242, 0.265], [0.261, 0.256], [0.27, 0.237], [0.27, -0.285]];
   const pos = [], uv = [], idx = [];
   line.forEach(([x, y], i) => {
     pos.push(x, y, 0.002, x, y, 0.098); uv.push(0, 0, 0, 0.33);

@@ -235,6 +235,14 @@ function collisions(s) {
   return counts;
 }
 
+// 迴車圈整圈護欄要一直等高（#38：有一段低了 48 公分）
+export async function loopFence() {
+  const {OBSTACLES}=await import('../js/world.js');
+  const tops=OBSTACLES.filter(o=>o.name==='撞到護欄' && Math.abs(Math.hypot(o.x-822,o.z-212)-26.95)<.3).map(o=>o.collision.bounds.maxY);
+  const low=Math.min(...tops), high=Math.max(...tops);
+  if (tops.length<100 || high-low>.01) throw Error(`護欄不等高 ${[tops.length,low,high]}`);
+  return {pieces:tops.length,top:low};
+}
 export function check() {
   const s=window.__sim;
   try {

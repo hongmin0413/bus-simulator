@@ -1,11 +1,12 @@
 // 行人：在有斑馬線的路口（號誌路口、圓環）走斑馬線過馬路。號誌路口要行人綠燈、而且剩下的時間夠走完才會起步；圓環沒有號誌，看兩邊沒車開過來才走
 import { XWALK, warp, warpH, rand, pick } from './config.js';
-import { NODES, curbLat, offRoad } from './roadnet.js';
-import { THREE, scene, camera, lambert, walkLeftFor, walkingGeo, pedestrianParts, standingFigure, multiTintMat, freezeStatic, indexGeometry, instanceGeometry, standingCrowd, swapGeometry, setWaitingRain } from './world.js';
+import { NODES, offRoad } from './roadnet.js';
+import { pedLanes, LANE_GAP, laneTarget, offLane, waitEdge, standRoom, crossTime } from './ped-lanes.js';
+import { THREE, scene, camera, lambert, walkLeftFor, walkingGeo, pedestrianParts, standingFigure, multiTintMat, freezeStatic, indexGeometry, instanceGeometry, standingCrowd, swapGeometry, setWaitingRain, BUILDINGS } from './world.js';
 import { wetPedestrians, wetWaiting, RAINCOATS } from './rain-gear.js';
 import { env, onEnvironment } from './environment.js';
 import { bg, bus, app } from './state.js';
-import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, setPedWalking, carBody, roadBodyInto, busBody } from './traffic.js';
+import { cars, carsNear, trafficTrace, movePedIndex, resetPedIndex, setPedWalking, carBody, roadBodyInto, busBody, polesNear } from './traffic.js';
 import { SHAPES, body, gap, pedShape } from './collide.js';
 import { PED_FLOATS, PED_FLAG_STRIDE, viewSnapshot } from './sim-layout.js';
 
@@ -263,6 +264,16 @@ function gapClear(p) {
   for (let i = 0; i < near.length; i++) { const c = near[i]; if (!c.parked && c.active && busy(c.x, c.z, c.fx, c.fz, c.v)) return false; }
   return !busy(bg.x, bg.z, bg.fx, bg.fz, Math.abs(bus.v));
 }
+const inBuilding = (x, z, r) => {
+  const w = warp(x, z, tmp);
+  return BUILDINGS.some((b) => {
+    const dx = w.x - b.wx, dz = w.z - b.wz;
+    if (Math.abs(dx) > 30 || Math.abs(dz) > 30) return false;
+    const c = Math.cos(b.heading), n = Math.sin(b.heading);
+    return Math.abs(dx * c - dz * n) < b.hw + r && Math.abs(dx * n + dz * c) < b.hl + r;
+  });
+};
+const laneCache = [new Map(), new Map()];   // 每條斑馬線的走道，不撐傘、撐傘各一份；路網與柱子固定，用到才算
 export function resetPeds(count, rng = 220) {
   peds.length = 0;
   for (const pass of pedPasses) pass.tints.length = 0;
@@ -275,17 +286,17 @@ export function resetPeds(count, rng = 220) {
     // 斑馬線在畫面上跟道路垂直，平面上是斜的（roadnet.js h.xs）：中心照 h.xs(0) 挪，橫越方向 (px, pz) 每走 1 m 橫向也沿道路挪 h.xk
     const sc = h.sOut - XWALK - 1.5 + h.xs(0), C = h.P(sc, 0), u = { x: -C.tx, z: -C.tz }, grp = groups.get(arm) || groups.set(arm, []).get(arm), side = Math.random() < 0.5 ? -1 : 1;
     const R1 = h.P(sc, 1), cross = { x: R1.x - C.x + C.tx * h.xk, z: R1.z - C.z + C.tz * h.xk };
-    let off = rand(-1.1, 1.1);
-    for (let t = 0; t < 6 && grp.some((q) => q.s * side > 0 && Math.abs(q.off - off) < PED_D); t++) off = rand(-1.1, 1.1);   // 站在路邊等的人不要疊在一起
-    // half：路緣離路中線多遠（轉角是圓的，路緣在這裡比直線的路邊退後一些，兩側取近的）；edge：等候位置（人行道邊）
-    // 斑馬線是斜的：橫向走到 r 的地方沿路也挪了 h.xk * r，路緣要在那裡量（街角那邊路緣退得快，用前一次的結果再量幾次）
-    let ra = curbLat(h, sc - off), rb = curbLat(h.rev, h.len - sc + off);
-    for (let k = 0; k < 3; k++) { ra = curbLat(h, sc + h.xk * ra - off); rb = curbLat(h.rev, h.len - (sc - h.xk * rb) + off); }
-    const half = Math.min(ra, rb), edge = Math.max(ra, rb) + 0.6;
+    // half：路緣離路中線多遠（轉角是圓的，路緣在這裡比直線的路邊退後一些，兩側取近的）；edgeR、edgeL：兩側的等候位置，edge 取遠的
+    const umbrella = env.rain && peds.length % 3 !== 2, cache = laneCache[+umbrella];
+    let lanes = cache.get(arm);
+    if (!lanes) cache.set(arm, lanes = pedLanes(h, sc, C, u, cross, umbrella, polesNear, inBuilding));
+    const open = lanes.filter((l) => grp.every((q) => Math.abs(q.home - l.off) > LANE_GAP - 0.01));   // 每人走自己的走道，兩側的人都不重疊
+    if (!open.length) continue;
+    const lane = pick(open), { off, edgeR, edgeL } = lane, half = Math.min(lane.right, lane.left), edge = Math.max(edgeR, edgeL);
     const p = {
-      arm, node: arm.node.id, half, edge, rightCurb: ra, leftCurb: rb,
-      cx: C.x, cz: C.z, px: cross.x, pz: cross.z, ux: u.x, uz: u.z, off, offT: off, grp,
-      s: side * edge, dir: -side, walking: false, yieldedTo: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
+      arm, node: arm.node.id, half, edge, edgeR, edgeL, rightCurb: lane.right, leftCurb: lane.left,
+      cx: C.x, cz: C.z, px: cross.x, pz: cross.z, ux: u.x, uz: u.z, off, offT: off, home: off, grp,
+      s: side * (side > 0 ? edgeR : edgeL), dir: -side, walking: false, yieldedTo: false, wait: rand(0, 15), speed: rand(1.6, 1.9), x: 0, z: 0,
       wx: 0, wy: 0, wz: 0, ry: 0, cs: 1, sn: 0, sw: 0,
     };
     place(p);
@@ -336,9 +347,11 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
     const previousBlocker = p.waitingFor;
     p.waitingFor = null;
     if (p.walking) {
-      const ns = p.s + p.dir * p.speed * dt;
-      const m = 1.2 * dt, side = p.offT - p.off;
-      const off = Math.abs(side) <= m ? p.offT : p.off + Math.sign(side) * m;
+      let ns = p.s + p.dir * p.speed * dt;
+      const target = laneTarget(p), shifting = dt > 0 && offLane(p, ns, dt);
+      if (shifting) ns = p.s;
+      const m = 1.2 * dt, side = target - p.off;
+      const off = Math.abs(side) <= m ? target : p.off + Math.sign(side) * m;
       if (off !== p.off && !stepBlocked(p, p.s, off)) { p.off = off; place(p); }   // 側移也先檢查，不能跨進停住的車
       if (dt > 0) p.waitingFor = stepBlocked(p, ns, p.off) || null;
       const car = p.waitingFor;
@@ -349,24 +362,25 @@ export function updatePeds(stepDt, farDt = stepDt, first = true) {
       // 差一步就上人行道，卻被站在路緣等候的人擋住：2 秒後從人縫走過去，一上人行道就停。否則會一直站在車道邊，車也一直讓。
       const crowded = dt > 0 && !p.waitingFor && pedBlocked(p, ns), squeeze = p.crowdT > 2;
       p.crowdT = squeeze || (crowded && p.s * p.dir > p.half - 1.5) ? (p.crowdT || 0) + dt : 0;
-      if (p.waitingFor || (crowded && !squeeze)) halt = true; else p.s = ns;
+      if (p.waitingFor || shifting || (crowded && !squeeze)) halt = true; else p.s = ns;
       // 被同一台車擋住超過 4 秒（車頭停在斑馬線上、車又在讓我）：掉頭走回原來那側，之後再等下一次綠燈。
       // 以前人等車、車等人，後面的車跟著卡在路口裡（2026-12-07 互卡）。被公車擋住照樣等公車開走
       p.haltT = car?.kind && car === previousBlocker ? (p.haltT || 0) + dt : 0;
       if (p.haltT > 0.5 && car.kind) p.offT = car.fx * p.ux + car.fz * p.uz > 0 ? 1.4 : -1.4;   // 被停下來的車頭擋住：從車頭前面繞過去，車子不必倒退
       if (p.haltT > 4) { p.dir = -p.dir; p.haltT = 0; }
       // 已走上對側人行道但等候點擠滿人：原地等下一輪，避免在兩人之間反覆側移，讓路口車流一直等。
-      const arrived = p.s * p.dir >= p.edge;
-      if (arrived || ((halt || squeeze) && !car && p.s * p.dir > p.half && offRoad(p.x, p.z) > 0.2)) {
+      const arrived = p.s * p.dir >= waitEdge(p);
+      if (arrived || ((halt || squeeze) && !car && p.s * p.dir > p.half && offRoad(p.x, p.z) > standRoom(p))) {
         p.crowdT = 0;
-        if (arrived) p.s = p.dir * p.edge;
+        if (arrived) p.s = p.dir * waitEdge(p);
+        p.offT = p.home;
         p.dir = -p.dir; p.walking = false; p.yieldedTo = false; p._inWalk = false; setPedWalking(p, false); p.wait = rand(4, 25);
         const wi = walkingPeds.indexOf(p); if (wi >= 0) { const last = walkingPeds.pop(); if (wi < walkingPeds.length) walkingPeds[wi] = last; }
         standingDirty = true;
       }
     } else {
       p.wait -= dt;
-      if (p.wait <= 0 && (p.arm.node.signal ? walkLeftFor(p.arm) > (2 * p.edge) / p.speed + 0.4 && !clearing(p) : gapClear(p))) {
+      if (p.wait <= 0 && (p.arm.node.signal ? walkLeftFor(p.arm) > crossTime(p) + 0.4 && !clearing(p) : gapClear(p))) {
         p.walking = true; p._inWalk = true; setPedWalking(p, true); walkingPeds.push(p); standingDirty = true;
       }
     }
@@ -384,7 +398,7 @@ export function serializePedsForWorker() {
     const p = peds[i];
     out[i] = {
       armKey: p.arm.node.id * 16 + p.arm.node.arms.indexOf(p.arm),
-      node: p.node, half: p.half, edge: p.edge, rightCurb: p.rightCurb, leftCurb: p.leftCurb,
+      node: p.node, half: p.half, edge: p.edge, edgeR: p.edgeR, edgeL: p.edgeL, home: p.home, rightCurb: p.rightCurb, leftCurb: p.leftCurb,
       cx: p.cx, cz: p.cz, px: p.px, pz: p.pz, ux: p.ux, uz: p.uz, off: p.off, offT: p.offT,
       s: p.s, dir: p.dir, walking: p.walking, yieldedTo: p.yieldedTo, wait: p.wait, speed: p.speed,
       x: p.x, z: p.z, wx: p.wx, wy: p.wy, wz: p.wz, cs: p.cs, sn: p.sn, sw: p.sw, ph: p.ph, umbrella: p.umbrella,

@@ -1146,7 +1146,7 @@ function buildSchoolScene() {
     const box = new THREE.Mesh(boxGeo([[4.05, 1.35, 0.55, 0, 0, 0, HOUSING, 0.16]]), vcMat), [bx, bz] = LPs(-1.7, LA); box.position.set(bx, LY, bz); box.rotation.y = HA; group.add(box);
     // 燈面是平的圓形貼在燈箱前面（使用者：紅綠燈全部用平面），每顆燈上面有圓弧狀的帽簷（半圓筒，約 220 度；只有前面一面）
     const disc = new THREE.CircleGeometry(0.48, 28), dark = lambert(HOUSING);
-    const hood = new THREE.CylinderGeometry(0.56, 0.56, 0.55, 20, 1, true, PI - 1.92, 3.84).rotateX(PI / 2).translate(0, 0, -0.55), hoodMat = lambert(HOUSING, { side: THREE.DoubleSide });
+    const hood = new THREE.CylinderGeometry(0.56, 0.56, 0.63, 20, 1, true, PI - 1.92, 3.84).rotateX(PI / 2).translate(0, 0, -0.51), hoodMat = lambert(HOUSING, { side: THREE.DoubleSide });
     const bezel = new THREE.CircleGeometry(0.54, 28), bezelMat = basic(0x050505);   // 燈面外圈的黑邊（跟外面的號誌一樣）
     lampMats.forEach((m, k) => { const l = new THREE.Mesh(disc, m); const [lx, lz] = LPs(-0.5 - k * 1.2, LA - 0.29); l.position.set(lx, LY, lz); l.rotation.y = HA + PI; group.add(l);
       { const b = new THREE.Mesh(bezel, bezelMat), [bx2, bz2] = LPs(-0.5 - k * 1.2, LA - 0.28); b.position.set(bx2, LY, bz2); b.rotation.y = HA + PI; group.add(b); }

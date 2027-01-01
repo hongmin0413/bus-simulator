@@ -5,7 +5,7 @@ import { GATE, hillY, CITY_EAST, northCurb, walkBack, LOOP, arc } from './hill.j
 import { WORLD, curbBack, XWALK, STOP_LINE, EDGE, BAY_L, TYPES, warp, unwarp, warpH, rand, pick, rightOf, $, DEPOT } from './config.js';
 import { NODES, EDGES, HALVES, BLOCKS, OUTLINE, ISLANDS, RB, ringPoints, EXT_LANE, blockAt, inPoly, offRoad, curbLat, signalKey, routeHalves, signalFace, protectedLeft, phaseState, arrowOn, arrowYellow, redLeftOf, walkLeftOf } from './roadnet.js';
 import { app } from './state.js';
-import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, bayLat, bayShift, depotShift } from './markings.js';
+import { buildMarkings, stopLayout, CURB_COLOR, MARK_LAYER, markOffset, faceOffset, bayLat, bayShift, depotShift } from './markings.js';
 import { body as collideBody, rect as collideRect, capsule as collideCapsule } from './collide.js';
 import { LEVELS } from './levels.js';
 import { paint, skyDome, asphalt, roadMaterial, pavementMaterial, sidewalk, seaSurface, groundUV, groundShade, bakeDaylight, canopy, foliage, branches } from './scenery.js';
@@ -2053,7 +2053,7 @@ function makeSignalAtlasMesh(items, tex, transparent, uUv, uTint, count) {
   const N = count;
   const g = new THREE.PlaneGeometry(1, 1);
   const mat = glowing(basic(0xffffff, { map: tex, transparent, depthWrite: !transparent,
-    ...markOffset(transparent ? 5 : 2) }));
+    ...faceOffset(transparent ? 5 : 2) }));
   mat.customProgramCacheKey = () => 'sigAtlas_' + N + '_' + (transparent ? 1 : 0);
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uUv = { value: uUv };
@@ -2311,7 +2311,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
       pedBox.push(pedPart({ x: q.x, y: 2.95, z: q.z, ry: a }));
       (pedNums[key] ||= []).push(pedPart({ x: q.x + nx * 0.16, y: 3.26, z: q.z + nz * 0.16, sx: 0.54, sy: 0.54, ry: a }));
       (pedMen[key] ||= []).push(pedPart({ x: q.x + nx * 0.16, y: 2.68, z: q.z + nz * 0.16, sx: 0.54, sy: 0.54, ry: a }));
-      for (const hy of [3.26, 2.68]) pedHoods.push(pedPart({ x: q.x + nx * 0.11, y: hy, z: q.z + nz * 0.11, ry: a }));   /* 罩子根部插進外殼 4 公分 */
+      for (const hy of [3.26, 2.68]) pedHoods.push(pedPart({ x: q.x + nx * 0.08, y: hy, z: q.z + nz * 0.08, ry: a }));   /* 罩子根部插進外殼 7 公分：外殼邊緣是圓角，太淺會留縫 */
     }
   }
   // 路燈：最後才放，避開號誌桿、行道樹、圍牆與候車亭。桿件併入城市靜態網格，發光的部分另用一次繪製畫完全部
@@ -2342,12 +2342,13 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   cityChunker.addInstances(new THREE.CylinderGeometry(.045,.045,1,6,1,true).rotateZ(Math.PI/2), HOUSING, brackets);
   if (hangers.length) cityChunker.addInstances(new THREE.CylinderGeometry(0.05, 0.05, 1, 6), 0x4a4f57, hangers);
   cityChunker.addInstances(rb(4.05, 1.35, 0.55, 0.16, 1), null, heads);
-  // 帽簷：圓弧狀（半圓筒，罩住燈面的上半與兩側，約 220 度），往車子來的方向（-z）伸出 0.55 公尺
-  cityChunker.addInstances(new THREE.CylinderGeometry(0.56, 0.56, 0.55, 12, 1, true, Math.PI - 1.92, 3.84).rotateX(Math.PI / 2).translate(0, 0, -0.55), HOUSING, visors, { doubleSide: true });
+  // 帽簷：圓弧狀（半圓筒，罩住燈面的上半與兩側，約 220 度），往車子來的方向（-z）伸出 0.55 公尺。根部插進燈箱 8 公分，燈箱上緣是圓角，只貼齊正面會留縫、看得到裡面的燈
+  cityChunker.addInstances(new THREE.CylinderGeometry(0.56, 0.56, 0.63, 12, 1, true, Math.PI - 1.92, 3.84).rotateX(Math.PI / 2).translate(0, 0, -0.51), HOUSING, visors, { doubleSide: true });
   cityChunker.addInstances(rb(0.62, 1.25, 0.3, 0.06, 1), null, pedBox);   // 圓角只有 6 公分，切一段就夠
   {
     // 罩子根部插在外殼裡，那一端的端面看不到，不畫
-    const hood = hoodGeo(0.6, 0.57, 0.15, 0.025, 0.05, 2), P = hood.attributes.position, idx = [];
+    // 兩格中心相距 0.58，罩高 0.59 讓上格側片接到下格頂片，中間不留縫
+    const hood = hoodGeo(0.6, 0.59, 0.18, 0.025, 0.05, 2), P = hood.attributes.position, idx = [];
     for (let i = 0; i < P.count; i += 3) if (Math.max(P.getZ(i), P.getZ(i + 1), P.getZ(i + 2)) > 1e-6) idx.push(i, i + 1, i + 2);
     hood.clearGroups(); hood.setIndex(idx);
     cityChunker.addInstances(hood, HOUSING, pedHoods);
@@ -2403,7 +2404,7 @@ const keyOf = (h) => { const key = signalKey(h); if (!KEYS.some((k) => k.key ===
   for (const id in lamps) { const [key, k] = id.split(':'); for (const it of lamps[id]) circleItems.push({ ...it, sx: (it.sx ?? 1) * 0.48, sy: (it.sy ?? 1) * 0.48, c: LAMP_OFF[+k], key, k: +k }); }
   const disc = new THREE.CircleGeometry(1, 22);
   disc.setIndex(Array.from({ length: 20 }, (_, i) => [i + 2, i + 3, 1]).flat());   // 從圓周上一點展開，不需要圓心，少兩個三角形
-  const lampPool = createSignalPool(disc, ledFace(glowing(basic(0xffffff, markOffset(2)))), circleItems, { hasColor: true, glow: true });
+  const lampPool = createSignalPool(disc, ledFace(glowing(basic(0xffffff, faceOffset(2)))), circleItems, { hasColor: true, glow: true });
   for (let i = lampStart; i < circleItems.length; i++) { const it = circleItems[i], set = lampSets[it.key] ||= []; (set[it.k] ||= []).push([lampPool, i]); }
 
   // 帽簷內側的反光：圓燈與箭頭共用一個剔除池，燈色跟著號誌換

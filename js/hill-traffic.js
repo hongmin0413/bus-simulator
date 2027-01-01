@@ -24,7 +24,8 @@ export function startHill(c) {
 export const onHill = c => c.hillS != null || (c.hf === hillEntry && c.phase === 0 && c.x >= lead);
 export const hillSeeds = [holdUp+23,holdUp+128,summit+36,holdDown-45,holdDown-115];
 // 大客車進彎前先留出掃掠區。已駛入衝突區的車繼續淨空，避免在車頭旁停住。
-export function hillSpeed(c, bus, nearby) {
+// time：模擬時間（秒），方向燈的閃爍與平地車流同一個節奏
+export function hillSpeed(c, bus, nearby, time) {
   const s=c.hillS, dx=bus.x-c.x, dz=bus.z-c.z;
   let space=Infinity;
   if (bus.x>748 && bus.x<816 && bus.z>103 && bus.z<139) {
@@ -43,7 +44,7 @@ export function hillSpeed(c, bus, nearby) {
   }
   const turn = Math.abs(s-holdUp-18)<25 || s>holdDown-5 && s<exit+50 || Math.abs(s-summit)<76;
   c.waiting=space<2;
-  const rOn = s > holdUp - 12 && s < holdUp + 35, lOn = s > holdDown && s < exit + 30;
+  const on = (time + (c.id % 7) * .11) % .8 < .4, rOn = on && s > holdUp - 12 && s < holdUp + 35, lOn = on && s > holdDown && s < exit + 30;
   if (c.mesh) { c.mesh.userData.R.visible = rOn; c.mesh.userData.L.visible = lOn; }
   else { c.sigR = rOn; c.sigL = lOn; }
   return Math.min(turn?4.1:7,c.vmax,Math.sqrt(6*Math.max(0,space)));

@@ -1,6 +1,7 @@
 // 無頭長時間模擬壓力測試（Node 直接驅動真實 js/sim-worker.js，支援 30 分鐘 / 108,000 步長測與 5 大即時斷言）
 import { NODES, HALVES, hillRoad, EXT_LANE, curbLat, phaseState, protectedLeft } from '../js/roadnet.js';
 import { hillSeeds, hillPose, hillTrack } from '../js/hill-traffic.js';
+import { pedLanes } from '../js/ped-lanes.js';
 import { EDGE, XWALK, DEPOT, warp, warpH, rand, pick } from '../js/config.js';
 import { SNAP_BYTES, BUS_FLOATS } from '../js/sim-layout.js';
 
@@ -107,14 +108,13 @@ function buildInitialWorld(cfg) {
     const arm = pick(ARMS), h = arm.in;
     const sc = h.sOut - XWALK - 1.5 + h.xs(0), C = h.P(sc, 0), u = { x: -C.tx, z: -C.tz }, side = Math.random() < 0.5 ? -1 : 1;
     const R1 = h.P(sc, 1), cross = { x: R1.x - C.x + C.tx * h.xk, z: R1.z - C.z + C.tz * h.xk };
-    const off = rand(-1.1, 1.1);
-    let ra = curbLat(h, sc - off), rb = curbLat(h.rev, h.len - sc + off);
-    for (let k = 0; k < 3; k++) { ra = curbLat(h, sc + h.xk * ra - off); rb = curbLat(h.rev, h.len - (sc - h.xk * rb) + off); }
-    const half = Math.min(ra, rb), edge = Math.max(ra, rb) + 0.6;
-    const s = side * edge, x = C.x + u.x * off + cross.x * s, z = C.z + u.z * off + cross.z * s;
+    const umbrella = GRIP < 1 && i % 3 !== 2, lanes = pedLanes(h, sc, C, u, cross, umbrella, () => [], () => false);   // Node 沒有場景，柱子與建築由 tests/peds.js 檢查
+    if (!lanes.length) continue;
+    const { off, right: ra, left: rb, edgeR, edgeL } = pick(lanes), half = Math.min(ra, rb), edge = Math.max(edgeR, edgeL);
+    const s = side * (side > 0 ? edgeR : edgeL), x = C.x + u.x * off + cross.x * s, z = C.z + u.z * off + cross.z * s;
     const w = warp(x, z), ry = warpH(x, z, Math.atan2(cross.x * -side, cross.z * -side));
     peds.push({
-      armKey: arm.node.id * 16 + arm.node.arms.indexOf(arm), node: arm.node.id, half, edge, rightCurb: ra, leftCurb: rb,
+      armKey: arm.node.id * 16 + arm.node.arms.indexOf(arm), node: arm.node.id, half, edge, edgeR, edgeL, home: off, umbrella, rightCurb: ra, leftCurb: rb,
       cx: C.x, cz: C.z, px: cross.x, pz: cross.z, ux: u.x, uz: u.z, off, offT: off,
       s, dir: -side, walking: false, yieldedTo: false, wait: rand(0, 15), speed: rand(1.6, 1.9),
       x, z, wx: w.x, wy: 0.2, wz: w.z, cs: Math.cos(ry), sn: Math.sin(ry), sw: 0, ph: 0,

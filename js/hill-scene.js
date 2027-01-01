@@ -541,10 +541,10 @@ export function buildHill(scene, asphalt, riderMap, obstacles, finishRoad) {
     p[1]=point(ridge(s))[1]+.2*shift;
     fence.push(p);
   }
-  fence.push(point([796,219.2]));
+  // 護欄立在迴車圈的路肩上，路肩與路面同高。hillY 在路緣外已經開始往山坡下降，直接取會讓一段護欄矮半截
+  const level=p=>{const q=point(p);q[1]=TOP;return q;};
   const angle=Math.PI-.27;
-  for(const p of arc(822,212,26.95,angle,-2*angle,128)) fence.push(point(p));
-  fence.push(point([796,204.8]),point([790,208.05]));
+  for(const p of [[796,219.2],...arc(822,212,26.95,angle,-2*angle,128),[796,204.8],[790,208.05]]) fence.push(level(p));
   // 從迴車圈沿山壁側接回路口，兩側護欄都止於 s=0。
   for(let s=231;s>=0;s--) {
     const p=point(ridge(s,-ridgeWidth(s)-.45));

@@ -1501,7 +1501,7 @@ function spawnHillCar(s, kind) {
 }
 function updateHillCar(c, dt) {
   if (c.hillS == null) startHill(c);
-  const want = hillSpeed(c, bg, carsNear(c.x,c.z,26)) * (gripFactor() < 1 ? 0.9 : 1);
+  const want = hillSpeed(c, bg, carsNear(c.x,c.z,26), app.time) * (gripFactor() < 1 ? 0.9 : 1);
   const v = Math.max(0,c.v + clamp(want-c.v,-6*gripFactor()*dt,c.acc*dt));
   const next = c.hillS + v*dt, p = hillPose(next,c.mergeOffset,c.hillPose);
   c.mesh.userData.brake.visible = want < c.v || v < .2;

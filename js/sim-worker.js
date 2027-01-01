@@ -4,6 +4,7 @@ import { hillY, worldHillY } from './hill.js';
 import { hillEntry, hillTrack, hillPose, onHill, startHill, hillSpeed } from './hill-traffic.js';
 import { cubicPath, pathIndex, pathTurn, vehiclePath, isRude, goesFirst, crossingRoom } from './traffic-path.js';
 import { NODES, HALVES, hillRoad, laneAllows, laneFor, EXT_LANE, phaseState, clearanceWindow, yieldsTo, ringComing, lwaitPos, protectedLeft, junctionPath, laneCenter, offRoad, walkLeftOf } from './roadnet.js';
+import { laneTarget, offLane, waitEdge, standRoom, crossTime } from './ped-lanes.js';
 import { SHAPES, busShape, body, bodyInto, bodyIntoSC, gap, postGap, pedShape } from './collide.js';
 import { MAX_CARS, MAX_PEDS, CAR_FLOATS, CAR_META_STRIDE, PED_FLOATS, PED_FLAG_STRIDE, KIND_TO_ID, viewSnapshot } from './sim-layout.js';
 
@@ -701,7 +702,7 @@ function makeCar(init) {
 
 function updateHillCar(c, dt) {
   if (c.hillS == null) startHill(c);
-  const want = hillSpeed(c, bg, carsNear(c.x, c.z, 26)) * (grip < 1 ? 0.9 : 1);
+  const want = hillSpeed(c, bg, carsNear(c.x, c.z, 26), simTime) * (grip < 1 ? 0.9 : 1);
   const v = Math.max(0, c.v + clamp(want - c.v, -6 * grip * dt, c.acc * dt));
   const next = c.hillS + v * dt, p = hillPose(next, c.mergeOffset, c.hillPose ??= {});
   c.brake = want < c.v || v < 0.2; c.rev = false;
@@ -1251,28 +1252,31 @@ function updatePeds(stepDt, farDt, first) {
     const previousBlocker = p.waitingFor;
     p.waitingFor = null;
     if (p.walking) {
-      const ns = p.s + p.dir * p.speed * dt;
-      const m = 1.2 * dt, side = p.offT - p.off;
-      const off = Math.abs(side) <= m ? p.offT : p.off + Math.sign(side) * m;
+      let ns = p.s + p.dir * p.speed * dt;
+      const target = laneTarget(p), shifting = dt > 0 && offLane(p, ns, dt);
+      if (shifting) ns = p.s;
+      const m = 1.2 * dt, side = target - p.off;
+      const off = Math.abs(side) <= m ? target : p.off + Math.sign(side) * m;
       if (off !== p.off && !stepBlocked(p, p.s, off)) { p.off = off; placePed(p); }
       if (dt > 0) p.waitingFor = stepBlocked(p, ns, p.off) || null;
       const car = p.waitingFor;
       // 差一步就上人行道，卻被站在路緣等候的人擋住：2 秒後從人縫走過去，一上人行道就停。否則會一直站在車道邊，車也一直讓。
       const crowded = dt > 0 && !p.waitingFor && pedBlocked(p, ns), squeeze = p.crowdT > 2;
       p.crowdT = squeeze || (crowded && p.s * p.dir > p.half - 1.5) ? (p.crowdT || 0) + dt : 0;
-      if (p.waitingFor || (crowded && !squeeze)) halt = true; else p.s = ns;
+      if (p.waitingFor || shifting || (crowded && !squeeze)) halt = true; else p.s = ns;
       p.haltT = car?.kind && car === previousBlocker ? (p.haltT || 0) + dt : 0;
       if (p.haltT > 0.5 && car.kind) p.offT = car.fx * p.ux + car.fz * p.uz > 0 ? 1.4 : -1.4;   // 被停下來的車頭擋住：從車頭前面繞過去，車子不必倒退
       if (p.haltT > 4) { p.dir = -p.dir; p.haltT = 0; }
-      const arrived = p.s * p.dir >= p.edge;
-      if (arrived || ((halt || squeeze) && !car && p.s * p.dir > p.half && offRoad(p.x, p.z) > 0.2)) {
+      const arrived = p.s * p.dir >= waitEdge(p);
+      if (arrived || ((halt || squeeze) && !car && p.s * p.dir > p.half && offRoad(p.x, p.z) > standRoom(p))) {
         p.crowdT = 0;
-        if (arrived) p.s = p.dir * p.edge;
+        if (arrived) p.s = p.dir * waitEdge(p);
+        p.offT = p.home;
         p.dir = -p.dir; p.walking = false; p.yieldedTo = false; setPedWalking(p, false); p.wait = rand(4, 25);
       }
     } else {
       p.wait -= dt;
-      if (p.wait <= 0 && (p.arm.node.signal ? walkLeftFor(p.arm) > (2 * p.edge) / p.speed + 0.4 && !clearing(p) : gapClear(p))) {
+      if (p.wait <= 0 && (p.arm.node.signal ? walkLeftFor(p.arm) > crossTime(p) + 0.4 && !clearing(p) : gapClear(p))) {
         p.walking = true; setPedWalking(p, true);
       }
     }
@@ -1401,7 +1405,7 @@ self.onmessage = ({ data }) => {
       let grp = groups.get(arm);
       if (!grp) groups.set(arm, grp = []);
       const p = {
-        arm, node: s.node, half: s.half, edge: s.edge, rightCurb: s.rightCurb, leftCurb: s.leftCurb,
+        arm, node: s.node, half: s.half, edge: s.edge, edgeR: s.edgeR, edgeL: s.edgeL, home: s.home, rightCurb: s.rightCurb, leftCurb: s.leftCurb,
         cx: s.cx, cz: s.cz, px: s.px, pz: s.pz, ux: s.ux, uz: s.uz, off: s.off, offT: s.offT, grp,
         s: s.s, dir: s.dir, walking: s.walking, yieldedTo: s.yieldedTo, wait: s.wait, speed: s.speed,
         x: s.x, z: s.z, wx: s.wx, wy: s.wy, wz: s.wz, cs: s.cs, sn: s.sn, sw: s.sw, ph: s.ph, umbrella: s.umbrella,

@@ -142,3 +142,6 @@
 - 用射線量靜態網格前，先把 `geometry.setDrawRange(0, Infinity)`，量完還原。分格裁切會把視野外的分格設成不畫，射線打不到，會誤判成破洞（2026-12-24 山坡路面誤報缺口）。
 - 山坡路破洞檢查：`tests/hill-browser.js` 的 `holes(from, to)` 沿自強路 158 點，用第一視角與車外四個方向找看得到底面的地方，可分段平行跑，跑完重新整理頁面。改路面、坡面、路肩或減少三角形後都要跑，並另外看第一視角截圖；只看車外俯視圖會漏掉裂縫。
 - 無頭 Chrome 影格正常更新時，`turn-areas.js` 的 `wrongAll()` 會被遊戲主迴圈干擾而誤報（main 也會）。先把 `requestAnimationFrame` 包成延後 650 ms 再跑；不可整個停掉，進關要等畫面，會逾時（2026-12-25）。
+- 快取命中檢查不能用 `version-compare.cjs` 的 `launch()` 直接開：它會換掉 `Math.random`，`geom-cache.js` 就不讀寫快取，兩次都顯示未命中。要保留原生亂數。兩次畫面在儀表台右下約 6×10 像素有固定差異，舊版也有。
+- `showModal()` 開的視窗在瀏覽器最上層，`z-index` 再大也蓋不住。直向提示要蓋過它，靠 `style.css` 在直向時把 `dialog[open]` 藏起來，轉回橫向會自動恢復。
+- 車輛方向燈長亮檢查：`tests/traffic.js` 的 `blinking()`。
